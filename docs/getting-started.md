@@ -5,6 +5,8 @@ without an app of your own, run `baitwire demo`: it is the
 [README's first block](../README.md#try-it-in-a-minute), and
 [the same by hand](#the-same-by-hand) is at the end of this page.
 
+![Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with a file of fake secrets made for this client alone: your app never sees it, and the client becomes suspect. A request that brings one of those fake secrets back makes the client confirmed and sends you an alert. With observe your app answers as always; with block the client gets your app's not-found page from that request on.](assets/how.svg)
+
 ## Before you start
 
 **Install it.** baitwire is one program, for Linux and macOS. With Go 1.27.5

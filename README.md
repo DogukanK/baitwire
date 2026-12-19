@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="site/og.png" width="880" alt="baitwire: leave fake secrets where attack agents look. Baits named /backup/, /.env, /.git/config and /api/internal/export hang from a wire into the water, and the bell at its end rings: 203.0.113.24 used the fake token from /.env.">
+  <img src="docs/assets/rig.svg" width="880" alt="baitwire: leave fake secrets where attack agents look. Baits named /backup/, /.env, /.git/config and /api/internal/export hang from a wire into the water. A fish takes the /.env bait, the pull runs along the wire to the bell at your end, and the bell rings: 203.0.113.24 used the fake token from /.env.">
 </p>
 
 <p align="center">
@@ -53,6 +53,10 @@ binary, standard library only, and works in front of an app in any language.
    as it came. No page of yours links to a trap, so a user never meets one.
 3. **A fake secret that comes back is proof.** Only the client that read
    the trap holds that value.
+
+<p align="center">
+  <img src="docs/assets/how.svg" width="880" alt="Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with a file of fake secrets made for this client alone: your app never sees it, and the client becomes suspect. A request that brings one of those fake secrets back makes the client confirmed and sends you an alert. With observe your app answers as always; with block the client gets your app's not-found page from that request on.">
+</p>
 
 | A client is | When | What it means |
 |---|---|---|

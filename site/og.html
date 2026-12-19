@@ -1,0 +1,28 @@
+<!doctype html>
+<!--
+The share image, site/og.png: the headline over the README's rig
+(docs/assets/rig.svg), at the moment of the bite. Less motion is asked for,
+so the rig holds that moment. From the repository's root:
+
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless \
+    --force-prefers-reduced-motion --hide-scrollbars --window-size=1280,640 \
+    --screenshot=site/og.png "file://$PWD/site/og.html"
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>baitwire share image</title>
+<style>
+@font-face { font-family: "Hepta Slab"; src: url(fonts/hepta-slab.woff2) format("woff2"); font-weight: 700 800; }
+html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; background: #DFECEA; color: #0B2A2D; }
+.mark { position: absolute; left: 80px; top: 24px; display: flex; align-items: center; gap: 10px; font: 800 24px/1 "Hepta Slab"; letter-spacing: -0.02em; }
+h1 { position: absolute; left: 78px; top: 96px; margin: 0; font: 800 84px/1.02 "Hepta Slab"; letter-spacing: -0.045em; white-space: nowrap; }
+img.rig { position: absolute; left: 0; top: 260px; width: 1280px; height: 380px; }
+</style>
+</head>
+<body>
+<div class="mark"><img src="favicon.svg" alt="" width="30" height="30">baitwire</div>
+<h1>Leave fake secrets where<br>attack agents look.</h1>
+<img class="rig" src="../docs/assets/rig.svg" alt="">
+</body>
+</html>
