@@ -41,6 +41,7 @@ export default defineConfig({
 				meta('property', 'og:image:alt', ogAlt),
 				meta('name', 'twitter:image', og),
 				meta('name', 'twitter:image:alt', ogAlt),
+				{ tag: 'script', attrs: { defer: true, src: '/analytics.js', 'data-vercel': '1', 'data-ga': 'G-0RDFP77B4G', 'data-ph-key': 'phc_pwKaUyTfHzbkkSX6q7snsEQjrdeNYgutVJsBMZdPwPM2', 'data-ph-host': 'https://eu.i.posthog.com' } },
 			],
 			routeMiddleware: './src/route-middleware.mjs',
 			components: { MarkdownContent: './src/components/MarkdownContent.astro' },

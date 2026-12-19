@@ -10,5 +10,5 @@ npm run build --prefix docs-site
 rm -rf out
 mkdir out
 cp -R docs-site/dist/. out/
-cp index.html favicon.svg og.png rig.js robots.txt sitemap.xml llms.txt out/
+cp index.html analytics.js favicon.svg og.png rig.js robots.txt sitemap.xml llms.txt out/
 cp -R fonts out/
