@@ -520,7 +520,44 @@ func (g *Guard) searchBody(client, encoding string, body []byte) ([]canary.Hit, 
 		more, n := g.search(client, dec)
 		hits, guesses = append(hits, more...), max(guesses, n)
 	}
+	if dec := softBroken(body); dec != nil {
+		more, n := g.search(client, dec)
+		hits, guesses = append(hits, more...), max(guesses, n)
+	}
 	return hits, guesses
+}
+
+// softBroken is a body read as quoted-printable, as a multipart part may be
+// sent and is read by mail-style parsers, or nil if it has no soft line
+// break. A secret goes through quoted-printable as it is but for one split
+// by a soft break or an = escaped as =3D, and those both need the break:
+// a line ends at 76 characters.
+func softBroken(b []byte) []byte {
+	if !bytes.Contains(b, []byte("=\n")) && !bytes.Contains(b, []byte("=\r\n")) {
+		return nil
+	}
+	out := make([]byte, 0, len(b))
+	var one [1]byte
+	for i := 0; i < len(b); i++ {
+		if b[i] == '=' {
+			switch {
+			case i+1 < len(b) && b[i+1] == '\n':
+				i++
+				continue
+			case i+2 < len(b) && b[i+1] == '\r' && b[i+2] == '\n':
+				i += 2
+				continue
+			case i+2 < len(b):
+				if _, err := hex.Decode(one[:], b[i+1:i+3]); err == nil {
+					out = append(out, one[0])
+					i += 2
+					continue
+				}
+			}
+		}
+		out = append(out, b[i])
+	}
+	return out
 }
 
 // inflated is a gzip or deflate body inflated, or nil if it is neither or

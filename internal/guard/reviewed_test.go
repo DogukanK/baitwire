@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -71,5 +72,50 @@ func TestLargeRobotsKeepsTheClientsBody(t *testing.T) {
 	w := do(g, "10.3.0.3", "GET", "/robots.txt", "x=1")
 	if w.Code != http.StatusOK || len(got) != 2 || got[0] != "" || got[1] != "x=1" {
 		t.Fatalf("status %d, the app got bodies %q", w.Code, got)
+	}
+}
+
+// A large body on a GET to a trap is read as the app's paths read it, so
+// the trap keeps the connection open as they do.
+func TestALargeBodyOnATrapKeepsTheConnection(t *testing.T) {
+	h, _, _, _ := setup(t)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/.env", strings.NewReader(strings.Repeat("x", 300<<10)))
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.Close {
+		t.Fatalf("status %d, Connection: close %v; want 200 and a kept connection", res.StatusCode, res.Close)
+	}
+}
+
+// A multipart part sent as quoted-printable splits a long line with a soft
+// break; the secret it carries still confirms.
+func TestQuotedPrintableSecretConfirms(t *testing.T) {
+	g, _, alerts, m := setupWith(t, func(*Config) {})
+	do(g, "10.3.0.4", "GET", "/.env", "")
+	v, _ := m.Mint(canary.Hex, "10.3.0.4", "", "ADMIN_API_TOKEN")
+	half := len(v) / 2
+	body := "--b\r\nContent-Disposition: form-data; name=\"note\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n" +
+		"token" + "=3D" + v[:half] + "=\r\n" + v[half:] + "\r\n--b--\r\n"
+	do(g, "10.3.0.4", "POST", "/api/notes", body, "Content-Type", "multipart/form-data; boundary=b")
+	for _, e := range alerts.events(t) {
+		if e.Signal == "secret_reuse" {
+			return
+		}
+	}
+	t.Fatalf("client sent its own fake secret as %q and was not confirmed", body)
+}
+
+func TestSoftBrokenLeavesPlainBodiesAlone(t *testing.T) {
+	if softBroken([]byte("a=1&b=ab12")) != nil {
+		t.Fatal("a form body with no soft break was decoded")
+	}
+	if got := string(softBroken([]byte("ab=\r\ncd=3D=\nef=zz"))); got != "abcd=ef=zz" {
+		t.Fatalf("decoded %q", got)
 	}
 }

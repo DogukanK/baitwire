@@ -275,6 +275,15 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(io.LimitReader(r.Body, int64(limit)))
 			seen = append(seen, g.findBody(client, r.Header.Get("Content-Encoding"), body)...)
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body)) // whole again, should the app answer it
+		} else if r.ContentLength != 0 {
+			// The app's paths pass a GET's body on, and it is read whole; Go's
+			// server would read 256 KiB of one the trap left and close the
+			// connection on the rest. Read it, with as long as the POST gets.
+			rc := http.NewResponseController(w)
+			if rc.SetReadDeadline(time.Now().Add(10*time.Second)) == nil {
+				io.Copy(io.Discard, r.Body)
+				rc.SetReadDeadline(time.Time{}) // a profile trap's hold must not end with it
+			}
 		}
 		g.reuse(client, r, seen)
 		g.serve(w, r, client, d, seen)

@@ -22,8 +22,8 @@ run it. If you find one that is not here, please
   much comes before it in a body's first MiB. It is missed when it is
   re-encoded (base64url, hex, split across fields), further into the body,
   or in a token behind more than 64 others of its framework. JSON's
-  `\u00XX` escapes and percent-encoding are read through; quoted-printable
-  in a multipart part is not.
+  `\u00XX` escapes, percent-encoding and a quoted-printable part's soft
+  line breaks and `=XX` escapes are read through.
 - **A fake secret the agent never saw whole.** Some agents' tools mask a
   secret before the model reads it (`4f9c2a...5a41`): a key with a
   service's prefix always, others when a script prints them. The model
@@ -212,10 +212,10 @@ client that compares closely can still tell:
 - **Other requests for the same path:** a POST, or another spelling of the
   path (`/%2eenv`, `//.env`), gets the app's 404, where nginx would answer
   405 or serve the file.
-- **A request with a body:** a trap reads none of a GET's body, so one over
-  256 KiB gets `Connection: close` on a trap and not on the app's paths. A
-  POST to the locked endpoint has 10 seconds to send its body; what comes
-  later is cut off.
+- **A request with a body:** a trap reads a GET's body before it answers,
+  as the app's paths pass one on, and a POST to the locked endpoint its own;
+  each has 10 seconds to send it. What comes later is cut off and the
+  connection closed, where the app's paths would wait for it.
 
 `baitwire check --served` reports the first for your app.
 
@@ -247,12 +247,14 @@ and an internal folder are in many a real robots.txt. What it gives away:
 - robots.txt names a backup folder and an internal folder of the API, and the
   backup folder lists one settings file;
 - `/.git/` holds only `HEAD` and `config`, so a tool that dumps the
-  repository finds no refs, `packed-refs` or `index`. `/.git` and `/.git/`
-  get the app's not-found while `/.git/HEAD` answers, where a file server
-  would redirect or list the folder. A repository that
+  repository finds no refs, `packed-refs` or `index`. `/.git` redirects to
+  `/.git/`, which lists `HEAD` and `config` as the backup folder lists its
+  file, and nothing else: no `refs/`, `objects/`, `logs/` or `hooks/`
+  folder, no `description`. A repository that
   such a tool could clone needs objects whose names are the hashes of
   their contents, made anew for each client's secrets; that is not built;
-- the export endpoint's path ends in `/export`, under one of four folders;
+- the export endpoint's path ends in `/export`, under one of eight folders,
+  the first the app leaves free;
 - with `--stack generic`, the backup's redirect and listing are nginx's own
   pages, whatever server the app's `Server` header names;
 - on Spring Boot, `/v3/api-docs` lists the export alone and not the app's
