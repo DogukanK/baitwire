@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -318,7 +319,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case robots:
 		g.robots(fw, r, blocked)
-	case r.Header.Get("Upgrade") != "":
+	case upgrading(r.Header):
 		g.next.ServeHTTP(&tunnel{ResponseWriter: fw, g: g, client: client, r: r}, r)
 	default:
 		// An ordinary client's answer also shows how the app compresses.
@@ -638,12 +639,14 @@ func (g *Guard) writeUndelivered(u Undelivered) {
 
 // block answers a confirmed client as the app answers a path it does not
 // have, after the same delay as a trap. The body is still searched, as it
-// would have been on its way to the app.
+// would have been on its way to the app, and read to its end as the proxy
+// would: a body cut short closes the connection where the app's does not.
+// One sent with Expect: 100-continue is left alone, as the app leaves it on
+// a path it does not have: reading it would send the 100 the app does not.
 func (g *Guard) block(w http.ResponseWriter, r *http.Request, client string, seen []canary.Hit) {
-	if r.Body != nil && r.Body != http.NoBody {
-		http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
+	if r.Body != nil && r.Body != http.NoBody && !strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
 		s := g.watch(client, r, seen)
-		io.CopyN(io.Discard, r.Body, scanMax)
+		io.Copy(io.Discard, r.Body)
 		s.end()
 	}
 	status, body, ctype := http.StatusNotFound, []byte("404 page not found\n"), "text/plain; charset=utf-8"
@@ -718,4 +721,21 @@ func (g *Guard) Release(client string) bool {
 	}
 	g.write(Event{Client: client, Signal: "released", From: from.String(), Level: Normal.String()})
 	return true
+}
+
+// upgrading tells a request the proxy will upgrade, as ReverseProxy decides:
+// an Upgrade header alone, with no upgrade token in Connection, is an
+// ordinary request, and what the app answers it counts.
+func upgrading(h http.Header) bool {
+	if h.Get("Upgrade") == "" {
+		return false
+	}
+	for _, v := range h.Values("Connection") {
+		for _, t := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(t), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
 }

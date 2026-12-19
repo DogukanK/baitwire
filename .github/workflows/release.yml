@@ -75,8 +75,16 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx create --use
+          # What ties the image to its source, release and license, on each
+          # platform's image and on the index that lists them.
+          oci=(source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" version="$GITHUB_REF_NAME" revision="$GITHUB_SHA" licenses=Apache-2.0
+            title=baitwire description="A reverse proxy that leaves fake secrets where LLM attack agents look and alerts you when one comes back")
+          meta=()
+          for kv in "${oci[@]}"; do
+            meta+=(--label "org.opencontainers.image.$kv" --annotation "index,manifest:org.opencontainers.image.$kv")
+          done
           docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$GITHUB_REF_NAME" \
-            --tag "$image:$GITHUB_REF_NAME" --metadata-file meta.json --push .
+            "${meta[@]}" --tag "$image:$GITHUB_REF_NAME" --metadata-file meta.json --push .
           echo "name=$image" >> "$GITHUB_OUTPUT"
           echo "digest=$(jq -r '."containerimage.digest"' meta.json)" >> "$GITHUB_OUTPUT"
       # gh attestation verify oci://ghcr.io/<owner>/baitwire:<tag> --repo DogukanK/baitwire

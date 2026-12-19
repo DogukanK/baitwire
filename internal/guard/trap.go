@@ -536,6 +536,9 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, blocked bool) {
 	}
 	pass := up.Clone(up.Context()) // asked again, as the client asked, if too large to edit
 	pass.Method = r.Method
+	// The file to edit is asked for with no body: the client's body, if
+	// any, is one stream, and goes with pass alone.
+	up.Body, up.ContentLength, up.TransferEncoding = http.NoBody, 0, nil
 	// The answer is edited, so it must arrive whole and as text; a client's
 	// own range or condition is answered here, against the edited file.
 	for _, k := range []string{"Accept-Encoding", "Range", "If-Range", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since"} {

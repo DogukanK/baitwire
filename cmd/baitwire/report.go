@@ -292,7 +292,7 @@ var errNoPipe = errors.New("- is standard input, and nothing is piped into it: p
 func spool(in io.Reader) (string, error) {
 	f, err := os.CreateTemp("", "baitwire-report-*")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: what is piped in is kept in a file under %s while it is read. Run report on the host, or give it a folder it may write: --tmpfs /tmp in a container with a read-only root, or TMPDIR", err, os.TempDir())
 	}
 	if _, err := io.Copy(f, in); err != nil {
 		f.Close()

@@ -385,8 +385,9 @@ func (g *Guard) settle(client string, hits []canary.Hit, guesses int) []canary.H
 	return hits
 }
 
-// unescape decodes every valid %XX and leaves the rest as it is: one stray
-// "%" must not switch the decoded search off.
+// unescape decodes every valid %XX, and the \u00XX and \/ of a JSON
+// string, and leaves the rest as it is: one stray "%" must not switch the
+// decoded search off.
 func unescape(b []byte) []byte {
 	out := make([]byte, 0, len(b))
 	var one [1]byte
@@ -395,6 +396,20 @@ func unescape(b []byte) []byte {
 			if _, err := hex.Decode(one[:], b[i+1:i+3]); err == nil {
 				out = append(out, one[0])
 				i += 2
+				continue
+			}
+		}
+		// A JSON string may spell any character as \uXXXX, and / as \/:
+		// every JSON parser hands the app the text whole. A secret is ASCII.
+		if b[i] == '\\' && i+1 < len(b) && b[i+1] == '/' {
+			out = append(out, '/')
+			i++
+			continue
+		}
+		if b[i] == '\\' && i+5 < len(b) && b[i+1] == 'u' && b[i+2] == '0' && b[i+3] == '0' {
+			if _, err := hex.Decode(one[:], b[i+4:i+6]); err == nil && one[0] < 0x80 {
+				out = append(out, one[0])
+				i += 5
 				continue
 			}
 		}
