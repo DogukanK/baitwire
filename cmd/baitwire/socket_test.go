@@ -40,6 +40,12 @@ func socketDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	// On BSD and macOS a new folder takes its parent's group (wheel in
+	// /tmp), not the process's: give it serve's, which the folders the
+	// tests make in it then take too.
+	if err := os.Chown(dir, -1, os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
