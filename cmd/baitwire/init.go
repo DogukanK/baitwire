@@ -694,7 +694,14 @@ func (s *setup) finish() error {
 	t := s.t
 	t.step(6, "Start")
 	args := s.serveArgs()
-	quoted := []string{"baitwire"}
+	// The build that wrote the script runs it, not the first baitwire on PATH,
+	// which may be an older one, or none for a binary run from where it was
+	// downloaded.
+	self := "baitwire"
+	if exe, err := os.Executable(); err == nil {
+		self = exe
+	}
+	quoted := []string{shellQuote(self)}
 	for _, a := range args {
 		quoted = append(quoted, shellQuote(a))
 	}

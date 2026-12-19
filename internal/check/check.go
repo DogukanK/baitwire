@@ -114,7 +114,19 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 			}
 			return reDigits.ReplaceAll(body, []byte("0"))
 		}
-		if a.status != b.status || !bytes.Equal(without(a.body, p), without(b.body, sib)) {
+		differs := a.status != b.status || !bytes.Equal(without(a.body, p), without(b.body, sib))
+		if differs && a.status == b.status {
+			// A not-found page with a nonce or a request id differs from
+			// itself: when a second made-up path differs from the first as
+			// well, only the status can tell the app's own path apart.
+			sib2 := strings.Replace(sib, "xxxxxx", "xxxxxz", 1)
+			c2, err := ask(ctx, c, upstream, method, sib2+query, "identity")
+			if err != nil {
+				return err
+			}
+			differs = c2.status != b.status || bytes.Equal(without(c2.body, sib2), without(b.body, sib))
+		}
+		if differs {
 			if method != http.MethodGet {
 				what = method + " to " + what
 			}

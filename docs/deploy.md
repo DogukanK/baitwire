@@ -88,7 +88,8 @@ apart, and blocking one blocks them all:
 
 The image holds only the binary and runs as user and group 65532, with no
 shell. It reads the plan and the secret through their group, so give them
-mode 0640 and add their group to the container (on Linux):
+mode 0640 and add their group to the container (on macOS, `stat -f %g`
+in place of `stat -c %g`):
 
 ```sh
 chmod 640 baitwire-plan.json baitwire-secret

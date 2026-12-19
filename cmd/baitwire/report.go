@@ -560,8 +560,14 @@ func (r *report) request(line []byte) {
 		}
 		r.passedOf[i][in.client] = true
 	}
+	// The level serve wrote on the line decides, where there is one: the
+	// request that confirms a client is logged a moment before its alert.
 	i := 0
 	switch {
+	case e.Level == "confirmed":
+		i = 2
+	case e.Level == "suspect":
+		i = 1
 	case len(in.events) == 0 || e.TS.Before(in.events[0].TS):
 	case in.confirmed.IsZero() || e.TS.Before(in.confirmed):
 		i = 1

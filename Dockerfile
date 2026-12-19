@@ -15,12 +15,14 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags="-s -w -X main.release=${VERSION}" -o /out/baitwire ./cmd/baitwire && \
-    mkdir -p /out/log
+    mkdir -p /out/log /out/tmp
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/baitwire /baitwire
 COPY --from=build --chown=65532:65532 /out/log /var/log/baitwire
+# demo and a piped report write to a temporary folder, which scratch lacks.
+COPY --from=build --chown=65532:65532 /out/tmp /tmp
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/baitwire"]

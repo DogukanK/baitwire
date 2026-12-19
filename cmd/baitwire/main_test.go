@@ -917,7 +917,12 @@ func TestInitScansAndWritesARunnableServeScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"baitwire serve", "--listen 127.0.0.1:9000", "--upstream http://127.0.0.1:3000", "--plan " + plan, "--secret-file " + secret, "--policy block"} {
+	// The build that wrote it runs it, not whatever baitwire is first on PATH.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"exec " + shellQuote(self) + " serve ", "--listen 127.0.0.1:9000", "--upstream http://127.0.0.1:3000", "--plan " + plan, "--secret-file " + secret, "--policy block"} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("the serve script lacks %q:\n%s", want, script)
 		}

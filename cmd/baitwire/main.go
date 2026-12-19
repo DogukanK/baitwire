@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -240,7 +241,7 @@ func serve(args []string) error {
 	accessLog := fs.String("access-log", "-", "access log path, or - for stdout")
 	logQueryValues := fs.Bool("log-query-values", false, "the access log keeps the values in a query string, tokens among them; without it, it keeps the names and writes * for each value")
 	planFile := fs.String("plan", "", "trap plan; without it every request is simply forwarded")
-	secretFile := fs.String("secret-file", "", "deployment secret, at least 32 bytes, mode 0600 (with --plan)")
+	secretFile := fs.String("secret-file", "", "deployment secret, at least 32 bytes, mode 0600, or 0640 for a group that runs baitwire (with --plan)")
 	alertLog := fs.String("alert-log", "", "alert log path, or - for stdout (with --plan)")
 	webhook := fs.String("webhook", "", "URL that also receives the alerts, best effort, or @FILE, a file that holds it: a chat webhook's URL is a secret, and a command line is not (with --plan)")
 	webhookFormat := fs.String("webhook-format", "", "what the webhook is sent: json (the alert line), or a message for slack (also Mattermost, Rocket.Chat), discord, telegram, ntfy or email; by default what the address asks for, and json where it does not say (with --webhook)")
@@ -378,7 +379,7 @@ func serve(args []string) error {
 		}
 		raw, err := os.ReadFile(*planFile)
 		if err != nil {
-			return err
+			return unreadable(err)
 		}
 		plan, err := guard.ParsePlan(raw)
 		if err != nil {
@@ -386,7 +387,7 @@ func serve(args []string) error {
 		}
 		secret, err := guard.LoadSecret(*secretFile)
 		if err != nil {
-			return err
+			return unreadable(err)
 		}
 		minter, err := canary.New(secret)
 		if err != nil {
@@ -690,7 +691,7 @@ func learn(u, as *url.URL, plan *guard.Plan) *guard.Parity {
 			if p.WritesTime() {
 				stamp = ", with the time of each answer"
 			}
-			log.Printf("learned the app's not-found answer (%d, %d bytes%s) and %d headers it always sends", p.NotFoundStatus, len(p.NotFoundBody), stamp, len(p.Ambient))
+			log.Printf("learned the app's not-found answer (%d, %d bytes%s) and %s it always sends", p.NotFoundStatus, len(p.NotFoundBody), stamp, count(len(p.Ambient), "header"))
 			if kinds := p.Compresses(); len(kinds) > 0 {
 				log.Printf("the app compresses %s with gzip: a trap of that type and size goes out compressed the same way to a client that takes gzip", strings.Join(kinds, ", "))
 				if codings := p.BrowserCodings(); len(codings) > 0 {
@@ -840,4 +841,13 @@ func appendTo(path string) (*os.File, error) {
 		return nil, err
 	}
 	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+}
+
+// unreadable adds what to do to a file serve may not read, as the plan and
+// the secret scan writes 0600 are to the image's user.
+func unreadable(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: serve's user cannot read it. In a container it runs as 65532: make the file mode 0640 and pass its group with --group-add (%s)", err, docsPage("deploy"))
+	}
+	return err
 }

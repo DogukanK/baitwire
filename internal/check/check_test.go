@@ -511,6 +511,23 @@ func TestGatesTellWhenTheNotFoundAnswerCannotBeCopied(t *testing.T) {
 	}
 }
 
+// A not-found page that carries a nonce of letters, as a CSP nonce, differs
+// on every request: a trap the app does not serve is still free, and only
+// G4 speaks.
+func TestGatesSeeThroughANonceInTheNotFoundPage(t *testing.T) {
+	n := 0
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, `<script nonce="%s">x</script>`, strings.Repeat(string(rune('a'+n%26)), 12))
+	}))
+	defer up.Close()
+	f := gates(t, plan(t, `{"id":"x","path":"/.env","content_type":"text/plain","body":"A=1"}`, ""), up)
+	if len(f) != 1 || f[0].Gate != "G4" {
+		t.Errorf("got %v", f)
+	}
+}
+
 // springContext answers as a Spring Boot app under the context path /api:
 // Tomcat's page outside it, and inside it Spring's JSON 404, chunked, with
 // Spring Security's headers and the Vary Spring puts on its errors.

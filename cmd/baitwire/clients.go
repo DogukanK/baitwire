@@ -103,7 +103,7 @@ func (a adminClient) clients() ([]guard.Client, error) {
 	var list []guard.Client
 	if res.StatusCode != http.StatusOK {
 		said, _ := io.ReadAll(io.LimitReader(res.Body, 200))
-		return nil, fmt.Errorf("serve's admin listener at %s answered %d: %s", a.addr, res.StatusCode, legible(string(said)))
+		return nil, fmt.Errorf("serve's admin listener at %s answered %d: %s", a.addr, res.StatusCode, legible(strings.TrimSpace(string(said))))
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<30)).Decode(&list); err != nil {
 		return nil, fmt.Errorf("what answers at %s is not serve's admin listener: its list of clients could not be read (%v)", a.addr, err)
@@ -142,7 +142,7 @@ func (a adminClient) release(named string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "%s was not above normal: nothing to release\n", name)
 		return errNotAbove
 	}
-	return fmt.Errorf("what answers at %s is not serve's admin listener, or not this version's: it answered %d: %s", a.addr, res.StatusCode, legible(string(said)))
+	return fmt.Errorf("what answers at %s is not serve's admin listener, or not this version's: it answered %d: %s", a.addr, res.StatusCode, legible(strings.TrimSpace(string(said))))
 }
 
 // because says in a few words what raised a client to its level, and

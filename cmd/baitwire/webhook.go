@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"syscall"
 	"time"
 
@@ -143,7 +144,7 @@ func (a adminClient) ask(method, path string, v any) (status int, err error) {
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if json.Unmarshal(body, v) != nil {
 		said := string(body[:min(len(body), 200)])
-		return res.StatusCode, fmt.Errorf("serve's admin listener at %s answered %d: %s", a.addr, res.StatusCode, legible(said))
+		return res.StatusCode, fmt.Errorf("serve's admin listener at %s answered %d: %s", a.addr, res.StatusCode, legible(strings.TrimSpace(said)))
 	}
 	return res.StatusCode, nil
 }
