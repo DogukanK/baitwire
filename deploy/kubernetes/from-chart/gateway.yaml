@@ -9,9 +9,9 @@ metadata:
   labels:
     app.kubernetes.io/name: baitwire
     app.kubernetes.io/instance: "baitwire"
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.2"
     app.kubernetes.io/managed-by: "Helm"
-    helm.sh/chart: "baitwire-0.1.1"
+    helm.sh/chart: "baitwire-0.1.2"
 spec:
   podSelector:
     matchLabels:
@@ -34,9 +34,9 @@ metadata:
   labels:
     app.kubernetes.io/name: baitwire
     app.kubernetes.io/instance: "baitwire"
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.2"
     app.kubernetes.io/managed-by: "Helm"
-    helm.sh/chart: "baitwire-0.1.1"
+    helm.sh/chart: "baitwire-0.1.2"
 spec:
   type: ClusterIP
   selector:
@@ -55,9 +55,9 @@ metadata:
   labels:
     app.kubernetes.io/name: baitwire
     app.kubernetes.io/instance: "baitwire"
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.2"
     app.kubernetes.io/managed-by: "Helm"
-    helm.sh/chart: "baitwire-0.1.1"
+    helm.sh/chart: "baitwire-0.1.2"
 spec:
   replicas: 2
   selector:
@@ -185,9 +185,9 @@ metadata:
   labels:
     app.kubernetes.io/name: baitwire
     app.kubernetes.io/instance: "baitwire"
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.2"
     app.kubernetes.io/managed-by: "Helm"
-    helm.sh/chart: "baitwire-0.1.1"
+    helm.sh/chart: "baitwire-0.1.2"
 spec:
   parentRefs:
     - name: web

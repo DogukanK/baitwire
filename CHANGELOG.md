@@ -2,6 +2,29 @@
 
 Notable changes, newest first. Releases follow [semantic versioning](https://semver.org/).
 
+## 0.1.2 (2026-12-19)
+
+The limits 0.1.1 still listed, closed.
+
+### serve
+
+- A trap reads the body of a GET before it answers, as the app's paths
+  pass one on. One over 256 KiB no longer gets `Connection: close` on a
+  trap alone.
+- A fake secret sent in a quoted-printable part, split by a soft line
+  break or with an `=` written as `=3D`, now confirms the client.
+
+### scan
+
+- `/.git` redirects to `/.git/`, which lists `HEAD` and `config` the way
+  each stack's server lists the backup folder, with per client dates.
+- The locked endpoint tries four more folders (`admin`, `private`,
+  `staff`, `svc`) after the usual ones, so an app that routes all of
+  those still gets a plan instead of an error.
+- A .NET settings section whose keys all name public services
+  (`Authentication: {Google: ..., Microsoft: ...}`) gives its settings
+  again; a section keyed by customers still gives none.
+
 ## 0.1.1 (2026-12-19)
 
 Fixes found by trying 0.1.0 the way a newcomer would, and by reviewing it

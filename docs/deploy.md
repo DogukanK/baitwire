@@ -26,15 +26,15 @@ baitwire runs on Linux and macOS, on amd64 and arm64.
 
   ```sh
   sha256sum -c --ignore-missing SHA256SUMS # on macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
-  sudo install -m 755 baitwire_v0.1.1_linux_amd64 /usr/local/bin/baitwire
+  sudo install -m 755 baitwire_v0.1.2_linux_amd64 /usr/local/bin/baitwire
   ```
 
-- **As an image:** `ghcr.io/dogukank/baitwire:v0.1.1`, for Linux. See
+- **As an image:** `ghcr.io/dogukank/baitwire:v0.1.2`, for Linux. See
   [With Docker](#with-docker).
 
 A release binary or image can be checked to come from the release
 workflow and its tag: `gh attestation verify FILE --repo DogukanK/baitwire`,
-or `gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.1.1 --repo DogukanK/baitwire`.
+or `gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.1.2 --repo DogukanK/baitwire`.
 
 ## Where it sits
 
@@ -99,7 +99,7 @@ docker run -d --name baitwire --network myapp -p 8080:8080 \
   --group-add "$(stat -c %g baitwire-secret)" --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v "$PWD/baitwire-plan.json:/etc/baitwire/plan.json:ro" \
   -v "$PWD/baitwire-secret:/etc/baitwire/secret:ro" \
-  ghcr.io/dogukank/baitwire:v0.1.1 serve --listen :8080 --upstream http://app:3000 \
+  ghcr.io/dogukank/baitwire:v0.1.2 serve --listen :8080 --upstream http://app:3000 \
   --plan /etc/baitwire/plan.json --secret-file /etc/baitwire/secret \
   --alert-log - --admin 127.0.0.1:9091 --public-url https://shop.example
 ```
@@ -152,7 +152,7 @@ services:
   app:
     image: your-app # listens on 3000, published nowhere
   baitwire:
-    image: ghcr.io/dogukank/baitwire:v0.1.1
+    image: ghcr.io/dogukank/baitwire:v0.1.2
     command: [serve, --listen, ":8080", --upstream, "http://app:3000",
               --plan, /etc/baitwire/plan.json, --secret-file, /etc/baitwire/secret,
               --alert-log, "-", --admin, "127.0.0.1:9091",
