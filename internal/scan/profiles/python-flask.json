@@ -13,6 +13,14 @@
       "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://[[.GitUser]]:{{hex [[.GitToken]]}}@[[.GitHost]]/[[.Org]]/[[.Repo]].git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"[[.Branch]]\"]\n\tremote = origin\n\tmerge = refs/heads/[[.Branch]]\n"
     },
     {
+      "id": "git-redirect", "path": "/.git", "status": 301, "headers": {"Location": "/.git/"},
+      "content_type": "", "body": ""
+    },
+    {
+      "id": "git-index", "path": "/.git/", "page": true, "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE HTML>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Directory listing for /.git/</title>\n</head>\n<body>\n<h1>Directory listing for /.git/</h1>\n<hr>\n<ul>\n<li><a href=\"config\">config</a></li>\n<li><a href=\"HEAD\">HEAD</a></li>\n</ul>\n<hr>\n</body>\n</html>\n"
+    },
+    {
       "id": "backup-redirect", "path": "/[[$.Backup]]", "status": 301, "headers": {"Location": "/[[$.Backup]]/"},
       "content_type": "", "body": ""
     },

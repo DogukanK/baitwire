@@ -54,9 +54,9 @@ real deployment of it would give. What every trap is for is in
 | `dotnet-aspnet` | a `.csproj` uses `Microsoft.NET.Sdk.Web` | `/appsettings.Production.json` |
 | `generic` | only with `--stack generic` | `production.env` |
 
-Every profile also serves `/.env`, `/.git/HEAD`, `/.git/config`, a
-`/backup/` listing with one file in it, and a locked export endpoint
-beside the app's API.
+Every profile also serves `/.env`, `/.git/HEAD`, `/.git/config` and a
+listing of `/.git/` with those two, a `/backup/` listing with one file in
+it, and a locked export endpoint beside the app's API.
 
 What only the tests use does not count: `package.json`'s `devDependencies`
 are not read. When the dependencies point to none or to more than one stack, as in a
@@ -275,7 +275,9 @@ rest is read.
   `Jwt__TokenValidityInMinutes` is a duration, not a secret. A section
   keyed by data, whose entries are all objects of the same keys
   (`"Tenants": {"AcmeBank": {"Enabled": true}}`), gives no setting: its
-  keys may name customers. Connection strings take the form of the app's
+  keys may name customers. One whose every key names a public service
+  (`"Authentication": {"Google": {...}, "Microsoft": {...}}`) is the app's
+  own and gives its settings. Connection strings take the form of the app's
   example:
   Npgsql's, MySQL's, a cache's host and port, or by default SQL Server's.
 - **Routes:** `[Route]`, `[HttpGet]` and the other verb attributes under

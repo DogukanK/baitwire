@@ -14,6 +14,7 @@ next, and how to write your own.
 |---|---|---|
 | `/.env` | The app's environment file, with its own setting names | Fake secrets, made for that client |
 | `/.git/HEAD`, `/.git/config` | A checkout's git metadata | A fake deploy token in the remote's URL |
+| `/.git`, `/.git/` | The redirect and the listing of the `.git` folder, as the server gives the backup folder's | The names `HEAD` and `config`, with their sizes and dates where the server lists them |
 | `/backup`, `/backup/` | The redirect and the listing of a folder the server indexes | The name of one file, with its size and date where the server lists them (Go's, Python's and Fastify's listings give the name only) |
 | `/backup/<file>` | A config file in the stack's format, its name drawn per scan from the stack's own, such as `config.json`, `production.json` or `config.production.json` for Express ([stacks.md](stacks.md#the-backup-folder) has each stack's) | Fake secrets, and the path of the export endpoint |
 | The export endpoint | An internal admin API beside the app's own, such as `/api/v1/internal/export` | A 401 in the stack's form, until the client sends the fake token it was given. Then a fake export with more fake keys |

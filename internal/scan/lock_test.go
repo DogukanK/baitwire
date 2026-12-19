@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -264,6 +265,84 @@ func TestTheBackupFileIsDrawn(t *testing.T) {
 		}
 		if len(files) < 2 {
 			t.Errorf("%s: 20 scans named the backup %v", app, slices.Collect(maps.Keys(files)))
+		}
+	}
+}
+
+// The server that serves /.git/HEAD serves the folder too, as it serves the
+// backup's: /.git redirects to /.git/, which lists HEAD and config in the
+// server's order, with the size each is served at and, where the listing
+// dates them, each client's own date of each, as the file's Last-Modified.
+func TestTheGitFolderRedirectsAndIsListed(t *testing.T) {
+	reNginx := regexp.MustCompile(`<a href="(\w+)">\w+</a> +(\d\d-\w{3}-\d{4} \d\d:\d\d) +(\d+)\r\n`)
+	reServeIndex := regexp.MustCompile(`<span class="name">(\w+)</span><span class="size">(\d+)</span><span class="date">([^<]+)</span>`)
+	for _, c := range []struct {
+		app, stack string
+		status     int
+		order      string
+		rows       *regexp.Regexp // name, date, size; nil where the listing names the files only
+		layout     string
+	}{
+		{"node-app", "generic", 301, "HEAD config", reNginx, "02-Jan-2006 15:04"},
+		{"node-app", "", 301, "config HEAD", reServeIndex, "1/2/2006 3:04:05 PM"},
+		{"go-app", "", 307, "HEAD config", nil, ""},
+	} {
+		p, err := Inspect(filepath.Join("testdata", c.app), c.stack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := must(t, p)
+		m, _ := canary.New(bytes.Repeat([]byte{5}, 32))
+		g := guard.New(http.NotFoundHandler(), guard.Config{Plan: plan, Minter: m, Alerts: io.Discard, Sleep: func(context.Context, time.Duration) {}})
+		get := func(client, target string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(http.MethodGet, target, nil)
+			r.RemoteAddr = client + ":4242"
+			w := httptest.NewRecorder()
+			g.ServeHTTP(w, r)
+			return w
+		}
+		name := p.Stack
+		dates := map[string]string{}
+		for _, client := range []string{"203.0.113.7", "203.0.113.8"} {
+			if w := get(client, "/.git"); w.Code != c.status || w.Header().Get("Location") != "/.git/" {
+				t.Errorf("%s: /.git answers %d to %q", name, w.Code, w.Header().Get("Location"))
+			}
+			list := get(client, "/.git/")
+			if list.Code != 200 {
+				t.Fatalf("%s: /.git/ answers %d", name, list.Code)
+			}
+			if c.rows == nil {
+				if want := "<pre>\n<a href=\"HEAD\">HEAD</a>\n<a href=\"config\">config</a>\n</pre>\n"; !strings.HasSuffix(list.Body.String(), want) {
+					t.Errorf("%s: /.git/ lists\n%s", name, list.Body)
+				}
+				for at, to := range map[string]string{"/.git/index.html": "./", "/.git/HEAD/": "../HEAD", "/.git/config/": "../config"} {
+					if w := get(client, at); w.Code != 301 || w.Header().Get("Location") != to {
+						t.Errorf("%s: %s answers %d to %q", name, at, w.Code, w.Header().Get("Location"))
+					}
+				}
+				continue
+			}
+			var order []string
+			for _, row := range c.rows.FindAllStringSubmatch(list.Body.String(), -1) {
+				n, date, size := row[1], row[2], row[3]
+				if c.rows == reServeIndex {
+					date, size = row[3], row[2]
+				}
+				order = append(order, n)
+				file := get(client, "/.git/"+n)
+				mod, err := http.ParseTime(file.Header().Get("Last-Modified"))
+				if file.Code != 200 || err != nil || size != strconv.Itoa(file.Body.Len()) || date != mod.Format(c.layout) {
+					t.Errorf("%s: %s lists %s at %s, %s; it is served %d, %d bytes, dated %q", name, client, n, size, date, file.Code, file.Body.Len(), file.Header().Get("Last-Modified"))
+				}
+				dates[client+n] = date
+			}
+			if strings.Join(order, " ") != c.order {
+				t.Errorf("%s: /.git/ lists %v, want %s", name, order, c.order)
+			}
+		}
+		// config holds a fake token, so each client has its own copy's date; HEAD holds none.
+		if c.rows != nil && (dates["203.0.113.7config"] == dates["203.0.113.8config"] || dates["203.0.113.7HEAD"] != dates["203.0.113.8HEAD"]) {
+			t.Errorf("%s: the listings' dates are %v", name, dates)
 		}
 	}
 }

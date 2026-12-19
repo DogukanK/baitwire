@@ -656,3 +656,32 @@ func TestTheEndpointGoesUnderAPublicPrefix(t *testing.T) {
 		}
 	}
 }
+
+// An app whose own routers hold every folder picked first still gets a
+// locked endpoint, in a folder it does not use.
+func TestTheEndpointFindsAFreeFolder(t *testing.T) {
+	dir := t.TempDir()
+	var js strings.Builder
+	for _, m := range []string{"internal", "_internal", "ops", "backoffice"} {
+		js.WriteString("app.use('/api/" + m + "', r)\napp.use('/" + m + "', r)\n")
+	}
+	for name, body := range map[string]string{
+		"package.json": `{"name": "shop", "dependencies": {"express": "^4"}}`,
+		"server.js":    js.String() + "app.use('/api', api)\napi.get('/orders', list)\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := Inspect(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := Propose(p)
+	if err != nil {
+		t.Fatalf("every folder tried first is the app's, and scan gave up: %v", err)
+	}
+	if !bytes.Contains(raw, []byte(`"/api/admin/export"`)) {
+		t.Fatalf("want the endpoint at /api/admin/export:\n%s", raw)
+	}
+}

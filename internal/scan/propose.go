@@ -191,7 +191,9 @@ func (w *proposal) placeEndpoint() error {
 	w.prefix = prefix
 	// Under the API's prefix, or at the root where a catch-all there, such as app.all('/api/*'), may be a proxy.
 	for _, pre := range []string{prefix, ""} {
-		for _, c := range []string{"/" + w.d.Internal + "/export", "/" + w.d.Internal + "/accounts/export", "/internal/export", "/internal/accounts/export", "/_internal/export"} {
+		// The folder names picks from first, then others an app's own back office uses less often.
+		for _, c := range []string{"/" + w.d.Internal + "/export", "/" + w.d.Internal + "/accounts/export", "/internal/export", "/internal/accounts/export", "/_internal/export",
+			"/ops/export", "/backoffice/export", "/admin/export", "/private/export", "/staff/export", "/svc/export"} {
 			if w.d.Endpoint == "" && w.endpointTaken(pre, pre+c) == "" {
 				w.d.Endpoint = pre + c
 			}

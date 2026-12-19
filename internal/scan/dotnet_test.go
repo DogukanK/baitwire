@@ -164,10 +164,12 @@ func TestTheProviderPicksTheConnectionString(t *testing.T) {
 // as a customer's name: none of its keys becomes a setting.
 func TestFlattenLeavesOutADictionary(t *testing.T) {
 	for doc, want := range map[string][]string{
-		`{"Tenants":{"AcmeBank":{"Enabled":true,"MaxUsers":500},"GlobexCorp":{"Enabled":false,"MaxUsers":50}}}`: nil,
-		`{"Customers":{"Initech":{"SsoEnabled":true}}}`:                                                         nil,
-		`{"Jwt":{"Key":"k","Issuer":"i"},"Email":{"Smtp":{"Host":"h"},"From":"a"}}`:                             {"Email__From", "Email__Smtp__Host", "Jwt__Issuer", "Jwt__Key"},
-		`{"Auth":{"Google":{"ClientId":"x"},"Microsoft":{"Tenant":"y"}}}`:                                       {"Auth__Google__ClientId", "Auth__Microsoft__Tenant"},
+		`{"Tenants":{"AcmeBank":{"Enabled":true,"MaxUsers":500},"GlobexCorp":{"Enabled":false,"MaxUsers":50}}}`:             nil,
+		`{"Customers":{"Initech":{"SsoEnabled":true}}}`:                                                                     nil,
+		`{"Jwt":{"Key":"k","Issuer":"i"},"Email":{"Smtp":{"Host":"h"},"From":"a"}}`:                                         {"Email__From", "Email__Smtp__Host", "Jwt__Issuer", "Jwt__Key"},
+		`{"Auth":{"Google":{"ClientId":"x"},"Microsoft":{"Tenant":"y"}}}`:                                                   {"Auth__Google__ClientId", "Auth__Microsoft__Tenant"},
+		`{"Authentication":{"Google":{"ClientId":"x","ClientSecret":"s"},"Microsoft":{"ClientId":"y","ClientSecret":"t"}}}`: {"Authentication__Google__ClientId", "Authentication__Google__ClientSecret", "Authentication__Microsoft__ClientId", "Authentication__Microsoft__ClientSecret"},
+		`{"Sso":{"Google":{"ClientId":"x"},"AcmeBank":{"ClientId":"y"}}}`:                                                   nil,
 	} {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(doc), &m); err != nil {

@@ -172,9 +172,20 @@ func flatten(prefix string, doc map[string]any) []Var {
 
 // dictionary tells a section keyed by data, as Tenants with an entry per
 // customer, from one of the app's own: every entry is an object of the
-// same keys. Its keys may name a customer, so none becomes a setting.
+// same keys. Its keys may name a customer, so none becomes a setting. One
+// whose every key names a public service, as Authentication with Google and
+// Microsoft, names no customer, and is the app's own.
 func dictionary(section map[string]any) bool {
 	var keys []string
+	services := 0
+	for k := range section {
+		if knownService[strings.ToLower(k)] {
+			services++
+		}
+	}
+	if services == len(section) {
+		return false
+	}
 	for _, v := range section {
 		entry, ok := v.(map[string]any)
 		if !ok {
@@ -187,4 +198,15 @@ func dictionary(section map[string]any) bool {
 		keys = k
 	}
 	return keys != nil
+}
+
+// knownService names the providers an app's settings group keys under:
+// sign-in, payments, mail, messaging, storage and AI. A key outside it may
+// be a customer's name.
+var knownService = map[string]bool{
+	"google": true, "microsoft": true, "azuread": true, "azureadb2c": true, "entraid": true, "facebook": true, "github": true,
+	"gitlab": true, "twitter": true, "x": true, "apple": true, "linkedin": true, "okta": true, "auth0": true, "keycloak": true,
+	"discord": true, "slack": true, "stripe": true, "paypal": true, "braintree": true, "adyen": true, "sendgrid": true,
+	"mailgun": true, "mailchimp": true, "postmark": true, "smtp": true, "twilio": true, "aws": true, "azure": true,
+	"gcp": true, "s3": true, "openai": true, "anthropic": true, "sentry": true, "redis": true, "rabbitmq": true, "kafka": true,
 }
