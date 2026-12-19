@@ -13,6 +13,8 @@
   <a href="go.mod"><img src="https://img.shields.io/badge/dependencies-none-0E4A4F" alt="Dependencies: none"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <a href="#contributing"><img src="https://img.shields.io/badge/contributions-welcome-D81B60" alt="Contributions welcome"></a>
+  <a href="https://github.com/sponsors/DogukanK"><img src="https://img.shields.io/badge/sponsor-GitHub-EA4AAA?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
+  <a href="https://buymeacoffee.com/kurnaz"><img src="https://img.shields.io/badge/buy%20me%20a-coffee-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
 <a id="status"></a>
@@ -275,6 +277,7 @@ test, and the layout. Report a security problem as
 
 baitwire is free and stays free. If it caught something for you, or you
 want more lab runs like the ones above, you can
+[sponsor it on GitHub](https://github.com/sponsors/DogukanK) or
 [buy me a coffee](https://buymeacoffee.com/kurnaz).
 
 ## License
