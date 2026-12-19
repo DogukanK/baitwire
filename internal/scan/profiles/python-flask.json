@@ -5,7 +5,7 @@
   "decoys": [
     {
       "id": "env", "path": "/.env", "content_type": "application/octet-stream",
-      "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[.Value]]\n[[end]]"
+      "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[dotenv .Value]]\n[[end]]"
     },
     {"id": "git-head", "path": "/.git/HEAD", "content_type": "application/octet-stream", "body": "ref: refs/heads/[[.Branch]]\n"},
     {

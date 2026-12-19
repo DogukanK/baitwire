@@ -158,7 +158,9 @@ func flatten(prefix string, doc map[string]any) []Var {
 		}
 		switch v := doc[k].(type) {
 		case map[string]any:
-			out = append(out, flatten(prefix+k+"__", v)...)
+			if !dictionary(v) {
+				out = append(out, flatten(prefix+k+"__", v)...)
+			}
 		case string:
 			out = append(out, Var{prefix + k, v})
 		case float64, bool:
@@ -166,4 +168,23 @@ func flatten(prefix string, doc map[string]any) []Var {
 		}
 	}
 	return out
+}
+
+// dictionary tells a section keyed by data, as Tenants with an entry per
+// customer, from one of the app's own: every entry is an object of the
+// same keys. Its keys may name a customer, so none becomes a setting.
+func dictionary(section map[string]any) bool {
+	var keys []string
+	for _, v := range section {
+		entry, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		k := slices.Sorted(maps.Keys(entry))
+		if keys != nil && !slices.Equal(k, keys) {
+			return false
+		}
+		keys = k
+	}
+	return keys != nil
 }

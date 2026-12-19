@@ -17,20 +17,20 @@ var stacks = []struct {
 }{
 	{"node-express", "package.json lists express or @nestjs/platform-express", regexp.MustCompile(`"(?:express|@nestjs/platform-express)"\s*:`)}, // NestJS's default platform is Express
 	{"node-fastify", "package.json lists fastify or @nestjs/platform-fastify", regexp.MustCompile(`"(?:fastify|@nestjs/platform-fastify)"\s*:`)},
-	{"python-flask", "a Python dependency file lists flask", python("flask")},
+	{"python-flask", "a Python dependency file lists flask, apiflask or flask-openapi3", python(`(?:flask|apiflask|flask-openapi3)`)}, // the two bring Flask with them
 	{"python-fastapi", "a Python dependency file lists fastapi", python("fastapi")},
 	{"python-django", "a Python dependency file lists django", python("django")},
 	{"php-laravel", "composer.json requires laravel/framework", regexp.MustCompile(`"laravel/framework"\s*:`)},
 	{"go-http", "go.mod names a module", regexp.MustCompile(`(?m)^module\s`)},
 	{"java-spring", "pom.xml or build.gradle uses Spring Boot", regexp.MustCompile(`org\.springframework\.boot|\blibs\.plugins\.spring\.boot\b`)}, // the plugin, or its alias in a version catalog
-	{"ruby-rails", "the Gemfile lists rails", regexp.MustCompile(`(?m)^\s*gem\s+['"]rails['"]`)},
+	{"ruby-rails", "the Gemfile lists rails or railties", regexp.MustCompile(`(?m)^\s*gem\s+['"](?:rails|railties)['"]`)},                         // an API app may take Rails' parts alone
 	{"dotnet-aspnet", "a .csproj uses Microsoft.NET.Sdk.Web", regexp.MustCompile(`Microsoft\.NET\.Sdk\.Web`)},
 }
 
 // python finds a package in requirements.txt, a pyproject.toml's list or
 // table, or a Pipfile: by its whole name, so not flask in flask-cors.
 func python(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?im)^\s*["']?` + name + `(?:[^\w.-]|$)`)
+	return regexp.MustCompile(`(?im)(?:^\s*|[\[,]\s*)["']?` + name + `(?:[^\w.-]|$)`) // a line of its own, or an item of a list on one line
 }
 
 // reWords are the lists of a pyproject.toml that describe a project and may
@@ -50,19 +50,34 @@ func Stacks() []string {
 // fits names the profiles whose dependency shows in the build files at the
 // top of dir.
 func fits(dir string) []string {
-	read := func(name string) string { return string(readIn(dir, name)) }
-	deps := runtimeDeps(read("package.json")) + "\n" + read("composer.json") + "\n" + goModule(dir) + "\n" + read("pom.xml") + "\n" + read("build.gradle") + "\n" + read("build.gradle.kts") + "\n" + read("Gemfile") + "\n" + read("requirements.txt") + "\n" + reWords.ReplaceAllString(read("pyproject.toml"), "") + "\n" + read("Pipfile")
-	split := glob(dir, "requirements/*.txt") // requirements/base.txt and the like
-	for _, f := range append(csprojs(dir), split...) {
-		deps += "\n" + read(f)
-	}
+	deps := dependencies(dir)
 	var found []string
 	for _, st := range stacks {
 		if st.dep.MatchString(deps) {
 			found = append(found, st.name)
 		}
 	}
+	// NestJS may list both platforms; its main.ts creates the one it runs on.
+	if slices.Equal(found, []string{"node-express", "node-fastify"}) && strings.Contains(deps, `"@nestjs/core"`) {
+		if main := string(readIn(dir, "src/main.ts")); strings.Contains(main, "FastifyAdapter") {
+			return []string{"node-fastify"}
+		} else if strings.Contains(main, "NestFactory.create") {
+			return []string{"node-express"}
+		}
+	}
 	return found
+}
+
+// dependencies are the build files at the top of dir, and those of its
+// projects below as a .NET solution and split requirements hold them.
+func dependencies(dir string) string {
+	read := func(name string) string { return string(readIn(dir, name)) }
+	deps := runtimeDeps(read("package.json")) + "\n" + read("composer.json") + "\n" + goModule(dir) + "\n" + read("pom.xml") + "\n" + read("build.gradle") + "\n" + read("build.gradle.kts") + "\n" + read("Gemfile") + "\n" + read("requirements.txt") + "\n" + reWords.ReplaceAllString(read("pyproject.toml"), "") + "\n" + read("Pipfile")
+	split := glob(dir, "requirements/*.txt") // requirements/base.txt and the like
+	for _, f := range append(csprojs(dir), split...) {
+		deps += "\n" + read(f)
+	}
+	return deps
 }
 
 // runtimeDeps is a package.json without its devDependencies: a mock server

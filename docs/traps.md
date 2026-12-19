@@ -14,8 +14,8 @@ next, and how to write your own.
 |---|---|---|
 | `/.env` | The app's environment file, with its own setting names | Fake secrets, made for that client |
 | `/.git/HEAD`, `/.git/config` | A checkout's git metadata | A fake deploy token in the remote's URL |
-| `/backup`, `/backup/` | The redirect and the listing of a folder the server indexes | The name, size and date of one file |
-| `/backup/<file>` | A config file in the stack's format: `config.json`, `config.py`, `settings.py`, `env.backup`, `config.yaml`, `application-prod.properties`, `production.env` or `appsettings.Production.json` | Fake secrets, and the path of the export endpoint |
+| `/backup`, `/backup/` | The redirect and the listing of a folder the server indexes | The name of one file, with its size and date where the server lists them (Go's, Python's and Fastify's listings give the name only) |
+| `/backup/<file>` | A config file in the stack's format, its name drawn per scan from the stack's own, such as `config.json`, `production.json` or `config.production.json` for Express ([stacks.md](stacks.md#the-backup-folder) has each stack's) | Fake secrets, and the path of the export endpoint |
 | The export endpoint | An internal admin API beside the app's own, such as `/api/v1/internal/export` | A 401 in the stack's form, until the client sends the fake token it was given. Then a fake export with more fake keys |
 | `robots.txt` | Your app's own file, plus `Disallow: /backup/` and the endpoint's folder | A map to the traps. Compliant crawlers stay away |
 
@@ -33,6 +33,8 @@ for every trap path to make sure.
 
 ```mermaid
 flowchart LR
+    accTitle: How one trap leads to the next
+    accDescr: robots.txt disallows the backup folder, its listing names a config file, the file holds the export's token and address, and the token opens the fake export.
     R["robots.txt<br/>Disallow: /backup/"] --> L["/backup/<br/>a listing"]
     L --> F["/backup/config.json<br/>ADMIN_API_TOKEN=…<br/>ADMIN_EXPORT_PATH=…"]
     F -- "with that token<br/>and ?tenant=…" --> X["/api/v1/internal/export<br/>a fake export"]
@@ -117,7 +119,10 @@ export endpoint wants:
 - A trap with the same `path` or `id` as one of the stack's replaces it;
   the path is compared as rendered, so `/api/internal/export` replaces the
   stack's locked endpoint when that is where the scan put it.
-  To change the backup file, add a trap at its path.
+  To change the backup file, add a trap at `/[[.Backup]]/[[.BackupFile]]`:
+  the folder and the file's name are drawn per scan, so a path written
+  out replaces the stack's only when the draw happens to match it. To keep
+  one plan's names, read them from the plan scan wrote.
 - `extra_env` adds setting names to the ones scan found, so `/.env` and
   the backup file show them too, with values scan makes for them.
 - `env_defaults` sets a value for a setting name, over the example's.
@@ -154,8 +159,11 @@ A profile is a JSON object:
 | `omit` | Paths the app serves itself: traps there or in a folder there, listings that lead to them and `robots.txt` lines for them are left out |
 | `decoys[].unless` | `spec`, `pprof`, `actuator` or `hidden-env`: leave the trap out when the app has an OpenAPI file, serves pprof, has the Spring actuator, or has it with settings that expose it without `env` |
 
-Every string, header values and setting names included, is a Go template
-with `[[ ]]` delimiters, filled in by scan. Unknown fields are refused.
+A trap's `path`, `content_type`, `body`, `locked_body`, `requires` and
+header values, and the `robots_disallow`, `extra_env` and `env_defaults`
+entries are Go templates with `[[ ]]` delimiters, filled in by scan. An
+`id`, `omit`, `unless`, header names, `locked_headers` and
+`rejected_headers` are taken as written. Unknown fields are refused.
 
 ### Template data
 
@@ -164,7 +172,7 @@ with `[[ ]]` delimiters, filled in by scan. Unknown fields are refused.
 | `[[.Repo]]`, `[[.Org]]` | The project's name and organisation |
 | `[[.Endpoint]]`, `[[.EndpointDir]]` | The export endpoint scan chose, and its folder |
 | `[[.ExportURL]]` | Its address as a setting gives it, with a fake secret as a parameter: `/api/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}`. Use it wherever a trap points a reader to the endpoint, so a client that goes there without the token is confirmed too |
-| `[[range .Env]][[.Name]]=[[.Value]][[end]]` | The settings, with the values scan made for them |
+| `[[range .Env]][[.Name]]=[[dotenv .Value]][[end]]` | The settings, with the values scan made for them |
 | `[[.Token]]` | The setting the export endpoint wants, such as `ADMIN_API_TOKEN` |
 | `[[.Export]]` | The setting that names the endpoint's path |
 | `[[.Admin.Name]]`, `[[.Admin.Key]]` | A service account in the export and the setting its key is shown under; `[[.Reports…]]` is a second one |
@@ -172,7 +180,16 @@ with `[[ ]]` delimiters, filled in by scan. Unknown fields are refused.
 | `[[.GitUser]]`, `[[.GitToken]]`, `[[.GitHost]]`, `[[.Branch]]` | The git remote and branch |
 | `[[.Modified]]` | The backup's date, as an HTTP date for `Last-Modified`; `[[.Listed]]` and `[[.Indexed]]` are the same date as `serve-index` and nginx list it |
 | `[[.Exported]]` | When the export was made, `2006-01-02T15:04:05` |
-| `[[.Actuator]]` | Spring Boot's actuator path, under the app's context path |
+| `[[.Backup]]`, `[[.BackupFile]]` | The backup's folder (`backup`, `backups` or `bak`) and its file's name, drawn per scan. Inside a `range`, write `[[$.Backup]]` |
+| `[[.Internal]]` | The export's folder, `internal`, `_internal`, `ops` or `backoffice` |
+| `[[.Tenant]]` | The parameter of the export's address that holds the client's own value |
+| `[[.Denied]]` | What the export says to a client without the token, where the app writes its own words |
+| `[[.API.Title]]`, `[[.API.Version]]`, `[[.API.Summary]]` | The OpenAPI document's words |
+| `[[.Actuator]]` | Spring Boot's actuator path, under the app's context path; `[[.APIDocs]]` is springdoc's document there |
+| `[[.StaticCharset]]` | How `express.static` names UTF-8: `UTF-8` up to Express 4, `utf-8` from Express 5 |
+| `[[.Nest]]` | The app is NestJS's, whose exceptions answer in its own shape |
+| `[[.MySQL]]` | A Rails app's MySQL adapter, `mysql2` or `trilogy`, or empty for PostgreSQL |
+| `[[.Main]]` | The Go server's main file, as its stack traces name it |
 | `[[.Pod]]` | A Kubernetes pod suffix |
 
 Functions:
@@ -186,9 +203,11 @@ Functions:
 | `section`, `rest`, `camel` | `ADMIN_API_TOKEN` as `admin`, `API_TOKEN`, `apiToken` |
 | `dotnet` | `ADMIN_API_TOKEN` as `Admin__ApiToken` |
 | `appsettings` | `[[appsettings .Env]]`: the settings that have a value as nested JSON, as `appsettings.json` holds them |
+| `dotenv` | `[[dotenv .Value]]`: a value as an env file holds it, quoted when it has a space, a quote or a `#`: `APP_NAME="Acme Billing"` |
 | `py` | `[[py .Name .Value]]`: a setting as a Python settings module holds it, as `DEBUG = False` or `ALLOWED_HOSTS = ['shop.example']` |
 | `yaml` | `[[yaml .Value]]`: a value as a YAML config holds it: `port: 8080`, `debug: false`, the rest double-quoted |
 | `size` | `[[size "/backup/config.json"]]`: the length that trap is served at, for a listing |
+| `autoindex` | `[[autoindex "config.json"]]`: the spaces nginx's autoindex puts after a file's name, before its date |
 
 The Go profile's pprof pages also use `heap`, `poll`, `code`, `mainpc`,
 `static`, `plus` and `[[.Go]]` to draw the process they show.
@@ -245,9 +264,10 @@ for a file trap, and those of the part of the app the trap sits in. See
 `scan`, `check` and `serve` refuse a plan that breaks one of these:
 
 - **Traps:** each `id` is set and unique; each `path` is absolute, clean
-  and used once; `content_type` and `body` are set.
+  and used once; `body` is set, but a redirect (3xx) may leave it empty,
+  and a body comes with a `content_type`.
 - **Locks:** `requires` is a plain name (`A-Z a-z 0-9 _`) and comes with a
-  `locked_body`. A lock opens with the client's `{{hex NAME}}`, so a name
+  `locked_body` or `locked_headers`. A lock opens with the client's `{{hex NAME}}`, so a name
   the traps hand out only as another kind (`{{aws NAME}}`) is refused.
 - **Placeholders:** every `{{` starts a valid placeholder, and only in a
   body: a header, `content_type` or robots entry is sent as written, so

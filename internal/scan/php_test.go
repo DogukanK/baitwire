@@ -68,3 +68,20 @@ func TestProposeFitsALaravelProject(t *testing.T) {
 		t.Fatalf("the export answers as Laravel does beside the API, and no spec is served:\n%s", raw)
 	}
 }
+
+// A value with a space or a quote is quoted in the .env as dotenv files
+// quote it, or the app's own loader would read it cut short.
+func TestTheEnvFileQuotesAValue(t *testing.T) {
+	p := must(t, &Project{Stack: "php-laravel", Org: "acme", Repo: "billing", Env: []Var{{"APP_TITLE", "Acme Billing"}, {"API_TITLE", "O'Brien Sons"}, {"PORT", "8080"}}})
+	body := decoy(p, "/.env").Body
+	for _, want := range []string{"\nAPP_TITLE=\"Acme Billing\"\n", "\nAPI_TITLE=\"O'Brien Sons\"\n", "\nPORT=8080\n"} {
+		if !strings.Contains("\n"+body, want) {
+			t.Errorf("the .env lacks %q:\n%s", want, body)
+		}
+	}
+	for v, want := range map[string]string{"plain": "plain", "a b": `"a b"`, `O'Brien & "Sons"`: `"O'Brien & \"Sons\""`, "x#y": `"x#y"`, "sk_live_{{hex K}}": "sk_live_{{hex K}}", `"${APP_NAME}"`: `"${APP_NAME}"`, `Say "hi"`: `'Say "hi"'`} {
+		if got := dotenv(v); got != want {
+			t.Errorf("dotenv(%q) = %s, want %s", v, got, want)
+		}
+	}
+}

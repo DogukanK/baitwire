@@ -3,7 +3,7 @@
   "extra_env": ["ASPNETCORE_ENVIRONMENT", "Jwt__Key", "[[dotnet .Token]]", "[[dotnet .Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
-    {"id": "env", "path": "/.env", "content_type": "application/octet-stream", "body": "[[range .Env]][[if .Value]][[.Name]]=[[.Value]]\n[[end]][[end]]"},
+    {"id": "env", "path": "/.env", "content_type": "application/octet-stream", "body": "[[range .Env]][[if .Value]][[.Name]]=[[dotenv .Value]]\n[[end]][[end]]"},
     {"id": "git-head", "path": "/.git/HEAD", "content_type": "application/octet-stream", "body": "ref: refs/heads/[[.Branch]]\n"},
     {"id": "git-config", "path": "/.git/config", "content_type": "application/octet-stream", "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://[[.GitUser]]:{{hex [[.GitToken]]}}@[[.GitHost]]/[[.Org]]/[[.Repo]].git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"[[.Branch]]\"]\n\tremote = origin\n\tmerge = refs/heads/[[.Branch]]\n"},
     {"id": "appsettings", "path": "/appsettings.Production.json", "content_type": "application/json", "body": "[[appsettings .Env]]"},

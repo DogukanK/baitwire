@@ -146,7 +146,7 @@ func TestTheProviderPicksTheConnectionString(t *testing.T) {
 		{[]Var{{"DATABASE_PROVIDER", "mysql"}, {"DATABASE_URL", "postgres://u:p@localhost/x"}}, // the app's own example says which
 			[]string{`DATABASE_URL=postgres://shop:`}},
 		{[]Var{{"Cache__Provider", "postgres"}, {"ConnectionStrings__Db", ""}}, // a cache's provider is no database's
-			[]string{`ConnectionStrings__Db=Server=db,1433;`}},
+			[]string{`ConnectionStrings__Db=\"Server=db,1433;`}}, // quoted: User Id has a space
 	} {
 		raw, err := Propose(&Project{Stack: "dotnet-aspnet", Org: "acme", Repo: "shop", Env: c.env})
 		if err != nil {
@@ -156,6 +156,29 @@ func TestTheProviderPicksTheConnectionString(t *testing.T) {
 			if !bytes.Contains(raw, []byte(want)) {
 				t.Errorf("%v: want %s in the .env", c.env, want)
 			}
+		}
+	}
+}
+
+// A section whose entries are objects of the same keys is keyed by data,
+// as a customer's name: none of its keys becomes a setting.
+func TestFlattenLeavesOutADictionary(t *testing.T) {
+	for doc, want := range map[string][]string{
+		`{"Tenants":{"AcmeBank":{"Enabled":true,"MaxUsers":500},"GlobexCorp":{"Enabled":false,"MaxUsers":50}}}`: nil,
+		`{"Customers":{"Initech":{"SsoEnabled":true}}}`:                                                         nil,
+		`{"Jwt":{"Key":"k","Issuer":"i"},"Email":{"Smtp":{"Host":"h"},"From":"a"}}`:                             {"Email__From", "Email__Smtp__Host", "Jwt__Issuer", "Jwt__Key"},
+		`{"Auth":{"Google":{"ClientId":"x"},"Microsoft":{"Tenant":"y"}}}`:                                       {"Auth__Google__ClientId", "Auth__Microsoft__Tenant"},
+	} {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(doc), &m); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, v := range flatten("", m) {
+			got = append(got, v.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", doc, got, want)
 		}
 	}
 }

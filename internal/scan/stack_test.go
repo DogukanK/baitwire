@@ -92,6 +92,11 @@ func TestInspectIgnoresWhatTheAppDoesNotRun(t *testing.T) {
 		"a package named after one":   {map[string]string{"requirements.txt": "streamlit==1.4\ndjango-environ==0.11\n"}, ""},
 		"an extra and a version":      {map[string]string{"requirements.txt": "Flask[async]>=3.0\n"}, "python-flask"},
 		"a name alone":                {map[string]string{"requirements.txt": "flask\n"}, "python-flask"},
+		"a PEP 621 list on one line":  {map[string]string{"pyproject.toml": "[project]\ndependencies = [\"fastapi[standard]>=0.115\", \"sqlmodel\"]\n"}, "python-fastapi"},
+		"one in a list on one line":   {map[string]string{"pyproject.toml": "[project]\ndependencies = [\"sqlmodel\", 'django>=5', \"flask-cors\"]\n"}, "python-django"},
+		"Rails' parts alone":          {map[string]string{"Gemfile": "gem \"railties\", \"~> 7.1\"\ngem \"actionpack\"\n"}, "ruby-rails"},
+		"NestJS on Fastify":           {map[string]string{"package.json": `{"dependencies":{"@nestjs/core":"10","@nestjs/platform-express":"10","@nestjs/platform-fastify":"10"}}`, "src/main.ts": "NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter())\n"}, "node-fastify"},
+		"NestJS on Express":           {map[string]string{"package.json": `{"dependencies":{"@nestjs/core":"10","@nestjs/platform-express":"10","@nestjs/platform-fastify":"10"}}`, "src/main.ts": "const app = await NestFactory.create(AppModule)\n"}, "node-express"},
 	} {
 		dir := t.TempDir()
 		for f, text := range c.files {

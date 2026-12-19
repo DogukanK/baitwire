@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
@@ -42,6 +43,7 @@ func (w *proposal) funcs() template.FuncMap {
 		"flag":        func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }, // DATABASE_URL as -database-url
 		"prop":        func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", ".") }, // DB_PASSWORD as db.password, Spring's binding read backwards
 		"appsettings": appsettings,
+		"dotenv":      dotenv,
 		"py":          py,
 		"yaml":        yaml,
 		"snake":       func(s string) string { return strings.ReplaceAll(s, "-", "_") },       // orders-api as orders_api, as Rails names its databases
@@ -147,6 +149,25 @@ func yaml(value string) string {
 		return value
 	}
 	return strconv.Quote(value)
+}
+
+var reFake = regexp.MustCompile(`\{\{\w+ \w+\}\}`)
+
+// dotenv writes a value as an env file holds it: as it is, or in quotes
+// when it has a space, a quote or a #, as APP_NAME="Acme Billing". Single
+// quotes keep a double quote as it is; double quotes escape it. A fake
+// secret's {{hex NAME}} is served with no space in it, and a profile's
+// default already in quotes, as Laravel's MAIL_FROM_NAME="${APP_NAME}", is
+// kept.
+func dotenv(value string) string {
+	switch {
+	case !strings.ContainsAny(reFake.ReplaceAllString(value, ""), " \t\"'#"),
+		len(value) > 1 && strings.ContainsRune(`"'`, rune(value[0])) && value[len(value)-1] == value[0]:
+		return value
+	case strings.Contains(value, `"`) && !strings.Contains(value, "'"):
+		return "'" + value + "'"
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
 }
 
 // whole reports whether a value is a whole number as a config writes one:

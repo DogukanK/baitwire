@@ -38,8 +38,8 @@ func TestProposeFitsAFlaskProject(t *testing.T) {
 	if decoy(p, "/openapi.json") != nil {
 		t.Fatal("the project serves its own OpenAPI file; a trap there would hide it")
 	}
-	if decoy(p, "/users/v1/internal/export") == nil {
-		t.Fatalf("the endpoint belongs beside the app's most common API prefix:\n%s", raw)
+	if decoy(p, "/api/internal/export") == nil { // /users/v1 is no API prefix, and one like it may be a folder the app keeps unlisted
+		t.Fatalf("the endpoint belongs under /api when no route starts as a public API's:\n%s", raw)
 	}
 }
 
@@ -263,5 +263,21 @@ func TestSettingsThroughTheAppsOwnBase(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte(`"/v2/internal/export"`)) || !bytes.Contains(raw, []byte(`SMTP_HOST=smtp\n`)) {
 		t.Errorf("the endpoint is not under the API's prefix, /v2, or SMTP_HOST is no host:\n%s", raw)
+	}
+}
+
+// APIFlask and flask-openapi3 serve /openapi.json themselves: no trap there.
+func TestAFlaskWithItsOwnSpecGetsNoSpecTrap(t *testing.T) {
+	for _, deps := range []string{"flask==3.0.3\napiflask==2.2.0\n", "flask-openapi3[swagger]\n"} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte(deps), 0o644)
+		os.WriteFile(filepath.Join(dir, "app.py"), []byte("@app.get(\"/pets\")\ndef pets(): return []\n"), 0o644)
+		p, err := Inspect(dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan := must(t, p); !p.HasSpec || decoy(plan, "/openapi.json") != nil {
+			t.Errorf("%q: a trap stands where the app serves its OpenAPI document", deps)
+		}
 	}
 }

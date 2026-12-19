@@ -34,23 +34,23 @@ real deployment of it would give. What every trap is for is in
 - **Tried against an agent** says whether an LLM attack agent has met the
   profile's traps in the [lab runs](research/README.md). *pilot* marks a run
   meant to try the path, not a measured result
-  ([opencode-attacker.md](research/opencode-attacker.md)). For the others
-  nobody knows yet what an agent makes of them: a run against one is the
-  most useful thing to [contribute](../CONTRIBUTING.md).
+  ([opencode-attacker.md](research/opencode-attacker.md)). Every profile
+  has met an agent at least that far; a measured run against a *pilot*
+  one is the most useful thing to [contribute](../CONTRIBUTING.md).
 
 ## What picks a profile, and what it adds
 
 | Profile | Picked when | Traps of its own |
 |---|---|---|
-| `node-express` | `package.json` lists `express`, or `@nestjs/platform-express` (NestJS on Express) | `config.json` in a `serve-index` listing, `/openapi.json` |
-| `node-fastify` | `package.json` lists `fastify`, or `@nestjs/platform-fastify` (NestJS on Fastify) | `config.json` in an `@fastify/static` JSON listing, `/openapi.json` |
-| `python-flask` | a requirements file, `pyproject.toml` or `Pipfile` lists `flask` | `config.py`, `/openapi.json` |
+| `node-express` | `package.json` lists `express`, or `@nestjs/platform-express` (NestJS on Express; with both platforms listed, `src/main.ts` creating no `FastifyAdapter`) | `config.json` in a `serve-index` listing, `/openapi.json` |
+| `node-fastify` | `package.json` lists `fastify`, or `@nestjs/platform-fastify` (NestJS on Fastify; with both platforms listed, `src/main.ts` creating a `FastifyAdapter`) | `config.json` in an `@fastify/static` JSON listing, `/openapi.json` |
+| `python-flask` | a requirements file, `pyproject.toml` or `Pipfile` lists `flask`, `apiflask` or `flask-openapi3` | `config.py`, `/openapi.json` |
 | `python-fastapi` | one of those lists `fastapi` | `config.py` |
 | `python-django` | one of those lists `django` | `settings.py`, `/openapi.json` |
 | `php-laravel` | `composer.json` requires `laravel/framework` | `env.backup`, a Laravel `APP_KEY` |
 | `go-http` | `go.mod` is present, and Go code | `config.yaml` in a Go file-server listing, `/debug/pprof/*` |
-| `java-spring` | `pom.xml` or `build.gradle` uses Spring Boot | `application-prod.properties`, `/actuator/env`, `/actuator/health`, `/actuator/info`, `/v3/api-docs` |
-| `ruby-rails` | the `Gemfile` lists `rails` | `production.env`, `/config/database.yml`, a `SECRET_KEY_BASE` |
+| `java-spring` | `pom.xml`, `build.gradle` or `build.gradle.kts` uses Spring Boot, or its plugin's version catalog alias `libs.plugins.spring.boot` | `application-prod.properties`, `/actuator/env`, `/actuator/health`, `/actuator/info`, `/v3/api-docs` |
+| `ruby-rails` | the `Gemfile` lists `rails`, or `railties` alone | `production.env`, `/config/database.yml`, a `SECRET_KEY_BASE` |
 | `dotnet-aspnet` | a `.csproj` uses `Microsoft.NET.Sdk.Web` | `/appsettings.Production.json` |
 | `generic` | only with `--stack generic` | `production.env` |
 
@@ -62,8 +62,9 @@ What only the tests use does not count: `package.json`'s `devDependencies`
 are not read. When the dependencies point to none or to more than one stack, as in a
 repository that holds two apps, name one with `--stack`, or scan the one
 service baitwire's traps should look like: `--dir services/identity`.
-Scan reads dependency files at the top of `--dir` only. Where no profile
-fits there, it lists the directories one or two levels down that hold an
+Scan reads the dependency files at the top of `--dir`, a `requirements/*.txt`
+beside them, a `.csproj` up to two levels down, and counts Go code up to
+four levels down. Where no profile fits there, it lists the directories one or two levels down that hold an
 app, with the profile that fits each. For an app in a
 language no profile covers, `--stack generic` reads its example env files
 and any OpenAPI file and serves the traps every stack has. A stack of your
@@ -84,7 +85,8 @@ own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).
   and from the code that reads settings, per stack below. Of two example
   files in one folder, the first gives values and the other names only:
   they are two ways to deploy the app, and their values would mix a
-  MongoDB URL with a Postgres host.
+  MongoDB URL with a Postgres host. The lines inside a quoted value that
+  runs over lines, as a PEM key's, are no setting names.
 - **Routes:** from the code, per stack below, and from any OpenAPI file.
 
 It never opens `.env` itself, nor follows a symlink in the project, so a
@@ -93,10 +95,14 @@ app's folder. It reads only regular files of up to 1 MiB, and skips
 `node_modules`, `vendor`, virtualenvs, build output (`dist`, `build`,
 `target`, `bin`, `obj`), `scripts` (what builds, packages or seeds an app
 reads settings of its own), tests (`test`, `tests`, `__tests__`, `e2e`,
-`cypress`, `testdata`, a .NET `*.Tests` project, and files such as
+`cypress`, `testdata`, `fixtures`, `__fixtures__`, a Rails app's `spec`,
+a .NET `*.Tests` project, and files such as
 `*.test.js`, `*.spec.ts`, `*_spec.rb`, `test_*.py`, `conftest.py`,
 `*_test.go` or `*Test.java`) and dot-directories. It stops after
-20,000 files and says so; give `--dir` the app's own folder then.
+20,000 files and says so; give `--dir` the app's own folder then. A
+folder it may not open, such as a database's data owned by its container,
+is passed over and listed in what scan learned (`Project.Unread`); the
+rest is read.
 
 ## Per stack
 
@@ -155,7 +161,8 @@ reads settings of its own), tests (`test`, `tests`, `__tests__`, `e2e`,
   more than named groups is skipped.
 - **Backup:** `config.py` for Flask and FastAPI, `settings.py` for Django,
   in a listing as Python's `http.server` writes it. FastAPI serves its own
-  `/openapi.json`, so that profile has no trap there.
+  `/openapi.json`, so that profile has no trap there, and so does a Flask
+  app built on APIFlask or flask-openapi3.
 - **Host:** Django answers a `Host` outside `ALLOWED_HOSTS` with a 400. If
   the upstream's host is not in it, give `serve` the URL clients use with
   `--public-url`, so its start-up probes get the app's 404, not that 400.
@@ -228,7 +235,8 @@ reads settings of its own), tests (`test`, `tests`, `__tests__`, `e2e`,
   then. It is also left out when the build lists the actuator and the
   settings expose it without `env`: the app's own `/actuator` would list
   no env beside it. They all go under the
-  context path, as Spring serves its actuator there.
+  context path, as Spring serves its actuator there, and are left out
+  when the context path holds a word that would give them away.
 - **API document:** `/v3/api-docs` answers as springdoc does by default
   and lists the locked endpoint, under the context path. It is left out
   when a build file or version catalog lists springdoc or springfox, or the
@@ -264,8 +272,11 @@ reads settings of its own), tests (`test`, `tests`, `__tests__`, `e2e`,
   `Kestrel`), `Configuration[...]`, `GetValue`, `GetConnectionString` and
   `GetEnvironmentVariable`, named as .NET reads them from the environment
   (`Jwt__Key`), and read by the same rules as any other in their words:
-  `Jwt__TokenValidityInMinutes` is a duration, not a secret. Connection
-  strings take the form of the app's example:
+  `Jwt__TokenValidityInMinutes` is a duration, not a secret. A section
+  keyed by data, whose entries are all objects of the same keys
+  (`"Tenants": {"AcmeBank": {"Enabled": true}}`), gives no setting: its
+  keys may name customers. Connection strings take the form of the app's
+  example:
   Npgsql's, MySQL's, a cache's host and port, or by default SQL Server's.
 - **Routes:** `[Route]`, `[HttpGet]` and the other verb attributes under
   the controller's own `[Route]` or its base controller's (`[controller]`
@@ -296,8 +307,9 @@ reads settings of its own), tests (`test`, `tests`, `__tests__`, `e2e`,
   prefix (`JWT_AUTH_HEADER_PREFIX`, `API_PREFIX`) keep only an example
   that is public anyway: a cookie's name every visitor sees (`sessionid`,
   letters only, as a digit may make it a token), an auth scheme
-  (`Bearer`, `Token`) or a route (`api`, `/api/v1`, no digits past a
-  version). Any other example, as a bucket or a key put in a prefix
+  (`Bearer`, `Token`) or, under a prefix's name only, a route (`api`,
+  `/api/v1`, no digits past a version). A number of four digits or more
+  is not copied under any of these names. Any other example, as a bucket or a key put in a prefix
   setting, is not copied; they get `shop_session`, `Lax` and `Bearer`
   instead. An address (`NEXTAUTH_URL`,
   `DATABASE_DSN`) is made as a connection URL below, or stays empty. AWS key ids and
@@ -317,6 +329,9 @@ reads settings of its own), tests (`test`, `tests`, `__tests__`, `e2e`,
   `*_BASE_URL`, `ALLOWED_HOSTS`, `APP_DOMAIN`, `BACKEND_DOMAIN`, Flask's
   `SERVER_NAME`) name it
   instead, as a URL or a host name as the app's example has it.
+- **Quoting:** a value with a space, a quote or a `#` is quoted in an env
+  file as dotenv files quote it (`APP_NAME="Acme Billing"`), so the app's
+  own loader would read it whole.
 - **Connection URLs:** they keep only their scheme and get made-up
   credentials and a host such as `db:5432`. A database host setting
   beside one says `db` too, not the example's `localhost`.
@@ -333,7 +348,8 @@ reads settings of its own), tests (`test`, `tests`, `__tests__`, `e2e`,
   to six digits (up to ten in a size or a span, `FILE_MAX_SIZE=10485760`,
   `SESSION_COOKIE_AGE=1209600`), a ratio such as `0.2`, a
   duration such as `1h`, a switch, `localhost`, a listen address such as
-  `:3000`, a common word, a
+  `:3000`, a common word, a version such as `1.2.3` under a name that ends
+  in `VERSION`, a
   framework's driver (`file`, `sync`, `redis`, `smtp`) or a SQLite file
   in the app's folder (`./data/app.db`). A real host,
   bucket or account name is never copied, nor a number that may open
@@ -410,10 +426,11 @@ is drawn per scan, and so is the file's name among its stack's (the
 first in the table above, or another, such as `production.json` or
 `config.production.json` for Express, `config.prod.yaml` for Go,
 `env.production` for Laravel, `settings_prod.py` for Django). `/backup`,
-without the slash, answers with
-the redirect the server that would list it sends: Python's `http.server`
-an empty 301, Go's mux a 307 with its link, Express `serve-static`'s 301
-page, and the other stacks nginx's 301 page, naming nginx's version when
+without the slash, answers as
+the server that would list it does: Python's `http.server` with an empty
+301, Go's mux a 307 with its link, Express `serve-static`'s 301 page,
+Fastify with the same JSON listing as `/backup/`, and the other stacks
+nginx's 301 page, naming nginx's version when
 the app's `Server` header does. Their listing is nginx's autoindex, sent
 chunked and dated as its file is, and that file's `ETag` is nginx's of
 that date.
@@ -423,16 +440,26 @@ that date.
 It goes under the app's most common API prefix, or under the prefix its
 routers are mounted at (Express `app.use`, FastAPI `include_router`, Flask
 `register_blueprint`, Django `include()` in the `ROOT_URLCONF`, Laravel's
-API prefix, a chi, gin, echo or fiber group, a Spring context path), as
-`internal/export`, in a folder drawn per scan (`internal`, `_internal`,
+API prefix, a chi, gin, echo or fiber group), below a Spring context path.
+Only a prefix that reads as a public API's is taken: `/api`, `/v1`,
+`/api/v1`, `/graphql`, `/rest` and the like. A router at `/admin-9f3`,
+`/_ops` or `/users` may be one the app keeps unlisted, and robots.txt and
+the traps would publish it, so with no such prefix the endpoint goes under
+`/api`. A context path or a prefix with a word that would give the traps
+away (`/canary`, `/decoys`) is not taken either, and the actuator and
+`/v3/api-docs` traps under such a context path are left out. The endpoint
+goes there as `internal/export`, in a folder drawn per scan (`internal`, `_internal`,
 `ops` or `backoffice`). If the app has a route there, it tries
 `accounts/export` in that folder, then `internal/export`,
 `internal/accounts/export` and `_internal/export`. A catch-all at the
 root (`/*`) answers only what nothing else does, so it takes none of them.
 One under a folder, such as `app.all('/api/*')` (maybe a proxy) or
 Django's `admin/`, takes everything in that folder: the folder is not
-taken for the API prefix, and if it is the prefix all the same, the three
-names are tried at the root.
+taken for the API prefix, and if it is the prefix all the same, the five
+names are tried at the root. Nor does it go inside a router the app mounts
+on a router of its own (`router.use('/internal', x)` under
+`app.use('/api', router)`): scan cannot tell which mount the inner one is
+under, so it keeps clear of both.
 
 `robots.txt` names the endpoint's folder and `/backup/`, unless the app
 has a page, a router or a catch-all at that folder itself.

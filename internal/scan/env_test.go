@@ -545,6 +545,15 @@ func TestNoSecretNamesCopyOnlyPublicShapes(t *testing.T) {
 		{"ZENDESK_ACCOUNT", "482913", ""},
 		{"GITHUB_APP_ID", "123456", ""},
 		{"WORKER_ID", "1", "1"},
+		// A number that may open something, and a route, only where the name says so.
+		{"ENABLE_ADMIN", "4821", "false"},
+		{"SESSION_COOKIE", "739105", "shop_session"},
+		{"VAULT_PREFIX", "123456", ""},
+		{"SESSION_COOKIE", "/api/v1", "shop_session"},
+		{"ENABLE_DOCS", "/docs", "false"},
+		{"DOOR_CODE", "12.34.56", ""},
+		{"BUILD", "1.2.3", ""},
+		{"APP_VERSION", "1.2.3", "1.2.3"},
 	} {
 		if got := value(c.name, c.example, "shop", nil); got != c.want {
 			t.Errorf("%s=%s gives %q, want %q", c.name, c.example, got, c.want)

@@ -22,7 +22,8 @@ var (
 		`production|development|staging|test|debug|info|warn|warning|error|json|text|utf-?8|utc|` +
 		`file|sync|log|array|database|redis|memcached|smtp|sendmail|ses|mailgun|postmark|mysql|pgsql|postgres|postgresql|sqlite|mariadb|mongodb|` + // a framework's drivers, the same in every deployment
 		`local|s3|public|cookie|stack|single|daily|stderr|syslog|errorlog|null|none|lax|strict|` +
-		`[a-z]{2}(-gov)?-(north|south|east|west|central)(east|west)?-\d|(HS|RS|ES|PS)(256|384|512)|EdDSA|s3v4|v?\d{1,4}\.\d{1,4}\.\d{1,4})$`) // an AWS region, a JWT algorithm, a version: public names
+		`[a-z]{2}(-gov)?-(north|south|east|west|central)(east|west)?-\d|(HS|RS|ES|PS)(256|384|512)|EdDSA|s3v4)$`) // an AWS region, a JWT algorithm: public names
+	reSemver    = regexp.MustCompile(`^v?\d{1,4}\.\d{1,4}\.\d{1,4}$`) // a version, served only under a name that says so: 12.34.56 may be a door's code
 	reSwitch    = regexp.MustCompile(`(?i)^(true|false|yes|no|on|off)$`)
 	reTitle     = regexp.MustCompile(`(?i)^((APP|API|PROJECT|DOCS|OPENAPI|SWAGGER|SERVICE)_)?TITLE$`)    // the API docs' title, not a report's or a mail's
 	reTitleText = regexp.MustCompile(`^[A-Za-z][A-Za-z'&-]*(?: (?:[A-Za-z][A-Za-z'&-]*|\d{1,4})){0,9}$`) // words: no host's dots, no token's mix of letters and digits
@@ -315,18 +316,19 @@ func value(name, example, repo string, defaults map[string]string) string {
 		return ""
 	case reSwitch.MatchString(example): // ENABLE_AUTH=true: a fake secret in a switch would be a tell
 		return example
-	case reNoSecret.MatchString(key) && (reSafe.MatchString(example) || reRoutePath.MatchString(example) || reRoutePath.MatchString("/"+example) ||
+	case reNoSecret.MatchString(key) && !opens(key, example) && (reSafe.MatchString(example) || strings.HasSuffix(key, "_PREFIX") && (reRoutePath.MatchString(example) || reRoutePath.MatchString("/"+example)) ||
 		reAuthScheme.MatchString(example) || strings.Contains(key, "COOKIE") && reCookieName.MatchString(example)):
-		return example // only what is public anyway: a route (API_PREFIX=api), an auth scheme, a cookie's name every visitor sees
+		return example // only what is public anyway: a prefix's route (API_PREFIX=api), an auth scheme, a cookie's name every visitor sees
 	case reNoSecret.MatchString(key):
 		return plain(key, repo)
 	case reSecretName.MatchString(key) && !reURLName.MatchString(key): // NEXTAUTH_URL and DATABASE_DSN are addresses, made below
 		return "{{hex " + name + "}}"
 	case reIdent.MatchString(key) && len(example) >= 4 && strings.Trim(example, "0123456789") == "":
 		return plain(key, repo) // GITHUB_APP_ID=123456 names an account; WORKER_ID=1 does not
-	case reDigits.MatchString(example) && (reCode.MatchString(key) || len(example) >= 4 && !reNumber.MatchString(key)):
+	case opens(key, example):
 		return plain(key, repo) // ADMIN_PIN=4821 is a secret, though a number
-	case reSafe.MatchString(example) || reDBFile.MatchString(example) || reListen.MatchString(example) || reRoute.MatchString(key) && reRoutePath.MatchString(example):
+	case reSafe.MatchString(example) || reDBFile.MatchString(example) || reListen.MatchString(example) || reRoute.MatchString(key) && reRoutePath.MatchString(example) ||
+		strings.HasSuffix(key, "VERSION") && reSemver.MatchString(example):
 		return example // API_V1_STR=/api/v1; a directory such as API_HOME=/home/acme may name a host's layout
 	case reTitle.MatchString(key) && reTitleText.MatchString(example):
 		return example // the title the app's own API docs show anyone
@@ -349,6 +351,13 @@ func value(name, example, repo string, defaults map[string]string) string {
 		return "jdbc:" + scheme + "://" + host + db
 	}
 	return scheme + "://" + repo + ":{{hex " + name + "}}@" + host + db
+}
+
+// opens tells a number that may open something or name someone: any under
+// a name such as ADMIN_PIN, and one of four digits or more unless its name
+// says it is a port, a size, a span or the like.
+func opens(key, example string) bool {
+	return reDigits.MatchString(example) && (reCode.MatchString(key) || len(example) >= 4 && !reNumber.MatchString(key))
 }
 
 // plain is the value a deployed app's plain setting has where scan saw no

@@ -71,6 +71,9 @@ func scanCmd(args []string, stdout io.Writer) error {
 	if p.Partial { // routes past the cap are unread, so a trap may sit on one: check finds it against the app
 		fmt.Fprintf(stdout, "note: the walk stopped at its file limit, so some routes and settings were not read; give --dir the app's own folder\n")
 	}
+	if len(p.Unread) > 0 { // a trap may sit on a route in there: check finds it against the app
+		fmt.Fprintf(stdout, "note: scan could not open %s, so routes and settings there were not read\n", strings.Join(p.Unread, ", "))
+	}
 	if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 { // it answers every one-segment path: check sees only the names taken by then
 		fmt.Fprintf(stdout, "note: the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app, or leave those traps out with --add and omit\n", p.Routes[i])
 	}
@@ -139,6 +142,9 @@ func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) err
 	}
 	if p.Partial {
 		fmt.Fprintf(stdout, "note: the walk stopped at its file limit, so some routes and settings were not read; give --dir the app's own folder\n")
+	}
+	if len(p.Unread) > 0 { // a trap may sit on a route in there: check finds it against the app
+		fmt.Fprintf(stdout, "note: scan could not open %s, so routes and settings there were not read\n", strings.Join(p.Unread, ", "))
 	}
 	compared := fmt.Sprintf("%d traps and %d robots.txt entries compared with the source", d.Traps, d.Entries)
 	behind := len(d.Settings) + len(d.Unset) + len(d.Unlisted) + len(d.Moved)

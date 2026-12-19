@@ -48,6 +48,8 @@ func TestInspectSkipsTests(t *testing.T) {
 		"web/src/orders.test.js":          "const k = process.env.STRIPE_TEST_KEY\n",
 		"cypress/support/e2e.js":          "const u = process.env.CYPRESS_BASE_URL\n",
 		"test/integration/server_test.py": "import os\nX = os.environ['CI_RUNNER_TOKEN']\n",
+		"fixtures/.env.example":           "FIXTURE_CUSTOMER_TOKEN=abc\n",
+		"web/__fixtures__/.env.example":   "RECORDED_HOST=api.acme.internal\n",
 	} {
 		os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o700)
 		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600)
@@ -326,5 +328,66 @@ func TestTheWalkReadsOnlyTheProjectsOwnFiles(t *testing.T) {
 		if read[name] {
 			t.Errorf("%s was read", name)
 		}
+	}
+}
+
+// RSpec's spec/ is a Rails app's tests, with its fixtures and a dummy app.
+func TestInspectSkipsRSpec(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"Gemfile":                         "gem \"rails\"\n",
+		"config/routes.rb":                "Rails.application.routes.draw do\n  resources :orders\nend\n",
+		"spec/fixtures/.env.example":      "FIXTURE_CUSTOMER_TOKEN=abc\n",
+		"spec/dummy/config/routes.rb":     "Rails.application.routes.draw do\n  get \"/backup\", to: \"x#y\"\nend\n",
+		"spec/requests/orders_request.rb": "ENV.fetch(\"SPEC_ONLY_URL\")\n",
+	} {
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o700)
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600)
+	}
+	p, err := Inspect(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Env) != 0 || slices.Contains(p.Routes, "/backup") || !slices.Contains(p.Routes, "/orders") {
+		t.Fatalf("settings %v, routes %v", p.Env, p.Routes)
+	}
+}
+
+// A folder scan may not open is left out, and said so: the rest is read.
+func TestAnUnreadableFolderIsSkipped(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens every folder")
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"odd","dependencies":{"express":"4"}}`), 0o600)
+	os.WriteFile(filepath.Join(dir, "app.js"), []byte("app.get('/api/orders', list)\n"), 0o600)
+	os.Mkdir(filepath.Join(dir, "pgdata"), 0o700)
+	os.Chmod(filepath.Join(dir, "pgdata"), 0)
+	defer os.Chmod(filepath.Join(dir, "pgdata"), 0o700) // so TempDir can remove it
+	p, err := Inspect(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Unread, []string{"pgdata"}) || !slices.Contains(p.Routes, "/api/orders") {
+		t.Fatalf("unread %v, routes %v", p.Unread, p.Routes)
+	}
+}
+
+// A quoted value may run over lines: what is inside it names no setting.
+func TestAMultiLineValueNamesNoSetting(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"svc","dependencies":{"express":"4"}}`), 0o600)
+	os.WriteFile(filepath.Join(dir, ".env.example"), []byte("PORT=3000\nJWT_PRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAq7\nPEMTAIL=\n-----END PRIVATE KEY-----\"\n"+
+		"GOOGLE_SERVICE_ACCOUNT='{\n  \"private_key_id\": \"abc\",\nKEYID=x\n}'\nexport TITLE=\"one line\"\nLOG_LEVEL=info\n"), 0o600)
+	p, err := Inspect(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, v := range p.Env {
+		names = append(names, v.Name)
+	}
+	if want := []string{"PORT", "JWT_PRIVATE_KEY", "GOOGLE_SERVICE_ACCOUNT", "TITLE", "LOG_LEVEL"}; !slices.Equal(names, want) {
+		t.Fatalf("got %v, want %v", names, want)
 	}
 }

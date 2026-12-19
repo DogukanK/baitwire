@@ -143,6 +143,9 @@ func (s *setup) app() error {
 	if p.Partial {
 		t.note("the walk stopped at its file limit, so some routes and settings were not read; name the app's own folder.")
 	}
+	if len(p.Unread) > 0 {
+		t.note("scan could not open %s, so routes and settings there were not read.", strings.Join(p.Unread, ", "))
+	}
 	if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 {
 		t.note("the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app.", p.Routes[i])
 	}

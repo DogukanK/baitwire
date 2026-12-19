@@ -29,7 +29,7 @@ type Project struct {
 	Env         []Var           // in the order found, example files first
 	Routes      []string        // path patterns the app answers, params as {name}, rest-of-path as *
 	Mounts      []string        // prefixes routes are mounted at (Express, FastAPI, Flask blueprints, Django include, Laravel's API routes); the routes written there may be relative
-	HasSpec     bool            // an OpenAPI file is in the tree, or the build lists springdoc or springfox, so the app likely serves one
+	HasSpec     bool            // an OpenAPI file is in the tree, or the build lists springdoc, springfox, APIFlask or flask-openapi3, so the app likely serves one
 	HasPprof    bool            // the app imports net/http/pprof, so it serves /debug/pprof/ itself
 	HasActuator bool            // the build lists Spring Boot's actuator, so the app serves /actuator and /actuator/health itself
 	HidesEnv    bool            // the settings name the actuator endpoints exposed, and env is not among them
@@ -42,6 +42,7 @@ type Project struct {
 	GoMain      string          // the Go server's main file in its module, v2/cmd/server/main.go; the module's own path may name a private host
 	PublicURL   string          // the URL clients reach the app at, from scan's --public-url, not from the tree; "" when not given
 	Partial     bool            // the walk stopped at maxFiles: routes and settings past it were not read
+	Unread      []string        // folders the walk could not open, relative to the project: their routes and settings were not read
 }
 
 const maxSize = 1 << 20
@@ -56,10 +57,12 @@ var (
 
 var (
 	reExampleEnv = regexp.MustCompile(`^\.?(?:[\w-]+\.)?env(?:[._-]\w+)*[._-](?:example|sample|template|dist)(?:[._-]\w+)*$|^(?:example|sample)[._-]env$`) // .env.example, .env.local.example, env-example-relational; never .env, .env.local or .env.production
+	reSpecDeps   = python(`(?:apiflask|flask-openapi3)`)
 	reSpec       = regexp.MustCompile(`(?i)^(openapi|swagger)[\w.-]*\.(json|ya?ml)$`)
 	reEnvLine    = regexp.MustCompile(`(?m)^[ \t]*(#[ \t]*)?(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*['"]?([^'"\r\n#]*)`) // [ \t], not \s: an empty value must not take the next line
+	reEnvOpen    = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*(['"])(.*)$`)                        // a value in quotes, and what follows the first
 	reVarName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	reTestDir    = regexp.MustCompile(`^(tests?|__tests__|__mocks__|e2e|cypress|testdata)$`)
+	reTestDir    = regexp.MustCompile(`^(tests?|__tests__|__mocks__|e2e|cypress|testdata|fixtures|__fixtures__)$`)
 	reTestFile   = regexp.MustCompile(`^(test_\w*\.py|conftest\.py|\w+_test\.(go|py)|[\w.-]+\.(test|spec|e2e-spec)\.[cm]?[jt]sx?|\w+_spec\.rb|\w*[a-z0-9]Tests?\.(java|kt|cs))$`) // app.test.js, users.spec.ts, orders_spec.rb, OrdersControllerTest.java
 	reYAMLPath   = regexp.MustCompile(`^ {2}['"]?(/[^'"\s]*)['"]?:\s*$`)
 	reParam      = regexp.MustCompile(`:(\w+)|<(?:\w+:)?(\w+)>|\{(\w+):\w+\}`)
@@ -130,6 +133,7 @@ func Inspect(dir, stack string) (*Project, error) {
 		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}},
 	}
 	in.name(filepath.Base(abs))
+	in.HasSpec = strings.HasPrefix(stack, "python-") && reSpecDeps.MatchString(dependencies(dir)) // APIFlask serves /openapi.json itself
 	if err := filepath.WalkDir(dir, in.visit); err != nil {
 		return nil, err
 	}
@@ -170,11 +174,23 @@ func (in *inspection) name(folder string) {
 // of the app.
 func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 	if err != nil {
-		return err
+		if d == nil || path == in.dir {
+			return err
+		}
+		// A folder scan may not open, such as a database's data owned by its
+		// container, leaves the rest of the tree to read.
+		rel, _ := filepath.Rel(in.dir, path)
+		in.Unread = append(in.Unread, filepath.ToSlash(rel))
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
 	}
 	name := d.Name()
 	if d.IsDir() {
-		if path != in.dir && (skipDirs[name] || strings.HasPrefix(name, ".") || reTestDir.MatchString(name) || reCsTests.MatchString(name)) { // src/test, tests: a test's routes and settings are not the app's
+		// RSpec's spec/ is a Rails app's tests; elsewhere spec/ may hold the app's OpenAPI file.
+		rspec := name == "spec" && in.Stack == "ruby-rails"
+		if path != in.dir && (skipDirs[name] || strings.HasPrefix(name, ".") || reTestDir.MatchString(name) || reCsTests.MatchString(name) || rspec) { // src/test, tests: a test's routes and settings are not the app's
 			return filepath.SkipDir
 		}
 		return nil
@@ -274,7 +290,7 @@ func (in *inspection) exampleEnv(path, text string) {
 	// values would mix a MongoDB URL with a Postgres host, so it gives names.
 	other := in.exampleIn[filepath.Dir(path)]
 	in.exampleIn[filepath.Dir(path)] = true
-	for _, m := range reEnvLine.FindAllStringSubmatch(text, -1) {
+	for _, m := range reEnvLine.FindAllStringSubmatch(envLines(text), -1) {
 		// A commented-out setting is one the app reads when it is set
 		// (Laravel's DB_HOST and the rest); prose has no NAME= in capitals.
 		if example := m[3]; m[1] == "" || m[2] == strings.ToUpper(m[2]) {
@@ -284,6 +300,27 @@ func (in *inspection) exampleEnv(path, text string) {
 			in.addVar(m[2], example)
 		}
 	}
+}
+
+// envLines is an env file without the lines inside a quoted value that
+// runs over lines, as a PEM key's or a JSON document's: they are no
+// settings, and a base64 line may read as NAME=.
+func envLines(text string) string {
+	var out []string
+	quote := ""
+	for _, line := range strings.Split(text, "\n") {
+		if quote != "" {
+			if strings.Contains(line, quote) {
+				quote = ""
+			}
+			continue
+		}
+		out = append(out, line)
+		if m := reEnvOpen.FindStringSubmatch(line); m != nil && !strings.Contains(m[2], m[1]) {
+			quote = m[1]
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func (in *inspection) spec(path, text string) {

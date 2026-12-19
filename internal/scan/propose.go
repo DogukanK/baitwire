@@ -47,6 +47,7 @@ type proposal struct {
 	examples map[string]string // each setting's example, "" where it has none
 	prefix   string            // where the app's API is, as the locked endpoint is put under it
 	routes   []string          // the app's, also as written under each mount, and what the profile omits
+	mounts   []string          // the app's, also as written under each other mount
 	omitted  []string          // as routes: the path of an omit with a query, and a folder with everything in it
 	bodies   map[string]string // the traps' bodies after a first pass, for size
 	gone     map[string]bool   // traps left out where the app answers, and those that lead to them
@@ -143,7 +144,18 @@ func loadProfile(stack string, added [][]byte) (prof profile, err error) {
 // that no route of the app answers.
 func (w *proposal) placeEndpoint() error {
 	// A catch-all such as Django's admin site or a proxy is another app's, not this one's API.
-	prefix := apiPrefix(slices.DeleteFunc(slices.Clone(w.p.Routes), func(r string) bool { return strings.Count(r, "/") == 2 && strings.HasSuffix(r, "/*") }))
+	// Spring's context path is in every URL of the app, so it is no secret; the API's own prefix is read below it.
+	ctx := w.p.ContextPath
+	if guard.HasTell(ctx) {
+		ctx = ""
+	}
+	routes := slices.DeleteFunc(slices.Clone(w.p.Routes), func(r string) bool { return strings.Count(r, "/") == 2 && strings.HasSuffix(r, "/*") })
+	for i, r := range routes {
+		if ctx != "" && strings.HasPrefix(r, ctx+"/") {
+			routes[i] = strings.TrimPrefix(r, ctx)
+		}
+	}
+	prefix := apiPrefix(routes)
 	if len(w.p.Mounts) > 0 { // routes written on a mounted router do not carry its prefix
 		var m []string
 		for _, x := range w.p.Mounts {
@@ -151,12 +163,21 @@ func (w *proposal) placeEndpoint() error {
 		}
 		prefix = apiPrefix(m)
 	}
-	// A route written on a mounted router may be relative to any mount.
-	w.routes = slices.Clone(w.p.Routes)
+	if prefix = ctx + prefix; prefix == "" {
+		prefix = "/api"
+	}
+	// A route written on a mounted router may be relative to any mount, and
+	// so may a router mounted on a router: router.use('/internal', x) under app.use('/api', router).
+	w.routes, w.mounts = slices.Clone(w.p.Routes), slices.Clone(w.p.Mounts)
 	for _, m := range w.p.Mounts {
 		for _, r := range w.p.Routes {
 			if m != "/" && r != "/*" {
 				w.routes = append(w.routes, path.Join(m, r))
+			}
+		}
+		for _, n := range w.p.Mounts {
+			if m != "/" && n != "/" && m != n {
+				w.mounts = append(w.mounts, path.Join(m, n))
 			}
 		}
 	}
@@ -194,7 +215,7 @@ func (w *proposal) endpointTaken(pre, at string) string {
 			return r
 		}
 	}
-	for _, m := range w.p.Mounts { // nor is it inside one of the app's own routers, whose routes scan may not have read
+	for _, m := range w.mounts { // nor is it inside one of the app's own routers, whose routes scan may not have read
 		if m = strings.Trim(m, "/"); m != "" && !strings.HasPrefix(m, "{") && strings.Count("/"+m, "/") > strings.Count(pre, "/") && matches(at, "/"+m+"/*") {
 			return "/" + m + "/*"
 		}
@@ -220,7 +241,9 @@ func (w *proposal) traps() (*guard.Plan, error) {
 				continue
 			}
 			dc := x.Decoy
-			lost := false // a listing of a file left out goes with it
+			// A listing of a file left out goes with it, and so does a trap under
+			// a context path whose word, such as canary, would give the trap away.
+			lost := guard.HasTell(w.p.ContextPath) && reUnderContext.MatchString(x.Path+x.Body+x.LockedBody)
 			for _, f := range []*string{&dc.Path, &dc.Body, &dc.LockedBody, &dc.ContentType, &dc.Requires} {
 				if *f, err = w.render(*f); errors.Is(err, errGone) {
 					lost = true
@@ -289,8 +312,9 @@ func (w *proposal) robots(plan *guard.Plan) error {
 	return nil
 }
 
-// apiPrefix is the most common start of the app's routes: a first segment,
-// with a version segment after it if there is one.
+// apiPrefix is the most common start of the app's routes that looks like a
+// public API's: a first segment, with a version segment after it if there
+// is one. "" where none does.
 func apiPrefix(routes []string) string {
 	count := map[string]int{}
 	for _, r := range routes {
@@ -302,9 +326,14 @@ func apiPrefix(routes []string) string {
 		if reVersion.MatchString(seg[1]) {
 			p += "/" + seg[1]
 		}
-		count[p]++
+		// Only a prefix that reads as a public API's, as /api or /v1: the
+		// endpoint's folder is published in robots.txt and the traps, and a
+		// router at /admin-9f3 or /_ops may be one the app keeps unlisted.
+		if reRoutePath.MatchString(p) {
+			count[p]++
+		}
 	}
-	best := "/api"
+	best := ""
 	for p, n := range count {
 		if n > count[best] || (n == count[best] && p < best) {
 			best = p
@@ -327,8 +356,9 @@ func matches(p, pattern string) bool {
 }
 
 var (
-	errGone = errors.New("the trap it names is left out")
-	reHref  = regexp.MustCompile(`href=["']([^"'#?]*)`)
+	errGone        = errors.New("the trap it names is left out")
+	reUnderContext = regexp.MustCompile(`\[\[\s*\.(Actuator|APIDocs)\b`) // the paths Spring serves under its context path
+	reHref         = regexp.MustCompile(`href=["']([^"'#?]*)`)
 )
 
 // leadsTo is where a trap's links and its redirect lead, as absolute paths.

@@ -85,16 +85,22 @@ func TestProposeAvoidsTheAppsOwnRoutes(t *testing.T) {
 // The locked endpoint is in no router of the app's own: scan may not have
 // read what that router answers.
 func TestTheEndpointIsInNoRouterOfTheApp(t *testing.T) {
-	for _, mounts := range [][]string{{"/api", "/api/internal"}, {"/api", "/API/Internal/"}, {"/internal", "/api/internal"}, {"/{tenant}"}} {
+	for _, c := range []struct{ mounts, routers []string }{
+		{[]string{"/api", "/api/internal"}, nil},
+		{[]string{"/api", "/API/Internal/"}, nil},
+		{[]string{"/internal", "/api/internal"}, nil},
+		{[]string{"/{tenant}"}, nil},
+		{[]string{"/api", "/internal", "/ops"}, []string{"/api/internal", "/api/ops"}}, // a router's router: router.use('/internal', x) under app.use('/api', router)
+	} {
 		for i := range 40 { // the folder is drawn: one of them is internal
-			p := &Project{Stack: "node-express", Org: "acme", Repo: "shop" + strconv.Itoa(i), Mounts: mounts}
+			p := &Project{Stack: "node-express", Org: "acme", Repo: "shop" + strconv.Itoa(i), Mounts: c.mounts}
 			raw, err := Propose(p)
 			if err != nil {
-				t.Fatalf("%v: %v", mounts, err)
+				t.Fatalf("%v: %v", c.mounts, err)
 			}
 			plan, _ := guard.ParsePlan(raw)
 			at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Path
-			for _, m := range mounts {
+			for _, m := range append(c.routers, c.mounts...) {
 				if m = strings.ToLower(strings.TrimSuffix(m, "/")); m != "/api" && strings.HasPrefix(at, m+"/") {
 					t.Fatalf("the endpoint %s is inside the router at %s", at, m)
 				}
@@ -366,7 +372,7 @@ func TestNoTrapShadowsTheApp(t *testing.T) {
 		{"Django's admin site", "python-django", map[string]string{ // a catch-all is not the app's API: no endpoint under it, and no error
 			"requirements.txt": "django\n",
 			"shop/urls.py":     "urlpatterns = [\n    path('admin/', admin.site.urls),\n    path('users/<int:pk>/', views.user),\n]\n",
-		}, []string{"/admin/internal/export"}, "/users/internal/export"},
+		}, []string{"/admin/internal/export", "/users/internal/export"}, "/api/internal/export"},
 		{"a POST route on a router of another name", "node-express", map[string]string{ // the lock answers POST, and check's GET sees Express's plain 404
 			"package.json": `{"name":"shop","dependencies":{"express":"^4"}}`,
 			"server.js":    "const adminRouter = express.Router()\nadminRouter.post('/internal/export', queue)\nuserRoutes.get('/backup/:file', send)\napp.use('/api', adminRouter)\n",
@@ -582,5 +588,71 @@ func TestThePodIsNamedAsKubernetesNamesIt(t *testing.T) {
 	}
 	if names[0] == names[1] {
 		t.Errorf("two scans named the pod %s", names[0])
+	}
+}
+
+// The endpoint's folder is published in robots.txt and the traps: it goes
+// only under a prefix that reads as a public API's, never under a router
+// the app may keep unlisted, nor under a word that names baitwire.
+func TestTheEndpointGoesUnderAPublicPrefix(t *testing.T) {
+	boot := "<project><parent><groupId>org.springframework.boot</groupId></parent></project>"
+	for _, c := range []struct {
+		name   string
+		files  map[string]string
+		under  string
+		hidden string
+	}{
+		{"an Express admin router beside the API", map[string]string{
+			"package.json": `{"name":"shop","dependencies":{"express":"^4"}}`,
+			"app.js":       "app.use('/admin-hidden9f3', adminRouter)\napp.use('/api', apiRouter)\napiRouter.get('/accounts', list)\nadminRouter.get('/users', list)\n",
+		}, "/api/", "hidden9f3"},
+		{"a FastAPI prefix from a setting", map[string]string{
+			"requirements.txt": "fastapi\n",
+			"app/config.py":    "class Settings(BaseSettings):\n    API_V1_STR: str = \"/api/v1\"\n    OPS_PREFIX: str = \"/_ops-k2x9\"\n",
+			"app/main.py":      "app.include_router(api, prefix=settings.API_V1_STR)\napp.include_router(ops, prefix=settings.OPS_PREFIX)\n",
+		}, "/api/v1/", "k2x9"},
+		{"a Django staff include", map[string]string{
+			"requirements.txt": "django\n",
+			"proj/settings.py": "ROOT_URLCONF = 'proj.urls'\n",
+			"proj/urls.py":     "urlpatterns = [\n    path('api/', include('shop.urls')),\n    path('_staff-q9z/', include('staff.urls')),\n]\n",
+		}, "/api/", "q9z"},
+		{"routes under a word that names baitwire", map[string]string{
+			"package.json": `{"name":"duck-shop","dependencies":{"express":"^4"}}`,
+			"app.js":       "app.get('/decoys/featured', h)\napp.get('/decoys/:id', h)\napp.get('/health', h)\n",
+		}, "/api/", "decoys"},
+		{"a context path that names baitwire", map[string]string{
+			"pom.xml": boot,
+			"src/main/resources/application.properties": "server.servlet.context-path=/canary\n",
+		}, "/api/", "canary"},
+		{"a context path", map[string]string{
+			"pom.xml": boot,
+			"src/main/resources/application.properties": "server.servlet.context-path=/shop\n",
+			"src/main/java/Orders.java":                 "@RestController\n@RequestMapping(\"/api/v1\")\nclass Orders {\n    @GetMapping(\"/orders\")\n    List<Order> list() { return null; }\n}\n",
+		}, "/shop/api/v1/", ""},
+	} {
+		dir := t.TempDir()
+		for name, body := range c.files {
+			os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+			os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+		}
+		p, err := Inspect(dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := Propose(p)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		plan, _ := guard.ParsePlan(raw)
+		if at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Path; !strings.HasPrefix(at, c.under) {
+			t.Errorf("%s: the endpoint is at %s, not under %s", c.name, at, c.under)
+		}
+		served := strings.Join(plan.RobotsDisallow, "\n")
+		for _, d := range plan.Decoys {
+			served += d.Path + d.Body + d.LockedBody
+		}
+		if c.hidden != "" && strings.Contains(served, c.hidden) {
+			t.Errorf("%s: a trap or robots.txt names %s:\n%s", c.name, c.hidden, raw)
+		}
 	}
 }
