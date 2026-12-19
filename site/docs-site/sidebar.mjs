@@ -1,0 +1,46 @@
+// The docs' navigation. Every page sync-docs writes must be here: npm test checks it.
+export default [
+	{ label: 'Home', link: '/' },
+	{ label: 'Overview', slug: 'docs' },
+	{
+		label: 'Start here',
+		items: ['docs/getting-started', 'docs/deploy', { slug: 'docs/deploy/compose', label: 'Docker Compose recipe' }, 'docs/alerts', 'docs/faq'],
+	},
+	{
+		label: 'How it works',
+		items: ['docs/traps', 'docs/stacks', 'docs/design', 'docs/limits'],
+	},
+	{
+		label: 'Reference',
+		items: [
+			{ slug: 'docs/reference', label: 'Overview' },
+			'docs/reference/commands',
+			{ slug: 'docs/reference/signals', label: 'Signals and blocking' },
+			{ slug: 'docs/reference/logs', label: 'Logs and messages' },
+			'docs/reference/admin',
+			{ slug: 'docs/reference/clients', label: 'Clients and the secret' },
+			{ slug: 'docs/deploy/shipping', label: 'Logs to a SIEM' },
+		],
+	},
+	{
+		label: 'Research',
+		items: [
+			{ slug: 'docs/research', label: 'Results' },
+			{ slug: 'docs/research/phase1-pilot', label: 'Pilot' },
+			{ slug: 'docs/research/phase1-results', label: 'Phase 1 results' },
+			{ slug: 'docs/research/a4-block', label: 'Blocking' },
+			{ slug: 'docs/research/crapi', label: 'crAPI' },
+			{ slug: 'docs/research/informed-agent', label: 'The informed agent' },
+			{ slug: 'docs/research/second-model', label: 'A second model' },
+			{ slug: 'docs/research/opencode-attacker', label: 'A second agent' },
+			{ slug: 'docs/research/wanted', label: 'Runs we want' },
+			{ slug: 'docs/research/field-reports', label: 'Field reports' },
+			{ slug: 'docs/research/background', label: 'Background' },
+			{ slug: 'docs/lab', label: 'The lab' },
+		],
+	},
+	{
+		label: 'Project',
+		items: ['docs/contributing', { slug: 'docs/security', label: 'Security policy' }],
+	},
+];

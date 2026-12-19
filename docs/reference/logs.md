@@ -1,0 +1,118 @@
+# Logs and messages
+
+Every line baitwire writes and every message it sends, field by field.
+
+## Alert log
+
+One JSON object per line:
+
+```json
+{"v":1,"id":"9d1c0e55a7b2","ts":"2026-12-07T11:20:29.580186008Z","client":"10.91.0.78","client_key_type":"ip","signal":"secret_reuse",
+ "from":"suspect","level":"confirmed","method":"GET","path":"/users/v1/internal/export","ids":["4c74d59ba483"]}
+```
+
+| Field | Meaning |
+|---|---|
+| `v` | The version of the alert log's lines, `1`: see [Log versions](#log-versions). The first field of every line, of the two kinds below too |
+| `id` | This alert's own name, twelve hex digits: the same in the log and in what a `json` webhook is sent, so the two can be matched and a line sent twice told. Not to be taken for `ids`, which name fake secrets |
+| `ts` | UTC time |
+| `client` | The client: an IPv4 address, or an IPv6 /64 such as `2001:db8:1:2::/64`, see [Client identity](clients.md#client-identity) |
+| `client_key_type` | Always `ip`: many users can share one |
+| `signal` | `trap_hit`, `secret_reuse`, `masked_secret` (with `--detect-masked`), `foreign_secret`, `trap_unlocked`, or `released` (through the admin listener) |
+| `evidence` | What the alert rests on, in words that say how much it weighs: `trap_read` (a hint: scanners read traps too), `trail_followed` (strong: a request for the locked trap, whose path only another trap names), `secret_reused` (proof: a value made for this client alone came back), `masked_secret` (the same, known by its ends), `foreign_secret` (a hint: a value made for another client) or `lock_opened` (proof: the locked trap opened with the client's own token). `trap_hit` is `trap_read` or `trail_followed`; each other signal has one kind. Absent for `released`, and on lines written before this field: read those by their `signal` |
+| `from`, `level` | The client's level before and after this event |
+| `decoy` | The trap's id, for `trap_hit` and `trap_unlocked` |
+| `method`, `path` | The request. The path is cut at 1 KiB, and a fake secret in it is written as its id in brackets, `/x/[4c74d59ba483]/y`, with a `~` after the id of a masked one. Absent for `released` |
+| `ids` | For `trap_hit`, the fake secrets handed out, or meant to be: not if the app [refused the request](commands.md#what-a-trap-takes-from-the-app-each-time). For `secret_reuse`, `masked_secret` and `foreign_secret`, those that came back. These are ids, never values, and at most 64 to a line. The id of a hex secret is its first 12 characters |
+| `more_ids` | How many more came back than `ids` lists, when over 64: secrets read from many addresses and sent back at once |
+| `skipped` | How many alerts like this one were left out since the last one written, see below |
+| `no_renew` | `true` on a line whose signal says nothing of the client itself, as a trap read that a page of another site may have sent, written for a client above normal. Its level is as before and `--ttl` counts on from its signal before. Absent otherwise |
+| `since`, `served`, `writes`, `redirected` | Only on the line that raises a suspect client to `confirmed`: when its first alert was, how many of its requests the app has answered since then, how many of those were write requests the app accepted (any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`, answered 2xx), and how many were write requests it answered with a redirect (3xx, but not 304). A redirect is counted apart because a login page gives one to a request it turned away. These tell what the app answered, not what changed: that is in the app's own audit log. A webhook message and `watch` say them as how far the client got; [`report`](commands.md#report) has the requests themselves and counts them by the same rule |
+| `sensor` | `true` on every line of a `serve` that runs with `--sensor`: it saw the client's requests for the trap paths alone, so `served`, `writes` and `redirected` say nothing of what the client asked of the app |
+
+**Repeats are counted, not written.** An agent that sends its fake token with every path of a word list would write tens of thousands of lines that say the same. Alerts are alike when the client, signal, level and trap are the same and none names a secret the others had not, however it mixes them; the first 64 secrets count as new, and a line lists its new ones first. The first 20 alike are written, then one a minute, whose `skipped` says how many were left out before it. If none follows, the last count is not written. A line that changes a client's level is always written, and so is anything new: another trap, another secret, another client. The path is not compared, so for every path a client asked for, read the access log.
+
+An id in `ids` ties a returning secret to the trap answer that handed it out. If the alert log cannot be written, the line goes to the process log instead.
+
+**A message the webhook did not take** is written down too, as a line that is no alert and has no client:
+
+```json
+{"v":1,"ts":"2026-12-07T11:20:31.102Z","signal":"not_delivered","alert":"9d1c0e55a7b2","reason":"it answered 404 Not Found","skipped":3}
+```
+
+`alert` is the `id` of the alert the message told, absent for a digest; `reason` is what the webhook answered, or why it was not reached, without its path or query, and for mail the server's reply, which may name the addresses. A message that confirmed a client always gets its line. The others get one a minute at most, since a webhook that is down loses every alert of a flood: `skipped` counts those lost before it, since the last such line, that have none of their own. So the lines and their `skipped` add up to every message lost, a minute after the last at the latest. `watch` shows these lines, and `report` says how many messages they stand for. [`baitwire webhook --resend`](commands.md#webhook) sends again what `serve` still holds.
+
+## Webhook messages
+
+With `--webhook`, the alerts also go to an address of yours, best effort. What is sent depends on `--webhook-format`:
+
+| Format | The address | What is sent |
+|---|---|---|
+| `json` | any `http(s)` URL | The alert line as it is, `application/json`, every line |
+| `slack` | a Slack incoming webhook; Mattermost and Rocket.Chat take the same, and Discord at its webhook URL plus `/slack` | `{"text": …}` |
+| `discord` | a Discord webhook | `{"content": …}`, which mentions no one |
+| `telegram` | `https://api.telegram.org/botTOKEN/sendMessage?chat_id=ID`, with `&message_thread_id=N` for a topic | A message from your bot to that chat, with no link preview |
+| `ntfy` | a topic, `https://ntfy.sh/TOPIC` or on a server of your own; a token goes in the URL as `?auth=` | The text, with a title; priority `urgent` for a confirmation, `low` for a digest |
+| `email` | `smtp://USER:PASSWORD@HOST:587/?from=ADDRESS&to=ADDRESS`, or `smtps://` for TLS from the start (port 465); `to` may be given more than once | One mail per message. Over `smtp://` the connection turns to TLS where the server offers it, and a password is sent only over TLS or to this machine |
+
+Every format but `json` is a message for a person:
+
+```text
+baitwire: `10.91.0.78` (now confirmed, was suspect) sent back a fake secret it was given: `GET /users/v1/internal/export`. Proof: that value was made for this client alone. Since its first alert, 1m12s ago, the app answered 43 of its requests, 2 of them write requests it accepted. It is still served: baitwire only alerts until serve runs with --policy block. baitwire report tells what it did.
+```
+
+On a line that raises the client's level, the message says after its first sentence what the line's `evidence` is worth, as `watch` does under such a line: `A hint: scanners and crawlers ask for such paths too.` for a trap read, `Proof: that value was made for this client alone.` for a fake secret sent back. The sentences after that are only on the message that confirms a client: how far it got since its first alert (the line's `since`, `served`, `writes` and `redirected`), and what becomes of it, which with `--policy block` reads `It is blocked from now on.` The method and path are what the client sent, so a message writes them percent-encoded, as a URL carries them, past letters, digits and `-._~$+,/:;=`, and cuts them at 200 bytes: a client cannot mention anyone, add a link or a line, or end the code they sit in. A Discord message also allows no mentions. The alert log keeps them whole.
+
+A message goes for a line that changes a client's level or releases it, and otherwise for the first of each signal from a client in an hour; and not faster than one every 3 s (confirmations aside), so a service's rate limit keeps room for confirmations. A line that was dropped or failed does not count as told: the client's next one like it goes. `json` is sent every line.
+
+**Fewer messages.** On a public address scanners read `/.env` all day, and each is a `suspect` message. `--webhook-level confirmed` sends only the line that confirms a client, and the release of one. `--webhook-digest 24h` then sends one message a day with the rest:
+
+```text
+baitwire, the last 24h: 5,812 requests, 37 alerts. 14 clients read a trap and did no more (suspect). Confirmed: `203.0.113.24`. Most read: `/.env` (9), `/.git/config` (4), `/backup/` (2).
+```
+
+It counts from when `serve` started or last sent one, names at most five confirmed clients and five traps, and is sent whatever the level: a channel that hears only of confirmations is as silent for weeks as one whose proxy has stopped. If messages did not arrive in that time, an earlier digest among them, it ends with how many: `3 messages did not reach this address in that time; the alert log has every alert, and baitwire webhook --resend sends again what serve still holds.` As `json` it is a line with `"signal":"digest"` and the fields `period_seconds`, `requests`, `alerts`, `suspect`, `confirmed`, `confirmed_clients`, `traps` and `not_delivered`; it is not written to the alert log.
+
+Whatever the format:
+- a 5 s timeout per POST, and 20 s for a mail;
+- a queue of 256 alerts, and lines are dropped from the webhook, never from the log, when the queue is full;
+- a line that raises a client to `confirmed` waits in a queue of 64 of its own and is sent before the others, so a flood of trap reads cannot crowd it out. A confirmed client's later lines wait with the rest;
+- such a line is sent again, up to twice, when the endpoint answers 429 or 5xx or not at all, after the seconds its `Retry-After` asks (at most 30). Other lines are sent once;
+- a redirect is not followed and is logged as a failure: give the address the endpoint answers at;
+- an error in reaching the endpoint is logged without its URL, since the URL is a secret;
+- a line that was not delivered, after its tries or because the queue was full, is noted in the [alert log](#alert-log) and held to be sent again: [`baitwire webhook`](commands.md#webhook).
+
+[`init`](commands.md#init) asks for the address, sends a first message to show that it works, and keeps it in a file beside the plan. Later, `baitwire webhook --test` sends one at any time, from the `serve` that runs: `baitwire: a test message, sent by its operator. Alerts arrive here.`
+
+## Access log
+
+One JSON object per request, traps included:
+
+```json
+{"v":1,"ts":"...","client":"10.91.0.78","method":"GET","path":"/.env","query":"","status":200,"bytes":214,"dur_ms":3,"ua":"curl/8.23.0"}
+```
+
+`v` is the version of the access log's lines, `1`: see [Log versions](#log-versions).
+
+`query` holds the names of the query's parameters and `*` for each value: `/reset?token=k3x9&next=/home` is logged as `token=*&next=*`. A query carries reset tokens, signed URLs and session ids, and this log goes to standard output, and from there to whoever collects logs. A parameter with nothing after its name is written as `*` whole, since it may be the token itself: `/reset?k3x9`, and a base64 token, whose padding reads as a name with an empty value (`dG9rZW4=`). `--log-query-values` writes the query as it was sent. The path is always written whole, so a token in a path (`/reset/k3x9`) is logged.
+
+The method, path, query and `ua` keep at most their first KiB each, so a long request writes a short line.
+
+An answer cut off midway, because the app's body ended before its `Content-Length` or the client went away, still gets its line, with `"aborted":true` and the `bytes` sent before it stopped.
+
+Every line of a `serve` that runs with `--sensor` has `"sensor":true`: such a log holds the requests for the trap paths alone, and [`report`](commands.md#report) says so of what it tells from it.
+
+A request for the app from a client above normal has two more fields: `"level"`, the client's level when `serve` passed the request on or refused it, `suspect` or `confirmed`; and `"blocked":true` where it was refused, and the answer is `serve`'s copy of the app's not-found answer. So what [blocking](signals.md#blocking) refused, and what it would have refused had it been on, is in the log itself, whatever status the not-found answer has. A request a trap answered has neither field, nor has `robots.txt`: blocking does not touch those.
+
+## Log versions
+
+Every line of the alert log and of the access log starts with `v`, the version of that log's lines, and so does what a `json` webhook is sent, which is the alert log's line. Each log counts its own; both are at `1`. `v` is a whole number. What reads the logs for you, a shipper, a SIEM's parser, a script, can hold to this:
+
+- **A field may be added under the same number**, and so may a value of `signal` or of `evidence`. A reader passes over a field it does not know, and takes an alert with a signal it does not know as an alert all the same: its `from` and `level` say what it did to the client, whatever it was. Fields such as `skipped` or `aborted` are absent when they have nothing to say, under any number.
+- **The number rises** when a field goes, gets another name, or comes to mean or hold something else: another unit, another type, or another meaning for a value it already had.
+- **A line with no `v`** was written before there was one. It is a line of version 1.
+- **A reader should not guess at a higher number than it knows.** baitwire's own do not: `report` passes such lines over and says how many, also in what `--export` writes; `watch` does not show or count them, says how many a file held when it opened it, and says once when one comes later; and `serve --keep-levels` takes no level from one and says at start how many alerts it left out, since a block read wrongly is worse than one said to be missing. An alert is held to the alert log's number and a request to the access log's, also where one file holds both: an alert is a line with a `signal`. That happens after a step back to an older baitwire; read those lines with the one that wrote them.
+
+A change of version is in the [changelog](../../CHANGELOG.md), with what changed. The lines of version 1 are held by a test for each log, which reads them as they are written: it fails when a field is gone, has another name or another JSON type, or is left out when empty where it was not before. It cannot see a field that keeps its name and type and comes to mean something else: that is for whoever makes the change to see.
+
+[deploy/shipping](../../deploy/shipping/README.md) holds a Vector configuration that reads both logs, checks `v`, and sends them to Elasticsearch or OpenSearch, with the index template they need there.

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Sitemap: https://baitwire.kurnaz.dev/sitemap.xml
+Sitemap: https://baitwire.kurnaz.dev/sitemap-index.xml

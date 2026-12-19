@@ -1,0 +1,102 @@
+# baitwire in front of an app, behind Caddy. README.md beside this file says
+# how to start it, check it and take baitwire out again.
+#
+#   client -> front (Caddy, TLS) -> baitwire -> app
+#
+# Values come from .env, which setup.sh writes. Only the front is published.
+name: baitwire-recipe
+
+services:
+  # The sample app: a page that nginx serves as a file. Put your own app
+  # here, or point --upstream below at it; it needs no published port.
+  app:
+    image: nginx:1.30-alpine
+    volumes: [./shop:/usr/share/nginx/html:ro]
+    networks: [net]
+    restart: unless-stopped
+
+  baitwire:
+    image: ${BAITWIRE_IMAGE:-baitwire:local}
+    build:
+      context: ../..
+      args: {VERSION: local}
+    # --trusted-proxies names the front alone, by the address it is given
+    # below: its X-Forwarded-For is believed, nobody else's.
+    command: >-
+      serve --listen :8080 --upstream http://${APP_ADDRESS:-app:80}
+      --plan /etc/baitwire/plan.json --secret-file /etc/baitwire/secret
+      --alert-log /var/log/baitwire/alerts.jsonl --keep-levels --access-log -
+      --trusted-proxies 10.89.77.2 --admin 127.0.0.1:9091
+      --allow-file /etc/baitwire/allow
+      --public-url ${PUBLIC_URL:-http://localhost} --policy ${POLICY:-observe}
+      ${EXTRA_FLAGS:-}
+    group_add: ["${FILES_GID:?run ./setup.sh first}"] # the group of ./baitwire: setup.sh finds it
+    read_only: true
+    tmpfs: ["/tmp:size=160m,mode=1777"] # report keeps the access log there while it reads it: the image has no other place to write
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # "unhealthy" in docker compose ps: serve gave no answer on its admin
+    # listener three times running, as a process that hangs does. Docker
+    # restarts nothing for that; ./logs.sh health says how it is now.
+    healthcheck:
+      test: [CMD, /baitwire, health, --alive, --admin, "127.0.0.1:9091"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    volumes:
+      - ./baitwire:/etc/baitwire:ro # plan.json, secret and, if you use them, webhook and allow
+      - alerts:/var/log/baitwire # the alert log: a few lines a day, kept across restarts
+    # The access log is the container's output: a line a request, which
+    # Docker keeps to 100 MB here, and drops when the container is made
+    # anew. logs.sh reads both.
+    logging:
+      driver: json-file
+      options: {max-size: 20m, max-file: "5"}
+    networks: [net]
+    depends_on: [app]
+    restart: unless-stopped
+
+  front:
+    image: caddy:2.11-alpine
+    environment:
+      SITE: ${SITE:-:80}
+      PROTO: ${PROTO:-http} # the scheme of PUBLIC_URL: what a request made inside is said to have come with
+      UPSTREAM: ${UPSTREAM:-baitwire:8080} # switch.sh off makes this the app's address
+      FALLBACK: ${FALLBACK:-app:80} # where requests go while UPSTREAM takes no connection
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      net: {ipv4_address: 10.89.77.2}
+    depends_on: [app] # not baitwire: the front answers without it
+    restart: unless-stopped
+
+  # For preflight.sh and switch.sh only: started by them, never by "up".
+  probe:
+    image: ${PROBE_IMAGE:-caddy:2.11-alpine}
+    profiles: [tools]
+    entrypoint: [sh, -c]
+    networks: [net]
+  tool:
+    image: ${BAITWIRE_IMAGE:-baitwire:local}
+    profiles: [tools]
+    group_add: ["${FILES_GID:?run ./setup.sh first}"]
+    volumes: [./baitwire/plan.json:/etc/baitwire/plan.json:ro] # the plan alone: check needs no secret
+    networks: [net]
+
+networks:
+  net:
+    ipam:
+      # The front has a fixed address, which baitwire trusts. The other
+      # containers are given theirs from the upper half, so none takes the
+      # front's, and an address there is never a visitor's. If the subnet is
+      # taken on your host, change it here and in --trusted-proxies.
+      config: [{subnet: 10.89.77.0/24, ip_range: 10.89.77.128/25, gateway: 10.89.77.1}]
+
+volumes:
+  alerts:
+  caddy_data:
+  caddy_config:

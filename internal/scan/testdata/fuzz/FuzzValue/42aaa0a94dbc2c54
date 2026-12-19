@@ -1,0 +1,4 @@
+go test fuzz v1
+string("ConnectionStrings__")
+string("Port=5432")
+string("0")

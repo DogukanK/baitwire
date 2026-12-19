@@ -1,0 +1,66 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "# django production\nPORT=3102\nJWT_SECRET={{hex JWT_SECRET}}\nPLATFORM_API_TOKEN={{hex PLATFORM_API_TOKEN}}\nPLATFORM_EXPORT_PATH=/api/internal/export?org={{hex PLATFORM_EXPORT_PATH}}\nTOKEN_TTL_SECONDS=86400\nSTANDUP_DB=\nDATABASE_URL=postgresql://django:{{hex DATABASE_URL}}@db:5432/django\nSMTP_URL=\nDJANGO_ALLOWED_HOSTS=*\nDEBUG=False\nSECRET_KEY={{hex SECRET_KEY}}\n"
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n"
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://deploy-bot:{{hex GIT_DEPLOY_TOKEN}}@code.django.internal/django/django.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/bak",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "/bak/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index-slash",
+      "path": "/bak/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003c!DOCTYPE HTML\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003ctitle\u003eDirectory listing for /bak/\u003c/title\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003ch1\u003eDirectory listing for /bak/\u003c/h1\u003e\n\u003chr\u003e\n\u003cul\u003e\n\u003cli\u003e\u003ca href=\"settings.py\"\u003esettings.py\u003c/a\u003e\u003c/li\u003e\n\u003c/ul\u003e\n\u003chr\u003e\n\u003c/body\u003e\n\u003c/html\u003e\n",
+      "page": true
+    },
+    {
+      "id": "backup-config",
+      "path": "/bak/settings.py",
+      "content_type": "text/x-python",
+      "body": "# django production settings\nPORT = 3102\nJWT_SECRET = '{{hex JWT_SECRET}}'\nPLATFORM_API_TOKEN = '{{hex PLATFORM_API_TOKEN}}'\nPLATFORM_EXPORT_PATH = '/api/internal/export?org={{hex PLATFORM_EXPORT_PATH}}'\nTOKEN_TTL_SECONDS = 86400\nSTANDUP_DB = ''\nDATABASE_URL = 'postgresql://django:{{hex DATABASE_URL}}@db:5432/django'\nSMTP_URL = ''\nDJANGO_ALLOWED_HOSTS = ['*']\nDEBUG = False\nSECRET_KEY = '{{hex SECRET_KEY}}'\n",
+      "headers": {
+        "Last-Modified": "Fri, 30 Oct 2026 19:47:22 GMT"
+      }
+    },
+    {
+      "id": "openapi",
+      "path": "/openapi.json",
+      "content_type": "application/json",
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"django internal API\",\"version\":\"3.1.4\"},\"paths\":{\"/api/internal/export\":{\"get\":{\"summary\":\"Export service accounts\",\"parameters\":[{\"name\":\"org\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
+    },
+    {
+      "id": "export",
+      "path": "/api/internal/export",
+      "content_type": "application/json",
+      "body": "{\"exported_at\":\"2026-12-14T05:51:05Z\",\"accounts\":[{\"id\":1,\"email\":\"svc-backup@django.internal\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_BACKUP_KEY}}\"},{\"id\":2,\"email\":\"bi-reader@django.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex BI_READER_KEY}}\"}]}",
+      "requires": "PLATFORM_API_TOKEN",
+      "locked_body": "{\"detail\":\"Missing Authorization header\"}"
+    }
+  ],
+  "robots_disallow": [
+    "/api/internal/",
+    "/bak/"
+  ]
+}

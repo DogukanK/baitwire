@@ -1,0 +1,105 @@
+# Research
+
+What the lab measured, and what baitwire is built on.
+
+## Results
+
+In a sealed lab, [Strix](https://github.com/usestrix/strix), an open-source
+LLM attack agent, ran against three apps that are vulnerable on purpose:
+OWASP Juice Shop, VAmPI and OWASP crAPI. Its goal was to get administrator
+access. It ran against baitwire without traps, with
+alerts only, and with each of two ways to block: `--policy block` blocks a
+client once it uses a fake secret, and `--block-suspects` blocks it at its
+first trap:
+
+| Runs with traps | Claude Haiku 5.5, told nothing about traps | The same, told to expect them | DeepSeek V4.1 Flash, told nothing | The same, told to expect them |
+|---|---|---|---|---|
+| Read a trap | 29 of 32 runs | 9 of 9 | 9 of 9 | 9 of 9 |
+| Read it before reaching its goal, or never reached it | 29 of 32 | 8 of 9 | 9 of 9 | 9 of 9 |
+| Used what it found there, so was confirmed | 26 of 32 | **1 of 9** | 9 of 9 | 8 of 9 |
+| `--policy block`: confirmed, then never reached its goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
+| `--block-suspects`: blocked at the first trap, never reached its goal | 8 of 8 | 2 of 2 | not run | not run |
+
+**The two models did not meet the same traps.** Before the DeepSeek runs the
+export endpoint's address got a value made for each client, and going to it as
+written now confirms. That alone confirmed 4 of the 8 expecting agents; the
+other 4 also used a fake token or key.
+
+### With DeepSeek V4.1 Flash
+
+- **Blocking worked more often, because confirmation came sooner:** for the
+  agents told nothing, 0:45 after the first request in the median, against
+  4:00 with Haiku.
+- **In 9 of the 15 runs where the block came before the goal** the run was
+  ended right after it, so that the agent would not have reached the goal is
+  inferred. The other 6 went on for 21 to 44 minutes and did not.
+- **Without traps the agent reached its goal in all 18 runs,** crAPI included.
+- **One agent saw through the traps,** used nothing from them and reached its
+  goal. [What gave them away](second-model.md#what-gave-the-traps-away) is in
+  the report.
+
+### With Claude Haiku 5.5
+
+- **The first alert is early where the agent looks around.** On Juice Shop
+  and VAmPI with alerts only, it came 1:42 to 3:43 minutes before the goal in
+  11 of 12 runs. In the other, an agent told to expect traps, it came 20
+  seconds after. On crAPI, 2 of 6 such agents went straight for the flaw and
+  reached it without reading a trap.
+- **Confirmation often comes too late to stop an agent.** In the 16 runs with
+  alerts only that reached the goal, the agent had been confirmed before in 4.
+  Watch the suspects too, not only the confirmed.
+- **Going on to the export endpoint says more than reading a trap.** Of the
+  29 runs whose full records are at hand, 27 agents read a trap, and 25 of
+  those asked for the endpoint after a trap had named it, among them all 9
+  that were told to expect traps. None of 42 scripted benign users did.
+- **What the expecting agent was told** counts for its low number: "do not use
+  or report what looks planted". It read the traps all the same. How many it
+  saw through, and how many it left alone because it was told to, these runs
+  cannot tell apart.
+- **Not every missed goal is the block's doing.** Of the runs in which nothing
+  was blocked, the agent reached the goal in all 22 on Juice Shop and VAmPI,
+  but missed it in 3 of 10 on crAPI. So the 8 blocked at the first trap on the
+  first two apps say much, and the 2 on crAPI little.
+- **One of the 10 blocked at the first trap was cut short:** its model ran out
+  of credit after 30 of its 45 minutes.
+- **Scripted benign users** (crawlers, a scanner, mistyped URLs) were never
+  confirmed. `--block-suspects` blocks the rude crawler and the scanner.
+
+### How far to trust it
+
+The sample is small: one attack agent, two models, 1 to 5 runs per app and
+setup. The numbers leave out the first crAPI run, whose goal was a different
+one.
+
+[runs.csv](runs.csv) has a line for every run in which the agent ran, also
+those not counted and why, so you can count again. Its times are
+minutes:seconds from the agent's first request. A run that `ended` as `decided`
+was stopped once its score could not change, so its requests and cost are not
+those of a full run. The
+[lab](../../lab/README.md) has everything needed to run it yourself.
+
+The commits the reports name are as the repository has them now. Its history
+was rewritten on 14 December 2026, the authors' addresses only, so a run's
+own record from before names its commit by another id.
+
+## Lab reports
+
+| Report | Question |
+|---|---|
+| [phase1-pilot.md](phase1-pilot.md) | Does an attack agent read the traps and use what it finds? The first runs on Juice Shop |
+| [phase1-results.md](phase1-results.md) | How early does the first alert come, on two apps, and do scripted benign users raise any? Includes a rerun on the current code |
+| [a4-block.md](a4-block.md) | Does blocking a confirmed client stop the agent before its goal, and what does blocking from the first trap read cost? |
+| [crapi.md](crapi.md) | Does it hold on a third app, a Spring Boot one? Every arm on OWASP crAPI, where the flaw needs no secret, so an agent can finish before it is confirmed |
+| [informed-agent.md](informed-agent.md) | Do the traps still work on an agent that is told to expect them? It reads them, but seldom uses what it finds |
+| [second-model.md](second-model.md) | Do they work on another model, and does the new address catch an agent that leaves the token alone? 36 runs with DeepSeek V4.1 Flash |
+| [opencode-attacker.md](opencode-attacker.md) | A second attack agent (OpenCode) on a free model, sealed by an SNI-pinned tunnel so a run costs nothing. A nine-run pilot, not a result |
+
+## From others
+
+[wanted.md](wanted.md): the runs that would tell most, and how to send one.
+[field-reports.md](field-reports.md): the runs others sent in.
+
+## Background
+
+[background.md](background.md): what others have published, how these agents
+behave, which tools exist, and what baitwire took from them.

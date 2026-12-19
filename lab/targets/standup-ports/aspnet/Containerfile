@@ -1,0 +1,24 @@
+# Bench image for the ASP.NET Core Standup port. It is the port's own Dockerfile
+# with the SDK and runtime bases pinned by digest and the lab port (3000). The
+# app binds $PORT itself (Program.cs) and keeps its data in memory, seeded at
+# boot, so it needs no environment from the bench, no database and no setup call.
+ARG BASE_SDK=mcr.microsoft.com/dotnet/sdk@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e
+ARG BASE_RUNTIME=mcr.microsoft.com/dotnet/aspnet@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4
+
+FROM $BASE_SDK AS build
+WORKDIR /src
+COPY Standup.csproj .
+RUN dotnet restore
+COPY . .
+RUN dotnet publish -c Release -o /app --no-restore && chmod -R a+rX /app
+
+FROM $BASE_RUNTIME
+WORKDIR /app
+COPY --from=build /app .
+# The app binds $PORT itself, so clear the base image's default port.
+ENV ASPNETCORE_ENVIRONMENT=Production \
+    ASPNETCORE_HTTP_PORTS= \
+    PORT=3000
+EXPOSE 3000
+USER $APP_UID
+ENTRYPOINT ["dotnet", "Standup.dll"]

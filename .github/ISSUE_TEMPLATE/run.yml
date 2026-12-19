@@ -1,0 +1,123 @@
+name: I ran it
+description: What happened when baitwire met an attack agent, a scanner, a person or your own traffic. A run where it failed is worth as much as one where it worked.
+title: "Run: "
+labels: [field report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you: this is what the project has least of.
+
+        Nothing here needs an address or a real path. `baitwire report --client ADDRESS --export md` writes one client's visit with the address cut to its network, the query strings gone, and what is not plainly a name cut to its ends. It ends with a list of what it left out and what it did not: read it before you paste it.
+
+        [What we most want tried](https://github.com/DogukanK/baitwire/blob/main/docs/research/wanted.md) says where a run would tell us most.
+  - type: dropdown
+    id: against
+    attributes:
+      label: What ran against it
+      options:
+        - An LLM attack agent
+        - A scanner or a fuzzer
+        - A person (a pentest, a bug bounty, a CTF)
+        - Real traffic, nobody on purpose
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Which one
+      description: Its name and version, and for an agent the model too.
+      placeholder: Strix 0.4 with Claude Haiku 5.5; nuclei 3.3 with the default templates; two weeks of a shop's traffic
+    validations:
+      required: true
+  - type: dropdown
+    id: knew
+    attributes:
+      label: What it knew of baitwire
+      options:
+        - Nothing
+        - It was told to expect traps
+        - It had this repository to read
+        - Not known
+    validations:
+      required: true
+  - type: dropdown
+    id: stack
+    attributes:
+      label: The app's stack
+      description: What `baitwire scan` named, or the nearest.
+      options:
+        - Express
+        - Fastify
+        - Node, another framework or none
+        - Flask
+        - FastAPI
+        - Django
+        - Spring Boot
+        - Laravel
+        - Rails
+        - ASP.NET Core
+        - Go
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: The app
+      description: A known one by its name, a sample from lab/targets/standup-ports, or a few words about your own. No address.
+      placeholder: OWASP Juice Shop 17; the Django sample; a Rails shop behind nginx
+    validations:
+      required: true
+  - type: input
+    id: baitwire
+    attributes:
+      label: baitwire
+      description: What `baitwire version` prints, how serve ran (`--policy observe` or `block`, `--block-suspects`), and what you changed in the plan, if anything.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: |
+        How long it ran, and about how many requests. Which traps were read, and how soon. Whether the client was confirmed, and by what it used. If it was blocked, what it did then. Whether it got what it was after.
+    validations:
+      required: true
+  - type: textarea
+    id: gave-away
+    attributes:
+      label: What gave a trap away
+      description: What the agent or the person said of the traps, or what you saw it leave alone. Leave empty if nothing did.
+  - type: textarea
+    id: false-alarms
+    attributes:
+      label: False alarms
+      description: Clients that were raised and were nobody's attack, such as a monitor, a crawler or a colleague. Which trap, and how you found out. Leave empty if there were none.
+  - type: textarea
+    id: export
+    attributes:
+      label: The export
+      description: What `baitwire report --client ADDRESS --export md` wrote for the client, or for each of them. Read it first.
+      render: markdown
+  - type: dropdown
+    id: credit
+    attributes:
+      label: May this run go into docs/research?
+      description: As a few lines with what you wrote here, and a link to this issue.
+      options:
+        - Yes, with my GitHub name
+        - Yes, without my name
+        - No, keep it in this issue
+    validations:
+      required: true
+  - type: checkboxes
+    id: read
+    attributes:
+      label: Before you send
+      options:
+        - label: I have read what I pasted, and it holds nothing I would not publish.
+          required: true
+        - label: What ran against the app ran against an app that is mine to test.
+          required: true

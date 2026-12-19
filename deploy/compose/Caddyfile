@@ -1,0 +1,51 @@
+# The front: it ends TLS and passes every request on, uncached. Caddy sets
+# X-Forwarded-For, -Host and -Proto to what it saw and drops a client's own.
+#
+# Every request goes to baitwire. One that finds no baitwire to connect to
+# goes to FALLBACK instead, which is the app itself: the site stays up,
+# without traps. Nothing is remembered from one request to the next. With
+# Caddy's own count of failures (fail_duration), a client that breaks off
+# an upload takes baitwire out of the path for every client, a blocked one
+# too: tried, and it did.
+(to_baitwire) {
+	transport http {
+		dial_timeout 250ms # what each request waits while baitwire is gone: a stopped container does not refuse a connection, it is silent
+	}
+}
+(without_baitwire) {
+	# "dial tcp" starts the error of a connection that was not made, so
+	# nothing of the request was sent yet. Any other error stays an error:
+	# the request may have reached the app through baitwire already.
+	@gone expression `{err.message}.startsWith("dial tcp")`
+}
+
+# SITE is a host name for HTTPS with a certificate Caddy gets by itself
+# (shop.example), or :80 for plain HTTP while you try it.
+{$SITE} {
+	encode gzip # here, not in the app: traps and the app's answers come compressed alike
+	reverse_proxy {$UPSTREAM} {
+		import to_baitwire
+	}
+	handle_errors 502 504 {
+		import without_baitwire
+		reverse_proxy @gone {$FALLBACK}
+	}
+}
+
+# The same, for preflight.sh and switch.sh, which ask from inside the
+# Compose network: this port is not published. A request here is said to
+# have come with the public URL's scheme, so that an app which sends plain
+# HTTP on to HTTPS answers it as it answers a visitor.
+:8081 {
+	encode gzip
+	reverse_proxy {$UPSTREAM} {
+		import to_baitwire
+		header_up X-Forwarded-Proto {$PROTO}
+	}
+	handle_errors 502 504 {
+		import without_baitwire
+		reverse_proxy @gone {$FALLBACK} {
+			header_up X-Forwarded-Proto {$PROTO}
+		}
+	}
+}

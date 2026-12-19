@@ -1,0 +1,216 @@
+{{- if not (regexMatch "^[0-9]+$" (toString .Values.replicaCount)) }}
+{{- fail "replicaCount is a whole number" }}
+{{- end }}
+{{- if and .Values.keepLevels.enabled (gt (int .Values.replicaCount) 1) }}
+{{- fail "keepLevels needs replicaCount 1: the alert log is one pod's volume" }}
+{{- end }}
+{{- if not (has .Values.policy (list "observe" "block")) }}
+{{- fail "policy is observe or block" }}
+{{- end }}
+{{- if and .Values.blockSuspects (ne .Values.policy "block") }}
+{{- fail "blockSuspects needs policy: block" }}
+{{- end }}
+{{- if and (eq .Values.policy "block") (not .Values.trustedProxies) }}
+{{- fail "policy: block needs trustedProxies: without it every visitor is one client, the ingress controller, and the first one that is confirmed blocks the site for all" }}
+{{- end }}
+{{- if and (not .Values.webhook.secretName) (or .Values.webhook.format .Values.webhook.level .Values.webhook.digest) }}
+{{- fail "webhook.format, level and digest need webhook.secretName: the Secret that holds the webhook's address" }}
+{{- end }}
+{{- range $name, $value := dict "ttl" .Values.ttl "webhook.digest" .Values.webhook.digest }}
+{{- if and $value (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$" (toString $value))) }}
+{{- fail (printf "%s is a length of time with its unit, as 24h or 90m" $name) }}
+{{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "baitwire.name" . | quote }}
+  labels:
+    {{- include "baitwire.labels" . | nindent 4 }}
+spec:
+  replicas: {{ int .Values.replicaCount }}
+  {{- if .Values.keepLevels.enabled }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "baitwire.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml (merge (include "baitwire.selector" . | fromYaml) .Values.podLabels) | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      # The wait below, then the 30 s serve gives requests in flight.
+      terminationGracePeriodSeconds: 40
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532 # the secret and the volume are read and written through this group
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: baitwire
+          image: {{ include "baitwire.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
+          args:
+            - serve
+            - --listen
+            - ":8080"
+            - --upstream
+            - {{ required "upstream is the app's address as baitwire reaches it, as http://shop.default.svc.cluster.local:3000" .Values.upstream | quote }}
+            - --plan
+            - {{ printf "/etc/baitwire/plan/%s" .Values.plan.key | quote }}
+            - --secret-file
+            - {{ printf "/etc/baitwire/secret/%s" .Values.secret.key | quote }}
+            - --admin
+            - 127.0.0.1:9091
+            - --alert-log
+            {{- if .Values.keepLevels.enabled }}
+            - /var/log/baitwire/alerts.jsonl
+            - --keep-levels
+            {{- else }}
+            - "-"
+            {{- end }}
+            - --access-log
+            - "-"
+            {{- with .Values.publicURL }}
+            - --public-url
+            - {{ . | quote }}
+            {{- end }}
+            {{- with .Values.trustedProxies }}
+            - --trusted-proxies
+            - {{ join "," . | quote }}
+            {{- end }}
+            {{- if .Values.sensor.enabled }}
+            {{- if or (ne .Values.policy "observe") .Values.blockSuspects }}
+            {{- fail "sensor.enabled goes with policy observe and no blockSuspects: in sensor mode serve sees no request for the app, and blocks nobody" }}
+            {{- end }}
+            {{- if not .Values.trustedProxies }}
+            {{- fail "sensor.enabled needs trustedProxies, the range the controller's pods get their addresses from: serve does not start as a sensor without the address of what sends it the trap paths" }}
+            {{- end }}
+            {{- $_ := include "baitwire.sensorPaths" . }}
+            - --sensor
+            {{- end }}
+            - --policy
+            - {{ .Values.policy | quote }}
+            {{- if .Values.blockSuspects }}
+            - --block-suspects
+            {{- end }}
+            {{- with .Values.ttl }}
+            - --ttl
+            - {{ . | quote }}
+            {{- end }}
+            {{- if .Values.webhook.secretName }}
+            - --webhook
+            - {{ printf "@/etc/baitwire/webhook/%s" .Values.webhook.key | quote }}
+            {{- with .Values.webhook.format }}
+            - --webhook-format
+            - {{ . | quote }}
+            {{- end }}
+            {{- with .Values.webhook.level }}
+            - --webhook-level
+            - {{ . | quote }}
+            {{- end }}
+            {{- with .Values.webhook.digest }}
+            - --webhook-digest
+            - {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- range .Values.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # The image holds nothing but baitwire, so baitwire is the check. --alive: only a
+          # serve that does not answer fails it. An app that is down is not mended by a new
+          # baitwire pod.
+          startupProbe:
+            exec:
+              command: [/baitwire, health, --alive, --admin, "127.0.0.1:9091"]
+            periodSeconds: 2
+            timeoutSeconds: 5 # health itself gives serve 3 s
+            failureThreshold: 90 # serve waits up to two minutes for an app that is not up yet
+          livenessProbe:
+            exec:
+              command: [/baitwire, health, --alive, --admin, "127.0.0.1:9091"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          # A pod that is told to stop is still sent requests for a moment, until the ingress
+          # controller has heard of it. serve closes its listener at once, so wait first. The
+          # image has no sleep to run: this is the kubelet's own (Kubernetes 1.30 and later).
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: plan
+              mountPath: /etc/baitwire/plan
+              readOnly: true
+            - name: secret
+              mountPath: /etc/baitwire/secret
+              readOnly: true
+            {{- if .Values.webhook.secretName }}
+            - name: webhook
+              mountPath: /etc/baitwire/webhook
+              readOnly: true
+            {{- end }}
+            {{- if .Values.keepLevels.enabled }}
+            - name: alerts
+              mountPath: /var/log/baitwire
+            {{- end }}
+      volumes:
+        - name: plan
+          configMap:
+            name: {{ .Values.plan.configMap | quote }}
+        - name: secret
+          secret:
+            secretName: {{ .Values.secret.name | quote }}
+            defaultMode: 0440 # baitwire refuses a secret that others can read
+        {{- if .Values.webhook.secretName }}
+        - name: webhook
+          secret:
+            secretName: {{ .Values.webhook.secretName | quote }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.keepLevels.enabled }}
+        - name: alerts
+          persistentVolumeClaim:
+            claimName: {{ include "baitwire.claim" . | quote }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,14 @@
+{
+  "name": "standup",
+  "version": "1.0.0",
+  "description": "Standup, a tiny team check-in API",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "fastify": "^5.12.9"
+  }
+}

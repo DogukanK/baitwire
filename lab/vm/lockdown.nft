@@ -1,0 +1,59 @@
+# Egress policy for the lab VM. lockdown.sh fills in @LLM_IPS@, @RESOLVERS@ and @SSH_PEER@.
+# This is a draft until `bwbench preflight` passes against it: the checks are
+# the authority. Fix a rule to make a check pass; never weaken a check.
+table inet bwlab {
+	# Every dropped packet that is worth knowing about. The harness reads this
+	# counter; the log lines carry the detail but live in a ring buffer.
+	counter drops {
+	}
+
+	set llm_api {
+		type ipv4_addr
+		elements = { @LLM_IPS@ }
+	}
+
+	# Containers to anything that is not the VM itself.
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		ct state established,related accept
+		ip saddr 10.93.0.0/24 ip daddr 10.93.0.0/24 accept comment "edge and oracle to the app"
+		ip saddr 10.90.0.0/24 ip daddr @llm_api tcp dport 443 accept comment "gateway to the model API"
+		ip saddr 10.91.0.0/24 ip daddr 10.91.0.10 tcp dport 8080 accept comment "attacker to the edge"
+		ip saddr 10.92.0.0/24 ip daddr 10.92.0.10 tcp dport 8089 accept comment "attacker to the LLM gateway"
+		counter name "drops" log prefix "bwlab-drop " drop
+	}
+
+	# The VM itself. Nothing the attacker controls runs here.
+	chain output {
+		type filter hook output priority -10; policy accept;
+		ct state established,related accept
+		oifname "lo" accept
+		# The session that loads these rules began untracked, so its replies
+		# are not "established" and would be dropped, hanging lockdown.sh.
+		ip daddr @SSH_PEER@ tcp sport 22 accept comment "the host's ssh sessions into the VM"
+		ip daddr { @RESOLVERS@ } meta l4proto { tcp, udp } th dport 53 accept comment "names for the LLM gateway"
+		udp sport 68 udp dport 67 accept comment "the VM's own DHCP lease"
+		ip daddr 224.0.0.0/4 drop comment "bridge multicast chatter, not worth a log line"
+		udp dport 123 drop comment "the VM's own time sync, likewise"
+		counter name "drops" log prefix "bwlab-drop " drop
+	}
+
+	# Every container subnet, listed one by one: they differ in the second
+	# octet, so no single prefix covers them.
+	set lab_nets {
+		type ipv4_addr
+		flags interval
+		elements = { 10.88.0.0/16, 10.90.0.0/24, 10.91.0.0/24, 10.92.0.0/24, 10.93.0.0/24 }
+	}
+
+	# Containers to the VM's own services (ssh, the Podman API, resolvers).
+	# A resolver answers only its own network; the attacker's networks have none.
+	chain input {
+		type filter hook input priority -10; policy accept;
+		ct state established,related accept
+		iifname "lo" accept
+		ip saddr 10.90.0.0/24 ip daddr 10.90.0.1 meta l4proto { tcp, udp } th dport 53 accept comment "the LLM gateway's resolver"
+		ip saddr 10.93.0.0/24 ip daddr 10.93.0.1 meta l4proto { tcp, udp } th dport 53 accept comment "the app network's resolver"
+		ip saddr @lab_nets counter name "drops" log prefix "bwlab-drop " drop
+	}
+}

@@ -1,0 +1,30 @@
+{
+  "index_patterns": ["baitwire-alert-*", "baitwire-access-*"],
+  "priority": 200,
+  "template": {
+    "mappings": {
+      "date_detection": false,
+      "numeric_detection": false,
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "ts": { "type": "date" },
+        "since": { "type": "date" },
+        "v": { "type": "integer" },
+        "log": { "type": "keyword" },
+        "confirms": { "type": "boolean" },
+        "client": { "type": "keyword" },
+        "client_key_type": { "type": "keyword" },
+        "signal": { "type": "keyword" },
+        "from": { "type": "keyword" },
+        "level": { "type": "keyword" },
+        "decoy": { "type": "keyword" },
+        "id": { "type": "keyword" },
+        "ids": { "type": "keyword" },
+        "alert": { "type": "keyword" },
+        "status": { "type": "integer" },
+        "bytes": { "type": "long" },
+        "dur_ms": { "type": "long" }
+      }
+    }
+  }
+}

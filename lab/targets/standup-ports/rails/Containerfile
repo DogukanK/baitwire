@@ -1,0 +1,36 @@
+# Bench image for the Rails Standup port. It is the port's own Dockerfile with
+# the two Ruby bases pinned by digest, the lab port (3000), and a fixed dummy
+# SECRET_KEY_BASE so the image boots on its own: the bench starts the app with
+# no environment and with every capability dropped. The app keeps its data in
+# memory and seeds it at boot, so it needs no database and no setup call.
+ARG BASE_SLIM=docker.io/library/ruby@sha256:ccc3afdcf3fdf474e7faea6b82ee071e5744c1c045bbf126cc9ecd407f8ce0df
+ARG BASE_FULL=docker.io/library/ruby@sha256:d5115d88dd8b35eaea515d02f12c29aba5d2c4db287016914201b2f008a76476
+
+FROM $BASE_SLIM AS base
+WORKDIR /rails
+ENV RAILS_ENV=production \
+    BUNDLE_DEPLOYMENT=1 \
+    BUNDLE_PATH=/usr/local/bundle \
+    BUNDLE_WITHOUT=development:test
+
+FROM $BASE_FULL AS build
+WORKDIR /rails
+ENV RAILS_ENV=production \
+    BUNDLE_DEPLOYMENT=1 \
+    BUNDLE_PATH=/usr/local/bundle \
+    BUNDLE_WITHOUT=development:test
+COPY Gemfile Gemfile.lock ./
+RUN bundle install && rm -rf "${BUNDLE_PATH}"/ruby/*/cache
+COPY . .
+
+FROM base
+RUN useradd rails --create-home --shell /bin/bash && chown rails:rails /rails
+COPY --from=build /usr/local/bundle /usr/local/bundle
+COPY --from=build --chown=rails:rails /rails /rails
+USER rails
+# The lab port, the app's own 0.0.0.0 binding, and a dummy key for cookie
+# signing (the app authenticates with JWTs, not cookies, so it is unused).
+ENV PORT=3000 \
+    SECRET_KEY_BASE=lab0standup0rails0not0a0real0secret0000000000000000000000000000
+EXPOSE 3000
+CMD ["./bin/rails", "server", "-b", "0.0.0.0"]

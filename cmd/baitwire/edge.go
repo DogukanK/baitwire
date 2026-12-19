@@ -1,0 +1,695 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/DogukanK/baitwire/internal/guard"
+)
+
+// edgeCmd writes the piece of an edge's configuration that sends the
+// plan's trap paths, and nothing else, to baitwire: sensor mode, for a
+// site that will not put a proxy in front of every request.
+func edgeCmd(args []string, stdout io.Writer) error {
+	fs := flags("edge")
+	planFile := fs.String("plan", "baitwire-plan.json", "the trap plan: its paths are the ones sent to baitwire")
+	kind := fs.String("for", "", "what routes the requests: nginx, caddy, worker (a Cloudflare Worker), on Kubernetes ingress, httproute or helm (values for the chart), or paths for the bare list")
+	to := fs.String("to", "", "where serve listens, as the edge reaches it: host:port for nginx and caddy (127.0.0.1:8080 if left out), an https:// URL for worker, baitwire's Service as NAME:PORT for ingress and httproute (baitwire:80 if left out)")
+	host := fs.String("host", "", "for ingress and httproute, which need it: the site's name, as the app's own Ingress or route has it, shop.example or *.shop.example")
+	class := fs.String("class", "", "for ingress: its ingressClassName, as the app's own Ingress has it")
+	tls := fs.String("tls", "", "for ingress: the Secret with the site's certificate, as the app's own Ingress names it under tls")
+	gateway := fs.String("gateway", "", "for httproute: the Gateway the site is on, as NAME or NAMESPACE/NAME")
+	app := fs.String("app", "", "where the app listens, as host:port (for nginx and caddy): with it a trap path's request goes to the app while serve cannot be reached, so robots.txt stays up and a trap is the app's not-found answer; without it those paths answer 502 meanwhile")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(*planFile)
+	if err != nil {
+		return err
+	}
+	plan, err := guard.ParsePlan(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", *planFile, err)
+	}
+	paths := trapPaths(plan)
+	if len(paths) == 0 {
+		return fmt.Errorf("%s has no trap: there is nothing to route", *planFile)
+	}
+	if k := *kind; k != "ingress" && k != "httproute" {
+		for _, f := range []struct{ name, value, what string }{
+			{"--host", *host, "an Ingress or an HTTPRoute, with --for ingress or --for httproute"},
+			{"--class", *class, "an Ingress, with --for ingress"},
+			{"--tls", *tls, "an Ingress, with --for ingress"},
+			{"--gateway", *gateway, "an HTTPRoute, with --for httproute"},
+		} {
+			if f.value != "" {
+				return fmt.Errorf("%s is for %s", f.name, f.what)
+			}
+		}
+	}
+	switch *kind {
+	case "paths":
+		if *to != "" || *app != "" {
+			return errors.New("--to and --app name where the paths are sent, and --for paths only lists them")
+		}
+		for _, p := range paths {
+			fmt.Fprintln(stdout, p)
+		}
+		return nil
+	case "ingress", "httproute", "helm":
+		if *app != "" {
+			return errors.New("--app is for nginx and caddy: an Ingress or a route has one place to send a path, and while baitwire's pods are away the trap paths answer as the controller answers for a Service with no pod")
+		}
+		for _, p := range paths {
+			if why := notRouted(p); why != "" {
+				return fmt.Errorf("the trap path %q %s, and is not written as an exact path, which a controller would read in its own way: take the trap out of the plan, or write its route by hand", p, why)
+			}
+		}
+		if *kind == "helm" {
+			if *to != "" {
+				return errors.New("--to names baitwire's Service, and the chart knows its own: --for helm writes the paths as values")
+			}
+			helmEdge(stdout, madeBy(*planFile, *kind, "", ""), paths)
+			return nil
+		}
+		if *to == "" {
+			*to = "baitwire:80"
+		}
+		service, port, ok := strings.Cut(*to, ":")
+		n, err := strconv.Atoi(port)
+		if !ok || !dnsLabel(service) || err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("--to is baitwire's Service and its port, as baitwire:80, got %q", *to)
+		}
+		if *host != "" && !hostName(*host) {
+			return fmt.Errorf("--host is the site's name, as shop.example or *.shop.example, got %q", *host)
+		}
+		// Rules with no name are for every site the controller serves, and
+		// with Traefik they come before each site's own.
+		needsHost := func(object string) error {
+			if *host != "" {
+				return nil
+			}
+			return fmt.Errorf("--for %s needs --host, the site's name as the app's own %s has it: rules without one would take these paths from every site on the controller, or lose to a rule that names the site. Where the controller has one site and no name for it, take the name out of what is written", *kind, object)
+		}
+		made := "baitwire edge --plan " + cmdWord(*planFile) + " --for " + *kind + " --to " + *to
+		if *host != "" {
+			made += " --host " + cmdWord(*host)
+		}
+		if *kind == "ingress" {
+			if *gateway != "" {
+				return errors.New("--gateway is for --for httproute: an Ingress names its controller with --class")
+			}
+			if *class != "" && !dnsName(*class) {
+				return fmt.Errorf("--class is the ingressClassName, as traefik, got %q", *class)
+			}
+			if *tls != "" && (!dnsName(*tls) || *host == "") {
+				return fmt.Errorf("--tls is the Secret with the certificate for --host, as shop-tls with --host shop.example, got %q", *tls)
+			}
+			if *class != "" {
+				made += " --class " + *class
+			}
+			if *tls != "" {
+				made += " --tls " + *tls
+			}
+			if err := needsHost("Ingress"); err != nil {
+				return err
+			}
+			ingressEdge(stdout, made, service, n, *host, *class, *tls, paths)
+			return nil
+		}
+		if *class != "" || *tls != "" {
+			return errors.New("--class and --tls are for --for ingress: a route is on the Gateway that --gateway names, which has the certificate")
+		}
+		namespace, name, both := strings.Cut(*gateway, "/")
+		if !both {
+			namespace, name = "", *gateway
+		}
+		if !dnsName(name) || both && !dnsLabel(namespace) {
+			return fmt.Errorf("--gateway is the Gateway the site is on, as web or gateways/web, got %q", *gateway)
+		}
+		if len(paths) > routeRules*routeMatches {
+			return fmt.Errorf("%d trap paths are more than one HTTPRoute holds (%d): write a second route by hand for the rest", len(paths), routeRules*routeMatches)
+		}
+		if err := needsHost("route"); err != nil {
+			return err
+		}
+		httpRouteEdge(stdout, made+" --gateway "+*gateway, service, n, *host, namespace, name, paths)
+		return nil
+	case "nginx", "caddy":
+		if *to == "" {
+			*to = defaultListen
+		}
+		if !hostPort(*to) {
+			return fmt.Errorf("--to is where serve listens, as host:port, got %q", *to)
+		}
+		if *app != "" && !hostPort(*app) {
+			return fmt.Errorf("--app is where the app listens, as host:port, got %q", *app)
+		}
+		if *app == *to {
+			return fmt.Errorf("--app and --to are both %s: one is the app's address, the other serve's", *to)
+		}
+		// A path goes into the configuration as it is: one that would end a
+		// word there, or start a variable or a pattern, is not written at
+		// all. Nor is one with a percent sign: the plan has the path as it is
+		// sent, and nginx and Caddy match it decoded.
+		for _, p := range paths {
+			if i := special(p); i >= 0 {
+				return fmt.Errorf("the trap path %q has a character that a %s configuration does not take as a plain part of a path (%q): take the trap out of the plan, or write its route by hand", p, *kind, p[i])
+			}
+		}
+		made := madeBy(*planFile, *kind, *to, *app)
+		if *kind == "nginx" {
+			nginxEdge(stdout, made, *to, *app, paths)
+		} else {
+			caddyEdge(stdout, made, *to, *app, paths)
+		}
+		return nil
+	case "worker":
+		if *app != "" {
+			return errors.New("--app is for nginx and caddy: a Worker sends what serve does not take to your origin, which it knows")
+		}
+		u, err := url.Parse(*to)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.User != nil || u.Fragment != "" {
+			return fmt.Errorf("--to is where a Cloudflare Worker reaches serve, as https://HOST, got %q", *to)
+		}
+		workerEdge(stdout, madeBy(*planFile, *kind, "https://"+u.Host, ""), "https://"+u.Host, paths)
+		return nil
+	case "":
+		return errors.New("--for says what routes the requests: nginx, caddy, worker, ingress, httproute, helm, or paths")
+	}
+	return fmt.Errorf("--for is nginx, caddy, worker, ingress, httproute, helm or paths, got %q", *kind)
+}
+
+// special finds in a word the first character that would not stand in an
+// nginx or Caddy configuration as a plain part of it: one that ends a
+// word there or a line, or starts a variable, a pattern or a comment. -1
+// if it has none.
+func special(s string) int {
+	return strings.IndexFunc(s, func(r rune) bool { return r <= ' ' || r > '~' || strings.ContainsRune("\"'`\\$;{}#*%", r) })
+}
+
+// hostPort tells an address that can stand in a configuration as it is.
+func hostPort(s string) bool {
+	host, port, err := net.SplitHostPort(s)
+	return err == nil && host != "" && port != "" && special(s) < 0 && !strings.Contains(s, "/")
+}
+
+// madeBy is the command that made a piece, for the comment at its head:
+// run again, it makes the same piece. A word that would not stand on a
+// comment's line as it is, as a file name with a line break in it, is
+// written quoted.
+func madeBy(plan, kind, to, app string) string {
+	made := "baitwire edge --plan " + cmdWord(plan) + " --for " + kind
+	if to != "" {
+		made += " --to " + cmdWord(to)
+	}
+	if app != "" {
+		made += " --app " + cmdWord(app)
+	}
+	return made
+}
+
+// cmdWord is a word of a command as it stands on a comment's line: quoted
+// where it would not stand there as it is.
+func cmdWord(s string) string {
+	if special(s) >= 0 {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// trapPaths are the paths serve answers itself with this plan, in order:
+// each trap's, without the query some are for, and robots.txt where the
+// plan adds to it.
+func trapPaths(plan *guard.Plan) []string {
+	var paths []string
+	if len(plan.RobotsDisallow) > 0 {
+		paths = append(paths, "/robots.txt")
+	}
+	for _, d := range plan.Decoys {
+		p, _, _ := strings.Cut(d.Path, "?")
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
+}
+
+// edgeHead is what each piece starts with, as comments in its own syntax.
+func edgeHead(w io.Writer, mark, made string, lines ...string) {
+	fmt.Fprintf(w, "%s baitwire, sensor mode: these paths, the plan's traps, go to baitwire, and\n", mark)
+	fmt.Fprintf(w, "%s every other request goes where it went before. Made by\n", mark)
+	fmt.Fprintf(w, "%s   %s\n", mark, made)
+	fmt.Fprintf(w, "%s Make it again when the plan changes: a trap that is not routed here is\n", mark)
+	fmt.Fprintf(w, "%s never served.\n", mark)
+	for _, l := range lines {
+		fmt.Fprintln(w, strings.TrimRight(mark+" "+l, " "))
+	}
+}
+
+func nginxEdge(w io.Writer, made, to, app string, paths []string) {
+	lines := []string{
+		"",
+		"Include it in the server block. serve runs with",
+		"  --sensor --trusted-proxies ADDRESS",
+		"where ADDRESS is the one nginx reaches it from, 127.0.0.1 on one machine,",
+		"and with the app itself as its --upstream, never this server.",
+		"",
+		"A location the server has already for one of these paths, as for",
+		"robots.txt, is a duplicate to nginx, which then will not load: take",
+		"yours out.",
+	}
+	if app == "" {
+		lines = append(lines, "", "While serve cannot be reached these paths answer 502, robots.txt among", "them: --app HOST:PORT sends them to the app meanwhile.")
+	} else {
+		lines = append(lines, "", "While serve cannot be reached these paths go to the app at "+app+":", "its own robots.txt, and its not-found answer where a trap was.")
+	}
+	edgeHead(w, "#", made, lines...)
+	// nginx answers the path without the slash at the end of an exact
+	// location that is proxied with a redirect of its own, where the app
+	// would say it has no such thing: that path goes to serve too, which
+	// passes on to the app what is no trap.
+	routed := slices.Clone(paths)
+	for _, p := range paths {
+		if bare := strings.TrimSuffix(p, "/"); bare != p && bare != "" && !slices.Contains(routed, bare) {
+			routed = append(routed, bare)
+		}
+	}
+	slices.Sort(routed)
+	for _, p := range routed {
+		fmt.Fprintf(w, "location = %s {\n", p)
+		fmt.Fprintf(w, "    proxy_pass http://%s;\n", to)
+		fmt.Fprintln(w, "    proxy_http_version 1.1;")
+		fmt.Fprintln(w, "    proxy_set_header Host $host;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-For $remote_addr;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Host $host;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Proto $scheme;")
+		fmt.Fprintln(w, "    proxy_buffering off;")
+		if app != "" {
+			fmt.Fprintln(w, "    proxy_connect_timeout 250ms;")
+			fmt.Fprintln(w, "    error_page 502 504 = @baitwire_away;")
+		}
+		fmt.Fprintln(w, "}")
+	}
+	if app != "" {
+		// nginx makes the 502 or 504 itself, and serve's own answer with
+		// that status is passed to the client. It makes one as well where
+		// it reached serve and serve ended the connection, or took longer
+		// than proxy_read_timeout, as a held trap may: that request is
+		// not the app's, so it keeps nginx's answer. Only where no
+		// connection was made, and $upstream_connect_time is "-", does
+		// the request go to the app.
+		fmt.Fprintln(w, "location @baitwire_away {")
+		fmt.Fprintln(w, "    # To the app only where no connection to baitwire was made.")
+		fmt.Fprintln(w, `    set $baitwire_reached "$upstream_connect_time $upstream_status";`)
+		fmt.Fprintln(w, `    if ($baitwire_reached ~ "^[0-9.]+ 502$") { return 502; }`)
+		fmt.Fprintln(w, `    if ($baitwire_reached ~ "^[0-9.]+ 504$") { return 504; }`)
+		fmt.Fprintf(w, "    proxy_pass http://%s;\n", app)
+		fmt.Fprintln(w, "    proxy_set_header Host $host;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-For $remote_addr;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Host $host;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Proto $scheme;")
+		fmt.Fprintln(w, "}")
+	}
+}
+
+func caddyEdge(w io.Writer, made, to, app string, paths []string) {
+	lines := []string{
+		"",
+		"Import it in the site block, before any handle block of your own: of",
+		"several that match, Caddy runs the first. serve runs with",
+		"  --sensor --trusted-proxies ADDRESS",
+		"where ADDRESS is the one Caddy reaches it from, 127.0.0.1 on one machine,",
+		"and with the app itself as its --upstream, never this site.",
+		"",
+		"The paths are matched as the client sent them, so a try_files or a",
+		"rewrite of the site's does not take a trap's request elsewhere first.",
+	}
+	if app == "" {
+		lines = append(lines, "", "While serve cannot be reached these paths answer 502, robots.txt among", "them: --app HOST:PORT sends them to the app meanwhile.")
+	} else {
+		lines = append(lines, "", "While serve cannot be reached these paths go to the app at "+app+":", "its own robots.txt, and its not-found answer where a trap was. Caddy", "asks serve again five seconds after it found it away.")
+	}
+	edgeHead(w, "#", made, lines...)
+	// The request as the client sent it, before any rewrite of the site's,
+	// and to the letter: another spelling of a trap's path, as /%2eenv, is
+	// the site's to answer, as it is behind nginx.
+	alts := make([]string, len(paths))
+	for i, p := range paths {
+		alts[i] = regexp.QuoteMeta(p) // a path has no quote, backtick or brace: edge refused those
+	}
+	fmt.Fprintln(w, "@baitwire expression `{http.request.orig_uri}.matches(r\"^(?:"+strings.Join(alts, "|")+")(?:[?].*)?$\")`")
+	fmt.Fprintln(w, "handle @baitwire {")
+	fmt.Fprintln(w, "\trewrite * {http.request.orig_uri}")
+	if app == "" {
+		fmt.Fprintf(w, "\treverse_proxy %s\n", to)
+		fmt.Fprintln(w, "}")
+		return
+	}
+	// The app stands behind serve as a second upstream, taken only while
+	// the first is down: a connection that could not be made marks serve
+	// down for fail_duration, and the request is tried again, at the app.
+	fmt.Fprintf(w, "\treverse_proxy %s %s {\n", to, app)
+	fmt.Fprintln(w, "\t\tlb_policy first")
+	fmt.Fprintln(w, "\t\tlb_try_duration 1s")
+	fmt.Fprintln(w, "\t\tlb_try_interval 50ms")
+	fmt.Fprintln(w, "\t\tfail_duration 5s")
+	fmt.Fprintln(w, "\t\ttransport http {")
+	fmt.Fprintln(w, "\t\t\tdial_timeout 250ms")
+	fmt.Fprintln(w, "\t\t}")
+	fmt.Fprintln(w, "\t}")
+	fmt.Fprintln(w, "}")
+}
+
+// circleHeader names the header a sensor puts on what it passes on to its
+// upstream, with a value of its own that no one else knows.
+const circleHeader = "X-Loop-Check"
+
+// A circle finds an upstream that is the edge itself. A sensor marks every
+// request it passes on to its upstream; the app answers it, and an edge
+// that routes the path sends it back to serve, which knows its own mark.
+// Left alone, a request for robots.txt, which serve asks its upstream for,
+// would go round between the two until one of them ran out of connections.
+//
+// At start serve asks its upstream for each trap path so marked, and does
+// not start if one comes back. A request that comes back later, as from an
+// edge that routes by the Host a client names, or one changed since, is
+// answered 508 and logged.
+type circle struct {
+	mark string
+	seen atomic.Bool  // a request came back
+	live atomic.Bool  // serve has started: one that comes back now is logged
+	said atomic.Int64 // when one was last logged, in seconds
+}
+
+func newCircle() *circle {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return &circle{mark: hex.EncodeToString(b)}
+}
+
+// out marks what serve passes on to its upstream.
+func (c *circle) out(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.Clone(r.Context()) // the mark is for the upstream: the request serve logs and searches has none
+		r.Header.Set(circleHeader, c.mark)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// wrap answers a marked request itself: it is no client's.
+func (c *circle) wrap(next http.Handler, upstream *url.URL) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(circleHeader) != c.mark {
+			next.ServeHTTP(w, r)
+			return
+		}
+		c.seen.Store(true)
+		if now := time.Now().Unix(); c.live.Load() && now-c.said.Swap(now) >= 60 {
+			log.Printf("a request serve passed on to its upstream %s came back (%s %s): the upstream is the edge that routes the trap paths here, or sends this path here. It was answered 508, and so is each that comes back; name the app itself with --upstream", upstream, r.Method, r.URL.Path)
+		}
+		http.Error(w, "508 Loop Detected", http.StatusLoopDetected)
+	})
+}
+
+// ask sends a marked request for each path, to where proxy.Forward would
+// send a client's, and tells whether one came back; if the upstream gave no
+// answer at all, the error of the first that failed.
+func (c *circle) ask(cl *http.Client, upstream *url.URL, paths []string) (back bool, err error) {
+	for _, p := range paths {
+		req, e := http.NewRequest(http.MethodGet, strings.TrimSuffix(upstream.String(), "/")+p, nil)
+		if e != nil {
+			continue
+		}
+		req.Header.Set(circleHeader, c.mark)
+		resp, e := cl.Do(req)
+		if e != nil {
+			if err == nil {
+				err = e
+			}
+			continue
+		}
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if c.seen.Load() {
+			return true, nil
+		}
+	}
+	return c.seen.Load(), err
+}
+
+func workerEdge(w io.Writer, made, to string, paths []string) {
+	edgeHead(w, "//", made,
+		"",
+		"Deploy it on the route of your site, as shop.example/*. serve must be",
+		"reached at the address below through Cloudflare alone, as by a Cloudflare",
+		"Tunnel, and be asked with your site's Host. It runs with",
+		"  --sensor --trusted-proxies ADDRESS",
+		"where ADDRESS is the one the request reaches it from, 127.0.0.1 behind a",
+		"tunnel on its machine, and with your origin as its --upstream.",
+		"",
+		"Tried in workerd on one machine, and not on Cloudflare: the deploy guide",
+		"says what to check there before you rely on it.")
+	list, _ := json.MarshalIndent(paths, "", "  ")
+	fmt.Fprintf(w, "const BAITWIRE = %q;\n", to)
+	fmt.Fprintf(w, "const TRAPS = new Set(%s);\n", list)
+	fmt.Fprintln(w, "// What Cloudflare, or a tunnel, answers when it found no baitwire to connect")
+	fmt.Fprintln(w, "// to. Not 504 or 524: those say baitwire was reached and took long, as a")
+	fmt.Fprintln(w, "// held trap may, and that request is not your origin's.")
+	fmt.Fprintln(w, "const AWAY = new Set([502, 520, 521, 522, 523, 530]);")
+	fmt.Fprintln(w)
+	fmt.Fprint(w, `export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (!TRAPS.has(url.pathname)) {
+      return fetch(request); // to your origin, as before
+    }
+    // The same request, to baitwire: its method, headers and body.
+    const trap = new Request(BAITWIRE + url.pathname + url.search, request.clone());
+    trap.headers.set("X-Forwarded-For", request.headers.get("CF-Connecting-IP") ?? "");
+    trap.headers.set("X-Forwarded-Host", url.host);
+    trap.headers.set("X-Forwarded-Proto", url.protocol.replace(":", ""));
+    let answer = null;
+    try {
+      answer = await fetch(trap, { redirect: "manual" });
+    } catch {
+      // baitwire could not be reached
+    }
+    if (answer === null || AWAY.has(answer.status)) {
+      // While baitwire is away the path is your origin's: its own
+      // robots.txt, and its not-found answer where a trap was.
+      return fetch(request);
+    }
+    return answer;
+  },
+};
+`)
+}
+
+// What one HTTPRoute holds in every version of the Gateway API: 16 rules,
+// and 8 matches in a rule before version 1.2 raised that to 64.
+const (
+	routeRules   = 16
+	routeMatches = 8
+)
+
+var (
+	reDNSLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	reDNSName  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+	// The characters an HTTPRoute's path may have, but the percent sign:
+	// the plan has a path as it is sent, and a controller matches it as it
+	// reads it, which is its own business.
+	rePathChars = regexp.MustCompile(`^/[-A-Za-z0-9/._~!$&'()*+,;=:@]*$`)
+)
+
+func dnsLabel(s string) bool { return reDNSLabel.MatchString(s) }
+func dnsName(s string) bool  { return len(s) <= 253 && reDNSName.MatchString(s) }
+
+// hostName is a site's name as an Ingress and an HTTPRoute take it: a DNS
+// name, or one with a star for its first part, and no address.
+func hostName(s string) bool {
+	rest := strings.TrimPrefix(s, "*.")
+	_, err := netip.ParseAddr(rest)
+	return dnsName(rest) && err != nil && len(s) <= 253
+}
+
+// notRouted says why a path is written in no exact rule of an Ingress or
+// an HTTPRoute, or "" if it is. The APIs take more: a percent sign with
+// two digits, and an Ingress nearly anything. But a controller decodes
+// and cleans a path in its own way before it matches, and the plan has
+// the path as it is sent.
+func notRouted(p string) string {
+	switch {
+	case len(p) > 1024:
+		return "is longer than 1024 characters"
+	case !strings.HasPrefix(p, "/"):
+		return "does not start with a slash"
+	case strings.Contains(p, "%"):
+		return "has a percent sign"
+	case !rePathChars.MatchString(p):
+		i := strings.IndexFunc(p, func(r rune) bool { return !rePathChars.MatchString("/" + string(r)) })
+		return fmt.Sprintf("has a character (%q)", p[i])
+	case strings.Contains(p, "//"), strings.Contains(p, "/./"), strings.Contains(p, "/../"), strings.HasSuffix(p, "/."), strings.HasSuffix(p, "/.."):
+		return "has an empty part or one of dots alone"
+	}
+	return ""
+}
+
+// Traefik orders the rules of Ingresses by their length, where the Ingress
+// API has an exact path come before a prefix: its rule for the prefix /
+// under a host is longer than its rule for the exact path /.env. This
+// annotation gives the rules of an Ingress a place of their own, above
+// what a rule's length comes to.
+const (
+	traefikPriority = "traefik.ingress.kubernetes.io/router.priority"
+	trapPriority    = 100000
+)
+
+// kubeHead is what each piece for Kubernetes starts with.
+func kubeHead(w io.Writer, made string, lines ...string) {
+	edgeHead(w, "#", made, append([]string{
+		"",
+		"serve runs with --sensor, with the controller's pods in",
+		"--trusted-proxies, and with the app's Service as its --upstream: the",
+		"chart does that with sensor.enabled, see --for helm.",
+	}, lines...)...)
+}
+
+// ingressEdge writes an Ingress with one exact rule for each trap path.
+// The site's own Ingress stays as it is: of two rules that match a
+// request, an exact one comes before a prefix.
+func ingressEdge(w io.Writer, made, service string, port int, host, class, tls string, paths []string) {
+	lines := []string{
+		"",
+		"Apply it in the namespace of baitwire's Service: an Ingress names a",
+		"Service of its own namespace. The app's own Ingress stays as it is:",
+		"an exact path comes before a prefix. What that Ingress has in",
+		"annotations for the whole site, as a redirect to HTTPS, this one",
+		"needs too, or a trap answers where a page redirects.",
+		"",
+		"While baitwire has no pod that is ready, these paths answer as the",
+		"controller answers for a Service with none, robots.txt among them.",
+	}
+	kubeHead(w, made, lines...)
+	fmt.Fprintln(w, "apiVersion: networking.k8s.io/v1")
+	fmt.Fprintln(w, "kind: Ingress")
+	fmt.Fprintln(w, "metadata:")
+	fmt.Fprintln(w, "  name: baitwire-traps")
+	fmt.Fprintln(w, "  annotations:")
+	fmt.Fprintln(w, "    # Traefik puts the longer rule first, not the exact one: without this a")
+	fmt.Fprintln(w, "    # short path, as /.env, goes to the site's own rule for /. Other")
+	fmt.Fprintln(w, "    # controllers do not read it.")
+	fmt.Fprintf(w, "    %s: %q\n", traefikPriority, strconv.Itoa(trapPriority))
+	fmt.Fprintln(w, "spec:")
+	// Every name is in quotes: a class named 123 or a host that begins
+	// with a star is else no text to a YAML reader.
+	if class != "" {
+		fmt.Fprintf(w, "  ingressClassName: %s\n", yamlString(class))
+	}
+	if tls != "" {
+		fmt.Fprintln(w, "  tls:")
+		fmt.Fprintln(w, "    - hosts:")
+		fmt.Fprintf(w, "        - %s\n", yamlString(host))
+		fmt.Fprintf(w, "      secretName: %s\n", yamlString(tls))
+	}
+	fmt.Fprintln(w, "  rules:")
+	fmt.Fprintf(w, "    - host: %s\n", yamlString(host))
+	fmt.Fprintln(w, "      http:")
+	fmt.Fprintln(w, "        paths:")
+	for _, p := range paths {
+		fmt.Fprintf(w, "          - path: %s\n", yamlString(p))
+		fmt.Fprintln(w, "            pathType: Exact")
+		fmt.Fprintln(w, "            backend:")
+		fmt.Fprintln(w, "              service:")
+		fmt.Fprintf(w, "                name: %s\n", yamlString(service))
+		fmt.Fprintln(w, "                port:")
+		fmt.Fprintf(w, "                  number: %d\n", port)
+	}
+}
+
+// httpRouteEdge writes an HTTPRoute with an exact match for each trap
+// path. The site's own route stays: the Gateway API puts an exact match
+// before any prefix, whichever route it is in.
+func httpRouteEdge(w io.Writer, made, service string, port int, host, namespace, gateway string, paths []string) {
+	kubeHead(w, made,
+		"",
+		"Apply it in the namespace of baitwire's Service: a route names a",
+		"Service of its own namespace. The app's own route stays as it is:",
+		"where both have the site's name, an exact match comes before a",
+		"prefix, in whichever route it is. A route with a longer name for",
+		"the site comes before both. A Gateway of another namespace must",
+		"allow routes from this one.",
+		"",
+		"While baitwire has no pod that is ready, these paths answer as the",
+		"Gateway answers for a Service with none, robots.txt among them.",
+	)
+	fmt.Fprintln(w, "apiVersion: gateway.networking.k8s.io/v1")
+	fmt.Fprintln(w, "kind: HTTPRoute")
+	fmt.Fprintln(w, "metadata:")
+	fmt.Fprintln(w, "  name: baitwire-traps")
+	fmt.Fprintln(w, "spec:")
+	fmt.Fprintln(w, "  parentRefs:")
+	fmt.Fprintf(w, "    - name: %s\n", yamlString(gateway))
+	if namespace != "" {
+		fmt.Fprintf(w, "      namespace: %s\n", yamlString(namespace))
+	}
+	fmt.Fprintln(w, "  hostnames:")
+	fmt.Fprintf(w, "    - %s\n", yamlString(host))
+	fmt.Fprintln(w, "  rules:")
+	for len(paths) > 0 {
+		n := min(len(paths), routeMatches)
+		fmt.Fprintln(w, "    - matches:")
+		for _, p := range paths[:n] {
+			fmt.Fprintln(w, "        - path:")
+			fmt.Fprintln(w, "            type: Exact")
+			fmt.Fprintf(w, "            value: %s\n", yamlString(p))
+		}
+		fmt.Fprintln(w, "      backendRefs:")
+		fmt.Fprintf(w, "        - name: %s\n", yamlString(service))
+		fmt.Fprintf(w, "          port: %d\n", port)
+		paths = paths[n:]
+	}
+}
+
+// helmEdge writes the trap paths as values for the chart, which makes the
+// Ingress or the route of them.
+func helmEdge(w io.Writer, made string, paths []string) {
+	edgeHead(w, "#", made,
+		"",
+		"Values for the chart in deploy/helm/baitwire, beside your own:",
+		"  helm upgrade baitwire deploy/helm/baitwire -f values.yaml -f this-file.yaml",
+		"The chart then runs serve with --sensor, and its Ingress or its",
+		"HTTPRoute has these paths alone. The app's own Ingress or route stays.",
+	)
+	fmt.Fprintln(w, "sensor:")
+	fmt.Fprintln(w, "  enabled: true")
+	fmt.Fprintln(w, "  paths:")
+	for _, p := range paths {
+		fmt.Fprintf(w, "    - %s\n", yamlString(p))
+	}
+}
+
+// yamlString is a string as YAML reads it back unchanged: in double
+// quotes, which take what JSON's take. An ampersand stays one.
+func yamlString(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.Encode(s)
+	return strings.TrimSuffix(b.String(), "\n")
+}

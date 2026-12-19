@@ -1,0 +1,721 @@
+// Package guard is the deception layer: it sits in front of the forwarding
+// proxy, answers a planned set of trap paths with per-client fake secrets,
+// and raises an alert whenever one of those secrets comes back in any
+// request. Everything else is forwarded untouched. Each client carries a
+// level (normal, suspect, confirmed) that alerts report; with Block, a
+// confirmed client (and with BlockSuspects a suspect one) gets the app's
+// not-found answer instead of the app.
+//
+// guard.go holds the guard and its levels, plan.go the plan, trap.go the
+// trap answers, detect.go the search of requests for fake secrets, and
+// tokens.go the signed and encrypted tokens made with them.
+package guard
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/DogukanK/baitwire/internal/canary"
+	"github.com/DogukanK/baitwire/internal/proxy"
+)
+
+const scanMax = 1 << 20 // bytes of a request body that are searched
+
+// AlertSchema is the version of the alert log's lines, and of what a JSON
+// webhook is sent: the v each carries. A field may be added under one
+// number, and so may a signal: a reader passes over a field it does not
+// know. The number rises when a field goes, is renamed, or comes to mean
+// or hold something else: a reader that knows a lower number must not
+// guess at such a line.
+// A line with no v is from before there was one, and reads as version 1.
+const AlertSchema = 1
+
+// Event is one line of the alert log. It carries ids of fake secrets, never
+// their values.
+type Event struct {
+	V             int       `json:"v"`  // AlertSchema: the first field of every line of the alert log
+	ID            string    `json:"id"` // this alert's own: what a message and a line of the log share
+	TS            time.Time `json:"ts"`
+	Client        string    `json:"client"`
+	ClientKeyType string    `json:"client_key_type"`    // "ip": many users can share one
+	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, trap_unlocked, released
+	From          string    `json:"from"`               // the client's level before this event
+	Level         string    `json:"level"`              // and after it
+	Evidence      string    `json:"evidence,omitempty"` // what the alert rests on: see the Evidence constants
+	Decoy         string    `json:"decoy,omitempty"`
+	Method        string    `json:"method,omitempty"`
+	Path          string    `json:"path,omitempty"`
+	IDs           []string  `json:"ids,omitempty"`      // secrets handed out, or seen coming back
+	MoreIDs       int       `json:"more_ids,omitempty"` // ids past the first maxAlertIDs, counted, not listed
+	Skipped       int       `json:"skipped,omitempty"`  // alerts like this one left out since the last one written
+	// NoRenew is on the line of a signal that says nothing of the client
+	// itself, as a trap read a page may have sent, written for a client
+	// above normal: its level is not renewed by it, and --ttl counts on from
+	// its signal before.
+	NoRenew bool `json:"no_renew,omitempty"`
+	// On the line that confirms a client that was suspect: how far it got
+	// before. Since is its first alert, Served the requests the app answered
+	// it from then on, Writes those of them that were writes the app
+	// accepted (2xx) and Redirected the writes it answered with a redirect:
+	// see Wrote.
+	Since      time.Time `json:"since,omitzero"`
+	Served     int       `json:"served,omitempty"`
+	Writes     int       `json:"writes,omitempty"`
+	Redirected int       `json:"redirected,omitempty"`
+	// Sensor is on every line a serve in sensor mode writes: it saw the
+	// client's requests for the trap paths alone, so its counts above say
+	// nothing of what the client asked of the app.
+	Sensor bool `json:"sensor,omitempty"`
+}
+
+type Config struct {
+	Plan   *Plan
+	Minter *canary.Minter
+	Alerts io.Writer
+	// Optional below.
+	Parity        *Parity       // the app's own answer shape, from Learn; without it only the plan's headers are used
+	Webhook       string        // URL that also receives each alert line, best effort
+	WebhookFormat string        // what the webhook is sent: FormatJSON (the default) or another of Formats
+	WebhookLevel  Level         // the webhook is sent the alerts of clients at this level or above; all if Normal
+	WebhookDigest time.Duration // the webhook is sent a Digest this often; never if zero
+	TTL           time.Duration // how long a level lasts after a client's last signal; 24h if zero
+	Block         bool          // a confirmed client gets the app's not-found answer instead of the app; traps still answer
+	// With Block, a suspect client is blocked too. Scanners and crawlers that
+	// ignore robots.txt read traps as well, so they are blocked with the agents.
+	BlockSuspects bool
+	// DetectMasked also takes a fake secret that comes back with its middle
+	// hidden, from the client it was made for, once that client has read a
+	// trap: what an agent sends whose tools mask secrets before its model
+	// sees them. See shortened.
+	DetectMasked bool
+	// Sensor says an edge in front sends only the trap paths here: each
+	// alert says so, and no request is counted as one that blocking would
+	// have refused, since those do not come through.
+	Sensor bool
+	Allow  []netip.Prefix // clients that go straight to the app: no traps, no signals
+	// AllowFile names more of them, a line each with a note: see ParseAllow.
+	// It is read when ReloadAllow is called, and not before.
+	AllowFile string
+	Sleep     func(context.Context, time.Duration)
+	Now       func() time.Time
+	// IPv6Prefix is how many leading bits of an IPv6 address name its
+	// client: 64 if zero, 128 for one client per address. See keyOf.
+	IPv6Prefix int
+	// Upstream is where the app is, for Health to ask whether it takes a
+	// connection; without it Health says nothing of the app.
+	Upstream *url.URL
+	Version  string // of this build, as Health and the metrics tell it
+}
+
+const (
+	maxClients   = 100_000         // tracked at once; the lowest and oldest make room
+	maxDelay     = 1 * time.Second // a trap answer never waits longer than this
+	maxAlertPath = 1024            // bytes of a request path kept in an alert
+	maxAlertIDs  = 64              // ids listed in one alert line
+	maxRobots    = 64 << 10        // bytes of the app's robots.txt held to add the breadcrumbs
+)
+
+type Guard struct {
+	Config
+	next   http.Handler
+	byPath map[string]*Decoy
+	state  *tracker
+	hook   *webhook
+	tally  tally      // for the webhook's digest
+	n      counts     // for Health and the metrics
+	probe  probe      // Health's question to the app
+	mu     sync.Mutex // serialises alert lines
+
+	allowFile atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
+	reload    sync.Mutex                // one reading of it at a time
+	same      repeats                   // alerts that say nothing new
+
+	names     map[canary.Kind][]string // the plan's secret names by kind; a client may sign tokens with any hex one
+	railsKeys [][4]string              // four hex names served end to end, as a Rails secret_key_base
+	listed    map[string][]listedFile  // the dated files of fake secrets a listing shows: by the listing's path
+
+	railsCache perClient[[]derived]       // cookie keys derived per client
+	hexKeys    perClient[[]canary.Hit]    // the client's hex secrets and secret_key_bases, which may sign its tokens
+	ownIDs     perClient[map[string]bool] // the ids of the fake secrets handed to the client, by kind
+	ownValues  perClient[*ownValues]      // the client's fake secrets whole, which a masked one is told by
+
+	profiling atomic.Bool     // a held trap is answering: pprof records one CPU profile at a time
+	ending    context.Context // done once the server shuts down, which ends the holds
+	end       context.CancelFunc
+
+	room room // for the copies of bodies that are searched
+
+	lostMu      sync.Mutex // for undelivered
+	lostEvery   time.Duration
+	lostAt      time.Time
+	lostSkipped int
+	lostLast    Undelivered // the last message that got no line of its own
+	lostTimer   *time.Timer // writes the line for those, if no other does
+
+	latMu sync.Mutex
+	lat   [256]time.Duration // the app's recent answer times
+	latN  int
+
+	tunnelMu sync.Mutex
+	tunnels  map[string]map[*heldConn]bool // each client's open WebSockets, which its block ends
+}
+
+// New wraps next, which serves everything that is not a trap.
+func New(next http.Handler, c Config) *Guard {
+	if c.TTL == 0 {
+		c.TTL = 24 * time.Hour
+	}
+	if c.IPv6Prefix == 0 {
+		c.IPv6Prefix = 64
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	if c.Sleep == nil {
+		c.Sleep = sleep
+	}
+	g := &Guard{Config: c, next: next, byPath: map[string]*Decoy{}, state: newTracker(c.TTL, maxClients, c.Now), names: map[canary.Kind][]string{}}
+	g.ending, g.end = context.WithCancel(context.Background())
+	g.n.started = c.Now()
+	g.room.give(maxHeld)
+	if c.Webhook != "" {
+		g.hook = webhookTo(c.Webhook, c.WebhookFormat)
+		g.hook.blocks = c.Block
+		g.hook.lost, g.lostEvery = g.undelivered, lostEvery
+		go g.hook.run()
+		if c.WebhookDigest > 0 {
+			go g.digests(max(c.WebhookDigest, minDigestEvery))
+		}
+	}
+	for i, d := range c.Plan.Decoys {
+		g.byPath[d.Path] = &c.Plan.Decoys[i]
+		for _, m := range rePlaceholder.FindAllStringSubmatch(d.Body+d.LockedBody, -1) {
+			if k := kindOf(m[1]); !slices.Contains(g.names[k], m[2]) {
+				g.names[k] = append(g.names[k], m[2])
+			}
+		}
+		for _, m := range reRailsKey.FindAllStringSubmatch(d.Body+d.LockedBody, -1) {
+			if k := [4]string{m[1], m[2], m[3], m[4]}; !slices.Contains(g.railsKeys, k) {
+				g.railsKeys = append(g.railsKeys, k)
+			}
+		}
+	}
+	// A listing shows a dated file's time, serve-index's to the second and
+	// nginx's autoindex to the minute; where the file is each client's own
+	// copy, so is the time a listing shows of it.
+	g.listed = map[string][]listedFile{}
+	for i, d := range c.Plan.Decoys {
+		mod, err := http.ParseTime(d.Headers["Last-Modified"])
+		if err != nil || d.Page || d.Status != 0 || !rePlaceholder.MatchString(d.Body) {
+			continue
+		}
+		for _, o := range c.Plan.Decoys {
+			for _, layout := range []string{"1/2/2006 3:04:05 PM", "02-Jan-2006 15:04"} {
+				if f := (listedFile{&c.Plan.Decoys[i], mod, layout}); o.Page && f.at(o.Body) >= 0 {
+					g.listed[o.Path] = append(g.listed[o.Path], f)
+				}
+			}
+		}
+	}
+	return g
+}
+
+func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	addr, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		addr = r.RemoteAddr
+	}
+	began := time.Now()
+	g.n.last.Store(began.UnixNano())
+	if g.allowed(addr) { // by the address itself: an --allow entry may name one host
+		g.n.allowed.Add(1)
+		g.next.ServeHTTP(w, r)
+		return
+	}
+	client := keyOf(addr, g.IPv6Prefix)
+	g.tally.requests.Add(1)
+	// The path must be spelled exactly as planned: an encoded, doubled or
+	// re-cased spelling goes to the app, which answers it as it always would.
+	d := g.byPath[r.URL.EscapedPath()]
+	if q := g.byPath[r.URL.EscapedPath()+"?"+r.URL.RawQuery]; q != nil && r.URL.RawQuery != "" {
+		d = q // a trap for this very query, as pprof's ?debug=2
+	}
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if d != nil && !read && !(d.Requires != "" && r.Method == http.MethodPost) {
+		d = nil
+	}
+
+	head := headText(r)
+	seen := g.find(client, head)
+	if d != nil {
+		if r.Method == http.MethodPost { // only the locked endpoint takes a body, and a slow one may not hold it open
+			http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
+			limit := window
+			if g.room.take(scanMax - window) {
+				defer g.room.give(scanMax - window)
+				limit = scanMax
+			}
+			body, _ := io.ReadAll(io.LimitReader(r.Body, int64(limit)))
+			seen = append(seen, g.findBody(client, r.Header.Get("Content-Encoding"), body)...)
+			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body)) // whole again, should the app answer it
+		}
+		g.reuse(client, r, seen)
+		g.serve(w, r, client, d, seen)
+		return
+	}
+
+	// Secrets in the target and headers are raised before the app answers,
+	// which may take long (a stream) or fail (the client goes away). So the
+	// request that confirms a client is already blocked.
+	g.reuse(client, r, seen)
+	robots := read && r.URL.EscapedPath() == "/robots.txt" && len(g.Plan.RobotsDisallow) > 0
+	// The level decides here, once: what is passed on now is counted as
+	// passed, whatever the request's body or the app's answer makes of the
+	// client later. robots.txt is answered whatever the level.
+	level := g.state.level(client)
+	blocked := g.Block && (level == Confirmed || g.BlockSuspects && level == Suspect)
+	if blocked && !robots {
+		g.n.blocked.Add(1)
+		g.state.refuse(client)
+		proxy.Mark(r, level.String(), true)
+		g.block(w, r, client, seen)
+		return
+	}
+	if level > Normal && !robots && !g.Sensor { // a sensor sees too little of a client to say what blocking would refuse
+		g.n.passed[level-Suspect].Add(1)
+		g.state.pass(client, level)
+		proxy.Mark(r, level.String(), false)
+	}
+	g.n.app.Add(1)
+	// The body goes to the app untouched and unbuffered; a copy of its start
+	// is searched once the app has read it, or starts to answer, so that a
+	// stream or a client that reads slowly does not hold the alert back,
+	// and again once the app is done, however that ended, should it have
+	// read more since.
+	start, fw := time.Now(), &firstWrite{ResponseWriter: w}
+	if r.Body != nil && r.Body != http.NoBody {
+		s := g.watch(client, r, seen)
+		fw.started = s.run
+		defer s.end()
+	}
+	g.n.added.observe(time.Since(began))
+	switch {
+	case robots:
+		g.robots(fw, r, blocked)
+	case r.Header.Get("Upgrade") != "":
+		g.next.ServeHTTP(&tunnel{ResponseWriter: fw, g: g, client: client, r: r}, r)
+	default:
+		// An ordinary client's answer also shows how the app compresses.
+		to, learned := http.ResponseWriter(fw), func() string { return "" }
+		if level == Normal {
+			to, learned = g.Parity.learning(fw, r)
+		}
+		kind := ""
+		func() {
+			// Also when the proxy gives the answer up half sent, which it
+			// does by panicking: what was kept of it is let go.
+			defer func() { kind = learned() }()
+			g.next.ServeHTTP(to, r)
+		}()
+		if kind != "" {
+			log.Printf("the app compresses %s too, as one of its answers showed: traps of that type follow it from now on", kind)
+		}
+		if !fw.at.IsZero() {
+			g.state.answered(client, Wrote(r.Method, fw.code))
+		}
+	}
+	g.n.answer(r, fw)
+	// The app's time is to its headers: the rest is the body's size and the
+	// client's reading. Long polls and upgraded connections say nothing of it.
+	if took := fw.at.Sub(start); !fw.at.IsZero() && r.Method == http.MethodGet && took < maxDelay && r.Header.Get("Upgrade") == "" {
+		g.observe(took)
+	}
+}
+
+// toApp forwards a request at a trap's path that the app answers after
+// all, and counts it as the app's.
+func (g *Guard) toApp(w http.ResponseWriter, r *http.Request) {
+	fw := &firstWrite{ResponseWriter: w}
+	g.n.app.Add(1)
+	g.next.ServeHTTP(fw, r)
+	g.n.answer(r, fw)
+}
+
+// firstWrite notes when an answer starts, and calls started then if set.
+type firstWrite struct {
+	http.ResponseWriter
+	at      time.Time
+	code    int // the answer's status
+	started func()
+}
+
+func (f *firstWrite) start() {
+	f.at = time.Now()
+	if f.started != nil {
+		f.started()
+	}
+}
+
+func (f *firstWrite) WriteHeader(code int) {
+	if f.at.IsZero() && code >= 200 { // not an informational 103
+		f.code = code
+		f.start()
+	}
+	f.ResponseWriter.WriteHeader(code)
+}
+
+func (f *firstWrite) Write(p []byte) (int, error) {
+	if f.at.IsZero() {
+		f.code = http.StatusOK
+		f.start()
+	}
+	return f.ResponseWriter.Write(p)
+}
+
+// Unwrap lets the proxy reach Flush and Hijack through it.
+func (f *firstWrite) Unwrap() http.ResponseWriter { return f.ResponseWriter }
+
+// tunnel keeps the connection the proxy takes over for an upgrade under its
+// client, until it closes or the client is blocked.
+type tunnel struct {
+	http.ResponseWriter
+	g       *Guard
+	client  string
+	r       *http.Request
+	refused bool // answered as blocked: what the proxy writes after goes nowhere
+}
+
+func (t *tunnel) WriteHeader(code int) {
+	if !t.refused {
+		t.ResponseWriter.WriteHeader(code)
+	}
+}
+
+func (t *tunnel) Write(b []byte) (int, error) {
+	if t.refused {
+		return len(b), nil
+	}
+	return t.ResponseWriter.Write(b)
+}
+
+func (t *tunnel) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+func (t *tunnel) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if t.g.blocked(t.client) { // blocked by another request while this one was on its way
+		t.g.block(t.ResponseWriter, t.r, t.client, nil)
+		t.refused = true
+		return nil, nil, errBlocked
+	}
+	conn, brw, err := http.NewResponseController(t.ResponseWriter).Hijack()
+	if err != nil {
+		return conn, brw, err
+	}
+	g, held := t.g, &heldConn{Conn: conn}
+	held.drop = func() {
+		g.tunnelMu.Lock()
+		delete(g.tunnels[t.client], held)
+		if len(g.tunnels[t.client]) == 0 {
+			delete(g.tunnels, t.client)
+		}
+		g.tunnelMu.Unlock()
+	}
+	g.tunnelMu.Lock()
+	if g.tunnels == nil {
+		g.tunnels = map[string]map[*heldConn]bool{}
+	}
+	if g.tunnels[t.client] == nil {
+		g.tunnels[t.client] = map[*heldConn]bool{}
+	}
+	g.tunnels[t.client][held] = true
+	g.tunnelMu.Unlock()
+	if g.blocked(t.client) { // and in the instant since
+		g.cut(t.client)
+	}
+	return held, brw, nil
+}
+
+var errBlocked = errors.New("the client was blocked")
+
+type heldConn struct {
+	net.Conn
+	drop func()
+}
+
+func (c *heldConn) Close() error {
+	c.drop()
+	return c.Conn.Close()
+}
+
+// CloseWrite lets the proxy pass on the app's half-close, as a TCP
+// connection does; without it the proxy closes the client's side whole.
+func (c *heldConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return c.Close()
+}
+
+// cut closes the client's open WebSockets.
+func (g *Guard) cut(client string) {
+	g.tunnelMu.Lock()
+	held := g.tunnels[client]
+	delete(g.tunnels, client)
+	g.tunnelMu.Unlock()
+	for c := range held {
+		c.Conn.Close()
+	}
+}
+
+// blocked says whether the client gets the app's not-found answer instead of the app.
+func (g *Guard) blocked(client string) bool {
+	level := g.state.level(client)
+	return g.Block && (level == Confirmed || g.BlockSuspects && level == Suspect)
+}
+
+// Shutdown ends the holds in flight by dropping their connections, as the
+// app's exit would end pprof's, so they don't keep the server's shutdown
+// waiting. http.Server.RegisterOnShutdown takes it.
+func (g *Guard) Shutdown() { g.end() }
+
+// emit raises the client to at least to and writes the alert line.
+func (g *Guard) emit(e Event, to Level) {
+	// The line's own id and time, before the level is raised: the level
+	// keeps them as its reason.
+	e.ID, e.TS = newID(), g.Now().UTC()
+	from, now := g.state.raiseFor(e.Client, to, Reason{Alert: e.ID, TS: e.TS, Signal: e.Signal, Decoy: e.Decoy})
+	e.From, e.Level = from.String(), now.String()
+	e.NoRenew = to == Normal && now != Normal
+	if from == Suspect && now == Confirmed {
+		e.Since, e.Served, e.Writes, e.Redirected = g.state.story(e.Client)
+	}
+	if from != Confirmed && now == Confirmed {
+		g.n.confirmed.Add(1)
+	}
+	g.write(e)
+	if g.blocked(e.Client) {
+		g.cut(e.Client)
+	}
+}
+
+// write puts one alert line in the log and on the webhook, unless it is one
+// of many alike.
+func (g *Guard) write(e Event) {
+	e.Sensor = g.Sensor
+	if e.V, e.ClientKeyType = AlertSchema, "ip"; e.TS.IsZero() { // emit has set the time already
+		e.TS = g.Now().UTC()
+	}
+	if g.same.skip(&e, e.TS) { // with all its ids, before some are cut
+		return
+	}
+	if len(e.Path) > maxAlertPath {
+		e.Path = e.Path[:maxAlertPath]
+	}
+	if len(e.Method) > maxAlertPath { // a method is any token, as long as the request line allows
+		e.Method = e.Method[:maxAlertPath]
+	}
+	if len(e.IDs) > maxAlertIDs { // secrets read from many addresses, sent back at once
+		e.MoreIDs, e.IDs = len(e.IDs)-maxAlertIDs, e.IDs[:maxAlertIDs]
+	}
+	g.n.alert(e.Signal)
+	if e.ID == "" {
+		e.ID = newID()
+	}
+	line, _ := json.Marshal(e)
+	line = append(line, '\n')
+	g.mu.Lock()
+	_, err := g.Alerts.Write(line)
+	g.mu.Unlock()
+	if err != nil { // the line still reaches the operator through the process log
+		log.Printf("alert log: %v; the alert was %s", err, bytes.TrimSpace(line))
+	}
+	if g.hook != nil {
+		g.tally.count(e)
+		// A release is told where the level it ends was.
+		if max(levelOf(e.From), levelOf(e.Level)) >= g.WebhookLevel {
+			g.hook.send(line)
+		}
+	}
+}
+
+// newID names an alert: twelve hex digits, as a fake secret's id has.
+func newID() string {
+	var b [6]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// Undelivered is a line of the alert log that is no alert: it says that
+// the webhook did not take a message, and why. The alert itself is in the
+// log, above it, under the id this names.
+type Undelivered struct {
+	V       int       `json:"v"`
+	TS      time.Time `json:"ts"`
+	Signal  string    `json:"signal"`            // "not_delivered"
+	Alert   string    `json:"alert,omitempty"`   // the id of the alert the message told; absent for a digest
+	Reason  string    `json:"reason"`            // never the webhook's path or query
+	Skipped int       `json:"skipped,omitempty"` // messages lost before this one, since the last such line, that have no line of their own
+}
+
+// SignalNotDelivered marks an Undelivered line.
+const SignalNotDelivered = "not_delivered"
+
+// lostEvery is how often a lost message that confirms no client gets a
+// line of its own: a webhook that is down loses every alert of a flood, and
+// a line for each would double the log.
+const lostEvery = time.Minute
+
+// undelivered writes the line for a message the webhook did not take. One
+// that confirmed a client always gets its own. The others get one a
+// minute, which counts those before it; and so that none is left uncounted
+// when no other is lost after them, the last of them gets a line when that
+// minute is over.
+func (g *Guard) undelivered(line []byte, why string) {
+	var e struct{ ID string }
+	json.Unmarshal(line, &e)
+	g.lostMu.Lock()
+	now := g.Now().UTC()
+	if since := now.Sub(g.lostAt); !confirms(line) && since < g.lostEvery {
+		g.lostSkipped++
+		g.lostLast = Undelivered{Alert: e.ID, Reason: why}
+		if g.lostTimer == nil {
+			g.lostTimer = time.AfterFunc(g.lostEvery-max(since, 0), g.flushLost)
+		}
+		g.lostMu.Unlock()
+		return
+	}
+	u := Undelivered{TS: now, Signal: SignalNotDelivered, Alert: e.ID, Reason: why, Skipped: g.lostSkipped}
+	g.lostAt, g.lostSkipped = now, 0
+	if g.lostTimer != nil { // this line has counted them
+		g.lostTimer.Stop()
+		g.lostTimer = nil
+	}
+	g.lostMu.Unlock()
+	g.writeUndelivered(u)
+}
+
+// flushLost writes the line for the lost messages that have none yet.
+func (g *Guard) flushLost() {
+	g.lostMu.Lock()
+	g.lostTimer = nil
+	if g.lostSkipped == 0 {
+		g.lostMu.Unlock()
+		return
+	}
+	u := g.lostLast
+	u.TS, u.Signal, u.Skipped = g.Now().UTC(), SignalNotDelivered, g.lostSkipped-1
+	g.lostAt, g.lostSkipped = u.TS, 0
+	g.lostMu.Unlock()
+	g.writeUndelivered(u)
+}
+
+func (g *Guard) writeUndelivered(u Undelivered) {
+	u.V = AlertSchema
+	out, _ := json.Marshal(u)
+	out = append(out, '\n')
+	g.mu.Lock()
+	_, err := g.Alerts.Write(out)
+	g.mu.Unlock()
+	if err != nil {
+		log.Printf("alert log: %v; the line was %s", err, bytes.TrimSpace(out))
+	}
+}
+
+// block answers a confirmed client as the app answers a path it does not
+// have, after the same delay as a trap. The body is still searched, as it
+// would have been on its way to the app.
+func (g *Guard) block(w http.ResponseWriter, r *http.Request, client string, seen []canary.Hit) {
+	if r.Body != nil && r.Body != http.NoBody {
+		http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
+		s := g.watch(client, r, seen)
+		io.CopyN(io.Discard, r.Body, scanMax)
+		s.end()
+	}
+	status, body, ctype := http.StatusNotFound, []byte("404 page not found\n"), "text/plain; charset=utf-8"
+	if p := g.Parity; p != nil {
+		status, body, ctype = p.NotFoundStatus, p.notFound(r.Method, p.echoBase+r.URL.EscapedPath(), r.URL.RawQuery), p.NotFoundType
+	}
+	g.Sleep(r.Context(), g.delay())
+	w, sent := g.Parity.squeezing(w, r) // compressed, if the app's own not-found answer comes so
+	defer sent()
+	if g.Parity != nil {
+		g.Parity.notFoundHeader(w.Header(), body)
+	}
+	for k, v := range g.Plan.Headers {
+		w.Header().Set(k, v)
+	}
+	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+	if ctype != "" {
+		w.Header().Set("Content-Type", ctype)
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		w.Write(body)
+	}
+}
+
+func (g *Guard) allowed(addr string) bool {
+	file := g.allowFile.Load()
+	if len(g.Allow) == 0 && (file == nil || len(*file) == 0) {
+		return false
+	}
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	if slices.ContainsFunc(g.Allow, func(p netip.Prefix) bool { return p.Contains(a) }) {
+		return true
+	}
+	if file == nil {
+		return false
+	}
+	// The file names clients as the alert log and report do: an IPv4
+	// client that comes through NAT64, 6to4 or Teredo is its IPv4 address.
+	v4, _, translated := embedded(a.WithZone(""))
+	return slices.ContainsFunc(*file, func(e Allowed) bool {
+		return e.Prefix.Contains(a) || translated && e.Prefix.Contains(v4)
+	})
+}
+
+// Clients lists the clients above normal, most recent signal first.
+func (g *Guard) Clients() []Client {
+	out := g.state.above()
+	for i := range out {
+		// An address the allow list names goes to the app before its level
+		// is looked at. A /64 is listed as blocked though one host in it
+		// may be allowed.
+		out[i].Allowed = g.allowed(out[i].Addr)
+		out[i].Blocked = !out[i].Allowed && g.Block && (out[i].Level == Confirmed.String() || g.BlockSuspects)
+	}
+	return out
+}
+
+// Release sets a client back to normal, so it reaches the app again, and
+// writes an alert line saying so. It reports false for a client already
+// normal. An IPv6 client may be named by any address in its prefix.
+func (g *Guard) Release(client string) bool {
+	client = keyOf(client, g.IPv6Prefix)
+	from := g.state.release(client)
+	if from == Normal {
+		return false
+	}
+	g.write(Event{Client: client, Signal: "released", From: from.String(), Level: Normal.String()})
+	return true
+}

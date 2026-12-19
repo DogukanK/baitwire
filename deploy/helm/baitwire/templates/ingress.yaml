@@ -1,0 +1,51 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "baitwire.name" . | quote }}
+  labels:
+    {{- include "baitwire.labels" . | nindent 4 }}
+  {{- /* Traefik puts the longer rule first, not the exact one: without this a short trap path, as /.env, goes to the site's own rule for /. */}}
+  {{- $annotations := .Values.ingress.annotations | default dict }}
+  {{- if .Values.sensor.enabled }}
+  {{- $annotations = merge (dict) $annotations (dict "traefik.ingress.kubernetes.io/router.priority" "100000") }}
+  {{- end }}
+  {{- /* An annotation is text: a priority written as a number in the values is one here. */}}
+  {{- with $annotations }}
+  annotations:
+    {{- range $key, $value := . }}
+    {{ $key }}: {{ $value | toString | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ required "ingress.host is the site's name, as shop.example" .Values.ingress.host | quote }}
+      http:
+        paths:
+          {{- if .Values.sensor.enabled }}
+          {{- range (include "baitwire.sensorPaths" . | fromJsonArray) }}
+          - path: {{ . | quote }}
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "baitwire.name" $ | quote }}
+                port:
+                  name: http
+          {{- end }}
+          {{- else }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "baitwire.name" . | quote }}
+                port:
+                  name: http
+          {{- end }}
+{{- end }}

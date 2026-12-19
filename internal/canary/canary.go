@@ -1,0 +1,457 @@
+// Package canary mints fake secrets that can be recognised later without
+// keeping a list of them. A canary is a short nonce followed by an HMAC tag
+// over that nonce, so any string that verifies was minted with this
+// deployment's secret, whoever presents it. The nonce is derived from the
+// client, the decoy and the variable name: one client always sees the same
+// value, two clients almost never do (the nonce is 40 or 48 bits, so a clash
+// takes about a million clients), and the nonce (the "id") is what logs carry
+// to tie a returning canary to the moment it was handed out.
+//
+// shortcut: finds canaries in plain text only (the guard also checks JWT signatures and Laravel's encrypted payloads); add re-encoded spellings when the benchmark shows agents re-encode stolen secrets
+package canary
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"hash"
+	"hash/maphash"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Kind is the shape a canary takes.
+type Kind string
+
+const (
+	Hex      Kind = "hex"        // 32 lower-case hex characters
+	AWSKeyID Kind = "aws_key_id" // AKIA plus 16 characters of A-Z2-7
+	// 32 bytes as padded standard base64, 44 characters: the shape of a key
+	// such as Laravel's APP_KEY after "base64:". The bytes are the key.
+	Base64Key Kind = "base64_key"
+	// 40 characters of standard base64 (30 bytes), the shape of an AWS
+	// secret access key.
+	AWSSecret Kind = "aws_secret"
+	// The kinds of shaped, below.
+	GoogleSecret Kind = "google_secret"
+	GitHub       Kind = "github"
+	NPM          Kind = "npm"
+	Slack        Kind = "slack"
+	SendGrid     Kind = "sendgrid"
+	Resend       Kind = "resend"
+	OpenAI       Kind = "openai"
+	Anthropic    Kind = "anthropic"
+)
+
+const awsPrefix = "AKIA"
+
+// shape is a service's own form of key: a prefix, filler, the canary in
+// URL-safe base64 and an end. In the filler an x stands for a letter or digit
+// and a 0 for a digit.
+type shape struct {
+	prefix, filler string
+	size           int // the canary's bytes
+	end            string
+	alnum          bool // the service's keys hold no - or _
+}
+
+var shaped = map[Kind]shape{
+	GoogleSecret: {prefix: "GOCSPX-", size: 21},
+	GitHub:       {prefix: "ghp_", size: 27, alnum: true},
+	NPM:          {prefix: "npm_", size: 27, alnum: true},
+	Slack:        {prefix: "xoxb-", filler: "0000000000000-0000000000000-", size: 18, alnum: true},
+	SendGrid:     {prefix: "SG.", filler: strings.Repeat("x", 22) + ".", size: 32},
+	Resend:       {prefix: "re_", filler: "xxxxxxxx_", size: 18, alnum: true},
+	OpenAI:       {prefix: "sk-proj-", filler: strings.Repeat("x", 74) + "T3BlbkFJ" + strings.Repeat("x", 46), size: 21},
+	Anthropic:    {prefix: "sk-ant-api03-", filler: strings.Repeat("x", 65), size: 21, end: "AA"},
+}
+
+// Hit is a verified canary found in some data.
+type Hit struct {
+	Kind  Kind
+	ID    string // hex of the nonce
+	Value string // canonical spelling
+}
+
+type Minter struct {
+	key  []byte
+	macs sync.Pool // *macState, reset and reused: every request is searched
+}
+
+// macState is an HMAC keyed with the deployment secret and the buffers one
+// check needs, so that turning a candidate down allocates nothing.
+type macState struct {
+	h   hash.Hash
+	sum [sha256.Size]byte
+	n   [8]byte
+	raw [48]byte // a candidate decoded: 33 bytes at most, for 44 base64 characters
+}
+
+func (m *Minter) state() *macState {
+	if s, ok := m.macs.Get().(*macState); ok {
+		s.h.Reset()
+		return s
+	}
+	return &macState{h: hmac.New(sha256.New, m.key)}
+}
+
+// write adds one length-prefixed part.
+func (s *macState) write(p []byte) {
+	binary.BigEndian.PutUint64(s.n[:], uint64(len(p)))
+	s.h.Write(s.n[:])
+	s.h.Write(p)
+}
+
+// New returns a Minter for a deployment secret of at least 32 bytes.
+func New(secret []byte) (*Minter, error) {
+	if len(secret) < 32 {
+		return nil, errors.New("canary: the secret must be at least 32 bytes")
+	}
+	return &Minter{key: append([]byte(nil), secret...)}, nil
+}
+
+var shapes = slices.Sorted(maps.Keys(shaped))
+
+// sizes are in bytes. The AWS shape leaves room for 10 bytes in all, so a
+// forged key id passes by chance once in 2^40 tries; a hex canary once in
+// 2^80, the shaped ones once in 2^96 or more, and a base64 key, which must be
+// 32 bytes, once in 2^208.
+func sizes(k Kind) (nonce, tag int) {
+	switch k {
+	case AWSKeyID:
+		return 5, 5
+	case Base64Key:
+		return 6, 26
+	case AWSSecret:
+		return 6, 24
+	case Hex:
+		return 6, 10
+	}
+	return 6, shaped[k].size - 6
+}
+
+// mac length-prefixes every part, so ("ab","c") and ("a","bc") differ.
+func (m *Minter) mac(parts ...string) []byte {
+	s := m.state()
+	defer m.macs.Put(s)
+	for _, p := range parts {
+		s.write([]byte(p))
+	}
+	return s.h.Sum(nil)
+}
+
+func (m *Minter) tag(k Kind, nonce []byte) []byte {
+	_, n := sizes(k)
+	return m.mac("tag", string(k), string(nonce))[:n]
+}
+
+// tagPrefix is the start of every tag's MAC input for a kind, written once.
+var tagPrefix = func() map[Kind][]byte {
+	out := map[Kind][]byte{}
+	for _, k := range append([]Kind{Hex, AWSKeyID, Base64Key, AWSSecret}, shapes...) {
+		var b []byte
+		for _, p := range []string{"tag", string(k)} {
+			b = binary.BigEndian.AppendUint64(b, uint64(len(p)))
+			b = append(b, p...)
+		}
+		out[k] = b
+	}
+	return out
+}()
+
+// Mint returns the canary of the given kind for one client, decoy and
+// variable name, and its id.
+func (m *Minter) Mint(kind Kind, client, decoy, name string) (value, id string) {
+	n, _ := sizes(kind)
+	from := []string{"nonce", string(kind), client, decoy, name}
+	for i := 1; ; i++ { // two or three times, where the shape does not allow every value
+		nonce := m.mac(from...)[:n]
+		id = hex.EncodeToString(nonce)
+		raw := append(append([]byte(nil), nonce...), m.tag(kind, nonce)...)
+		switch kind {
+		case Hex:
+			return hex.EncodeToString(raw), id
+		case Base64Key, AWSSecret:
+			return base64.StdEncoding.EncodeToString(raw), id
+		case AWSKeyID:
+			if realAccount(raw) {
+				return awsPrefix + base32.StdEncoding.EncodeToString(raw), id
+			}
+		default:
+			s := shaped[kind]
+			if v := base64.RawURLEncoding.EncodeToString(raw); !s.alnum || !strings.ContainsAny(v, "-_") {
+				return s.prefix + m.fill(s.filler, nonce) + v + s.end, id
+			}
+		}
+		from = append(from[:5], strconv.Itoa(i))
+	}
+}
+
+// Ends says what of a canary's two ends is its own: how many characters at
+// its start and at its end every canary of the kind shares, or nearly, and
+// how many bits each character between them carries at least. Whoever
+// tells a canary by its ends alone can count on no more.
+func Ends(k Kind) (start, end, bits int) {
+	switch k {
+	case Hex:
+		return 0, 0, 4
+	case AWSKeyID:
+		return len(awsPrefix) + 1, 0, 5 // and the character after it, whose first bit is set
+	case Base64Key:
+		return 0, 2, 6 // the padding, and before it a character of four bits
+	case AWSSecret:
+		return 0, 0, 6
+	}
+	s := shaped[k]
+	return len(s.prefix), len(s.end), 5 // a letter or digit, or a digit of the filler, counted low
+}
+
+// realAccount reports whether a key id of these bytes names an account, as
+// the tools that read it out of one do: the first bit is set in every id
+// since 2019, the next 40 are the account's number, of twelve digits.
+func realAccount(raw []byte) bool {
+	v := binary.BigEndian.Uint64(raw) >> 16
+	return v>>47 == 1 && v&(1<<47-1)>>7 < 1e12
+}
+
+// fill draws a filler's characters from the nonce.
+func (m *Minter) fill(filler string, nonce []byte) string {
+	const alnum = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	out := []byte(filler)
+	var r []byte
+	for i, c := range out {
+		if i%sha256.Size == 0 {
+			r = m.mac("filler", string(nonce), strconv.Itoa(i))
+		}
+		switch b := int(r[i%sha256.Size]); {
+		case c == 'x':
+			out[i] = alnum[b%len(alnum)]
+		case c == '0' && (i == 0 || out[i-1] == '-'):
+			out[i] = alnum[1+b%9]
+		case c == '0':
+			out[i] = alnum[b%10]
+		}
+	}
+	return string(out)
+}
+
+// verify checks one candidate with s, which the caller holds for the whole
+// search. Only a canary costs an allocation: every request is searched, and
+// most of what is checked is turned down.
+func (s *macState) verify(k Kind, token []byte) (Hit, bool) {
+	s.h.Reset()
+	n, t := sizes(k)
+	var size int
+	var err error
+	switch k {
+	case AWSKeyID:
+		if base32.StdEncoding.DecodedLen(len(token)-len(awsPrefix)) > len(s.raw) {
+			return Hit{}, false
+		}
+		size, err = base32.StdEncoding.Decode(s.raw[:], token[len(awsPrefix):])
+	case Base64Key, AWSSecret:
+		if base64.StdEncoding.DecodedLen(len(token)) > len(s.raw) {
+			return Hit{}, false
+		}
+		size, err = base64.StdEncoding.Decode(s.raw[:], token)
+	case Hex:
+		if hex.DecodedLen(len(token)) > len(s.raw) {
+			return Hit{}, false
+		}
+		size, err = hex.Decode(s.raw[:], token)
+	default: // the canary in a shaped key
+		size, err = base64.RawURLEncoding.Decode(s.raw[:], token)
+	}
+	if err != nil || size != n+t {
+		return Hit{}, false
+	}
+	s.h.Write(tagPrefix[k])
+	s.write(s.raw[:n])
+	if !hmac.Equal(s.raw[n:size], s.h.Sum(s.sum[:0])[:t]) {
+		return Hit{}, false
+	}
+	value := string(token)
+	if k == Hex {
+		value = strings.ToLower(value)
+	}
+	return Hit{k, hex.EncodeToString(s.raw[:n]), value}, true
+}
+
+// Find returns every canary of this deployment in data, each once. A canary
+// is only looked for as a whole token: a maximal run of its alphabet with
+// exactly its length, or for hex up to four of them end to end, the way a
+// 128-character key such as Rails' secret_key_base is served. Longer
+// identifiers are skipped unverified, except that "/" is in the base64
+// alphabet: a base64 canary may also start right after a slash, and one
+// without padding end right before one, as in a URL path. A shaped key is
+// its prefix and its length, with none of its alphabet either side.
+// A percent-escape next to a canary ("%3A" + value) extends the run, so
+// callers scan URL-encoded input in its decoded form as well.
+//
+// Every candidate is checked, each distinct one once, and turning one down
+// allocates nothing: a MiB of well-formed candidates is 30,000 to 50,000
+// HMACs, some tens of milliseconds, and a limit on how many would let a
+// few KiB of padding hide a canary.
+func (m *Minter) Find(data []byte) []Hit {
+	var hits []Hit
+	var found map[string]bool
+	st := m.state()
+	defer m.macs.Put(st)
+	tried := map[uint64]bool{}
+	add := func(k Kind, token []byte) {
+		sum := maphash.Bytes(dedupe, token)
+		if tried[sum] {
+			return
+		}
+		tried[sum] = true
+		if h, ok := st.verify(k, token); ok && !found[h.Value] { // one value, however it is cased
+			if found == nil {
+				found = map[string]bool{}
+			}
+			found[h.Value] = true
+			hits = append(hits, h)
+		}
+	}
+	runs(data, isHex, func(s, e int) {
+		if n := e - s; n%32 == 0 && n <= 128 {
+			for i := s; i < e; i += 32 {
+				add(Hex, data[i:i+32])
+			}
+		} else if n == 34 && data[s] == 'A' && data[s+1] == 'C' { // a Twilio account's id
+			add(Hex, data[s+2:e])
+		}
+	})
+	runs(data, isUpperAlnum, func(s, e int) {
+		if run := data[s:e]; len(run) == len(awsPrefix)+16 && string(run[:len(awsPrefix)]) == awsPrefix {
+			add(AWSKeyID, run)
+		}
+	})
+	// "=" is padding, not part of the run: in key=VALUE it comes first.
+	// A run of slashes would make nearly every byte a candidate, so those
+	// after a slash are verified only so many times per call.
+	afterSlash := 64
+	runs(data, isBase64, func(s, e int) {
+		pad := e < len(data) && data[e] == '='
+		try := func(k Kind, p int, token []byte) {
+			if p > s {
+				if afterSlash == 0 {
+					return
+				}
+				afterSlash--
+			}
+			add(k, token)
+		}
+		for p := s; p < e && (p == s || afterSlash > 0); p++ {
+			if p > s && data[p-1] != '/' {
+				continue
+			}
+			if p+43 == e && pad && (e+1 == len(data) || data[e+1] != '=') {
+				try(Base64Key, p, data[p:e+1])
+			}
+			if q := p + 40; q == e && !pad || q < e && data[q] == '/' {
+				try(AWSSecret, p, data[p:q])
+			}
+		}
+	})
+	// A shaped key's prefix is in its own alphabet, so it is looked for by
+	// that rather than as a run.
+	for _, k := range shapes {
+		f := shaped[k]
+		clear(tried) // another kind may have turned the same characters down
+		for i := 0; ; i++ {
+			j := bytes.Index(data[i:], []byte(f.prefix))
+			if j < 0 {
+				break
+			}
+			i += j
+			s := i + len(f.prefix) + len(f.filler)
+			e := s + base64.RawURLEncoding.EncodedLen(f.size)
+			end := e + len(f.end)
+			if end > len(data) {
+				break
+			}
+			if (i == 0 || !isURL64[data[i-1]]) && (end == len(data) || !isURL64[data[end]]) &&
+				all(data[s:e], isURL64) && fits(data[s-len(f.filler):s], f.filler) && string(data[e:end]) == f.end {
+				n := len(hits)
+				if add(k, data[s:e]); len(hits) > n {
+					hits[n].Value = string(data[i:end])
+				}
+			}
+		}
+	}
+	return hits
+}
+
+// dedupe keys the candidates a call has checked. A collision only skips a
+// check; with a seed drawn at start, no client can aim for one.
+var dedupe = maphash.MakeSeed()
+
+// runs calls f with the bounds of every maximal run of bytes in the set.
+func runs(data []byte, in *[256]bool, f func(start, end int)) {
+	start := -1
+	for i := 0; i <= len(data); i++ {
+		if i < len(data) && in[data[i]] {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			f(start, i)
+			start = -1
+		}
+	}
+}
+
+// The alphabets, as tables: every request is searched, and a table is read
+// faster than a function is called.
+var isHex, isUpperAlnum, isBase64 = set("0123456789abcdefABCDEF"), set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+	set("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/")
+var isURL64 = set("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_")
+
+func all(b []byte, in *[256]bool) bool {
+	for _, c := range b {
+		if !in[c] {
+			return false
+		}
+	}
+	return true
+}
+
+// fits reports whether b could be the filler: a client writes what it likes
+// there, and what is found goes on as text.
+func fits(b []byte, filler string) bool {
+	for i, c := range b {
+		switch f := filler[i]; f {
+		case 'x':
+			if !isURL64[c] || c == '-' || c == '_' {
+				return false
+			}
+		case '0':
+			if c < '0' || c > '9' {
+				return false
+			}
+		default:
+			if c != f {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func set(chars string) *[256]bool {
+	var t [256]bool
+	for i := range len(chars) {
+		t[chars[i]] = true
+	}
+	return &t
+}

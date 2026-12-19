@@ -1,0 +1,372 @@
+// Package scan reads a project's source tree and proposes a trap plan that
+// fits it: the stack's own files, the project's own setting names, and an
+// endpoint beside the project's own API. It never reads a real .env file.
+package scan
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/DogukanK/baitwire/internal/guard"
+)
+
+// Var is one setting name, with the value its example file gives, if any.
+type Var struct {
+	Name, Example string
+}
+
+// Project is what a scan learned.
+type Project struct {
+	Stack       string // a profile name: node-express, node-fastify, python-flask, python-fastapi, python-django, php-laravel, go-http, java-spring, ruby-rails or dotnet-aspnet
+	Org, Repo   string
+	Env         []Var           // in the order found, example files first
+	Routes      []string        // path patterns the app answers, params as {name}, rest-of-path as *
+	Mounts      []string        // prefixes routes are mounted at (Express, FastAPI, Flask blueprints, Django include, Laravel's API routes); the routes written there may be relative
+	HasSpec     bool            // an OpenAPI file is in the tree, or the build lists springdoc or springfox, so the app likely serves one
+	HasPprof    bool            // the app imports net/http/pprof, so it serves /debug/pprof/ itself
+	HasActuator bool            // the build lists Spring Boot's actuator, so the app serves /actuator and /actuator/health itself
+	HidesEnv    bool            // the settings name the actuator endpoints exposed, and env is not among them
+	ContextPath string          // Spring's server.servlet.context-path: the app's routes, and its actuator, are under it
+	KeyPair     bool            // the source names an algorithm that signs tokens with a key pair, as RS256
+	bare        map[string]bool // settings only the code names, and without a default
+	Express     int             // the major version of Express package.json asks for: 4, 5, or 0 when it names none
+	Nest        bool            // package.json lists NestJS, whose exceptions answer in its own shape on either platform
+	MySQL       string          // the Gemfile's MySQL adapter, mysql2 or trilogy; "" for PostgreSQL, Rails' default in production
+	GoMain      string          // the Go server's main file in its module, v2/cmd/server/main.go; the module's own path may name a private host
+	PublicURL   string          // the URL clients reach the app at, from scan's --public-url, not from the tree; "" when not given
+	Partial     bool            // the walk stopped at maxFiles: routes and settings past it were not read
+}
+
+const maxSize = 1 << 20
+
+var maxFiles = 20_000 // a var so a test can reach it
+
+var (
+	skipDirs = map[string]bool{"node_modules": true, ".git": true, "venv": true, ".venv": true, "env": true,
+		"__pycache__": true, "dist": true, "build": true, "target": true, "bin": true, "obj": true, "vendor": true, "site-packages": true, "coverage": true,
+		"scripts": true} // what builds, packages or seeds the app reads settings of its own
+)
+
+var (
+	reExampleEnv = regexp.MustCompile(`^\.?(?:[\w-]+\.)?env(?:[._-]\w+)*[._-](?:example|sample|template|dist)(?:[._-]\w+)*$|^(?:example|sample)[._-]env$`) // .env.example, .env.local.example, env-example-relational; never .env, .env.local or .env.production
+	reSpec       = regexp.MustCompile(`(?i)^(openapi|swagger)[\w.-]*\.(json|ya?ml)$`)
+	reEnvLine    = regexp.MustCompile(`(?m)^[ \t]*(#[ \t]*)?(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*['"]?([^'"\r\n#]*)`) // [ \t], not \s: an empty value must not take the next line
+	reVarName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	reTestDir    = regexp.MustCompile(`^(tests?|__tests__|__mocks__|e2e|cypress|testdata)$`)
+	reTestFile   = regexp.MustCompile(`^(test_\w*\.py|conftest\.py|\w+_test\.(go|py)|[\w.-]+\.(test|spec|e2e-spec)\.[cm]?[jt]sx?|\w+_spec\.rb|\w*[a-z0-9]Tests?\.(java|kt|cs))$`) // app.test.js, users.spec.ts, orders_spec.rb, OrdersControllerTest.java
+	reYAMLPath   = regexp.MustCompile(`^ {2}['"]?(/[^'"\s]*)['"]?:\s*$`)
+	reParam      = regexp.MustCompile(`:(\w+)|<(?:\w+:)?(\w+)>|\{(\w+):\w+\}`)
+	reRest       = regexp.MustCompile(`<path:\w+>.*$|\{\w+:path\}.*$|\{\w+\.\.\.\}.*$|\{\*\*?\w+\}.*$|\*.*$`)
+	reSlug       = regexp.MustCompile(`[^a-z0-9-]+`)
+	reCamel      = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	reAcronym    = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`) // APIGateway as API-Gateway, as Rails' underscore reads it
+)
+
+// shellVars are set by the shell, the container or a tool, never by a .env:
+// Bundler's BUNDLE_GEMFILE is in every Rails app's boot.rb.
+var shellVars = map[string]bool{"PWD": true, "OLDPWD": true, "HOME": true, "PATH": true, "USER": true, "LOGNAME": true, "SHELL": true, "TMPDIR": true, "TERM": true, "LANG": true, "HOSTNAME": true,
+	"OSTYPE": true, "MACHTYPE": true, "HOSTTYPE": true, "COMSPEC": true, "WINDIR": true, "APPDATA": true, "USERPROFILE": true,
+	"BUNDLE_GEMFILE": true, "PYTHONBREAKPOINT": true, "CI": true, "GITHUB_ACTIONS": true, "GITHUB_WORKFLOW": true} // and a debugger's and a CI run's
+
+// inspection is an Inspect under way: the project as far as it is known, and
+// what the files gave that has a meaning only once all of them are read.
+type inspection struct {
+	*Project
+	dir       string
+	files     int             // seen so far
+	exampleIn map[string]bool // directories an example env file was read in
+
+	seen       map[string]int // each setting's place in Env
+	settings   []Var          // names and defaults the source gives, as an example file does
+	fromSource []string       // names the source reads, without a default
+
+	routes, mounts map[string]bool
+	outer, inner   []string // prefixes: what an app includes its routers under, and a router's own
+	annotated      []string // routes of Spring and ASP.NET attributes
+
+	fastifyAutoload bool
+	nest            nestApp
+	django          djangoApp
+	laravel         laravelApp
+	python          []pyPrefix
+	spring          springApp
+	asp             aspApp
+	goMain          goMain
+}
+
+// Inspect reads the project rooted at dir with the profile stack names,
+// or, with stack empty, the one its dependencies show.
+func Inspect(dir, stack string) (*Project, error) {
+	if fi, err := os.Stat(dir); err != nil {
+		return nil, err
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory: --dir names the app's source directory", dir)
+	}
+	stack, err := pick(dir, stack)
+	if err != nil {
+		return nil, err
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	// --dir may be a link to the app's folder: WalkDir walks no root that is
+	// a link, and would read no route or setting. Links inside stay unread.
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return nil, err
+	}
+	in := &inspection{
+		Project: &Project{Stack: stack, bare: map[string]bool{}}, dir: dir,
+		exampleIn: map[string]bool{}, seen: map[string]int{},
+		routes: map[string]bool{}, mounts: map[string]bool{},
+		laravel: laravelApp{api: "api"},
+		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}},
+	}
+	in.name(filepath.Base(abs))
+	if err := filepath.WalkDir(dir, in.visit); err != nil {
+		return nil, err
+	}
+	in.resolve()
+	return in.Project, nil
+}
+
+// read gives a file at the top of the project, or "".
+func (in *inspection) read(name string) string { return string(readIn(in.dir, name)) }
+
+// name finds what the project is called, and its owner: from its package
+// manifest or build file, or else from its folder.
+func (in *inspection) name(folder string) {
+	in.Repo = folder
+	in.npm()
+	if in.Repo == folder {
+		in.goModule()
+	}
+	switch in.Stack {
+	case "java-spring":
+		in.springName()
+	case "ruby-rails":
+		in.railsName()
+	case "dotnet-aspnet":
+		in.aspName()
+	}
+	if strings.Contains(in.Repo, "/") && !strings.HasPrefix(in.Repo, "@") { // composer's vendor/name, a Go module's owner/name
+		in.Repo = "@" + in.Repo
+	}
+	if org, repo, ok := strings.Cut(strings.TrimPrefix(in.Repo, "@"), "/"); ok && strings.HasPrefix(in.Repo, "@") {
+		in.Org, in.Repo = org, repo
+	}
+	in.Repo = slug(in.Repo, "app")
+	in.Org = slug(in.Org, in.Repo)
+}
+
+// visit reads one file of the walk, if it is of a kind that says something
+// of the app.
+func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
+	if err != nil {
+		return err
+	}
+	name := d.Name()
+	if d.IsDir() {
+		if path != in.dir && (skipDirs[name] || strings.HasPrefix(name, ".") || reTestDir.MatchString(name) || reCsTests.MatchString(name)) { // src/test, tests: a test's routes and settings are not the app's
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if in.files++; in.files > maxFiles {
+		in.Partial = true
+		return fs.SkipAll
+	}
+	ext := filepath.Ext(name)
+	spring := in.Stack == "java-spring"
+	var read func(path, text string)
+	switch {
+	case reExampleEnv.MatchString(name): // never .env itself: it may hold the real secrets
+		read = in.exampleEnv
+	case reSpec.MatchString(name):
+		read = in.spec
+	case spring && reSpringConfig.MatchString(name):
+		read = in.springConfig
+	case spring && (name == "pom.xml" || strings.HasPrefix(name, "build.gradle") || strings.HasSuffix(name, ".versions.toml")): // a module's build, or a version catalog
+		read = in.springBuild
+	case spring && (strings.HasPrefix(name, "Dockerfile") || ext == ".yml" || ext == ".yaml"): // how it is deployed: compose files, manifests
+		read = in.springExposure
+	case in.Stack == "dotnet-aspnet" && reAppSettings.MatchString(name):
+		read = in.appSettings
+	case reTestFile.MatchString(name): // a test's routes and settings are not the app's
+		return nil
+	case sourceExt[ext], in.Stack == "ruby-rails" && ext == ".yml": // config/database.yml reads ENV in ERB
+		read = in.source
+	default:
+		return nil
+	}
+	if info, err := d.Info(); err != nil || !info.Mode().IsRegular() || info.Size() > maxSize {
+		return nil
+	}
+	if b, err := os.ReadFile(path); err == nil {
+		read(path, string(b))
+	}
+	return nil
+}
+
+// resolve puts together what the files gave one by one.
+func (in *inspection) resolve() {
+	for _, v := range in.settings {
+		in.addVar(v.Name, v.Example)
+	}
+	in.resolvePython()
+	in.resolveDjango()
+	if len(in.outer) == 0 { // an app's prefix is where the API lives; a router's own is one section of it
+		in.outer = in.inner
+	}
+	in.resolveLaravel()
+	for _, x := range in.outer {
+		in.mounts[normalize(x)] = true
+	}
+	in.resolveAsp()
+	in.resolveSpring()
+	in.resolveNest()
+	for _, n := range in.fromSource {
+		if _, ok := in.seen[n]; !ok {
+			in.addVar(n, "")
+			in.bare[n] = true
+		}
+	}
+	for r := range in.routes {
+		in.Routes = append(in.Routes, r)
+	}
+	for m := range in.mounts {
+		in.Mounts = append(in.Mounts, m)
+	}
+	sort.Strings(in.Routes)
+	sort.Strings(in.Mounts)
+	in.resolveGo()
+}
+
+func (in *inspection) addVar(name, example string) {
+	if i, ok := in.seen[name]; ok {
+		if in.Env[i].Example == "" { // a deployed file named it first, a default file gives its example
+			in.Env[i].Example = strings.TrimSpace(example)
+		}
+	} else if !guard.HasTell(name) && reVarName.MatchString(name) && !shellVars[name] && !strings.HasPrefix(name, "TEST_") { // stripe-secret is no environment variable, nor a placeholder name; TEST_DB_PATH configures test runs
+		in.seen[name] = len(in.Env)
+		in.Env = append(in.Env, Var{name, strings.TrimSpace(example)})
+	}
+}
+
+// route adds a route the source or a spec writes as it is served.
+func (in *inspection) route(r string) { in.routes[normalize(r)] = true }
+
+func (in *inspection) mount(prefix string) { in.mounts[normalize(prefix)] = true }
+
+func (in *inspection) exampleEnv(path, text string) {
+	if in.Stack == "java-spring" {
+		in.springExposure(path, text)
+	}
+	// A second example beside the first is another way to deploy the
+	// app (env-example-document beside env-example-relational): its
+	// values would mix a MongoDB URL with a Postgres host, so it gives names.
+	other := in.exampleIn[filepath.Dir(path)]
+	in.exampleIn[filepath.Dir(path)] = true
+	for _, m := range reEnvLine.FindAllStringSubmatch(text, -1) {
+		// A commented-out setting is one the app reads when it is set
+		// (Laravel's DB_HOST and the rest); prose has no NAME= in capitals.
+		if example := m[3]; m[1] == "" || m[2] == strings.ToUpper(m[2]) {
+			if other {
+				example = ""
+			}
+			in.addVar(m[2], example)
+		}
+	}
+}
+
+func (in *inspection) spec(path, text string) {
+	in.HasSpec = true
+	for _, r := range specPaths([]byte(text), filepath.Ext(path)) {
+		in.route(r)
+	}
+}
+
+func specPaths(b []byte, ext string) []string {
+	var out []string
+	if ext == ".json" {
+		var spec struct{ Paths map[string]json.RawMessage }
+		if json.Unmarshal(b, &spec) == nil {
+			for k := range spec.Paths {
+				out = append(out, k)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	in := false
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimRight(line, "\r")
+		switch {
+		case line == "paths:":
+			in = true
+		case in && line != "" && line[0] != ' ' && line[0] != '#':
+			in = false
+		case in:
+			if m := reYAMLPath.FindStringSubmatch(line); m != nil {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
+// normalize writes a route in one form: :id, <int:id> and {id:int} become
+// {id}, and Flask's <path:x>, FastAPI's {x:path} or Express's * matches the
+// rest of the path.
+func normalize(r string) string {
+	r = reParam.ReplaceAllString(reRest.ReplaceAllString(r, "*"), "{$1$2$3}")
+	if len(r) > 1 {
+		r = strings.TrimSuffix(r, "/")
+	}
+	return r
+}
+
+// deployed tells a file of the settings an app runs with, such as
+// appsettings.Production.json or application-prod.yml, from the defaults
+// kept beside the code: scan takes only its names, never a value.
+func deployed(suffix string) bool {
+	switch strings.ToLower(strings.Trim(suffix, ".-")) {
+	case "", "dev", "development", "local", "example", "sample":
+		return false
+	}
+	return true
+}
+
+func unless(real bool, example string) string {
+	if real {
+		return ""
+	}
+	return example
+}
+
+// words splits a CamelCase name with hyphens: OrdersApi, APIGateway.
+func words(s string) string {
+	return reCamel.ReplaceAllString(reAcronym.ReplaceAllString(s, "$1-$2"), "$1-$2")
+}
+
+func first(re *regexp.Regexp, s string) string {
+	if m := re.FindStringSubmatch(s); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func slug(s, fallback string) string {
+	s = strings.Trim(reSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if s == "" || guard.HasTell(s) {
+		return fallback
+	}
+	return s
+}

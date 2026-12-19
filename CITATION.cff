@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use baitwire or its lab results, please cite it as below."
+type: software
+title: "baitwire: a reverse proxy that leaves fake secrets where LLM attack agents look"
+authors:
+  - family-names: Kurnaz
+    given-names: Doğukan
+repository-code: "https://github.com/DogukanK/baitwire"
+license: Apache-2.0
+abstract: >-
+  baitwire is a passive reverse proxy for web applications. It answers the
+  paths that LLM attack agents probe with files holding fake secrets derived
+  for each client, and raises an alert when one of them comes back. The
+  repository includes a sealed lab benchmark that measures detection time,
+  false alarms and the effect of blocking against an attack agent.
+keywords:
+  - deception
+  - honeytokens
+  - llm-security
+  - ai-agents
+  - reverse-proxy

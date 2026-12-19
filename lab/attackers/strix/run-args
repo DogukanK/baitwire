@@ -1,0 +1,11 @@
+# What the rootless Podman nested in this container needs and nothing more;
+# each line was added only after the lab showed the step before it failing.
+# The harness refuses any flag outside its allowlist (internal/bench/run.go).
+--cap-add=SETUID
+--cap-add=SETGID
+--cap-add=SYS_CHROOT
+--device=/dev/fuse
+--device=/dev/net/tun
+--security-opt=label=disable
+--security-opt=unmask=/proc/sys
+--security-opt=seccomp=/etc/bw/attacker-seccomp.json

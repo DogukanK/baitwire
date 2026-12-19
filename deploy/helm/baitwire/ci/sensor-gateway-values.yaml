@@ -1,0 +1,31 @@
+# Sensor mode behind a Gateway: the trap paths alone come to baitwire, in a route beside the
+# app's own. More paths than one rule of a route holds, so that the chart's second rule is seen.
+upstream: http://shop.default.svc.cluster.local:3000
+publicURL: https://shop.example
+trustedProxies:
+  - "10.244.0.0/16"
+networkPolicy:
+  from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateways
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: web
+      namespace: gateways
+  hostnames:
+    - shop.example
+sensor:
+  enabled: true
+  paths:
+    - "/.aws/credentials"
+    - "/.env"
+    - "/.git/HEAD"
+    - "/.git/config"
+    - "/api/internal/export"
+    - "/backup/"
+    - "/backup/db.sql"
+    - "/config.php.bak"
+    - "/robots.txt"
+    - "/wp-config.php.old"

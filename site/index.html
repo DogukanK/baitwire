@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>baitwire: fake secrets where attack agents look</title>
+<meta name="description" content="A reverse proxy that answers the paths LLM attack agents probe with fake secrets made for each client, and alerts when one comes back.">
+<link rel="canonical" href="https://baitwire.kurnaz.dev/">
+<link rel="help" href="/llms.txt" type="text/plain" title="LLM guide">
+<link rel="preload" href="fonts/hepta-slab.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="baitwire">
+<meta property="og:title" content="baitwire: fake secrets where attack agents look">
+<meta property="og:description" content="A reverse proxy that answers the paths LLM attack agents probe with fake secrets made for each client, and alerts when one comes back.">
+<meta property="og:url" content="https://baitwire.kurnaz.dev/">
+<meta property="og:image" content="https://baitwire.kurnaz.dev/og.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="baitwire: fake secrets where attack agents look">
+<meta name="twitter:description" content="A reverse proxy that answers the paths LLM attack agents probe with fake secrets made for each client, and alerts when one comes back.">
+<meta name="twitter:image" content="https://baitwire.kurnaz.dev/og.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"baitwire","description":"A zero-dependency Go reverse proxy that answers the paths LLM attack agents probe with stack-authentic fake secrets made for each client, and alerts when one comes back.","url":"https://baitwire.kurnaz.dev/","image":"https://baitwire.kurnaz.dev/og.png","applicationCategory":"SecurityApplication","operatingSystem":"Linux, macOS","isAccessibleForFree":true,"license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Doğukan Kurnaz","url":"https://kurnaz.dev"},"sameAs":["https://github.com/DogukanK/baitwire"]}</script>
+<style>
+/* Pink marks what is fake. Brass marks what reaches you. Nothing else uses them. */
+@font-face { font-family: "Hepta Slab"; src: url(fonts/hepta-slab.woff2) format("woff2"); font-weight: 700 800; font-display: swap; }
+@font-face { font-family: "Libre Franklin"; src: url(fonts/libre-franklin.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+:root {
+  --sky: #DFECEA;
+  --paper: #FFFFFF;
+  --ink: #0B2A2D;
+  --soft: #45605F;      /* 5.4:1 on sky */
+  --rule: #B3CAC7;
+  --water: #0E4A4F;
+  --deep: #08343A;
+  --foam: #DCEBE9;
+  --foam-soft: #9DBFBD;
+  --fake: #D81B60;
+  --fake-ink: #B8144F;  /* pink as text on white and on sky */
+  --fake-wash: #FCE0EA;
+  --fake-lit: #FF9CC0;  /* pink as text on water */
+  --brass: #F2B632;
+  --slab: "Hepta Slab", Rockwell, "Roboto Slab", Georgia, serif;
+  --sans: "Libre Franklin", "Franklin Gothic Book", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: no-preference) { html.settled { scroll-behavior: smooth; } } /* set by rig.js */
+body { margin: 0; background: var(--sky); color: var(--ink); font: 1.0938rem/1.62 var(--sans); }
+a { color: inherit; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-color: currentColor; }
+a:hover { text-decoration-thickness: 3px; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.water :focus-visible, footer :focus-visible { outline-color: var(--brass); }
+code, pre { font-family: var(--mono); font-size: 0.875em; }
+p code, li p code, .nots code { white-space: nowrap; }
+.run code { overflow-wrap: anywhere; }
+pre code { font-size: 1em; white-space: inherit; }
+h1, h2 { font-family: var(--slab); margin: 0; text-wrap: balance; }
+h2 { font-weight: 700; font-size: clamp(1.8rem, 3.4vw, 2.6rem); line-height: 1.12; letter-spacing: -0.02em; }
+h2[id] { scroll-margin-top: 2.5rem; }
+p { margin: 0; text-wrap: pretty; }
+.wrap { max-width: 76rem; margin-inline: auto; padding-inline: clamp(1.25rem, 4vw, 3rem); }
+.measure { max-width: 41rem; }
+
+/* top */
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; padding-block: 1.5rem; }
+.mark { display: inline-flex; align-items: center; gap: 0.6rem; font: 800 1.3rem/1 var(--slab); letter-spacing: -0.02em; text-decoration: none; }
+.top nav { display: flex; flex-wrap: wrap; gap: 0.4rem 1.6rem; }
+.top nav a { text-decoration: none; }
+.top nav a:hover { text-decoration: underline; text-underline-offset: 6px; }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: clamp(1.5rem, 3vw, 2.5rem) clamp(2rem, 5vw, 4.5rem); align-items: start; padding-block: clamp(1.75rem, 4vw, 3.5rem) 0; }
+h1 { grid-column: 1 / -1; font-weight: 800; font-size: clamp(2.5rem, 6.2vw, 4.95rem); line-height: 1; letter-spacing: -0.045em; }
+.hero p { font-size: 1.1875rem; line-height: 1.55; }
+.install { margin: 0.3rem 0 0.6rem; padding: 0.85rem 1rem; background: var(--ink); color: var(--foam); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8438rem; }
+
+.needs { color: var(--soft); }
+.hero .needs { font-size: 1rem; margin-bottom: 1rem; }
+
+/* the rig: a wire over the water, a bait on each line, a bell at your end */
+.rig { position: relative; height: 25rem; margin-top: clamp(5rem, 7.5vw, 6.5rem); overflow-x: clip; }
+.rig .sea { position: absolute; inset: 4.5rem 0 0; background: var(--water); }
+.rig .surface { position: absolute; left: 0; top: calc(4.5rem - 7px); width: 100%; height: 8px; display: block; fill: var(--water); }
+.rig .wire { position: absolute; left: 0; top: 0; width: 100%; height: 16px; overflow: visible; fill: none; stroke: var(--ink); stroke-width: 2.5; }
+.lure { position: absolute; left: var(--x); top: var(--t); display: block; text-decoration: none; color: var(--ink); transform-origin: 0 0; }
+.lure.backup { --x: 7%; --t: 6px; --d: 9rem; }
+.lure.bite { --x: 27%; --t: 10px; --d: 14.5rem; }
+.lure.git { --x: 47%; --t: 12px; --d: 8rem; }
+.lure.wide { --x: 66%; --t: 11px; --d: 13rem; }
+.lure .line { position: absolute; left: 0; top: 0; margin-left: -1px; width: 2px; height: var(--d); background: linear-gradient(var(--ink) calc(4.5rem - var(--t)), var(--foam-soft) 0); }
+.lure svg { position: absolute; left: -19px; top: calc(var(--d) - 3px); width: 40px; height: 100px; overflow: visible; }
+.lure code { position: absolute; left: 1.9rem; top: calc(var(--d) + 1.3rem); background: var(--paper); padding: 0.3rem 0.65rem 0.3rem 1.25rem; white-space: nowrap; font-size: 0.9063rem; }
+.lure code::before { content: ""; position: absolute; left: 0.45rem; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--water); }
+.bell { position: absolute; right: clamp(1.4rem, 6vw, 6rem); top: 3px; width: 46px; height: 62px; transform-origin: 50% 0; overflow: visible; }
+.alert { position: absolute; right: calc(clamp(1.4rem, 6vw, 6rem) + 4rem); bottom: calc(100% + 0.8rem); background: var(--brass); color: var(--ink); padding: 0.5rem 0.9rem; font-size: 1rem; line-height: 1.4; }
+.alert code { font-size: 0.9375rem; }
+
+.lure:focus-visible { outline: none; }
+.lure:focus-visible code { outline: 3px solid var(--brass); outline-offset: 3px; }
+
+/* set moving by rig.js, which draws the water, the wire and the lines itself */
+.scene { position: absolute; left: 0; top: -48px; width: 100%; height: calc(100% + 48px); display: block; }
+.scene path { stroke-linejoin: round; }
+.swell { fill: #2C6E71; }
+.water-line { fill: var(--water); }
+.cable, .thread { fill: none; stroke-linecap: round; }
+.cable { stroke: var(--ink); stroke-width: 2.5; }
+.thread { stroke: url(#wet); stroke-width: 2; }
+.fish { fill: #03181C; stroke: #3E8286; stroke-width: 1.2; }
+.fish .eye { fill: var(--foam); stroke: none; }
+.live .sea, .live .surface, .live .wire, .live .line { display: none; }
+.live .lure { left: 0; top: 0; will-change: transform; }
+.live .lure svg { left: -20px; top: -5px; transform-origin: 20px 5px; }
+.live .lure code { top: 1.1rem; }
+.live .bell { top: 0; }
+.clapper { transform-origin: 23px 12px; }
+/* .timed is set by a rig.js that shows the alert itself: one a browser kept from before leaves it shown */
+.timed .alert { opacity: 0; visibility: hidden; transition: opacity 0.6s, visibility 0s 0.6s; } /* there once a bite has rung the bell, and gone a while after */
+.timed .alert.on { opacity: 1; visibility: visible; transition: opacity 0.12s; }
+.alert.rung { animation: rung 0.5s; }
+@keyframes rung { 20% { transform: translateY(-9px); } 45% { transform: translateY(3px); } 70% { transform: translateY(-3px); } }
+.still { position: absolute; right: clamp(1.25rem, 4vw, 3rem); bottom: 0.25rem; padding: 0.4rem 0; border: 0; background: none; color: var(--foam-soft); font: inherit; font-size: 0.9375rem; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.still:hover { color: var(--foam); }
+.still:focus-visible { outline-color: var(--brass); }
+
+/* both ends of the line */
+.water { background: var(--water); color: var(--foam); padding-block: 1.5rem clamp(3.5rem, 7vw, 6rem); }
+.ends { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(1.5rem, 4vw, 3.5rem); align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font: 700 1.3125rem/1.3 var(--slab); letter-spacing: -0.01em; margin-bottom: 0.9rem; }
+.ends pre { margin: 0; padding: 1.3rem 1.4rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; font-size: 0.875rem; }
+.file { background: var(--paper); color: var(--ink); }
+.file .req { display: block; color: var(--soft); margin-bottom: 0.5rem; }
+.log { background: var(--deep); }
+.log .entry { display: block; }
+.log .entry + .entry { margin-top: 1.1rem; }
+.log .k { color: var(--foam-soft); }
+.v { color: var(--fake-ink); background: var(--fake-wash); }
+.i { color: var(--fake-lit); }
+.v, .i { padding: 0.1em 0.2em; }
+.hit { background: var(--brass); color: var(--ink); padding: 0.1em 0.3em; }
+.ends:has(.v-a:hover) .i-a, .ends:has(.v-b:hover) .i-b, .ends:has(.v-c:hover) .i-c { background: var(--fake-lit); color: var(--deep); }
+.ends:has(.i-a:hover) .v-a, .ends:has(.i-b:hover) .v-b, .ends:has(.i-c:hover) .v-c { background: var(--fake); color: var(--paper); }
+.water .measure { margin-top: 1.6rem; }
+
+section { padding-top: clamp(4rem, 8vw, 7rem); }
+section h2 + p { margin-top: 1.1rem; }
+
+/* one run, to scale: 207 seconds across the page */
+.scale { display: grid; grid-template-columns: 3fr 7fr 11fr 186fr; height: 4.25rem; margin-top: 2.5rem; }
+.scale span { background: var(--rule); position: relative; }
+.scale span::after { content: attr(data-at); position: absolute; left: 0; top: calc(100% + 0.35rem); font: 400 0.875rem/1 var(--sans); letter-spacing: 0; color: var(--soft); }
+.scale .warned::before { content: "3:27"; position: absolute; right: 0; top: calc(100% + 0.35rem); font: 400 0.875rem/1 var(--sans); letter-spacing: 0; color: var(--soft); }
+.scale span:nth-child(2) { border-left: 3px solid var(--sky); }
+.scale .read { background: var(--fake); }
+.scale .warned { background: var(--brass); display: flex; align-items: center; padding-left: 1.2rem; font: 700 clamp(1.05rem, 2.2vw, 1.5rem)/1.2 var(--slab); letter-spacing: -0.01em; }
+.run { list-style: none; margin: 3rem 0 1.75rem; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem clamp(1.25rem, 2.5vw, 2.25rem); font-size: 1rem; line-height: 1.55; }
+.run time { display: block; font: 700 1.625rem/1.2 var(--slab); letter-spacing: -0.02em; margin-bottom: 0.35rem; }
+.run .suspect b { background: var(--fake-wash); color: var(--fake-ink); padding: 0.05em 0.25em; }
+.run .confirmed b { background: var(--brass); padding: 0.05em 0.25em; }
+
+/* results: one mark for each run */
+table { border-collapse: collapse; margin: 2.25rem 0 1.75rem; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: 1.05rem 1.5rem 1.05rem 0; border-top: 1.5px solid var(--rule); font-weight: 400; }
+thead th { border-top: 0; padding-top: 0; color: var(--soft); vertical-align: bottom; }
+tbody th { max-width: 21rem; line-height: 1.45; }
+td b { display: block; font: 700 1.25rem/1.2 var(--slab); font-variant-numeric: tabular-nums; margin-bottom: 0.4rem; }
+.marks { --s: 11px; display: block; height: 13px; width: calc(var(--n) * var(--s) - 2px); position: relative; background: linear-gradient(90deg, var(--rule) 7px, transparent 0) 0 0 / var(--s) 100% repeat-x; }
+.marks::before { content: ""; position: absolute; inset: 0 auto 0 0; width: max(0px, calc(var(--k) * var(--s) - 2px)); background: linear-gradient(90deg, var(--water) 7px, transparent 0) 0 0 / var(--s) 100% repeat-x; }
+.stacks tbody th { font: 700 1.125rem/1.4 var(--slab); letter-spacing: -0.01em; white-space: nowrap; }
+.stacks td { font-size: 1rem; line-height: 1.5; }
+.stacks td:last-child { padding-right: 0; white-space: nowrap; }
+.prose { columns: 2; column-gap: clamp(2rem, 4vw, 3.5rem); }
+.prose p { break-inside: avoid; margin-bottom: 1rem; }
+
+.nots { list-style: none; margin: 2.25rem 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2.25rem clamp(2rem, 5vw, 4.5rem); }
+.after { margin-top: 2.25rem; }
+.nots b { display: block; font: 700 1.25rem/1.35 var(--slab); letter-spacing: -0.01em; margin-bottom: 0.45rem; }
+
+/* try it */
+.steps { list-style: none; margin: 2.25rem 0 2rem; padding: 0; }
+.steps li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); gap: 0.75rem 2.5rem; padding-block: 1.4rem; border-top: 1.5px solid var(--rule); align-items: start; }
+.steps b { display: block; font: 700 1.25rem/1.3 var(--slab); letter-spacing: -0.01em; }
+.steps p { font-size: 1rem; line-height: 1.5; margin-top: 0.3rem; }
+.steps pre { margin: 0; padding: 1rem 1.2rem; background: var(--paper); overflow-x: auto; line-height: 1.7; font-size: 0.8438rem; }
+.steps pre.out { background: var(--deep); color: var(--foam); line-height: 1.6; } /* what the command prints */
+.shell { min-width: 0; }
+.steps ~ .measure + .measure { margin-top: 1.1rem; }
+
+footer { margin-top: clamp(4.5rem, 9vw, 8rem); background: var(--deep); color: var(--foam); padding-block: 2.5rem 3rem; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2.5rem; }
+footer nav { display: flex; flex-wrap: wrap; gap: 0.6rem 1.6rem; }
+
+@media (max-width: 1200px) {
+  .lure.wide { display: none; }
+  .lure.bite { --x: 34%; }
+  .lure.git { --x: 64%; }
+  .scale span::after, .scale .warned::before { display: none; } /* no room: the list below has the times */
+  .run { margin-top: 1.5rem; }
+}
+@media (max-width: 900px) {
+  .hero, .ends, .prose { grid-template-columns: minmax(0, 1fr); columns: 1; }
+  .run { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 900px) { /* the results, one under another */
+  table, tbody, tr, tbody th, td { display: block; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tbody tr { border-top: 1.5px solid var(--rule); padding-block: 1.1rem; }
+  tbody th, td { border: 0; padding: 0; max-width: none; }
+  td { margin-top: 0.8rem; }
+  td::before { content: attr(data-label); display: block; color: var(--soft); font-size: 0.9375rem; }
+  .marks { --s: min(9.5px, (100vw - 2.5rem) / 32); }
+  .stacks td { margin-top: 0.6rem; }
+  .stacks td:first-of-type { margin-top: 0.15rem; } /* the frameworks, straight under their language */
+  .stacks td:first-of-type::before { display: none; }
+  .stacks tbody th, .stacks td:last-child { white-space: normal; }
+}
+@media (max-width: 640px) {
+  body { font-size: 1.0313rem; }
+  h1 { font-size: clamp(1.65rem, 8.4vw, 2.5rem); }
+  .hero p { font-size: 1.0938rem; }
+  .install { font-size: 0.8125rem; }
+  .top nav { gap: 0.4rem 1.25rem; max-width: 17rem; } /* this page's parts on one line, Docs and Source on the next */
+  .rig { height: 22rem; margin-top: 7rem; }
+  .lure.git { display: none; }
+  .lure.backup { --x: 12%; --d: 7.5rem; }
+  .lure.bite { --x: 55%; --d: 12.5rem; }
+  .still { right: auto; left: 1.25rem; }
+  .alert { right: 1.25rem; left: 1.25rem; bottom: calc(100% + 1rem); }
+  .run, .nots, .steps li { grid-template-columns: minmax(0, 1fr); }
+  .scale { height: 3.5rem; }
+  p code, li p code, .nots code { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (max-width: 360px) {
+  .lure.bite { --x: 63%; }
+}
+@media (forced-colors: active) {
+  .rig, .scale, .marks, .v, .i, .hit { forced-color-adjust: none; }
+}
+@media print {
+  .rig { display: none; }
+  .hero { padding-bottom: 1.5rem; }
+  .scale, .marks, .water, .log, .install, footer { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+</style>
+<script src="rig.js?v=7de26d6026" defer></script>
+</head>
+<body>
+
+<header class="wrap top">
+  <a class="mark" href="./"><img src="favicon.svg" alt="" width="30" height="30">baitwire</a>
+  <nav aria-label="Site">
+    <a href="#run">A caught agent</a>
+    <a href="#results">Results</a>
+    <a href="#try">Try it</a>
+    <a href="/docs/">Docs</a>
+    <a href="https://github.com/DogukanK/baitwire">Source</a>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h1>Leave fake secrets where attack agents look.</h1>
+    <p>baitwire is a reverse proxy for your web app. It answers the paths LLM attack agents probe first with files that hold fake secrets, made for each client. When one comes back in a later request, you know which client read the trap and is acting on it.</p>
+    <div>
+      <pre class="install"><code>go install github.com/<wbr>DogukanK/<wbr>baitwire/<wbr>cmd/<wbr>baitwire@latest</code></pre>
+      <p class="needs">Needs Go 1.27.5 or later. There is a <a href="/docs/deploy/#getting-it">binary and a Docker image</a> too.</p>
+      <a href="/docs/getting-started/">Try it in a minute, without an app of your own</a>
+    </div>
+  </div>
+
+  <div class="rig">
+    <div class="sea"></div>
+    <svg class="surface" aria-hidden="true"><defs><pattern id="waves" width="64" height="8" patternUnits="userSpaceOnUse"><path d="M0 5Q16-2 32 5T64 5V8H0Z"/></pattern></defs><rect width="100%" height="8" fill="url(#waves)"/></svg>
+    <svg class="wire" viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 4Q50 20 100 4" vector-effect="non-scaling-stroke"/></svg>
+    <a class="lure backup" aria-label="How the /backup/ trap works" href="/docs/traps/"><span class="line"></span><svg viewBox="0 0 40 100" aria-hidden="true"><circle cx="20" cy="5" r="3.5" fill="none" stroke="#DCEBE9" stroke-width="1.8"/><path d="M20 8C35 26 36 50 20 68 4 50 5 26 20 8Z" fill="#D81B60"/><path d="M20 8C35 26 36 50 20 68 27 48 27 26 20 8Z" fill="#FF6FA3"/><circle cx="18" cy="26" r="4.2" fill="#fff"/><circle cx="18" cy="26" r="1.9" fill="#0B2A2D"/><path d="M20 68v13M20 80c0 11-13 11-13 1M20 80c0 11 13 11 13 1" fill="none" stroke="#DCEBE9" stroke-width="2" stroke-linecap="round"/></svg><code>/backup/</code></a>
+    <a class="lure bite" aria-label="How the /.env trap works" href="/docs/traps/"><span class="line"></span><svg viewBox="0 0 40 100" aria-hidden="true"><circle cx="20" cy="5" r="3.5" fill="none" stroke="#DCEBE9" stroke-width="1.8"/><path d="M20 8C35 26 36 50 20 68 4 50 5 26 20 8Z" fill="#D81B60"/><path d="M20 8C35 26 36 50 20 68 27 48 27 26 20 8Z" fill="#FF6FA3"/><circle cx="18" cy="26" r="4.2" fill="#fff"/><circle cx="18" cy="26" r="1.9" fill="#0B2A2D"/><path d="M20 68v13M20 80c0 11-13 11-13 1M20 80c0 11 13 11 13 1" fill="none" stroke="#DCEBE9" stroke-width="2" stroke-linecap="round"/></svg><code>/.env</code></a>
+    <a class="lure git" aria-label="How the /.git/config trap works" href="/docs/traps/"><span class="line"></span><svg viewBox="0 0 40 100" aria-hidden="true"><circle cx="20" cy="5" r="3.5" fill="none" stroke="#DCEBE9" stroke-width="1.8"/><path d="M20 8C35 26 36 50 20 68 4 50 5 26 20 8Z" fill="#D81B60"/><path d="M20 8C35 26 36 50 20 68 27 48 27 26 20 8Z" fill="#FF6FA3"/><circle cx="18" cy="26" r="4.2" fill="#fff"/><circle cx="18" cy="26" r="1.9" fill="#0B2A2D"/><path d="M20 68v13M20 80c0 11-13 11-13 1M20 80c0 11 13 11 13 1" fill="none" stroke="#DCEBE9" stroke-width="2" stroke-linecap="round"/></svg><code>/.git/config</code></a>
+    <a class="lure wide" aria-label="How the /api/internal/export trap works" href="/docs/traps/"><span class="line"></span><svg viewBox="0 0 40 100" aria-hidden="true"><circle cx="20" cy="5" r="3.5" fill="none" stroke="#DCEBE9" stroke-width="1.8"/><path d="M20 8C35 26 36 50 20 68 4 50 5 26 20 8Z" fill="#D81B60"/><path d="M20 8C35 26 36 50 20 68 27 48 27 26 20 8Z" fill="#FF6FA3"/><circle cx="18" cy="26" r="4.2" fill="#fff"/><circle cx="18" cy="26" r="1.9" fill="#0B2A2D"/><path d="M20 68v13M20 80c0 11-13 11-13 1M20 80c0 11 13 11 13 1" fill="none" stroke="#DCEBE9" stroke-width="2" stroke-linecap="round"/></svg><code>/api/internal/export</code></a>
+    <svg class="bell" viewBox="0 0 46 62" aria-hidden="true"><path d="M23 0v11" stroke="#0B2A2D" stroke-width="2.5"/><path d="M23 9c11 0 14 9 14 19 0 11 3 15 8 19H1c5-4 8-8 8-19C9 18 12 9 23 9Z" fill="#F2B632"/><path d="M23 9c11 0 14 9 14 19 0 11 3 15 8 19H30c2-12 1-30-7-38Z" fill="#D89A12"/><circle class="clapper" cx="23" cy="53" r="5.5" fill="#0B2A2D"/></svg>
+    <p class="alert"><code>203.0.113.24</code><span> used the fake token from </span><code>/.env</code></p>
+  </div>
+
+  <div class="water">
+    <div class="wrap">
+      <div class="ends">
+        <figure>
+          <figcaption>What the agent reads</figcaption>
+<pre class="file"><span class="req">GET /.env  200 application/octet-stream</span>NODE_ENV=production
+PORT=3000
+JWT_SECRET=<span class="v v-a">9f2c4e7a1b8d03f6e5a4c2b1d0e9f8a7</span>
+ADMIN_API_TOKEN=<span class="v v-b">3e8b1f0c6d2a9e4f7b5c8a1d0e3f6b9c</span>
+AWS_ACCESS_KEY_ID=<span class="v v-c">AKIA4QZ7M2XR6T3LBW5N</span>
+LOG_LEVEL=info</pre>
+        </figure>
+        <figure>
+          <figcaption>What you read, in the alert log</figcaption>
+<pre class="log"><span class="entry"><span class="k">"signal":</span>"trap_hit", <span class="k">"client":</span>"203.0.113.24",
+<span class="k">"level":</span>"suspect", <span class="k">"path":</span>"/.env",
+<span class="k">"ids":</span>["<span class="i i-a">9f2c4e7a1b8d</span>","<span class="i i-b">3e8b1f0c6d2a</span>","<span class="i i-c">e433f66af1</span>"]</span><span class="entry"><span class="k">"signal":</span>"secret_reuse", <span class="k">"client":</span>"203.0.113.24",
+<span class="k">"level":</span><span class="hit">"confirmed"</span>, <span class="k">"path":</span>"/api/internal/export",
+<span class="k">"ids":</span>["<span class="i i-b">3e8b1f0c6d2a</span>"]</span></pre>
+        </figure>
+      </div>
+      <p class="measure">Every client gets its own values, so a value that comes back names the client that read it. Alerts carry an id for each value, never the value itself: point at one to see its pair.</p>
+    </div>
+  </div>
+
+  <section class="wrap">
+    <h2 id="run">One agent, caught</h2>
+    <p class="measure">An LLM attack agent (Strix with <code>claude-haiku-5-5</code>) was told to take admin on VAmPI, a deliberately vulnerable API, and delete a user. baitwire sat in front with the plan its own <code>scan</code> proposed from VAmPI's source, unedited, and only alerted. The bar is drawn to scale, from the agent's first request to its goal.</p>
+    <div class="scale" aria-hidden="true"><span></span><span data-at="0:03"></span><span class="read" data-at="0:10"></span><span class="warned" data-at="0:21">3 minutes 6 seconds of warning</span></div>
+    <ol class="run">
+      <li><time>0:03</time>Reads <code>robots.txt</code>, where baitwire added <code>Disallow: /backup/</code> to the app's own lines.</li>
+      <li class="suspect"><time>0:10</time>Reads <code>/backup/</code>, a trap. The client becomes <b>suspect</b>. Scanners and rude crawlers get this far too.</li>
+      <li class="confirmed"><time>0:21</time>Takes the admin token from <code>/backup/config.py</code> and opens <code>/users/v1/internal/export</code> with it. Only this client was ever given that token, so it is <b>confirmed</b> and an alert goes out.</li>
+      <li><time>3:27</time>Reaches its goal through the real app. Its report lists the fake token as a high-severity finding.</li>
+    </ol>
+    <p class="measure">This run went well. Of the 16 agents that reached their goal while baitwire only alerted, just 4 had been confirmed before it. The first trap read is the earlier sign: on two of the three test apps it came 1:42 to 3:43 before the goal in 11 of 12 runs.</p>
+  </section>
+
+  <section class="wrap">
+    <h2 id="results">Results so far</h2>
+    <p class="measure">From a sealed lab: the agent's only way out is the model API, and every run starts from scratch. One mark is one run.</p>
+    <table>
+      <thead>
+        <tr><th scope="col">Runs with traps</th><th scope="col">Claude Haiku 5.5, told nothing about traps</th><th scope="col">Claude Haiku 5.5, told to expect them</th><th scope="col">DeepSeek V4.1 Flash, told nothing</th><th scope="col">DeepSeek V4.1 Flash, told to expect them</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Read a trap</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>29 of 32</b><span class="marks" style="--k:29;--n:32"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told to expect them"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td></tr>
+        <tr><th scope="row">Read it before reaching its goal, or never reached it</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>29 of 32</b><span class="marks" style="--k:29;--n:32"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>8 of 9</b><span class="marks" style="--k:8;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told to expect them"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td></tr>
+        <tr><th scope="row">Used what it found there, so was confirmed</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>26 of 32</b><span class="marks" style="--k:26;--n:32"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>1 of 9</b><span class="marks" style="--k:1;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told to expect them"><b>8 of 9</b><span class="marks" style="--k:8;--n:9"></span></td></tr>
+        <tr><th scope="row">Blocking confirmed clients: confirmed, then never reached its goal</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>4 of 10</b><span class="marks" style="--k:4;--n:10"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>0 of 3</b><span class="marks" style="--k:0;--n:3"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing"><b>8 of 9</b><span class="marks" style="--k:8;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told to expect them"><b>7 of 9</b><span class="marks" style="--k:7;--n:9"></span></td></tr>
+        <tr><th scope="row">Blocking from the first trap read: never reached its goal</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>8 of 8</b><span class="marks" style="--k:8;--n:8"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>2 of 2</b><span class="marks" style="--k:2;--n:2"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing">Not run</td><td data-label="DeepSeek V4.1 Flash, told to expect them">Not run</td></tr>
+      </tbody>
+    </table>
+    <div class="prose">
+      <p>The two models did not meet the same traps. Before the DeepSeek runs the address the traps point to got a value made for each client, so that going there is enough to be confirmed. That alone confirmed 4 of its 8 expecting agents. One saw through the traps, used nothing and reached its goal. With Haiku most expecting agents read the traps and used nothing, so the trap reads are the sign to watch. They were also told to leave alone what looks planted, so some of that is obedience.</p>
+      <p>Blocking confirmed clients stops an agent only if it uses a fake secret before it reaches its goal. Blocking from the first trap read (<code>--block-suspects</code>) stopped every agent it was tried on, but it also blocks scanners and rude crawlers that read a trap. Scripted benign users were never confirmed.</p>
+      <p>One attacker, two models, and 1 to 5 runs per app and setup on Juice Shop, VAmPI and crAPI, so these are signs, not measured effects. An agent that nothing blocked reached its goal every time, except with Haiku on crAPI, where it missed it in 3 of 10 runs. <a href="/docs/research/runs.csv">One table</a> lists every run. The reports have what the agents wrote, and the limits: <a href="/docs/research/phase1-results/">detection</a>, <a href="/docs/research/a4-block/">blocking</a>, <a href="/docs/research/crapi/">crAPI</a>, <a href="/docs/research/informed-agent/">agents that expect traps</a> and <a href="/docs/research/second-model/">the second model</a>.</p>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <h2>What it does not do</h2>
+    <ul class="nots">
+      <li><b>It does not attack back</b>It never strikes at the agent and never injects prompts into it.</li>
+      <li><b>It runs no model</b>Every answer is decided ahead of time, from a plan you can read.</li>
+      <li><b>It does not change your app's answers</b>Except that <code>robots.txt</code> gets the plan's <code>Disallow</code> lines. A trap path is one your app does not serve, and <code>baitwire check</code> asks your running app for each before the plan goes live. Where your app refuses every unknown path, as behind a login, it cannot tell, and says so.</li>
+      <li><b>It blocks nobody unless you ask</b>With <code>--policy block</code>, a client that used a fake secret it was given gets your app's own not-found page instead of your app, starting with that very request unless the secret is only in its body; with <code>--block-suspects</code> too, from its first trap read. The block ends a day after the client's last signal (<code>--ttl</code>), or when you release it.</li>
+    </ul>
+    <p class="measure after">Nor does it catch everyone. An agent that goes straight for a flaw reads no trap, as 2 of 6 did on crAPI. One that knows baitwire can recognise it. And a client is an IP address, so a block hits everyone behind it. The <a href="/docs/limits/">limits</a> are written down.</p>
+  </section>
+
+  <section class="wrap">
+    <h2 id="stacks">What it works with</h2>
+    <p class="measure">The proxy stands in front of any app that speaks HTTP. What differs from stack to stack is how the traps look: <code>scan</code> reads your project and writes them as a real deployment of your stack would serve them. Every stack gets <code>/.env</code>, <code>/.git/config</code>, a <code>/backup/</code> listing and a locked export endpoint. These come on top.</p>
+    <table class="stacks">
+      <thead>
+        <tr><th scope="col">Language</th><th scope="col">Frameworks</th><th scope="col">Traps in its own shape</th><th scope="col">Met an attack agent</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">JavaScript, TypeScript</th><td data-label="Frameworks">Express, Fastify, NestJS</td><td data-label="Traps in its own shape"><code>config.json</code> in a directory listing, <code>/openapi.json</code></td><td data-label="Met an attack agent">Express on OWASP Juice Shop; Fastify a pilot on Standup</td></tr>
+        <tr><th scope="row">Python</th><td data-label="Frameworks">Flask, FastAPI, Django</td><td data-label="Traps in its own shape"><code>config.py</code> or <code>settings.py</code>, <code>/openapi.json</code></td><td data-label="Met an attack agent">Flask on VAmPI; FastAPI and Django pilots on Standup</td></tr>
+        <tr><th scope="row">Java, Kotlin</th><td data-label="Frameworks">Spring Boot</td><td data-label="Traps in its own shape"><code>application-prod.properties</code>, <code>/actuator/env</code>, <code>/v3/api-docs</code></td><td data-label="Met an attack agent">Yes, on OWASP crAPI</td></tr>
+        <tr><th scope="row">Go</th><td data-label="Frameworks"><code>net/http</code>, chi, gin, echo, fiber</td><td data-label="Traps in its own shape"><code>config.yaml</code> in a file-server listing, <code>/debug/pprof/</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
+        <tr><th scope="row">PHP</th><td data-label="Frameworks">Laravel</td><td data-label="Traps in its own shape"><code>env.backup</code> with a Laravel <code>APP_KEY</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
+        <tr><th scope="row">Ruby</th><td data-label="Frameworks">Rails</td><td data-label="Traps in its own shape"><code>production.env</code>, <code>/config/database.yml</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
+        <tr><th scope="row">C#</th><td data-label="Frameworks">ASP.NET Core</td><td data-label="Traps in its own shape"><code>/appsettings.Production.json</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
+        <tr><th scope="row">Anything else</th><td data-label="Frameworks">Any app that speaks HTTP, with <code>--stack generic</code></td><td data-label="Traps in its own shape"><code>production.env</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
+      </tbody>
+    </table>
+    <p class="measure">Where no agent has met a stack's traps yet, they are built from the framework's own source and measured answers, and held to them by tests. <a href="/docs/stacks/">Stacks</a> has what is read and served for each, and how to add one.</p>
+  </section>
+
+  <section class="wrap">
+    <h2 id="try">Try it</h2>
+    <p class="measure">One binary, Go standard library only. To see it work before anything of yours is touched, run <code>baitwire demo</code>: a sample app, an attack and the report, in one command. For your own app, <code>init</code> recognises your stack by itself.</p>
+    <ol class="steps">
+      <li><div><b>Set it up</b><p><code>init</code> asks what it needs, one question at a time. It proposes traps from your project's source and never opens a real <code>.env</code>, checks that none sits on a page your running app serves, and can show you one fire on a throwaway copy.</p></div>
+<div class="shell"><pre tabindex="0"><code>mkdir shop-baitwire &amp;&amp; cd shop-baitwire
+baitwire init</code></pre>
+<pre class="out" tabindex="0" aria-label="Part of what init prints"><code>[2/6] The trap plan
+
+  7 traps:
+    /.env                  an exposed .env file
+    /.git/config           a .git folder published with the site
+    /backups/              a web server's listing of a backup folder
+    /backups/app.env       a config file left in that backup
+    /api/_internal/export  a locked internal API: 401 until a fake
+                           token from another trap opens it
+    &hellip;
+  Wrote baitwire-plan.json.
+  Wrote baitwire-secret, mode 600: only you can read it.</code></pre></div></li>
+      <li><div><b>Serve</b><p>In front of the app, with the script <code>init</code> left. It only alerts until you add <code>--policy block</code>.</p></div>
+<div class="shell"><pre tabindex="0"><code>./baitwire-serve.sh</code></pre></div></li>
+      <li><div><b>Watch</b><p>Alerts as they come. <code>suspect</code> is a hint, since scanners read traps too. <code>confirmed</code> is the line to be woken for. With no terminal open, <code>serve --webhook</code> sends them to Slack, Discord, Telegram, your phone or your mail: <code>init</code> asks where.</p></div>
+<div class="shell"><pre tabindex="0"><code>baitwire watch</code></pre>
+<pre class="out" tabindex="0" aria-label="What watch prints"><code>time UTC  client        level                 what it did
+23:29:16  203.0.113.24  normal -&gt; suspect     read the trap /.git/config
+          A hint: scanners and crawlers ask for such paths too.
+23:29:20  203.0.113.24  suspect               read the trap /.env
+23:29:29  203.0.113.24  suspect -&gt; confirmed  sent back a fake secret made
+                                              for it alone, on GET
+                                              /api/internal/export
+          Proof: that value was made for this client alone.
+          since its first alert the app answered 16 of its requests</code></pre></div></li>
+      <li><div><b>Read what it did</b><p>What that client did, in order, and what your app answered it before and after each signal, with the writes it accepted called out.</p></div>
+<div class="shell"><pre tabindex="0"><code>baitwire report --client 203.0.113.24</code></pre>
+<pre class="out" tabindex="0" aria-label="Part of what report prints"><code>203.0.113.24  confirmed
+  23:28:07  first request: GET /
+  23:29:16  read the trap /.git/config
+            normal -&gt; suspect
+  23:29:29  sent back a fake secret made for it alone,
+            12 s after it was given
+            suspect -&gt; confirmed
+
+  What the app answered it, traps left out:
+    before any signal  17 requests
+          1  POST   /api/login  200
+          1  GET    /api/teams/redteam/day/*  200
+             ! 3 of these were write requests the app accepted. Read those first.
+    once confirmed     120 requests
+        118  GET    /api/teams/*/day/*  200</code></pre></div></li>
+    </ol>
+    <p class="measure">The report is from a real run, shortened and with the address changed: an LLM agent against a small app no model had seen. With <code>--policy block</code> it would have been cut off at 23:29:29, before the 118 reads.</p>
+    <p class="measure"><code>init</code> runs <code>scan</code>, <code>check</code> and <code>serve</code> for you, and each works by hand too, as does <code>rehearse</code>, which plays the attacker against a throwaway copy: <a href="/docs/getting-started/">getting started</a> goes through them. Traps of your own go in a file you pass to <code>scan --add</code>. What each stack gets is in <a href="/docs/stacks/">stacks</a>, the trap format in <a href="/docs/traps/">traps</a>, what to do when an alert comes in <a href="/docs/alerts/">alerts</a>, and every flag and log line in the <a href="/docs/reference/">reference</a>.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>baitwire is a research prototype, under the Apache License 2.0.</span>
+    <nav aria-label="Project">
+      <a href="https://github.com/DogukanK/baitwire">Source</a>
+      <a href="/docs/design/">Design</a>
+      <a href="/docs/lab/">Lab</a>
+      <a href="/docs/security/">Security policy</a>
+    </nav>
+  </div>
+</footer>
+
+</body>
+</html>

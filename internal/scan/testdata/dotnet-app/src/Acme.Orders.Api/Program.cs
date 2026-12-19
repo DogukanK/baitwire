@@ -1,0 +1,11 @@
+var builder = WebApplication.CreateBuilder(args);
+var reporting = builder.Configuration.GetConnectionString("Reporting");
+var provider = builder.Configuration["Database:Provider"] ?? "sqlserver";
+var migrate = builder.Configuration.GetValue("Database:ApplyMigrations", true);
+var pageSize = builder.Configuration.GetValue<int>("Paging:PageSize", 20);
+var app = builder.Build();
+var api = app.MapGroup("/api/v2");
+api.MapGet("/customers/{id}", (int id) => Results.Ok());
+app.MapGet("/healthz", () => "ok");
+app.MapControllers();
+app.Run();

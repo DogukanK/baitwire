@@ -1,0 +1,44 @@
+{{- if .Values.httpRoute.enabled }}
+{{- if not .Values.httpRoute.parentRefs }}
+{{- fail "httpRoute needs parentRefs, the Gateway the site is on, as [{name: web, namespace: gateways}]" }}
+{{- end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "baitwire.name" . | quote }}
+  labels:
+    {{- include "baitwire.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml .Values.httpRoute.parentRefs | nindent 4 }}
+  {{- with .Values.httpRoute.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- if .Values.sensor.enabled }}
+    {{- if not .Values.httpRoute.hostnames }}
+    {{- fail "in sensor mode httpRoute needs hostnames, the site's name as the app's own route has it: a route without one takes the trap paths from every site on the Gateway, or loses to the route that names the site" }}
+    {{- end }}
+    {{- /* Eight matches to a rule and sixteen rules: what a route holds in every version of the Gateway API. */}}
+    {{- $paths := include "baitwire.sensorPaths" . | fromJsonArray }}
+    {{- if gt (len $paths) 128 }}
+    {{- fail (printf "sensor.paths has %d paths, and one HTTPRoute holds 128: write a second route by hand for the rest" (len $paths)) }}
+    {{- end }}
+    {{- range (chunk 8 $paths) }}
+    - matches:
+        {{- range . }}
+        - path:
+            type: Exact
+            value: {{ . | quote }}
+        {{- end }}
+      backendRefs:
+        - name: {{ include "baitwire.name" $ | quote }}
+          port: {{ int $.Values.service.port }}
+    {{- end }}
+    {{- else }}
+    - backendRefs:
+        - name: {{ include "baitwire.name" . | quote }}
+          port: {{ int .Values.service.port }}
+    {{- end }}
+{{- end }}

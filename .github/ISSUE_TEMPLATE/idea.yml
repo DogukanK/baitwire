@@ -1,0 +1,11 @@
+name: Idea
+description: A trap, a signal or a stack to support. To tell what happened when you ran it, use "I ran it".
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: What you saw or want, and why it would change what an operator learns.
+    validations:
+      required: true

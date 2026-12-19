@@ -1,0 +1,119 @@
+/* The landing page's palette and type, so /docs/ reads as the same site.
+   Pink marks what is fake there, so it stays out of the docs' chrome. */
+@font-face { font-family: "Hepta Slab"; src: url(/fonts/hepta-slab.woff2) format("woff2"); font-weight: 700 800; font-display: swap; }
+@font-face { font-family: "Libre Franklin"; src: url(/fonts/libre-franklin.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+
+:root {
+	--bw-slab: "Hepta Slab", Rockwell, "Roboto Slab", Georgia, serif;
+	--sl-font: "Libre Franklin", "Franklin Gothic Book", "Helvetica Neue", Arial, sans-serif;
+	--sl-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* Dark: the water of the landing page. */
+:root {
+	--sl-color-accent-low: #08343A;
+	--sl-color-accent: #5FA8A6;
+	--sl-color-accent-high: #DCEBE9;
+	--sl-color-white: #FFFFFF;
+	--sl-color-gray-1: #DCEBE9;
+	--sl-color-gray-2: #B3CAC7;
+	--sl-color-gray-3: #9DBFBD;
+	--sl-color-gray-4: #5E7B7A;
+	--sl-color-gray-5: #2E5154;
+	--sl-color-gray-6: #0E4A4F;
+	--sl-color-black: #0A2C30;
+}
+
+/* Light: the sky. */
+:root[data-theme='light'] {
+	--sl-color-accent-low: #DCEBE9;
+	--sl-color-accent: #0E4A4F;
+	--sl-color-accent-high: #08343A;
+	--sl-color-white: #0B2A2D;
+	--sl-color-gray-1: #0B2A2D;
+	--sl-color-gray-2: #23403F;
+	--sl-color-gray-3: #45605F;
+	--sl-color-gray-4: #6F8886;
+	--sl-color-gray-5: #B3CAC7;
+	--sl-color-gray-6: #DFECEA;
+	--sl-color-gray-7: #EEF5F4;
+	--sl-color-black: #FFFFFF;
+}
+
+h1, h2, h3,
+.site-title,
+.sl-markdown-content :is(h1, h2, h3) {
+	font-family: var(--bw-slab);
+	font-weight: 800;
+	letter-spacing: -0.01em;
+}
+
+/* The one warm mark the landing page lets reach you. */
+.sl-markdown-content a:hover { text-decoration-color: #F2B632; }
+
+/* Wide reference tables scroll instead of squeezing their columns. */
+.sl-markdown-content table { display: block; overflow-x: auto; }
+
+/* Layout. On a wide screen Starlight gives half the spare width to the
+   "On this page" column, which leaves it mostly empty and keeps the text
+   narrow. Here that column keeps its own width and the page gets the rest. */
+@media (min-width: 72rem) {
+	:root { --sl-content-width: 52rem; --bw-toc-width: 16rem; }
+	.right-sidebar-container, .right-sidebar { width: var(--bw-toc-width); }
+	.right-sidebar-panel .sl-container { width: auto; }
+	[data-has-sidebar][data-has-toc] .main-pane {
+		--sl-content-margin-inline: auto;
+		width: calc(100% - var(--bw-toc-width));
+	}
+}
+/* Prose keeps a readable measure; tables, code and diagrams use the width. */
+.sl-markdown-content > p,
+.sl-markdown-content > ul,
+.sl-markdown-content > ol { max-width: 46rem; }
+
+/* Tables: a header row and zebra lines, so a reference table scans. */
+/* Full width only where it fits: on a phone Starlight's own rule keeps a wide
+   table scrolling inside itself rather than widening the whole page. */
+.sl-markdown-content table { font-size: var(--sl-text-sm); }
+@media (min-width: 50rem) { .sl-markdown-content table { display: table; width: 100%; } }
+.sl-markdown-content th { background: var(--sl-color-gray-6); color: var(--sl-color-white); }
+.sl-markdown-content tr:nth-child(even) td { background: color-mix(in srgb, var(--sl-color-gray-6) 35%, transparent); }
+
+/* Diagrams. Mermaid's "base" theme, recoloured from the palette above, so
+   they follow the light and dark themes with the rest of the page. */
+pre.mermaid[data-processed] { background: var(--sl-color-gray-7, transparent) !important; border: 1px solid var(--sl-color-hairline); border-radius: 0.5rem; padding: 1.25rem; }
+:root:not([data-theme='light']) pre.mermaid[data-processed] { background: color-mix(in srgb, var(--sl-color-gray-6) 40%, transparent) !important; }
+pre.mermaid svg :is(.node rect, .node polygon, .node circle, .node path, rect.actor, .stateGroup rect, .state-description, g.stateGroup > rect, .statediagram-state rect.basic, .cluster rect) {
+	fill: var(--sl-color-black) !important;
+	stroke: var(--sl-color-accent) !important;
+}
+pre.mermaid svg :is(.flowchart-link, .edgePath path, .transition, .messageLine0, .messageLine1, line.actor-line, .relation) { stroke: var(--sl-color-gray-3) !important; }
+pre.mermaid svg :is(marker path, .arrowheadPath, #arrowhead path, .marker) { fill: var(--sl-color-gray-3) !important; stroke: var(--sl-color-gray-3) !important; }
+pre.mermaid svg :is(.nodeLabel, .label, text, .messageText, .actor, tspan, .stateLabel, .edgeLabel, .loopText) { fill: var(--sl-color-white) !important; color: var(--sl-color-white) !important; }
+pre.mermaid svg :is(.edgeLabel, .edgeLabel rect, .edgeLabel p, .labelBkg) { background-color: var(--sl-color-gray-6) !important; fill: var(--sl-color-gray-6) !important; }
+pre.mermaid svg .note { fill: var(--sl-color-accent-low) !important; stroke: var(--sl-color-accent) !important; }
+pre.mermaid svg :is(.start-state, .end-state, circle.state-start, .state-end) { fill: var(--sl-color-accent) !important; stroke: var(--sl-color-accent) !important; }
+/* The step a reader should notice: a node with class "hot" in the source. */
+pre.mermaid svg .node.hot :is(rect, polygon, path) { fill: var(--sl-color-accent-low) !important; stroke-width: 2px !important; }
+
+/* Asides in the site's water colours rather than Starlight's blue and purple. */
+.starlight-aside--note,
+.starlight-aside--tip {
+	--sl-color-asides-text-accent: var(--sl-color-accent-high);
+	--sl-color-asides-border: var(--sl-color-accent);
+	background-color: var(--sl-color-accent-low);
+}
+
+/* On a phone a wide diagram scrolls sideways instead of shrinking past reading. */
+@media (max-width: 50rem) {
+	pre.mermaid[data-processed] { justify-content: flex-start !important; }
+	pre.mermaid svg { max-width: none !important; min-width: 36rem; }
+}
+
+/* Until Mermaid has drawn a diagram, show a quiet placeholder rather than its source. */
+pre.mermaid:not([data-processed]) {
+	color: transparent !important;
+	background: color-mix(in srgb, var(--sl-color-gray-6) 40%, transparent) !important;
+	border: 1px solid var(--sl-color-hairline);
+	border-radius: 0.5rem;
+}

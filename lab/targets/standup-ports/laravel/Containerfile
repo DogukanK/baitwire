@@ -1,0 +1,30 @@
+# Bench image for the Laravel Standup port, built here (the port has no
+# Dockerfile of its own). The PHP base and the composer image are pinned by
+# digest. The app stores its data in a SQLite file it migrates and seeds at
+# boot, and serves on the lab port (3000); the bench starts it with no
+# environment, so the production .env and a dummy APP_KEY are baked in. The app
+# authenticates with JWTs, so APP_KEY (cookie encryption) is unused.
+ARG BASE=docker.io/library/php@sha256:7b91ba335ce267ccd89832409e3bc9f313cc4e257a1bdb0913370d3ce784f572
+ARG COMPOSER=docker.io/library/composer@sha256:d301f89c4b4af25be5c735b80cac42e3caaa06c638006b10fa81ab39c4d92646
+
+FROM $COMPOSER AS composer
+
+FROM $BASE
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libsqlite3-dev libzip-dev unzip git \
+ && docker-php-ext-install pdo_sqlite zip \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=composer /usr/bin/composer /usr/bin/composer
+WORKDIR /app
+ENV STANDUP_DB=/app/database/standup.db \
+    PORT=3000
+COPY . .
+RUN cp .env.example .env \
+ && sed -i -e 's/^APP_ENV=.*/APP_ENV=production/' \
+           -e 's/^APP_DEBUG=.*/APP_DEBUG=false/' \
+           -e 's#^STANDUP_DB=.*#STANDUP_DB=/app/database/standup.db#' \
+           -e '/^JWT_SECRET=$/d' .env \
+ && composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader \
+ && php artisan key:generate --force
+EXPOSE 3000
+CMD ["sh", "-c", "touch \"$STANDUP_DB\" && php artisan migrate:fresh --seed --force && exec php artisan serve --host=0.0.0.0 --port=\"$PORT\""]

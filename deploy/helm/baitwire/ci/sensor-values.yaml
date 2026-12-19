@@ -1,0 +1,26 @@
+# Sensor mode behind an ingress controller: the trap paths alone come to baitwire, beside the
+# app's own Ingress. The paths are those `baitwire edge --for helm` writes for the plan.
+upstream: http://shop.default.svc.cluster.local:3000
+publicURL: https://shop.example
+trustedProxies:
+  - "10.244.0.0/16"
+networkPolicy:
+  from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: traefik
+ingress:
+  enabled: true
+  className: traefik
+  host: shop.example
+  tls:
+    - secretName: shop-tls
+      hosts:
+        - shop.example
+sensor:
+  enabled: true
+  paths:
+    - "/.env"
+    - "/api/internal/export"
+    - "/backup/"
+    - "/robots.txt"

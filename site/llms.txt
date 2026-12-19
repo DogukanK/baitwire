@@ -1,0 +1,24 @@
+# baitwire
+
+> baitwire is an open-source, zero-dependency Go reverse proxy that answers the paths LLM attack agents and scanners probe (such as `/.env`, `/.git/config`, and backup folders) with stack-authentic fake secrets minted per client, and alerts immediately when a client sends a fake secret back.
+
+- Website: https://baitwire.kurnaz.dev/
+- GitHub: https://github.com/DogukanK/baitwire
+- Author: Doğukan Kurnaz (https://kurnaz.dev)
+- License: Apache-2.0
+- Language: Go (single binary, standard library only, zero external dependencies)
+
+## How It Works
+
+1. `baitwire scan` inspects your repository to generate stack-authentic decoy files matching your real setting names and formats.
+2. `baitwire` sits in front of any web application as a reverse proxy; real traffic passes through unchanged while probed trap paths return per-client honeytokens.
+3. When a client reuses a minted fake secret, `baitwire` escalates the client from `suspect` to `confirmed` and sends alerts via terminal (`baitwire watch`), Slack, Discord, Telegram, mobile push, or email.
+4. Defensive only: never attacks back, never injects prompts, and runs no LLM.
+
+## Documentation
+
+- Docs: https://baitwire.kurnaz.dev/docs/
+- Getting started: https://baitwire.kurnaz.dev/docs/getting-started/
+- Reference (every command, flag and log line): https://baitwire.kurnaz.dev/docs/reference/
+- Traps: https://baitwire.kurnaz.dev/docs/traps/
+- Research results: https://baitwire.kurnaz.dev/docs/research/

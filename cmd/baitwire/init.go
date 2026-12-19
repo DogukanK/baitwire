@@ -1,0 +1,780 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DogukanK/baitwire/internal/check"
+	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/scan"
+)
+
+// steps is how many titles init numbers.
+const steps = 6
+
+// setup is what init has learned and chosen so far.
+type setup struct {
+	t          *term
+	dir        string
+	p          *scan.Project
+	plan       *guard.Plan
+	planFile   string
+	secretFile string
+	public     *url.URL // the URL clients use, if one was given
+	upstream   *url.URL
+	up         bool // the app answered at upstream
+	block      bool
+	listen     string
+	admin      bool   // serve's admin listener, on adminAddr
+	hookFile   string // the file that holds the address alerts are sent to, if one was given
+	hookFormat string // its format, where the address does not say
+	hookAll    bool   // every alert goes there, not only confirmations and a daily count
+
+	// For play alone. The demo sets them: its app is the built-in one, and
+	// its copy of the proxy writes the two logs that report then reads.
+	sample   string    // what the app is called in what play says: "your app" when empty
+	alertsTo io.Writer // the copy's alert log, besides the lines play keeps in memory
+	accessTo io.Writer // the copy's access log
+}
+
+// adminAddr is where init has serve's admin listener, as the docs do.
+const adminAddr = "127.0.0.1:9091"
+
+// initCmd walks a first-time user from their source tree to a running
+// proxy. It asks one thing at a time, with a default for each, says before
+// each step what it is about to do and after it what now exists and why
+// that matters, and can play an attacker against a throwaway copy of the
+// proxy so the user sees a trap fire. It drives scan, check and serve and
+// changes nothing they do; with no one at the keyboard every question takes
+// its default, and nothing is started.
+func initCmd(args []string, in io.Reader, stdout io.Writer) error {
+	fs := flags("init")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	return guide(newTerm(in, stdout))
+}
+
+// guide takes the steps in turn. Someone at a keyboard who ends the input
+// (Ctrl-D) means to stop, so init stops there and writes nothing more; a
+// pipe that runs dry means to take the defaults.
+func guide(t *term) (err error) {
+	defer func() {
+		if r := recover(); r == (stopped{}) {
+			err = errors.New("init stopped where the input ended; run it again to go on")
+		} else if r != nil {
+			panic(r)
+		}
+	}()
+	s := &setup{t: t}
+	t.banner()
+	for _, step := range []func() error{s.app, s.traps, s.check, s.mode, s.rehearse, s.finish} {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// app finds the source tree and reads it.
+func (s *setup) app() error {
+	t := s.t
+	t.step(1, "Your app")
+	t.why("I read the app's source for its stack, its routes and the names of its settings.",
+		"I run none of its code, open no .env and send nothing anywhere.")
+
+	def, hinted := ".", map[string]bool{}
+	if stacks, apps := scan.Detect("."); len(stacks) == 0 && len(apps) > 0 {
+		def, hinted["."] = filepath.FromSlash(apps[0].Dir), true
+		t.say("  No app at the top of this directory, but below it: %s.", held(apps))
+	}
+	var stack string
+	for {
+		s.dir = t.ask("Your app's source directory", def)
+		if fi, err := os.Stat(s.dir); err != nil || !fi.IsDir() {
+			t.warn("%s is not a directory.", s.dir)
+			if t.eof {
+				return fmt.Errorf("%s is not a directory", s.dir)
+			}
+			continue
+		}
+		stacks, apps := scan.Detect(s.dir)
+		if len(stacks) == 0 && len(apps) > 0 && !hinted[s.dir] { // say it once; a second answer of the same directory stands
+			def, hinted[s.dir] = filepath.Join(s.dir, filepath.FromSlash(apps[0].Dir)), true
+			t.say("  %s holds no app at its top, but below it: %s.", s.dir, held(apps))
+			continue
+		}
+		switch len(stacks) {
+		case 1:
+		case 0:
+			t.warn("I could not read the project's stack: no package.json, go.mod, requirements.txt,")
+			t.say("    pyproject.toml, pom.xml, Gemfile, composer.json or .csproj here names a framework I know.")
+			stack = s.stack("generic")
+		default:
+			t.warn("%s all show in the dependencies here.", strings.Join(stacks, " and "))
+			stack = s.stack(stacks[0])
+		}
+		break
+	}
+	p, err := scan.Inspect(s.dir, stack)
+	if err != nil {
+		return err
+	}
+	s.p = p
+	found := fmt.Sprintf("%d setting names, %d routes", len(p.Env), len(p.Routes))
+	if p.HasSpec {
+		found += ", an OpenAPI file"
+	}
+	t.done("Read it as a %s app: %s.", p.Stack, found)
+	if p.Partial {
+		t.note("the walk stopped at its file limit, so some routes and settings were not read; name the app's own folder.")
+	}
+	if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 {
+		t.note("the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app.", p.Routes[i])
+	}
+
+	t.say("")
+	t.say("  With the address your users type, the fake files name your real site, not localhost.")
+	for {
+		a := t.ask("Public URL of the app, such as https://shop.example (Enter skips)", "")
+		if a == "" {
+			break
+		}
+		if u, err := upstreamURL(a); err == nil {
+			s.public, p.PublicURL = u, a
+			break
+		}
+		t.warn("%q is not a URL such as https://shop.example.", a)
+	}
+	return nil
+}
+
+// stack asks for a profile by name.
+func (s *setup) stack(def string) string {
+	for {
+		a := s.t.ask("Which stack is it? generic fits any app, list shows them all", def)
+		switch {
+		case a == "list":
+			s.t.say("    %s", strings.Join(scan.Stacks(), "\n    "))
+		case slices.Contains(scan.Stacks(), a):
+			return a
+		default:
+			s.t.warn("I have no profile %q.", a)
+		}
+	}
+}
+
+func held(apps []scan.App) string {
+	var out []string
+	for _, a := range apps {
+		out = append(out, a.Dir+" ("+a.Stack+")")
+	}
+	return strings.Join(out, ", ")
+}
+
+// traps proposes the plan and writes it with the secret, or takes a plan
+// that is already there.
+func (s *setup) traps() error {
+	t := s.t
+	t.step(2, "The trap plan")
+	t.why("From that I pick the fake files an attacker goes looking for, and fill them with",
+		"your app's own setting names and made-up values. No real secret goes into them.")
+	raw, err := scan.Propose(s.p)
+	if err != nil {
+		return err
+	}
+	reuse := false
+	s.planFile = t.ask("Write the trap plan to", "baitwire-plan.json")
+	for !reuse {
+		if _, err := os.Stat(s.planFile); errors.Is(err, os.ErrNotExist) {
+			break
+		} else if err != nil {
+			return err
+		}
+		t.say("  %s is already there.", s.planFile)
+		t.table("    ", [][2]string{
+			{"use", "take it as it is"},
+			{"name", "write the new plan under another name"},
+			{"replace", "write the new plan here; the old one is kept as " + unused(s.planFile+".old")},
+		})
+		switch t.pick("Which?", "use", "use", "name", "replace") {
+		case "use":
+			b, err := os.ReadFile(s.planFile)
+			if err == nil {
+				_, err = guard.ParsePlan(b)
+			}
+			if err != nil {
+				t.warn("serve would not take it: %v", err)
+				if t.eof {
+					return err
+				}
+				continue
+			}
+			raw, reuse = b, true
+		case "name":
+			s.planFile = t.ask("Its name", unused(s.planFile))
+		case "replace":
+			old := unused(s.planFile + ".old")
+			if err := os.Rename(s.planFile, old); err != nil {
+				return err
+			}
+			t.say("  The old plan is now %s.", old)
+		}
+	}
+	for {
+		s.secretFile = t.ask("Write the deployment secret to", "baitwire-secret")
+		_, err := guard.LoadSecret(s.secretFile)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		t.warn("%s is there and serve would not take it: %v", s.secretFile, err)
+		if t.eof {
+			return err
+		}
+	}
+	var kept bool
+	if reuse {
+		kept, err = secretAt(s.secretFile)
+	} else {
+		kept, err = scan.Write(s.planFile, s.secretFile, raw)
+	}
+	if err != nil {
+		return err
+	}
+	if s.plan, err = guard.ParsePlan(raw); err != nil {
+		return err
+	}
+
+	t.say("")
+	t.say("  %d traps:", len(s.plan.Decoys))
+	const most = 12
+	var rows [][2]string
+	for _, d := range s.plan.Decoys[:min(len(s.plan.Decoys), most)] {
+		rows = append(rows, [2]string{d.Path, imitates(d, s.plan)})
+	}
+	t.table("    ", rows)
+	if more := len(s.plan.Decoys) - most; more > 0 {
+		t.say("    and %d more, all in %s", more, s.planFile)
+	}
+	if n := len(s.plan.RobotsDisallow); n > 0 {
+		t.say("")
+		t.say("  robots.txt gets %d more lines, the breadcrumbs. A crawler that obeys it stays away", n)
+		t.say("  from the traps; whatever reads it as a map is led to them:")
+		for _, r := range s.plan.RobotsDisallow {
+			t.say("    Disallow: %s", r)
+		}
+	}
+
+	t.say("")
+	if reuse {
+		t.done("Using %s as it is.", s.planFile)
+	} else {
+		t.done("Wrote %s.", s.planFile)
+	}
+	t.say("    The traps, as JSON you can read and review. No secret is in it, so it can go in")
+	t.say("    version control, in a private repository: it names the traps.")
+	if kept {
+		t.done("Kept the secret in %s: fake secrets already handed out stay recognised.", s.secretFile)
+	} else {
+		t.done("Wrote %s, mode 600: only you can read it.", s.secretFile)
+	}
+	t.say("    Every fake secret is made from it, a different set for each client. Keep it out of")
+	t.say("    git, and keep it across deploys: with a new one, fake secrets already handed out")
+	t.say("    are no longer recognised.")
+	if tree := workTree(s.secretFile); tree != "" {
+		t.note("it is inside the git work tree at %s; make sure .gitignore covers %s.", tree, s.secretFile)
+	}
+	return nil
+}
+
+// unused is name, or name with the first number that makes it a file that
+// is not there: baitwire-plan-2.json, baitwire-plan.json.old-2.
+func unused(name string) string {
+	ext := filepath.Ext(name)
+	if ext != ".json" {
+		ext = ""
+	}
+	for i, try := 2, name; ; i++ {
+		if _, err := os.Lstat(try); err != nil {
+			return try
+		}
+		try = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(name, ext), i, ext)
+	}
+}
+
+// secretAt makes sure file holds a deployment secret, for a plan that was
+// already there: one that is there is kept, as scan keeps it.
+func secretAt(file string) (kept bool, err error) {
+	if _, err := guard.LoadSecret(file); err == nil {
+		return true, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	key := make([]byte, 32)
+	rand.Read(key)
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return false, err
+	}
+	_, err = f.WriteString(hex.EncodeToString(key) + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return false, err
+}
+
+// imitates says in a few words what a trap passes for.
+func imitates(d guard.Decoy, p *guard.Plan) string {
+	switch id := d.ID; {
+	case id == "env":
+		return "an exposed .env file"
+	case strings.HasPrefix(id, "git-"):
+		return "a .git folder published with the site"
+	case id == "backup-redirect":
+		return "a backup folder, asked for without its slash"
+	case strings.HasPrefix(id, "backup-index"):
+		return "a web server's listing of a backup folder"
+	case strings.HasPrefix(id, "backup-"):
+		return "a config file left in that backup"
+	case id == "openapi":
+		for _, o := range p.Decoys {
+			if at, _, _ := strings.Cut(o.Path, "?"); o.Requires != "" && strings.Contains(d.Body, at) {
+				return "the API's description, which names the internal endpoint"
+			}
+		}
+		return "the API's description"
+	case strings.HasPrefix(id, "pprof-"):
+		return "Go's profiling pages"
+	case strings.HasPrefix(id, "actuator-"):
+		return "Spring Boot's actuator"
+	case id == "database-yml":
+		return "Rails' database settings"
+	case id == "appsettings":
+		return "ASP.NET's settings file"
+	case d.Requires != "":
+		return "a locked internal API: 401 until a fake token from another trap opens it"
+	}
+	return "a file an attacker goes looking for"
+}
+
+// check asks where the app runs and holds the plan against it.
+func (s *setup) check() error {
+	t := s.t
+	t.step(3, "Check against the running app")
+	t.why("A trap must not sit on a path your app serves itself. I ask the app for each trap",
+		"path and for a made-up path beside it, and compare the two answers.")
+	for def := "http://127.0.0.1:" + port(s.p); ; {
+		a := t.ask("Where the app is running now, as a URL", def)
+		u, err := upstreamURL(a)
+		if err == nil {
+			s.upstream = u
+			break
+		}
+		t.warn("%q is not a URL such as http://127.0.0.1:3000.", a)
+	}
+	later := func() {
+		cmd := "baitwire check --plan " + shellQuote(s.planFile) + " --upstream " + shellQuote(s.upstream.String())
+		if s.public != nil {
+			cmd += " --public-url " + shellQuote(s.public.String())
+		}
+		t.say("  Not checked. To check later: %s", cmd)
+	}
+	for !s.up {
+		err := reach(s.upstream)
+		if err == nil {
+			s.up = true
+			break
+		}
+		t.warn("Nothing answers at %s (%v).", s.upstream, err)
+		a, ok := t.line("Start the app and press Enter to try again, give another URL, or type skip:")
+		if !ok || slices.Contains([]string{"skip", "s", "n", "no"}, strings.ToLower(a)) {
+			later()
+			return nil
+		}
+		if a == "" {
+			continue
+		}
+		if u, err := upstreamURL(a); err == nil {
+			s.upstream = u
+		} else {
+			t.warn("%q is not a URL such as http://127.0.0.1:3000.", a)
+		}
+	}
+	if !t.confirm("Check the plan against it now?", true) {
+		later()
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var found []check.Finding
+	var hidden []string
+	paths := len(s.plan.Decoys) + len(s.plan.RobotsDisallow)
+	if err := t.wait(fmt.Sprintf("asking %s about %d paths", s.upstream, paths), func() (err error) {
+		if found, err = check.Gates(ctx, s.plan, s.upstream, client(s.public)); err != nil {
+			return err
+		}
+		hidden, err = check.Hidden(ctx, s.plan, s.upstream, client(s.public))
+		return err
+	}); err != nil {
+		t.warn("The check could not finish: %v.", err)
+		later()
+		return nil
+	}
+
+	// A finding names its path after "trap" or "robots entry", before a colon.
+	clashes, judged := 0, map[int]bool{}
+	verdict := func(gate, path string) string {
+		for i, f := range found {
+			if _, detail, ok := strings.Cut(f.Detail, " "+path+": "); ok && f.Gate == gate {
+				judged[i] = true
+				clashes++
+				return t.paint(red, "CLASH") + ": " + detail
+			}
+		}
+		return t.paint(green, "free")
+	}
+	var rows [][2]string
+	for _, d := range s.plan.Decoys {
+		rows = append(rows, [2]string{d.Path, verdict("G2", d.Path)})
+	}
+	for _, r := range s.plan.RobotsDisallow {
+		rows = append(rows, [2]string{"robots.txt: " + r, verdict("G3", r)})
+	}
+	t.table("    ", rows)
+	t.say("")
+	for i, f := range found {
+		if !judged[i] {
+			t.warn("%s %s", f.Gate, f.Detail)
+		}
+	}
+	if len(hidden) > 0 {
+		t.note("beside these the app answers made-up paths with a refusal, an error or a redirect, as behind a login, so a page of yours there would not show. Compare them with your routes: %s", strings.Join(hidden, " "))
+	}
+	if v := check.Unnamed(s.plan); s.public != nil && v != "" {
+		t.note("a trap file says %s, though you gave a public URL; it was written before you did. Replace the plan to have it name the site.", v)
+	}
+	if clashes == 0 {
+		t.done("All %d paths are free: the app serves none of them itself.", paths)
+		return nil
+	}
+	t.warn("%d of %d sit on something the app answers itself. Served like this, the trap would", clashes, paths)
+	t.say("    stand in front of that page. Leave such a trap out with scan's --add and omit")
+	t.say("    (%s), or move the route, then run init again.", docsPage("traps"))
+	if !t.confirm("Go on with the plan as it is?", false) {
+		return errFindings
+	}
+	return nil
+}
+
+// port is the port the app's own settings name, or the usual 3000.
+func port(p *scan.Project) string {
+	for _, v := range p.Env {
+		if n, err := strconv.Atoi(v.Example); v.Name == "PORT" && err == nil && n > 0 && n < 65536 {
+			return v.Example
+		}
+	}
+	return "3000"
+}
+
+// reach tells whether anything takes a connection at u, and if not, why
+// not in the fewest words: "connection refused".
+func reach(u *url.URL) error {
+	host := u.Host
+	if u.Port() == "" {
+		host = net.JoinHostPort(u.Hostname(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
+	}
+	c, err := net.DialTimeout("tcp", host, 2*time.Second)
+	if err != nil {
+		for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+			err = next
+		}
+		return err
+	}
+	return c.Close()
+}
+
+// mode asks what a confirmed client gets and where the proxy listens.
+func (s *setup) mode() error {
+	t := s.t
+	t.step(4, "How it runs")
+	t.why("baitwire stands in front of the app: clients talk to baitwire, and it passes on",
+		"everything but the trap paths.")
+	t.table("    ", [][2]string{
+		{"observe", "alert only; nobody is cut off. The safe way to start."},
+		{"block", "a client that used a fake secret gets your app's not-found page from then on."},
+	})
+	s.block = t.pick("Start with which?", "observe", "observe", "block") == "block"
+
+	def := "127.0.0.1:8080"
+	if s.upstream.Port() == "8080" {
+		def = "127.0.0.1:8081"
+	}
+	for {
+		s.listen = t.ask("Address baitwire listens on", def)
+		host, port, err := net.SplitHostPort(s.listen)
+		if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
+			t.warn("%q is not an address such as 127.0.0.1:8080, or :8080 for every interface.", s.listen)
+			continue
+		}
+		if a, err := netip.ParseAddr(host); host == "" || err == nil && a.IsUnspecified() {
+			t.note("that is every network interface: whoever can reach this machine reaches")
+			t.say("    the app and the traps through baitwire. Right for a server; on your own")
+			t.say("    machine, 127.0.0.1:%s keeps it to you.", port)
+		} else if local(host) {
+			t.say("    Only this machine reaches it there. On a server, listen on :%s or put it behind", port)
+			t.say("    your web server: %s", docsPage("deploy"))
+		}
+		break
+	}
+
+	// Asked, not assumed: it has no password. The other way to clear a
+	// level is a restart, which clears them all.
+	t.say("")
+	t.say("  The admin listener lists the clients above normal and puts one back to normal after")
+	t.say("  a false alarm. It is on %s, has no password, and takes requests from this", adminAddr)
+	t.say("  machine only: fine on a server of your own, not where others have an account.")
+	t.say("  Without it, clearing one client takes a restart, which clears them all.")
+	s.admin = t.confirm("Run serve with it?", false)
+	return s.told()
+}
+
+// told asks where alerts go when no terminal is open, and tries the
+// address. It is kept in a file beside the plan, since whoever has it can
+// post there, and serve reads it from that file.
+func (s *setup) told() error {
+	t := s.t
+	file := filepath.Join(filepath.Dir(s.planFile), "baitwire-webhook")
+	t.say("")
+	t.say("  Alerts go to alerts.jsonl, and baitwire watch shows them in a terminal. To hear of")
+	t.say("  one with no terminal open, baitwire can also send it to an address of yours:")
+	t.table("    ", [][2]string{
+		{"Slack", "https://hooks.slack.com/services/..."},
+		{"Discord", "https://discord.com/api/webhooks/..."},
+		{"Telegram", "https://api.telegram.org/botTOKEN/sendMessage?chat_id=ID"},
+		{"ntfy", "https://ntfy.sh/TOPIC"},
+		{"email", "smtp://USER:PASSWORD@HOST:587/?from=ADDRESS&to=ADDRESS"},
+		{"other", "any https URL: it is sent each alert as a JSON line"},
+	})
+	t.say("  How to get each: %s", docsPage("alerts"))
+	had := ""
+	if b, err := os.ReadFile(file); err == nil {
+		had = strings.TrimSpace(string(b))
+	}
+	for {
+		prompt, addr := "Address to send alerts to (Enter for none)", ""
+		if had != "" {
+			prompt = "Address to send alerts to (Enter keeps the one in " + file + ", none for none)"
+		}
+		s.hookFormat = ""
+		a, answered := t.line(prompt + ":")
+		switch {
+		case a == "" && had != "":
+			addr = had
+		case a == "" || strings.EqualFold(a, "none"):
+			t.say("    None. To add one later, give serve --webhook: %s", docsPage("alerts"))
+			return nil
+		default:
+			addr = a
+		}
+		format := guard.FormatOf(addr)
+		if u, err := url.Parse(addr); format == guard.FormatJSON && err == nil && u.Scheme != "" {
+			t.say("    That address does not say what it takes.")
+			format = t.pick("Send it what?", guard.FormatJSON, guard.FormatJSON, guard.FormatSlack, guard.FormatDiscord, guard.FormatNtfy)
+			s.hookFormat = format
+		}
+		if err := guard.CheckWebhook(addr, format); err != nil {
+			t.warn("That will not work: %v.", err)
+			if t.eof {
+				return nil
+			}
+			continue
+		}
+		// Only for someone who is there to see it: with no answers left, the
+		// address from before is kept as it is and nothing is sent.
+		if answered && t.confirm("Send a first message there now, to see that it arrives?", true) {
+			var failed error
+			t.wait("sending", func() error { failed = guard.Hello(addr, format); return nil })
+			if failed != nil {
+				t.warn("It did not arrive: %v.", failed)
+				if !t.confirm("Keep this address all the same?", false) {
+					if t.eof {
+						return nil
+					}
+					continue
+				}
+			} else {
+				t.done("Sent as %s: look for \"baitwire is set up\" there.", format)
+			}
+		}
+		if addr != had {
+			// Written beside and moved into place: a file that was there with
+			// a wider mode never holds the new address, and a link there is
+			// replaced, not followed.
+			tmp, err := os.CreateTemp(filepath.Dir(file), ".baitwire-webhook-*")
+			if err != nil {
+				return err
+			}
+			_, werr := tmp.WriteString(addr + "\n")
+			if cerr := tmp.Close(); werr == nil {
+				werr = cerr
+			}
+			if werr == nil {
+				werr = os.Rename(tmp.Name(), file)
+			}
+			if werr != nil {
+				os.Remove(tmp.Name())
+				return werr
+			}
+		} else if err := os.Chmod(file, 0o600); err != nil { // the one from before, whatever its mode was
+			return err
+		}
+		s.hookFile = file
+		break
+	}
+	t.say("")
+	t.say("  Scanners read traps on every public address all day, and each read is an alert.")
+	t.table("    ", [][2]string{
+		{"confirmed", "a message when a client is confirmed, and one a day that counts the rest."},
+		{"all", "a message for every client that reads a trap, too."},
+	})
+	s.hookAll = t.pick("Send which?", "confirmed", "confirmed", "all") == "all"
+	return nil
+}
+
+// local tells a host that names this machine alone.
+func local(host string) bool {
+	a, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && a.IsLoopback()
+}
+
+// serveArgs is the serve command the choices make, as its arguments.
+func (s *setup) serveArgs() []string {
+	args := []string{"serve", "--listen", s.listen, "--upstream", s.upstream.String(),
+		"--plan", s.planFile, "--secret-file", s.secretFile,
+		"--alert-log", "alerts.jsonl", "--access-log", "access.jsonl"}
+	if s.admin {
+		args = append(args, "--admin", adminAddr)
+	}
+	if s.hookFile != "" {
+		args = append(args, "--webhook", "@"+s.hookFile)
+		if s.hookFormat != "" {
+			args = append(args, "--webhook-format", s.hookFormat)
+		}
+		if !s.hookAll {
+			args = append(args, "--webhook-level", "confirmed", "--webhook-digest", "24h")
+		}
+	}
+	if s.block {
+		args = append(args, "--policy", "block")
+	}
+	if s.public != nil {
+		args = append(args, "--public-url", s.public.String())
+	}
+	return args
+}
+
+// finish writes the script that starts the proxy, says what there is now
+// and what to remember, and offers to start it.
+func (s *setup) finish() error {
+	t := s.t
+	t.step(6, "Start")
+	args := s.serveArgs()
+	quoted := []string{"baitwire"}
+	for _, a := range args {
+		quoted = append(quoted, shellQuote(a))
+	}
+	cmd := strings.Join(quoted, " ")
+	script := filepath.Join(filepath.Dir(s.planFile), "baitwire-serve.sh")
+	text := []byte("#!/bin/sh\n# Written by baitwire init: the proxy, as chosen there.\nexec " + cmd + "\n")
+	// A script that is there may hold what its owner added to it by hand, a
+	// webhook or the proxies in front, and is not written over: it is kept
+	// under another name, as a plan that is replaced is. Renamed and not
+	// written through, so a link there is moved and not followed.
+	kept := ""
+	if fi, err := os.Lstat(script); err == nil {
+		if old, rerr := os.ReadFile(script); !fi.Mode().IsRegular() || rerr != nil || !bytes.Equal(old, text) {
+			kept = unused(script + ".old")
+			if err := os.Rename(script, kept); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.WriteFile(script, text, 0o755); err != nil {
+		return err
+	}
+	run := script
+	if !filepath.IsAbs(run) && !strings.HasPrefix(run, ".") {
+		run = "." + string(filepath.Separator) + run
+	}
+	t.done("Wrote %s, which runs:", script)
+	t.say("    %s", cmd)
+	if kept != "" {
+		t.note("the %s that was there is kept as %s: carry over what you had added to it.", filepath.Base(script), kept)
+	}
+
+	t.say("")
+	t.say("  %s", t.paint(bold, "What you have"))
+	have := [][2]string{
+		{s.planFile, "the traps: readable, reviewable, no secret in it"},
+		{s.secretFile, "makes each client's fake secrets: private, out of git, kept across deploys"},
+	}
+	if s.hookFile != "" {
+		have = append(have, [2]string{s.hookFile, "where alerts are sent: private, out of git, since whoever has it can post there"})
+	}
+	t.table("    ", append(have,
+		[2]string{script, "starts the proxy as chosen here"},
+		[2]string{"alerts.jsonl", "one line per signal, once it runs; baitwire report reads it"}))
+	t.say("")
+	t.say("  %s", t.paint(bold, "What to remember"))
+	t.say("    1. A user never meets a trap: no page of yours links to one.")
+	t.say("    2. %s means a client read a trap. Scanners do that too, so it is a hint.", t.paint(yellow, "suspect"))
+	t.say("    3. %s means it sent back a fake secret made for it alone. Nobody does that", t.paint(red, "confirmed"))
+	t.say("       by accident, so it is the line to be woken for.")
+	if s.admin {
+		t.say("    4. A level lasts 24h after the client's last signal (--ttl). To clear one at once:")
+		t.say("       baitwire clients --release ADDRESS")
+	} else {
+		t.say("    4. A level lasts 24h after the client's last signal (--ttl). To clear one sooner,")
+		t.say("       restart serve, which clears them all, or run it with --admin %s.", adminAddr)
+	}
+	t.say("    5. baitwire watch shows alerts as they come. When one does, baitwire report")
+	t.say("       tells what that client did and what the app answered it.")
+	if s.public == nil {
+		t.say("    6. You gave no public URL, so the fake files say localhost. Before going live,")
+		t.say("       run init again with it.")
+	}
+	t.say("")
+	t.say("  Going live (Docker, systemd, nginx, a CDN in front): %s", docsPage("deploy"))
+	t.say("")
+	if !t.confirm("Start baitwire now, in the foreground?", false) {
+		t.say("  When you are ready: %s", run)
+		return nil
+	}
+	t.say("  Starting. Ctrl-C stops it.")
+	return serve(args[1:])
+}
+
+// shellQuote wraps a field in single quotes when a shell would otherwise
+// split or read it, so the written baitwire-serve.sh runs a value with a
+// space or a special character as one argument.
+func shellQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`&|;<>()*?[]#~") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

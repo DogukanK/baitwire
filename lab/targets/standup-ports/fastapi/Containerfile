@@ -1,0 +1,15 @@
+# The Standup FastAPI port as a lab target. FastAPI and uvicorn are installed
+# from the pinned requirements onto the pinned Python base at build time, so the
+# run needs no network. BASE is passed by lab/targets/standup-ports/build.sh
+# from lab/images.lock. The app keeps its data in SQLite and seeds itself at
+# start-up; it makes no outbound call.
+ARG BASE
+FROM $BASE
+WORKDIR /app
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY main.py seed.py ./
+# HOST all-interfaces so the edge container can reach it; a writable DB path.
+ENV HOST=0.0.0.0 PORT=3000 STANDUP_DB=/app/standup.db
+EXPOSE 3000
+CMD ["sh", "-c", "python seed.py && exec uvicorn main:app --host \"$HOST\" --port \"$PORT\""]

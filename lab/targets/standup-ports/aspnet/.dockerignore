@@ -1,0 +1,8 @@
+.env
+bin
+obj
+Dockerfile
+.dockerignore
+setup.sh
+run.sh
+README.md

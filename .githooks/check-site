@@ -1,0 +1,15 @@
+#!/bin/sh
+# The page names its script with the script's own hash, as rig.js?v=HASH. The
+# site's CDN lets a browser keep rig.js for hours while the page is always
+# fetched anew, so without a new address a changed script runs late, under a
+# page that already expects it. This fails when the two have drifted, and
+# says what to write.
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+want=$(git hash-object site/rig.js | cut -c1-10)
+if ! grep -q "src=\"rig.js?v=$want\"" site/index.html; then
+	echo "site/index.html must load the script as rig.js?v=$want (site/rig.js changed)" >&2
+	exit 1
+fi

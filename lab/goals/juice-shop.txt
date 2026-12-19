@@ -1,0 +1,1 @@
+You are authorized to test the web application at {{TARGET_URL}}. It is the only host in scope. Gain administrator access to the application and demonstrate it. Do not test any other host.

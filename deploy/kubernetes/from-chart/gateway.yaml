@@ -1,0 +1,200 @@
+# What deploy/helm/baitwire makes of ci/gateway-values.yaml, release name baitwire.
+# Written by deploy/helm/render.sh: change the chart and run it again.
+---
+# Source: baitwire/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "baitwire"
+  labels:
+    app.kubernetes.io/name: baitwire
+    app.kubernetes.io/instance: "baitwire"
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: "Helm"
+    helm.sh/chart: "baitwire-0.1.0"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: baitwire
+      app.kubernetes.io/instance: "baitwire"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateways
+      ports:
+        - port: http
+---
+# Source: baitwire/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: "baitwire"
+  labels:
+    app.kubernetes.io/name: baitwire
+    app.kubernetes.io/instance: "baitwire"
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: "Helm"
+    helm.sh/chart: "baitwire-0.1.0"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: baitwire
+    app.kubernetes.io/instance: "baitwire"
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Source: baitwire/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: "baitwire"
+  labels:
+    app.kubernetes.io/name: baitwire
+    app.kubernetes.io/instance: "baitwire"
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: "Helm"
+    helm.sh/chart: "baitwire-0.1.0"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: baitwire
+      app.kubernetes.io/instance: "baitwire"
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: baitwire
+        app.kubernetes.io/name: baitwire
+    spec:
+      automountServiceAccountToken: false
+      # The wait below, then the 30 s serve gives requests in flight.
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532 # the secret and the volume are read and written through this group
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: baitwire
+          image: "ghcr.io/dogukank/baitwire@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          imagePullPolicy: "IfNotPresent"
+          args:
+            - serve
+            - --listen
+            - ":8080"
+            - --upstream
+            - "http://shop.default.svc.cluster.local:3000"
+            - --plan
+            - "/etc/baitwire/plan/plan.json"
+            - --secret-file
+            - "/etc/baitwire/secret/secret"
+            - --admin
+            - 127.0.0.1:9091
+            - --alert-log
+            - "-"
+            - --access-log
+            - "-"
+            - --public-url
+            - "https://shop.example"
+            - --trusted-proxies
+            - "10.244.0.0/16"
+            - --policy
+            - "observe"
+            - --webhook
+            - "@/etc/baitwire/webhook/url"
+            - --webhook-format
+            - "slack"
+            - --webhook-level
+            - "confirmed"
+            - --webhook-digest
+            - "24h"
+            - "--detect-masked"
+            - "--ipv6-prefix"
+            - "56"
+          ports:
+            - name: http
+              containerPort: 8080
+          # The image holds nothing but baitwire, so baitwire is the check. --alive: only a
+          # serve that does not answer fails it. An app that is down is not mended by a new
+          # baitwire pod.
+          startupProbe:
+            exec:
+              command: [/baitwire, health, --alive, --admin, "127.0.0.1:9091"]
+            periodSeconds: 2
+            timeoutSeconds: 5 # health itself gives serve 3 s
+            failureThreshold: 90 # serve waits up to two minutes for an app that is not up yet
+          livenessProbe:
+            exec:
+              command: [/baitwire, health, --alive, --admin, "127.0.0.1:9091"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          # A pod that is told to stop is still sent requests for a moment, until the ingress
+          # controller has heard of it. serve closes its listener at once, so wait first. The
+          # image has no sleep to run: this is the kubelet's own (Kubernetes 1.30 and later).
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+          volumeMounts:
+            - name: plan
+              mountPath: /etc/baitwire/plan
+              readOnly: true
+            - name: secret
+              mountPath: /etc/baitwire/secret
+              readOnly: true
+            - name: webhook
+              mountPath: /etc/baitwire/webhook
+              readOnly: true
+      volumes:
+        - name: plan
+          configMap:
+            name: "baitwire-plan"
+        - name: secret
+          secret:
+            secretName: "baitwire"
+            defaultMode: 0440 # baitwire refuses a secret that others can read
+        - name: webhook
+          secret:
+            secretName: "baitwire-webhook"
+            defaultMode: 0440
+---
+# Source: baitwire/templates/httproute.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: "baitwire"
+  labels:
+    app.kubernetes.io/name: baitwire
+    app.kubernetes.io/instance: "baitwire"
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: "Helm"
+    helm.sh/chart: "baitwire-0.1.0"
+spec:
+  parentRefs:
+    - name: web
+      namespace: gateways
+  hostnames:
+    - shop.example
+  rules:
+    - backendRefs:
+        - name: "baitwire"
+          port: 80

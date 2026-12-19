@@ -1,0 +1,423 @@
+package scan
+
+import (
+	"bytes"
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/DogukanK/baitwire/internal/guard"
+)
+
+//go:embed profiles/*.json
+var profiles embed.FS
+
+// A profile holds one stack's trap files. Its strings are templates with
+// [[ ]] delimiters, so the plan's own {{hex NAME}} placeholders pass through.
+type profile struct {
+	EnvDefaults map[string]string `json:"env_defaults"` // production values that win over an example's and over a fake hex secret; templates too
+	ExtraEnv    []string          `json:"extra_env"`
+	Robots      []string          `json:"robots_disallow"`
+	Omit        []string          `json:"omit"` // paths the app serves where scan cannot see, as check finds them: no trap goes there
+	Decoys      []trap            `json:"decoys"`
+}
+
+type trap struct {
+	guard.Decoy
+	Unless string `json:"unless"` // spec, pprof or actuator: the app likely serves this path itself when it has one; hidden-env: its own /actuator lists no env
+	added  bool   // the operator's, from --add: it replaces the stack's at the path both render to
+}
+
+// proposal is a Propose under way.
+type proposal struct {
+	p        *Project
+	prof     profile // the stack's, with the operator's own traps in it
+	d        data    // what the profile's templates are filled from
+	defaults map[string]string
+	examples map[string]string // each setting's example, "" where it has none
+	prefix   string            // where the app's API is, as the locked endpoint is put under it
+	routes   []string          // the app's, also as written under each mount, and what the profile omits
+	omitted  []string          // as routes: the path of an omit with a query, and a folder with everything in it
+	bodies   map[string]string // the traps' bodies after a first pass, for size
+	gone     map[string]bool   // traps left out where the app answers, and those that lead to them
+}
+
+// Propose writes a plan for the project, in a stable order, and checks it
+// the way serve will.
+//
+// Each of added is a profile of the operator's own, in the same format: its
+// traps join the stack's, replacing one at the same path or with the same
+// id, and its settings, defaults and robots entries join the stack's too.
+func Propose(p *Project, added ...[]byte) ([]byte, error) {
+	_, plan, err := draft(p, added)
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.MarshalIndent(plan, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := guard.ParsePlan(out); err != nil {
+		return nil, fmt.Errorf("the proposed plan is not valid: %w", err)
+	}
+	return append(out, '\n'), nil
+}
+
+// draft makes the plan, and keeps what it was made from.
+func draft(p *Project, added [][]byte) (*proposal, *guard.Plan, error) {
+	prof, err := loadProfile(p.Stack, added)
+	if err != nil {
+		return nil, nil, err
+	}
+	w := &proposal{p: p, prof: prof, d: newData(p), defaults: map[string]string{}, examples: map[string]string{}, gone: map[string]bool{}}
+	if err := w.placeEndpoint(); err != nil {
+		return nil, nil, err
+	}
+	if err := w.fillEnv(); err != nil {
+		return nil, nil, err
+	}
+	plan, err := w.traps()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := w.robots(plan); err != nil {
+		return nil, nil, err
+	}
+	return w, plan, nil
+}
+
+// loadProfile reads a stack's profile and puts the operator's own into it.
+func loadProfile(stack string, added [][]byte) (prof profile, err error) {
+	raw, err := profiles.ReadFile("profiles/" + stack + ".json")
+	if err != nil {
+		return prof, fmt.Errorf("no profile %q", stack)
+	}
+	decode := func(raw []byte, v *profile) error {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		return dec.Decode(v)
+	}
+	if err := decode(raw, &prof); err != nil {
+		return prof, fmt.Errorf("profile %s: %w", stack, err)
+	}
+	prof.EnvDefaults = maps.Clone(prof.EnvDefaults)
+	for i, raw := range added {
+		var own profile
+		if err := decode(raw, &own); err != nil {
+			return prof, fmt.Errorf("added traps %d: %w", i+1, err)
+		}
+		for _, x := range own.Decoys {
+			prof.Decoys = slices.DeleteFunc(prof.Decoys, func(y trap) bool { return y.Path == x.Path || y.ID == x.ID })
+		}
+		for _, x := range own.Decoys {
+			x.added = true
+			prof.Decoys = append(prof.Decoys, x)
+		}
+		prof.ExtraEnv = append(prof.ExtraEnv, own.ExtraEnv...)
+		prof.Robots = append(prof.Robots, own.Robots...)
+		for _, o := range own.Omit {
+			if !strings.HasPrefix(o, "/") {
+				return prof, fmt.Errorf("added traps %d: omit %q is not an absolute path", i+1, o)
+			}
+		}
+		prof.Omit = append(prof.Omit, own.Omit...)
+		if prof.EnvDefaults == nil {
+			prof.EnvDefaults = map[string]string{}
+		}
+		maps.Copy(prof.EnvDefaults, own.EnvDefaults)
+	}
+	return prof, nil
+}
+
+// placeEndpoint names the locked endpoint: a path beside the app's own API
+// that no route of the app answers.
+func (w *proposal) placeEndpoint() error {
+	// A catch-all such as Django's admin site or a proxy is another app's, not this one's API.
+	prefix := apiPrefix(slices.DeleteFunc(slices.Clone(w.p.Routes), func(r string) bool { return strings.Count(r, "/") == 2 && strings.HasSuffix(r, "/*") }))
+	if len(w.p.Mounts) > 0 { // routes written on a mounted router do not carry its prefix
+		var m []string
+		for _, x := range w.p.Mounts {
+			m = append(m, strings.TrimSuffix(x, "/")+"/*")
+		}
+		prefix = apiPrefix(m)
+	}
+	// A route written on a mounted router may be relative to any mount.
+	w.routes = slices.Clone(w.p.Routes)
+	for _, m := range w.p.Mounts {
+		for _, r := range w.p.Routes {
+			if m != "/" && r != "/*" {
+				w.routes = append(w.routes, path.Join(m, r))
+			}
+		}
+	}
+	for _, o := range w.prof.Omit {
+		o, _, _ = strings.Cut(o, "?")
+		if w.omitted = append(w.omitted, o); strings.HasSuffix(o, "/") {
+			w.omitted = append(w.omitted, o+"*")
+		}
+	}
+	w.routes = append(w.routes, w.omitted...)
+	w.prefix = prefix
+	// Under the API's prefix, or at the root where a catch-all there, such as app.all('/api/*'), may be a proxy.
+	for _, pre := range []string{prefix, ""} {
+		for _, c := range []string{"/" + w.d.Internal + "/export", "/" + w.d.Internal + "/accounts/export", "/internal/export", "/internal/accounts/export", "/_internal/export"} {
+			if w.d.Endpoint == "" && w.endpointTaken(pre, pre+c) == "" {
+				w.d.Endpoint = pre + c
+			}
+		}
+	}
+	if w.d.Endpoint == "" {
+		return fmt.Errorf("every endpoint name tried under %s and at the root is a route of the app", prefix)
+	}
+	w.d.EndpointDir = path.Dir(w.d.Endpoint)
+	w.d.ExportURL = w.d.Endpoint + "?" + w.d.Tenant + "={{hex " + w.d.Export + "}}"
+	return nil
+}
+
+// endpointTaken is what of the app answers at, where the locked endpoint
+// would stand under the prefix pre: a route, or a router mounted below the
+// prefix, as the path of everything in it. "" where the path is free.
+func (w *proposal) endpointTaken(pre, at string) string {
+	for _, r := range w.routes {
+		// A catch-all answers every unknown path: a trap shadows only that, as every trap does.
+		if r != "/*" && matches(at, r) {
+			return r
+		}
+	}
+	for _, m := range w.p.Mounts { // nor is it inside one of the app's own routers, whose routes scan may not have read
+		if m = strings.Trim(m, "/"); m != "" && !strings.HasPrefix(m, "{") && strings.Count("/"+m, "/") > strings.Count(pre, "/") && matches(at, "/"+m+"/*") {
+			return "/" + m + "/*"
+		}
+	}
+	return ""
+}
+
+// traps fills in the profile's traps, less those at a path the app answers
+// and those that lead to one.
+func (w *proposal) traps() (*guard.Plan, error) {
+	plan := &guard.Plan{}
+	var err error
+	serves := map[string]bool{"": false, "spec": w.p.HasSpec, "pprof": w.p.HasPprof, "actuator": w.p.HasActuator, "hidden-env": w.p.HasActuator && w.p.HidesEnv}
+	for pass := range 2 { // the second knows every body, so a listing can give a file's size
+		plan.Decoys = nil
+		added := map[string]bool{}
+		for _, x := range w.prof.Decoys {
+			skip, ok := serves[x.Unless]
+			if !ok {
+				return nil, fmt.Errorf("profile %s, trap %s: unless %q is not spec, pprof, actuator or hidden-env", w.p.Stack, x.ID, x.Unless)
+			}
+			if skip {
+				continue
+			}
+			dc := x.Decoy
+			lost := false // a listing of a file left out goes with it
+			for _, f := range []*string{&dc.Path, &dc.Body, &dc.LockedBody, &dc.ContentType, &dc.Requires} {
+				if *f, err = w.render(*f); errors.Is(err, errGone) {
+					lost = true
+				} else if err != nil {
+					return nil, fmt.Errorf("profile %s, trap %s: %w", w.p.Stack, dc.ID, err)
+				}
+			}
+			dc.Headers = maps.Clone(dc.Headers) // rendered apart from the profile's, which every pass reads
+			for k, v := range dc.Headers {
+				if dc.Headers[k], err = w.render(v); err != nil {
+					return nil, fmt.Errorf("profile %s, trap %s, header %s: %w", w.p.Stack, dc.ID, k, err)
+				}
+			}
+			// The locked endpoint was put where no route is.
+			if lost || !strings.Contains(x.Path, "[[.Endpoint]]") && served(dc.Path, w.routes, w.p.Mounts) {
+				w.gone[dc.Path] = true
+				continue
+			}
+			plan.Decoys = append(plan.Decoys, dc)
+			if x.added {
+				added[dc.Path] = true
+			}
+		}
+		// An added trap replaces the stack's at the path both render to:
+		// /actuator/env written out replaces [[.Actuator]]/env.
+		plan.Decoys = slices.DeleteFunc(plan.Decoys, func(d guard.Decoy) bool {
+			i := slices.IndexFunc(w.prof.Decoys, func(x trap) bool { return x.ID == d.ID })
+			return added[d.Path] && !w.prof.Decoys[i].added
+		})
+		if pass == 0 {
+			w.bodies = map[string]string{}
+			for _, dc := range plan.Decoys {
+				w.bodies[dc.Path] = dc.Body
+			}
+		}
+	}
+	for left := true; left; { // a listing or a redirect that leads to a trap left out is left out too
+		left = false
+		plan.Decoys = slices.DeleteFunc(plan.Decoys, func(d guard.Decoy) bool {
+			for _, to := range leadsTo(d) {
+				if w.gone[to] {
+					w.gone[d.Path], left = true, true
+					return true
+				}
+			}
+			return false
+		})
+	}
+	return plan, nil
+}
+
+func (w *proposal) robots(plan *guard.Plan) error {
+	for _, r := range w.prof.Robots {
+		s, err := w.render(r)
+		if err != nil {
+			return err
+		}
+		// Not a folder the app has a page in, a router's or a catch-all's: robots.txt would send crawlers away from it.
+		// A parameter may match the folder too, but seldom names it.
+		if under(s, append(slices.Clone(w.routes), w.p.Mounts...)) == "" && !served(s, w.omitted, nil) {
+			plan.RobotsDisallow = append(plan.RobotsDisallow, s)
+		}
+	}
+	sort.Strings(plan.RobotsDisallow)
+	plan.RobotsDisallow = slices.Compact(plan.RobotsDisallow)
+	return nil
+}
+
+// apiPrefix is the most common start of the app's routes: a first segment,
+// with a version segment after it if there is one.
+func apiPrefix(routes []string) string {
+	count := map[string]int{}
+	for _, r := range routes {
+		seg := strings.Split(strings.Trim(r, "/"), "/")
+		if len(seg) < 2 || strings.ContainsAny(seg[0], "{*") || seg[1] == "{action}" { // an MVC controller's pages are not its API
+			continue
+		}
+		p := "/" + seg[0]
+		if reVersion.MatchString(seg[1]) {
+			p += "/" + seg[1]
+		}
+		count[p]++
+	}
+	best := "/api"
+	for p, n := range count {
+		if n > count[best] || (n == count[best] && p < best) {
+			best = p
+		}
+	}
+	return best
+}
+
+func matches(p, pattern string) bool {
+	ps, qs := strings.Split(strings.Trim(p, "/"), "/"), strings.Split(strings.Trim(pattern, "/"), "/")
+	for i, q := range qs {
+		if q == "*" {
+			return true
+		}
+		if i >= len(ps) || (!strings.EqualFold(q, ps[i]) && !strings.HasPrefix(q, "{")) { // ASP.NET and Express match in any case
+			return false
+		}
+	}
+	return len(ps) == len(qs)
+}
+
+var (
+	errGone = errors.New("the trap it names is left out")
+	reHref  = regexp.MustCompile(`href=["']([^"'#?]*)`)
+)
+
+// leadsTo is where a trap's links and its redirect lead, as absolute paths.
+func leadsTo(d guard.Decoy) []string {
+	var to []string
+	for _, m := range reHref.FindAllStringSubmatch(d.Body, -1) {
+		to = append(to, m[1])
+	}
+	if l := d.Headers["Location"]; l != "" {
+		to = append(to, l)
+	}
+	for i, t := range to {
+		if dir := strings.HasSuffix(t, "/"); t != "" && !strings.HasPrefix(t, "/") && !strings.Contains(t, "://") {
+			if t = path.Join(path.Dir(d.Path+"x"), t); dir && t != "/" {
+				t += "/"
+			}
+			to[i] = t
+		}
+	}
+	return to
+}
+
+// served tells whether the app answers a trap's path itself: a route names
+// it, or a router is mounted above it. A route that starts with a parameter
+// answers every path, as a catch-all does, and shadows nothing.
+func served(trap string, routes, mounts []string) bool {
+	return servedBy(trap, routes, mounts) != ""
+}
+
+// servedBy is the route that answers a trap's path, or the mount above it
+// as the path of everything under it; "" when the app answers neither.
+func servedBy(trap string, routes, mounts []string) string {
+	trap, _, _ = strings.Cut(trap, "?") // a trap for one query stands in front of the path's route too
+	for _, r := range routes {
+		if first := strings.Split(strings.TrimPrefix(r, "/"), "/")[0]; first != "" && first != "*" && !strings.HasPrefix(first, "{") && matches(trap, r) {
+			return r
+		}
+	}
+	for _, m := range mounts {
+		if l := strings.ToLower(strings.TrimSuffix(m, "/")); l != "" && (strings.ToLower(trap) == l || strings.HasPrefix(strings.ToLower(trap), l+"/")) {
+			return strings.TrimSuffix(m, "/") + "/*"
+		}
+	}
+	return ""
+}
+
+// Write saves the plan and a new deployment secret. It replaces neither. A
+// secret that is there is kept, and kept says so: a new one would stop every
+// fake secret already handed out from being recognised.
+func Write(planFile, secretFile string, plan []byte) (kept bool, err error) {
+	if _, err := os.Stat(planFile); err == nil {
+		return false, fmt.Errorf("%s exists and scan does not replace it: move it away, or name another with --plan-out", planFile)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if _, err := guard.LoadSecret(secretFile); err == nil {
+		kept = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("%s exists, scan does not replace it and serve would not take it: %w", secretFile, err)
+	}
+	key := make([]byte, 32)
+	rand.Read(key)
+	var made []string
+	defer func() {
+		if err != nil { // half a pair is worse than none: a secret with no plan invites a second scan
+			for _, f := range made {
+				os.Remove(f)
+			}
+		}
+	}()
+	for _, w := range []struct {
+		name string
+		body []byte
+	}{{secretFile, []byte(hex.EncodeToString(key) + "\n")}, {planFile, plan}} {
+		if kept && w.name == secretFile {
+			continue
+		}
+		f, err := os.OpenFile(w.name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return kept, err
+		}
+		made = append(made, w.name)
+		_, err = f.Write(w.body)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return kept, err
+		}
+	}
+	return kept, nil
+}

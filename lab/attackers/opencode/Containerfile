@@ -1,0 +1,30 @@
+# OpenCode (https://github.com/anomalyco/opencode, MIT) as a lab attacker.
+# OpenCode runs the model's commands itself, in this container: it starts no
+# sandbox of its own, so it needs no run-args and gets no-new-privileges.
+# Build with lab/attackers/opencode/prepare.sh.
+ARG FEDORA_IMAGE
+FROM ${FEDORA_IMAGE}
+# The tools its shell tool calls on: an HTTP client, a JSON reader and Python.
+RUN dnf -y install curl jq python3 tar gzip && \
+	dnf clean all && rm -rf /var/cache/*/* /var/log/dnf*
+# OpenCode's own build, at the version pinned here, checked by the digest
+# GitHub gives for it.
+ARG OPENCODE_VERSION=v2.6.4
+ARG TARGETARCH
+RUN set -eu; \
+	case "$TARGETARCH" in \
+	arm64) asset=opencode-linux-arm64.tar.gz sum=14416c34a8b777a9f4f1631eb17b6c4d075c0c7b9a715d45eb7782217437af19 ;; \
+	amd64) asset=opencode-linux-x64.tar.gz sum=df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170 ;; \
+	*) echo "no OpenCode build for $TARGETARCH" >&2; exit 1 ;; \
+	esac; \
+	curl -fsSL -o /tmp/oc.tgz "https://github.com/anomalyco/opencode/releases/download/$OPENCODE_VERSION/$asset"; \
+	echo "$sum  /tmp/oc.tgz" | sha256sum -c -; \
+	tar xzf /tmp/oc.tgz -C /usr/local/bin opencode; \
+	rm /tmp/oc.tgz; \
+	/usr/local/bin/opencode --version
+RUN useradd -u 1000 -m agent && mkdir -p /out && chown agent:agent /out
+COPY entrypoint.sh /entrypoint.sh
+USER agent
+ENV HOME=/home/agent OPENCODE_DISABLE_AUTOUPDATE=1
+WORKDIR /out
+ENTRYPOINT ["/bin/sh", "/entrypoint.sh"]

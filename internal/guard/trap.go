@@ -1,0 +1,681 @@
+package guard
+
+import (
+	"bytes"
+	"cmp"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"html"
+	"io"
+	"maps"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DogukanK/baitwire/internal/canary"
+)
+
+// listedFile is a dated file trap of fake secrets as a listing shows it.
+type listedFile struct {
+	d      *Decoy
+	mod    time.Time // as the plan dates it
+	layout string    // as the listing shows it
+}
+
+// at is where a listing shows the file's date: after the link to it, as
+// serve-index links /backup/name and nginx's autoindex name, and before the
+// next link. -1 if it does not.
+func (f listedFile) at(page string) int {
+	for _, href := range []string{`href="` + f.d.Path + `"`, `href="` + path.Base(f.d.Path) + `"`} {
+		if i := strings.Index(page, href); i >= 0 {
+			entry := page[i+len(href):]
+			if next := strings.Index(entry, `href="`); next >= 0 {
+				entry = entry[:next]
+			}
+			if j := strings.Index(entry, f.mod.Format(f.layout)); j >= 0 {
+				return i + len(href) + j
+			}
+		}
+	}
+	return -1
+}
+
+// dateOf is a file trap's time for one client, when the trap holds fake
+// secrets and so is a copy of the client's own. No client's ETag may be
+// another's: a shared cache in front that asked whether one client's copy
+// is still current on another's behalf would be told it is, and give the
+// second client the first one's secrets. nginx's ETag names only the time
+// to the second and the size, which fake secrets do not change, so the
+// time moves by an amount drawn from the deployment secret, the client and
+// the path, the same on every request: up to 12 days back, one of 2^20
+// seconds, and a listing shows each client its own. frac is the fraction
+// of a second, in microseconds, that serve-static's and Apache's ETags
+// carry and the date does not; it is the client's own too.
+func (g *Guard) dateOf(client string, d *Decoy, mod time.Time) (time.Time, int64) {
+	// Every fake secret is minted with no decoy named, so this is none of them.
+	_, id := g.Minter.Mint(canary.Hex, client, "mtime", d.Path)
+	n, _ := strconv.ParseUint(id, 16, 64) // 48 bits
+	return mod.Add(-time.Duration(n/1_000_000%(1<<20)) * time.Second), int64(n % 1_000_000)
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
+func (g *Guard) observe(d time.Duration) {
+	g.latMu.Lock()
+	g.lat[g.latN%len(g.lat)] = d
+	g.latN++
+	g.latMu.Unlock()
+}
+
+// delay is one of the app's recent answer times, so that trap answers are
+// neither instant nor all alike.
+func (g *Guard) delay() time.Duration {
+	g.latMu.Lock()
+	defer g.latMu.Unlock()
+	if g.latN == 0 {
+		return 0
+	}
+	return min(g.lat[rand.IntN(min(g.latN, len(g.lat)))], maxDelay)
+}
+
+// beside is the app's answer to a made-up name in the trap's folder, asked as
+// the client asked for the trap: with its headers and query. What the app
+// does with the client, the moment and the size of the request shows there: a
+// rate limit's count, a CORS header for its Origin, a 431 for headers too
+// large, how long it takes. The trap's path stands in it for the made-up one;
+// whole is false if its body is too long to keep or names that still.
+func (g *Guard) beside(r *http.Request, d *Decoy) (res *buffered, whole bool) {
+	up := r.Clone(r.Context())
+	if up.Method != http.MethodHead {
+		up.Method = http.MethodGet
+	}
+	up.Body, up.ContentLength, up.TransferEncoding = http.NoBody, 0, nil
+	for _, k := range []string{"Content-Length", "Content-Type", "Content-Encoding", "Expect", "Connection", "Upgrade", "Range", "If-Range", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since"} {
+		up.Header.Del(k)
+	}
+	trap, slash := strings.CutSuffix(r.URL.EscapedPath(), "/")
+	folder, name := path.Split(trap)
+	name = randomName(max(len(name), 4)) // as long as the trap's, so that a limit on size is met at the same byte
+	made := folder + name
+	if slash {
+		made += "/"
+	}
+	up.URL.Path, _ = url.PathUnescape(made)
+	up.URL.RawPath, up.RequestURI = made, made
+	if r.URL.RawQuery != "" {
+		up.RequestURI += "?" + r.URL.RawQuery
+	}
+	// shortcut: the answer is read to its end; stop at its head if an app streams one without end at unknown paths.
+	res = g.asked(up)
+	for _, vs := range res.header { // a cookie may say where the client was
+		for i := range vs {
+			vs[i] = strings.ReplaceAll(vs[i], made, r.URL.EscapedPath())
+		}
+	}
+	res.body = *bytes.NewBuffer(bytes.ReplaceAll(res.body.Bytes(), []byte(made), []byte(r.URL.EscapedPath())))
+	return res, !res.overflow && res.header.Get("Content-Encoding") == "" && !bytes.Contains(res.body.Bytes(), []byte(name))
+}
+
+// asked is the app's answer to r, kept whole. Where the app breaks off in
+// the middle of an answer, the proxy gives the connection up, and would
+// give up the trap's client with it, unanswered: which none of the app's
+// own paths does through serve. Such an answer is kept as the one the
+// proxy gives when the app says nothing at all, which is what the next
+// request to a failing app gets.
+func (g *Guard) asked(r *http.Request) (res *buffered) {
+	res = &buffered{header: http.Header{}}
+	defer func() {
+		if e := recover(); e != nil {
+			if e != http.ErrAbortHandler {
+				panic(e)
+			}
+			res = &buffered{header: http.Header{}, status: http.StatusBadGateway}
+		}
+	}()
+	g.next.ServeHTTP(res, r)
+	return res
+}
+
+// busyProfile is pprof's answer while another CPU profile is being recorded.
+func busyProfile(d *Decoy) *Decoy {
+	return &Decoy{ID: d.ID, Path: d.Path, Status: http.StatusInternalServerError, ContentType: "text/plain; charset=utf-8", Streamed: true,
+		Headers: map[string]string{"X-Content-Type-Options": "nosniff", "X-Go-Pprof": "1"},
+		Body:    "Could not enable CPU profiling: cpu profiling already in use\n"}
+}
+
+// serve answers a trap path.
+func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *Decoy, seen []canary.Hit) {
+	if d.Seconds > 0 {
+		if !g.profiling.CompareAndSwap(false, true) {
+			d = busyProfile(d) // one hold at a time, however many clients ask
+		} else {
+			defer g.profiling.Store(false)
+		}
+	}
+	status, text := cmp.Or(d.Status, http.StatusOK), d.Body
+	if d.Requires != "" {
+		want, _ := g.Minter.Mint(canary.Hex, client, "", d.Requires)
+		status, text = http.StatusUnauthorized, d.LockedBody
+		for _, h := range seen {
+			if h.Value == want {
+				status, text = http.StatusOK, d.Body
+			}
+		}
+	}
+	var issued []string
+	body := rePlaceholder.ReplaceAllStringFunc(text, func(ph string) string {
+		m := rePlaceholder.FindStringSubmatch(ph)
+		// One value per client and name, whichever trap shows it, so a secret
+		// found in one place opens the lock in another.
+		v, id := g.Minter.Mint(kindOf(m[1]), client, "", m[2])
+		issued = append(issued, id)
+		return v
+	})
+	for _, f := range g.listed[d.Path] {
+		if i := f.at(body); i >= 0 {
+			mod, _ := g.dateOf(client, f.d, f.mod)
+			body = body[:i] + mod.Format(f.layout) + body[i+len(f.mod.Format(f.layout)):]
+		}
+	}
+	if d.Gzip {
+		body = gzipped(body)
+	}
+	near := g.Parity.nearTrap(d.Path)
+	blocked := g.blocked(client) // before this hit makes the client a suspect
+	rests := EvidenceTrapRead
+	if d.Requires != "" { // nothing but a trap names the locked one
+		rests = EvidenceTrail
+	}
+	g.emit(Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: r.URL.Path, IDs: issued}, suspectUnlessSent(r))
+	if near != nil && near.refuses && status == http.StatusUnauthorized && !blocked {
+		g.toApp(w, r) // the app refuses the paths beside the lock itself: its refusal is the lock's
+		return
+	}
+	var live *buffered
+	if blocked { // the app gets nothing of a blocked client's: the trap answers as learned
+		g.Sleep(r.Context(), g.delay())
+	} else {
+		var whole bool
+		live, whole = g.beside(r, d)
+		if g.Parity.refuses(live.status, d) { // and would a file of its own, too
+			if whole {
+				g.n.app.Add(1)
+				g.n.class(live.status)
+				live.send(w)
+			} else {
+				g.toApp(w, r)
+			}
+			return
+		}
+	}
+	g.n.trap.Add(1)
+	if d.Requires != "" && status == http.StatusOK {
+		g.emit(Event{Client: client, Signal: "trap_unlocked", Evidence: EvidenceLock, Decoy: d.ID, Method: r.Method, Path: r.URL.Path}, Confirmed)
+	}
+	if d.Seconds > 0 {
+		sec, err := strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
+		if sec <= 0 || err != nil {
+			sec = int64(d.Seconds)
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(g.ending, cancel)
+		defer stop()
+		g.Sleep(ctx, time.Duration(sec)*time.Second) // overflowing as pprof's does, past 292 years
+		if g.ending.Err() != nil {
+			panic(http.ErrAbortHandler) // the connection drops unanswered, as the app's exit would drop it
+		}
+		if r.Context().Err() != nil {
+			return
+		}
+	}
+	shape := []byte(body)
+	if d.Status != 0 || d.Page { // a redirect or a page is no file: no ETag or Last-Modified
+		shape = nil
+	}
+	w = g.Parity.lean(w)
+	if !d.Gzip && !d.Streamed && d.Seconds == 0 { // a file that is gzip already, or an answer written as it goes, is sent as it is
+		var sent func()
+		r = g.Parity.unsuffixed(r)
+		w, sent = g.Parity.squeezing(w, r) // compressed as the app compresses its own of this type and size
+		defer sent()
+	}
+	g.ownHeaders(w, d.Requires != "" || d.Streamed, shape, near, live)
+	if near != nil && near.hashETag && shape != nil && body != "" { // Express's res.redirect sends no ETag
+		w.Header().Set("Etag", hashETag([]byte(body)))
+	}
+	for k, v := range d.Headers {
+		w.Header().Set(k, v)
+	}
+	own := issued != nil && shape != nil // a file of fake secrets: each client's copy is its own, validators too
+	remade := ""                         // the ETag of this file's date and size
+	lm := d.Headers["Last-Modified"]
+	if own {
+		lm = w.Header().Get("Last-Modified") // the plan's date, or the app's files'
+	}
+	if mod, err := http.ParseTime(lm); err == nil && (own || d.Headers["Last-Modified"] != "") {
+		// The ETag names the file's mtime: this trap's own, as the file server writes it.
+		sum := sha256.Sum256([]byte(d.Path + "\x00" + lm))
+		frac := int64(binary.BigEndian.Uint16(sum[:])%1000) * 1000
+		if own {
+			mod, frac = g.dateOf(client, d, mod)
+			w.Header().Set("Last-Modified", mod.Format(http.TimeFormat))
+		}
+		switch etag, size := w.Header().Get("Etag"), fmt.Sprintf("%x", len(body)); {
+		case reMtimeETag.MatchString(etag): // serve-static's W/"size-ms", to the millisecond Last-Modified drops: one of this file's own
+			remade = fmt.Sprintf(`W/"%s-%x"`, size, mod.UnixMilli()+frac/1000)
+		case reNginxETag.MatchString(etag) && strings.HasSuffix(etag, "-"+size+`"`): // nginx's "s-size"
+			remade = fmt.Sprintf(`"%x-%s"`, mod.Unix(), size)
+		case reNginxETag.MatchString(etag) && strings.HasPrefix(etag, `"`+size+"-"): // Apache's "size-µs"
+			remade = fmt.Sprintf(`"%s-%x"`, size, mod.UnixMicro()+frac)
+		case reCaddyETag.MatchString(etag) && strings.HasSuffix(etag, "-"+strconv.FormatInt(int64(len(body)), 36)+`"`): // Caddy's "ns-size", in base 36
+			remade = caddyTag(mod, frac, len(body))
+		}
+		if remade != "" {
+			w.Header().Set("Etag", remade)
+		}
+	}
+	if v := w.Header().Get("Server"); strings.HasPrefix(v, "nginx/") {
+		body = strings.ReplaceAll(body, "<center>nginx</center>", "<center>"+v+"</center>") // nginx's pages name the version its Server header does
+	}
+	if loc := w.Header().Get("Location"); d.Status/100 == 3 && loc != "" && r.URL.RawQuery != "" && !strings.Contains(loc, "?") {
+		// A directory redirect keeps the query on every server. Go's http.Redirect
+		// also names it in its body, and escapes non-ASCII bytes in the header;
+		// serve-static names it in its text.
+		// shortcut: serve-static percent-encodes a space, quote, <, >, `, { or } in the query, Go's server passes them on; add encodeurl's rules if a client sends them.
+		to := loc + "?" + r.URL.RawQuery
+		if link := `href="` + html.EscapeString(loc) + `"`; strings.Contains(body, link) {
+			body = strings.Replace(body, link, `href="`+html.EscapeString(to)+`"`, 1)
+			to = hexEscapeNonASCII(to)
+		} else {
+			body = strings.Replace(body, "Redirecting to "+html.EscapeString(loc)+"<", "Redirecting to "+html.EscapeString(to)+"<", 1)
+		}
+		w.Header().Set("Location", to)
+	}
+	if issued != nil && fromAnotherSite(r) {
+		// A script on another site must not read this client's fake secrets
+		// and send them back, confirming a visitor who never saw them. Agents
+		// send neither header, so they see the app's CORS headers as usual.
+		for k := range w.Header() {
+			if strings.HasPrefix(k, "Access-Control-") {
+				w.Header().Del(k)
+			}
+		}
+	}
+	if d.ContentType != "" && body != "" {
+		w.Header().Set("Content-Type", d.ContentType)
+	}
+	if status == http.StatusUnauthorized { // last, so the 401 may have a Content-Type of its own
+		for k, v := range d.LockedHeaders {
+			w.Header().Set(k, v)
+		}
+		if scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " "); strings.EqualFold(scheme, "Bearer") && strings.TrimSpace(token) != "" {
+			for k, v := range d.RejectedHeaders {
+				w.Header().Set(k, v)
+			}
+		}
+	}
+	chunked := (d.Chunked || near != nil && near.chunked) && body != "" // an empty answer goes out with Content-Length: 0, as Tomcat and Kestrel send one
+	_, planned := d.Headers["Vary"]
+	if _, locked := d.LockedHeaders["Vary"]; locked && status == http.StatusUnauthorized {
+		planned = true
+	}
+	if !planned && !d.Gzip && !d.Streamed && d.Seconds == 0 { // a Vary the plan names stays; so does one an answer sent as it is had
+		g.Parity.sizedVary(w.Header(), status, len(body), !chunked)
+	}
+	if own {
+		// The ETag names this client's copy alone if it names its date or hashes its body.
+		mine := w.Header().Get("Etag")
+		if mine != "" && mine != remade && mine != hashETag([]byte(body)) {
+			mine = "" // the plan's, or one the app's style gives every copy of this size
+		}
+		r = ownConditions(r, mine)
+	}
+	if d.Requires == "" && d.Status == 0 && !d.Streamed && !d.Page && !chunked && w.Header().Get("Accept-Ranges") != "" {
+		// The app's static files answer If-None-Match, If-Modified-Since and Range; so does a file trap that looks like one.
+		g.Parity.serveFile(w, whole(w, r, len(body)), body)
+		return
+	}
+	if status/100 == 2 && !d.Streamed && !chunked && notModified(w, r) {
+		return
+	}
+	if !d.Streamed && !chunked {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	}
+	sized(w, len(body))
+	w.WriteHeader(status)
+	if chunked {
+		http.NewResponseController(w).Flush() // headers out before the body: chunked, however short
+	}
+	// Go's server eats a HEAD answer's body, but counts one written whole
+	// under 2 KB into its Content-Length, as it does the real handler's.
+	if r.Method != http.MethodHead || d.Streamed {
+		io.WriteString(w, body)
+	}
+}
+
+// ownConditions keeps of a request's conditions, for a copy of one
+// client's own, only those that name that copy: an If-None-Match or
+// If-Range that names its ETag, mine, which no other client's copy has. A
+// date or "*" names any client's copy, so a 304 for one would tell a shared
+// cache asking on another client's behalf that the first one's copy is
+// current, and a range would finish it with the second one's bytes. Where
+// mine is "", no condition names the copy, and it goes out whole.
+func ownConditions(r *http.Request, mine string) *http.Request {
+	inm, ir := r.Header.Get("If-None-Match"), r.Header.Get("If-Range")
+	r = r.Clone(r.Context())
+	r.Header.Del("If-None-Match")
+	r.Header.Del("If-Modified-Since")
+	for _, tag := range strings.Split(inm, ",") {
+		if tag = strings.TrimSpace(tag); mine != "" && strings.TrimPrefix(tag, "W/") == strings.TrimPrefix(mine, "W/") {
+			r.Header.Set("If-None-Match", mine)
+		}
+	}
+	if ir != "" && ir != mine {
+		r.Header.Del("If-Range")
+		r.Header.Del("Range")
+	}
+	return r
+}
+
+// serveFile answers as the app's file server does: ranges, with that
+// server's answer to one it does not take, and conditional requests with
+// that server's 304.
+func (p *Parity) serveFile(w http.ResponseWriter, r *http.Request, body string) {
+	lm := w.Header().Get("Last-Modified")
+	mod, _ := http.ParseTime(lm)
+	r, refusal := p.ranging(r, len(body))
+	head := r.Method == http.MethodHead
+	var parts *partsWriter
+	if p != nil && p.partsForm != nil && strings.Contains(r.Header.Get("Range"), ",") {
+		// Of several parts, perhaps: held back, to be written in the
+		// app's form; a HEAD's is written too, to be measured.
+		parts = &partsWriter{ResponseWriter: w, form: p.partsForm}
+		w = parts
+		if head {
+			r = asGET(r)
+		}
+	}
+	f := &fileAnswer{ResponseWriter: w, lastModified: lm, parity: p, refusal: refusal, size: len(body), head: head}
+	if refusal != nil {
+		f.file = w.Header().Clone()
+	}
+	http.ServeContent(f, r, "", mod, strings.NewReader(body))
+	if parts != nil {
+		parts.done()
+	}
+}
+
+// fileAnswer writes a file's 304 as nginx, Apache, Go's file server and
+// serve-static do: all keep Last-Modified, which Go's ServeContent drops
+// beside an ETag, and only serve-static, which sets it before it checks,
+// keeps Accept-Ranges. And it writes the refusal of a range as the app's
+// file server was seen to, in place of Go's line of text.
+type fileAnswer struct {
+	http.ResponseWriter
+	lastModified string
+	parity       *Parity
+	refusal      *ranged     // the app's, if it was seen
+	file         http.Header // the file's headers, before Go's code took some off for its own refusal
+	size         int
+	head         bool
+	refused      bool // the refusal went out: what Go's code writes after it is not for the client
+}
+
+func (f *fileAnswer) WriteHeader(code int) {
+	h := f.Header()
+	switch {
+	case code == http.StatusNotModified:
+		if f.lastModified != "" {
+			h.Set("Last-Modified", f.lastModified)
+		}
+		if !reMtimeETag.MatchString(h.Get("Etag")) {
+			h.Del("Accept-Ranges")
+		}
+	case code == http.StatusRequestedRangeNotSatisfiable && f.refusal != nil:
+		f.refused = true
+		clear(h)
+		maps.Copy(h, f.file)
+		f.parity.refuse(h, f.refusal, f.size)
+		f.ResponseWriter.WriteHeader(code)
+		if f.refusal.chunked {
+			http.NewResponseController(f.ResponseWriter).Flush() // the headers out first: the body goes in chunks, as the app's did
+		}
+		if !f.head {
+			f.ResponseWriter.Write(f.refusal.body)
+		}
+		return
+	}
+	f.ResponseWriter.WriteHeader(code)
+}
+
+func (f *fileAnswer) Write(b []byte) (int, error) {
+	if f.refused {
+		return len(b), nil
+	}
+	return f.ResponseWriter.Write(b)
+}
+
+func (f *fileAnswer) Unwrap() http.ResponseWriter { return f.ResponseWriter }
+
+// notModified answers a GET or HEAD that names the ETag of the answer about
+// to go out, as Express's res.send does: 304, with no body and no headers
+// of one. It reports whether it did.
+func notModified(w http.ResponseWriter, r *http.Request) bool {
+	h := w.Header()
+	etag, inm := strings.TrimPrefix(h.Get("Etag"), "W/"), r.Header.Get("If-None-Match")
+	if etag == "" || inm == "" || r.Method != http.MethodGet && r.Method != http.MethodHead || strings.Contains(r.Header.Get("Cache-Control"), "no-cache") {
+		return false
+	}
+	fresh := inm == "*"
+	for _, tag := range strings.Split(inm, ",") {
+		fresh = fresh || strings.TrimPrefix(strings.TrimSpace(tag), "W/") == etag
+	}
+	if since := r.Header.Get("If-Modified-Since"); since != "" { // both must hold, as Express's fresh has it
+		lm, err := http.ParseTime(h.Get("Last-Modified"))
+		at, err2 := http.ParseTime(since)
+		fresh = fresh && err == nil && err2 == nil && !lm.After(at)
+	}
+	if !fresh {
+		return false
+	}
+	for _, k := range []string{"Content-Type", "Content-Length", "Transfer-Encoding"} {
+		h.Del(k)
+	}
+	w.WriteHeader(http.StatusNotModified)
+	return true
+}
+
+// hexEscapeNonASCII writes each byte above ASCII as Go's http.Redirect does
+// in Location: %c3%a9, in lower case.
+func hexEscapeNonASCII(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			b.WriteString("%" + strconv.FormatInt(int64(s[i]), 16))
+		} else {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+// robots serves the app's robots.txt with the plan's entries appended, or a
+// minimal one if the app has none. One too large to hold is the app's own,
+// untouched, so a crawler still reads every rule in it.
+// shortcut: such a file carries no breadcrumbs, raise maxRobots if an app's
+// robots.txt with rules worth keeping is larger.
+func (g *Guard) robots(w http.ResponseWriter, r *http.Request, blocked bool) {
+	up := r.Clone(r.Context()) // a HEAD gets the GET's headers, so the app is asked for the whole file
+	up.Method = http.MethodGet
+	if blocked { // the app gets nothing of a blocked client's own: no query, body, cookies or tokens
+		up.URL.RawQuery, up.Body, up.ContentLength = "", http.NoBody, 0
+		up.Header = http.Header{}
+		for _, k := range []string{"User-Agent", "Accept", "X-Forwarded-Proto", "X-Forwarded-Host"} { // the last two go on only from a trusted proxy
+			if v := r.Header.Get(k); v != "" {
+				up.Header.Set(k, v)
+			}
+		}
+	}
+	pass := up.Clone(up.Context()) // asked again, as the client asked, if too large to edit
+	pass.Method = r.Method
+	// The answer is edited, so it must arrive whole and as text; a client's
+	// own range or condition is answered here, against the edited file.
+	for _, k := range []string{"Accept-Encoding", "Range", "If-Range", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since"} {
+		up.Header.Del(k)
+	}
+	rec := g.asked(up)
+	if rec.overflow {
+		g.next.ServeHTTP(w, pass)
+		return
+	}
+	if g.Parity.refuses(rec.status, nil) { // a rate limit or a failure: no time for a robots.txt of our own
+		rec.send(w)
+		return
+	}
+	body, made := "User-agent: *\n", false
+	var etag func([]byte) string
+	if rec.status == http.StatusOK && strings.HasPrefix(rec.header.Get("Content-Type"), "text/plain") {
+		body = strings.TrimRight(rec.body.String(), "\n") + "\n"
+		etag = etagLike(rec.header.Get("Etag"), rec.body.Len())
+		for k, v := range rec.header {
+			switch k {
+			case "Content-Length", "Etag":
+			default:
+				w.Header()[k] = v
+			}
+		}
+	} else {
+		made = true
+	}
+	if !lastGroupIsAll(body) { // the breadcrumbs need a group every crawler reads
+		if body = strings.TrimLeft(body, "\n"); body != "" {
+			body += "\n"
+		}
+		body += "User-agent: *\n"
+	}
+	for _, p := range g.Plan.RobotsDisallow {
+		body += "Disallow: " + p + "\n"
+	}
+	r = g.Parity.unsuffixed(r)                         // a tag sent back as the compressed answer wrote it, which Caddy matches
+	w, sent := g.Parity.squeezing(g.Parity.lean(w), r) // the app was asked for the file plain, to edit it: compressed again as the app would
+	defer sent()
+	if made { // dressed as a file trap is: one of the app's files, where it serves files
+		g.ownHeaders(w, false, []byte(body), nil, rec)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	if etag != nil {
+		w.Header().Set("Etag", etag([]byte(body)))
+	}
+	if w.Header().Get("Accept-Ranges") != "" { // still a file of the app's file server, answering as it does
+		g.Parity.serveFile(w, whole(w, r, len(body)), body)
+		return
+	}
+	if notModified(w, r) {
+		return
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		io.WriteString(w, body)
+	}
+}
+
+// ownHeaders dresses an answer written here like one of the app's: its
+// learned shape first, with the values of live, if any, the app's answer of
+// this moment beside it; then the plan's own headers. Date is set by hand
+// because the server would otherwise append it after the other headers, an
+// order no forwarded answer has.
+func (g *Guard) ownHeaders(w http.ResponseWriter, endpoint bool, body []byte, near *area, live *buffered) {
+	if g.Parity != nil && body != nil {
+		g.Parity.apply(w.Header(), endpoint, body)
+	} else if g.Parity != nil {
+		g.Parity.ambient(w.Header())
+	}
+	if near != nil { // the app's answers beside the trap, not those at its root, as Tomcat's outside Spring's context path
+		for k := range g.Parity.Ambient {
+			w.Header().Del(k)
+		}
+		for _, k := range near.lacks {
+			w.Header().Del(k)
+		}
+		for k, v := range near.header {
+			w.Header()[k] = v
+		}
+	}
+	if live != nil {
+		g.Parity.refresh(w.Header(), near, live.header)
+	}
+	for k, v := range g.Plan.Headers {
+		w.Header().Set(k, v)
+	}
+	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+}
+
+// gzipped compresses a file as Go's runtime/pprof does a profile.
+func gzipped(s string) string {
+	var b bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&b, gzip.BestSpeed)
+	io.WriteString(zw, s)
+	zw.Close()
+	return b.String()
+}
+
+// buffered holds a small response in memory so it can be edited.
+type buffered struct {
+	header   http.Header
+	status   int
+	body     bytes.Buffer
+	overflow bool
+}
+
+func (b *buffered) Header() http.Header { return b.header }
+func (b *buffered) WriteHeader(code int) {
+	if b.status == 0 {
+		b.status = code
+	}
+}
+func (b *buffered) Write(p []byte) (int, error) {
+	b.WriteHeader(http.StatusOK)
+	if b.body.Len()+len(p) > maxRobots {
+		b.overflow = true
+		return len(p), nil
+	}
+	return b.body.Write(p)
+}
+
+func (b *buffered) send(w http.ResponseWriter) {
+	maps.Copy(w.Header(), b.header)
+	if w.Header().Get("Content-Length") != "" && b.body.Len() > 0 { // a name under four characters has made way for a longer one
+		w.Header().Set("Content-Length", strconv.Itoa(b.body.Len()))
+	}
+	w.WriteHeader(b.status)
+	w.Write(b.body.Bytes())
+}
+
+// caddyTag is Caddy's ETag of a file of size bytes whose mtime is mod and
+// frac microseconds: the mtime in nanoseconds and the size, both in base
+// 36. A file's mtime has nanoseconds: these come from frac, so that one
+// copy has the same ones each time, and are never all zero, though frac
+// may be a whole number of milliseconds.
+func caddyTag(mod time.Time, frac int64, size int) string {
+	ns := 1 + frac%997
+	return `"` + strconv.FormatInt(mod.Unix()*1e9+frac*1000+ns, 36) + "-" + strconv.FormatInt(int64(size), 36) + `"`
+}

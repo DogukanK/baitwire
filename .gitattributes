@@ -1,0 +1,7 @@
+# Keep GitHub's language bar to the tool itself: the scan fixtures are small
+# sample apps in other languages, and the site is documentation.
+internal/scan/testdata/** linguist-vendored
+lab/targets/** linguist-vendored
+site/** linguist-documentation
+# A lock file made by a tool; its diff is hashes.
+lab/attackers/strix/requirements.txt linguist-generated

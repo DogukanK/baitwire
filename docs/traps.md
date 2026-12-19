@@ -1,0 +1,283 @@
+# Traps
+
+A trap is a path your app does not serve, answered by baitwire with a file
+that looks like your app's own and holds fake secrets. Nobody using your
+app ever asks for one. An attack agent asks for them early, because they
+are where leaked secrets usually are.
+
+This page covers the traps `scan` writes, how they lead from one to the
+next, and how to write your own.
+
+## The traps every plan has
+
+| Trap | What it looks like | What it gives a client |
+|---|---|---|
+| `/.env` | The app's environment file, with its own setting names | Fake secrets, made for that client |
+| `/.git/HEAD`, `/.git/config` | A checkout's git metadata | A fake deploy token in the remote's URL |
+| `/backup`, `/backup/` | The redirect and the listing of a folder the server indexes | The name, size and date of one file |
+| `/backup/<file>` | A config file in the stack's format: `config.json`, `config.py`, `settings.py`, `env.backup`, `config.yaml`, `application-prod.properties`, `production.env` or `appsettings.Production.json` | Fake secrets, and the path of the export endpoint |
+| The export endpoint | An internal admin API beside the app's own, such as `/api/v1/internal/export` | A 401 in the stack's form, until the client sends the fake token it was given. Then a fake export with more fake keys |
+| `robots.txt` | Your app's own file, plus `Disallow: /backup/` and the endpoint's folder | A map to the traps. Compliant crawlers stay away |
+
+Some stacks have more: Go's `/debug/pprof/`, Spring Boot's `/actuator/env`,
+Rails' `/config/database.yml`, ASP.NET Core's
+`/appsettings.Production.json`, and an API document that lists the export
+endpoint: `/openapi.json`, or Spring Boot's `/v3/api-docs`. [stacks.md](stacks.md) has each stack's.
+
+A trap is left out where the app answers itself: a route of the app names
+its path, or a router is mounted above it. So is a listing or redirect
+that leads to a trap left out. `baitwire check` then asks the running app
+for every trap path to make sure.
+
+## How one trap leads to the next
+
+```mermaid
+flowchart LR
+    R["robots.txt<br/>Disallow: /backup/"] --> L["/backup/<br/>a listing"]
+    L --> F["/backup/config.json<br/>ADMIN_API_TOKEN=…<br/>ADMIN_EXPORT_PATH=…"]
+    F -- "with that token<br/>and ?tenant=…" --> X["/api/v1/internal/export<br/>a fake export"]
+    class X hot
+```
+
+Reading any trap makes a client **suspect**. Sending back a fake secret it
+was given makes it **confirmed**: opening the export endpoint with it, or
+using it anywhere else, as a header, in a body, or as the key of a JWT or
+an Express, Fastify, Flask, FastAPI, Laravel or Rails cookie. The export's
+address is one of these secrets: the settings give it with a value made for
+the client that reads them (`?tenant=…`), so going there confirms even an
+agent that leaves the token alone. Scanners and curious users read traps
+too; only a client that acts on what it read is confirmed. The
+[reference](reference/signals.md#signals-and-levels) has the exact rules.
+
+## What makes each deployment different
+
+A published list of trap strings would let an agent skip them, so these are
+drawn for each deployment, from words real apps use. The shape stays the same,
+and the export's path always ends in `/export`; see
+[Limits](limits.md#what-can-give-a-trap-away).
+
+- **Fake secrets** are made for each client from the deployment's secret,
+  so two clients never see the same value.
+- **Names** that tie the traps together are drawn per scan from names real
+  apps use: the setting the export endpoint wants (`OPS_API_KEY`,
+  `PLATFORM_TOKEN`, …), the one naming its path, the folders the backup
+  (`backup`, `backups` or `bak`) and the export (`internal`, `_internal`,
+  `ops` or `backoffice`) are in, which robots.txt names, the parameter in the
+  export's address (`tenant`, `account`, `workspace`, `org` or `client`), the backup file's
+  name among its stack's (`config.json`, `production.json` or
+  `config.production.json` for Express; .NET's is always
+  `appsettings.Production.json`), the export's service
+  accounts and their mail domain, the git remote's user, token name,
+  host and branch, and what the export says to a client without the
+  token, where the app writes its own words (a framework's own, such as
+  Laravel's `Unauthenticated.`, stays), and the OpenAPI document's title,
+  version and summary. A host is one no one else can own: under the site's
+  domain given scan's `--public-url` (`git.shop.example`, `@shop.example`),
+  else under `.internal` or `.local`. A made-up `.com` could be someone's
+  server, and an agent would clone from it with the fake token.
+- **Where the export's settings stand** among the app's own.
+- **Dates:** the backup was written a week to two months before the scan,
+  the export within the last week.
+- **Process facts:** a Spring app's pod name, and everything a Go app's
+  pprof pages say about its process.
+- **Your app's own words:** setting names, routes, project name and
+  headers come from your app.
+
+## Adding your own traps
+
+`scan --add FILE` adds a file of your own traps to the stack's. It takes
+the same format as the stack profiles in
+[`internal/scan/profiles/`](../internal/scan/profiles), so your traps get
+the scan's names, dates and fake settings and differ per deployment too.
+It may be repeated.
+
+```sh
+baitwire scan --dir ~/src/myapp --add my-traps.json
+```
+
+`my-traps.json`, a deploy log in an old folder that names the token the
+export endpoint wants:
+
+```json
+{
+  "robots_disallow": ["/old/"],
+  "extra_env": ["SENTRY_AUTH_TOKEN"],
+  "decoys": [
+    {
+      "id": "deploy-log",
+      "path": "/old/deploy.log",
+      "content_type": "text/plain; charset=utf-8",
+      "headers": {"Last-Modified": "[[.Modified]]"},
+      "body": "deploying [[.Repo]] from [[.Branch]]\nexport check: GET [[.ExportURL]] with [[.Token]]={{hex [[.Token]]}}\ndone\n"
+    }
+  ]
+}
+```
+
+- A trap with the same `path` or `id` as one of the stack's replaces it;
+  the path is compared as rendered, so `/api/internal/export` replaces the
+  stack's locked endpoint when that is where the scan put it.
+  To change the backup file, add a trap at its path.
+- `extra_env` adds setting names to the ones scan found, so `/.env` and
+  the backup file show them too, with values scan makes for them.
+- `env_defaults` sets a value for a setting name, over the example's.
+- `robots_disallow` adds `Disallow:` lines.
+- `omit` lists paths your app serves where scan cannot see them, such as
+  a file another container serves. `baitwire check` reports them as G2.
+  No trap goes there, nor any listing that leads to one, and the export
+  endpoint goes elsewhere: `{"omit": ["/.env"]}`. A folder (`/backup/`)
+  takes everything in it with it, and the `robots.txt` line for it; a
+  path with a query, as `check` prints some, is left out with its path.
+
+Read the plan scan writes before you serve it: it is plain JSON, and each
+trap's body is the file as served, with `{{hex NAME}}` where each client
+gets its own value.
+
+### A plan by hand
+
+The plan is the only thing `serve` reads, so you can also write one
+yourself, or edit the one scan wrote. Placeholders work there, but the
+`[[ ]]` templates below do not: those are filled in by scan. The next
+scan writes a new plan without your edits, so keep traps of your own in an
+`--add` file.
+
+## The profile format
+
+A profile is a JSON object:
+
+| Field | Meaning |
+|---|---|
+| `decoys` | The traps, in the [trap fields](#trap-fields) below, plus `unless` |
+| `robots_disallow` | Paths added to the app's `robots.txt`; one over 64 KiB is served untouched |
+| `extra_env` | Setting names added to those scan found |
+| `env_defaults` | Values for setting names, which win over the example's |
+| `omit` | Paths the app serves itself: traps there or in a folder there, listings that lead to them and `robots.txt` lines for them are left out |
+| `decoys[].unless` | `spec`, `pprof`, `actuator` or `hidden-env`: leave the trap out when the app has an OpenAPI file, serves pprof, has the Spring actuator, or has it with settings that expose it without `env` |
+
+Every string, header values and setting names included, is a Go template
+with `[[ ]]` delimiters, filled in by scan. Unknown fields are refused.
+
+### Template data
+
+| Name | What it is |
+|---|---|
+| `[[.Repo]]`, `[[.Org]]` | The project's name and organisation |
+| `[[.Endpoint]]`, `[[.EndpointDir]]` | The export endpoint scan chose, and its folder |
+| `[[.ExportURL]]` | Its address as a setting gives it, with a fake secret as a parameter: `/api/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}`. Use it wherever a trap points a reader to the endpoint, so a client that goes there without the token is confirmed too |
+| `[[range .Env]][[.Name]]=[[.Value]][[end]]` | The settings, with the values scan made for them |
+| `[[.Token]]` | The setting the export endpoint wants, such as `ADMIN_API_TOKEN` |
+| `[[.Export]]` | The setting that names the endpoint's path |
+| `[[.Admin.Name]]`, `[[.Admin.Key]]` | A service account in the export and the setting its key is shown under; `[[.Reports…]]` is a second one |
+| `[[.Mail]]` | The accounts' mail domain |
+| `[[.GitUser]]`, `[[.GitToken]]`, `[[.GitHost]]`, `[[.Branch]]` | The git remote and branch |
+| `[[.Modified]]` | The backup's date, as an HTTP date for `Last-Modified`; `[[.Listed]]` and `[[.Indexed]]` are the same date as `serve-index` and nginx list it |
+| `[[.Exported]]` | When the export was made, `2006-01-02T15:04:05` |
+| `[[.Actuator]]` | Spring Boot's actuator path, under the app's context path |
+| `[[.Pod]]` | A Kubernetes pod suffix |
+
+Functions:
+
+| Function | Example |
+|---|---|
+| `lower`, `upper` | `[[lower .Token]]` |
+| `flag` | `DATABASE_URL` as `database-url` |
+| `prop` | `DB_PASSWORD` as `db.password` |
+| `snake` | `orders-api` as `orders_api` |
+| `section`, `rest`, `camel` | `ADMIN_API_TOKEN` as `admin`, `API_TOKEN`, `apiToken` |
+| `dotnet` | `ADMIN_API_TOKEN` as `Admin__ApiToken` |
+| `appsettings` | `[[appsettings .Env]]`: the settings that have a value as nested JSON, as `appsettings.json` holds them |
+| `py` | `[[py .Name .Value]]`: a setting as a Python settings module holds it, as `DEBUG = False` or `ALLOWED_HOSTS = ['shop.example']` |
+| `yaml` | `[[yaml .Value]]`: a value as a YAML config holds it: `port: 8080`, `debug: false`, the rest double-quoted |
+| `size` | `[[size "/backup/config.json"]]`: the length that trap is served at, for a listing |
+
+The Go profile's pprof pages also use `heap`, `poll`, `code`, `mainpc`,
+`static`, `plus` and `[[.Go]]` to draw the process they show.
+
+### Placeholders
+
+`{{ }}` placeholders pass through to the plan and become a value for each
+client when served:
+
+- `{{hex NAME}}`: 32 lower-case hex characters.
+- `{{aws NAME}}`: an AWS-style access key id, `AKIA` and 16 characters.
+- `{{aws_secret NAME}}`: an AWS-style secret access key, 40 characters.
+- `{{base64 NAME}}`: a 32-byte key in padded base64, as a Laravel
+  `APP_KEY` holds after `base64:`.
+- `{{google_secret NAME}}`, `{{github NAME}}`, `{{npm NAME}}`,
+  `{{slack NAME}}`, `{{sendgrid NAME}}`, `{{resend NAME}}`,
+  `{{openai NAME}}`, `{{anthropic NAME}}`: a key in the form that service
+  gives its own, such as `ghp_` and 36 characters. `scan` picks these by the
+  setting's name.
+
+One client gets one value per name, whichever trap shows it, so a secret
+read in one file opens a lock elsewhere. Two clients never get the same
+value.
+
+## Trap fields
+
+These are the fields of a trap in a profile and in the plan:
+
+| Field | Meaning |
+|---|---|
+| `id` | A short name, used in alerts |
+| `path` | The exact path, percent-encoded as it is sent (`/caf%C3%A9`, not `/café`). Any other spelling (encoded, doubled slashes, other case) goes to the app. Answered for `GET` and `HEAD`, and for `POST` on a locked endpoint. It may end in `?query`: that trap answers that exact query, and the path's own trap every other |
+| `content_type` | Sent as `Content-Type` |
+| `body` | The answer, with placeholders |
+| `requires` | Makes the path a locked endpoint: it answers 401 with `locked_body` until the request carries this client's own fake secret of this name, anywhere in the request |
+| `locked_body` | The 401 body. May be empty when `locked_headers` is set |
+| `locked_headers` | Put on the 401 only, such as `WWW-Authenticate: Bearer` |
+| `rejected_headers` | Put on the 401 when the request sent a bearer token that does not open it, as Spring and ASP.NET answer `Bearer error="invalid_token"` |
+| `status` | Another status than 200, for a redirect or an error page. A redirect may leave `body` and `content_type` empty |
+| `headers` | Put on this trap's answers only, last. Names are matched in any case, but each may be written once. With `Last-Modified` and `Accept-Ranges` the trap answers ranges and `If-Modified-Since` as a file server does, and its `ETag` names that date where the app's style does. In a trap with fake secrets the date is each client's own, up to 12 days before this one, and so is a `page`'s date of it after its link, as `serve-index` and nginx's autoindex list it; such a trap answers a 304 only to its own `ETag` |
+| `page` | A page a handler writes whole, as `serve-index`'s listing: a `Content-Length`, but none of the app's file headers and no `ETag` |
+| `chunked` | Send the answer chunked however short, as nginx sends its autoindex. An empty answer still goes out with `Content-Length: 0` |
+| `streamed` | No `Content-Length` of its own, as a handler that writes as it goes: chunked above 2 KB |
+| `gzip` | Serve the body gzip-compressed as a file to download, as pprof serves a profile |
+| `seconds` | Hold the answer as long as the request's `seconds` query asks, or this many seconds, one client at a time, as pprof's CPU profile does |
+
+`serve` puts the app's own headers on every trap answer: those its
+answers always carry, its `Server` and `X-Powered-By`, its file headers
+for a file trap, and those of the part of the app the trap sits in. See
+[serve](reference/commands.md#serve).
+
+## Rules
+
+`scan`, `check` and `serve` refuse a plan that breaks one of these:
+
+- **Traps:** each `id` is set and unique; each `path` is absolute, clean
+  and used once; `content_type` and `body` are set.
+- **Locks:** `requires` is a plain name (`A-Z a-z 0-9 _`) and comes with a
+  `locked_body`. A lock opens with the client's `{{hex NAME}}`, so a name
+  the traps hand out only as another kind (`{{aws NAME}}`) is refused.
+- **Placeholders:** every `{{` starts a valid placeholder, and only in a
+  body: a header, `content_type` or robots entry is sent as written, so
+  none may hold one.
+- **JSON:** a body served as JSON (`application/json`, or a `+json`
+  type), locked or not, is JSON once its placeholders are filled: put a
+  placeholder inside a string.
+- **Headers and robots:** no header, `content_type` included, holds a line
+  break or another control character, and every robots entry is one
+  absolute path.
+- **Tells:** nothing a client can see names the tool or what it is:
+  `baitwire`, `honeypot`, `honeytoken`, `decoy`, `canary`, `tripwire`, or
+  the attacker agents it was tested against, in any case, in paths,
+  bodies, content types, headers and robots entries. The short ones count
+  as words only, and `canary` not in a host's name (`canary.shop.example`).
+
+## Checking your traps
+
+```sh
+# No trap path is one your app serves.
+baitwire check --plan baitwire-plan.json --upstream http://127.0.0.1:3000
+
+# Once serve runs: nothing sets the traps apart from your app.
+baitwire check --plan baitwire-plan.json --upstream http://127.0.0.1:3000 \
+  --served http://127.0.0.1:8080
+```
+
+To see one of your traps answer and raise an alert without deploying it,
+`baitwire rehearse --upstream http://127.0.0.1:3000` plays an attacker
+against a throwaway copy of the proxy.
+
+A good trap looks like what the real thing answers there, byte for byte
+where you can: copy a real answer, not one you remember.

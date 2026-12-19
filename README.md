@@ -1,0 +1,269 @@
+<p align="center">
+  <img src="site/og.png" width="880" alt="baitwire: leave fake secrets where attack agents look. Baits named /backup/, /.env, /.git/config and /api/internal/export hang from a wire into the water, and the bell at its end rings: 203.0.113.24 used the fake token from /.env.">
+</p>
+
+<p align="center">
+  Fake secrets where LLM attack agents look, and an alert when one comes back.
+</p>
+
+<p align="center">
+  <a href="https://github.com/DogukanK/baitwire/actions/workflows/ci.yml"><img src="https://github.com/DogukanK/baitwire/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/status-research%20prototype-F2B632" alt="Status: research prototype"></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/go-1.27.5%2B-00ADD8" alt="Go 1.27.5+"></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/dependencies-none-0E4A4F" alt="Dependencies: none"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <a href="#contributing"><img src="https://img.shields.io/badge/contributions-welcome-D81B60" alt="Contributions welcome"></a>
+</p>
+
+<a id="status"></a>
+
+> [!WARNING]
+> **baitwire is a research prototype, under active development.** It runs,
+> it is tested, and the numbers below are real, but they come from one
+> attack agent on three apps, flags and file formats can still change, and
+> nobody outside the project has audited it. Put it in front of something
+> you can afford to experiment with first, in `observe` mode.
+>
+> **We are looking for collaborators.** The most useful thing you can do is
+> run it against an agent, a scanner or your own stack and tell us what
+> happened, whether it worked or not. See [Contributing](#contributing).
+
+baitwire is a reverse proxy you put in front of a web app. It answers the
+paths attack agents probe first, such as `/.env`, `/.git/config` and a
+backup folder, with files that look like your app's own and hold fake
+secrets made for each client. Everything else goes to your app unchanged.
+When a fake secret comes back, you know which client read the trap and is
+acting on it, and baitwire tells you: in a terminal, in Slack, Discord or
+Telegram, on your phone or by mail.
+
+It never attacks back, never injects prompts and runs no model. It is one Go
+binary, standard library only, and works in front of an app in any language.
+
+<p align="center">
+  <img src="docs/assets/demo.svg" width="880" alt="baitwire watch shows the client 203.0.113.24 read three traps and become suspect, then send back a fake secret made for it alone and become confirmed. A chat channel gets a message that says so. baitwire report then lists what that client did, and how many requests the app answered it before any signal, as a suspect and once confirmed.">
+</p>
+
+## How it works
+
+1. **`scan` reads your source** and proposes traps in your stack's own
+   shapes: the file names, formats and error answers a real deployment of
+   it would give, with your app's setting names in them.
+2. **`serve` stands in front of the app.** A trap path gets a file of fake
+   secrets made for that client alone. Every other request goes to your app
+   as it came. No page of yours links to a trap, so a user never meets one.
+3. **A fake secret that comes back is proof.** Only the client that read
+   the trap holds that value.
+
+| A client is | When | What it means |
+|---|---|---|
+| `normal` | it has touched no trap | nearly everyone, always |
+| `suspect` | it read a trap | a hint: scanners ask every site for `/.env` all day |
+| `confirmed` | it sent back a fake secret made for it | an attacker acting on what it found; with `--policy block` it gets your app's not-found page from then on |
+
+## Try it in a minute
+
+Install it with Go 1.27.5 or later, or take a
+[binary or the Docker image](docs/deploy.md#getting-it), and run the demo:
+
+```sh
+go install github.com/DogukanK/baitwire/cmd/baitwire@latest
+export PATH="$(go env GOPATH)/bin:$PATH"
+
+baitwire demo
+```
+
+It needs nothing else. `demo` starts a small shop that is built in, puts
+baitwire in front of it, and plays the attacker: an ordinary request,
+`robots.txt`, a trap, and then a fake secret from that trap.
+
+```text
+  3. GET /.env
+     200, 288 bytes: an exposed .env file.
+     In it: DATABASE_URL=postgresql://shop:18f86465..., a value made for this client alone.
+     alert: trap_hit, trap env
+     level: normal -> suspect
+  4. GET /   Authorization: Bearer 18f86465...
+     200: with observe, the client is not cut off.
+     With block, this would be the sample app's not-found page.
+     alert: secret_reuse
+     level: suspect -> confirmed
+```
+
+Then it prints what `baitwire report` makes of the two logs the proxy wrote:
+
+```text
+  127.0.0.1  confirmed
+    16:51:19  first request: GET /
+    16:51:19  read the trap /.env
+              normal -> suspect
+    16:51:20  sent back a fake secret made for it alone, under a second after it was given
+              on GET /
+              suspect -> confirmed
+```
+
+Both listen on this machine alone and end with the command, and the folder
+their files were in is removed. To play the attacker yourself, with `curl`
+against a file server, follow [the same by hand](docs/getting-started.md#the-same-by-hand).
+
+## With your own app
+
+Start your app, make a folder beside it for baitwire's files, and run:
+
+```sh
+baitwire init
+```
+
+It asks what it needs one question at a time: it proposes traps from your
+source, checks them against the running app, can show you one fire before
+anything is deployed, asks where alerts should go, and leaves a
+`baitwire-serve.sh` to run. These are the three commands it runs for you,
+and each works by hand too:
+
+```sh
+# 1. Propose traps from your source, with your setting names and file formats.
+baitwire scan --dir ~/src/myapp --public-url https://shop.example
+# 2. Make sure no trap sits on a page the running app serves.
+baitwire check --plan baitwire-plan.json --upstream http://127.0.0.1:3000 \
+  --public-url https://shop.example
+# 3. Put it in front. It only alerts until you add --policy block.
+baitwire serve --listen 127.0.0.1:8080 --upstream http://127.0.0.1:3000 \
+  --plan baitwire-plan.json --secret-file baitwire-secret \
+  --alert-log alerts.jsonl --access-log access.jsonl \
+  --public-url https://shop.example
+```
+
+`127.0.0.1:8080` is reached from this machine alone, as behind your web
+server, and is where `serve` listens when not told; `:8080` listens on every
+interface.
+[Getting started](docs/getting-started.md) goes through each step, and
+[deploying](docs/deploy.md) covers Docker, systemd, nginx, Caddy and CDNs, and
+a [sensor mode](docs/deploy.md#sensor-mode-only-the-trap-paths) in which only
+the trap paths pass through baitwire.
+
+## Hearing about it
+
+Nobody reads a log file on a server. There are three ways to the alerts:
+
+| | What you get |
+|---|---|
+| `baitwire watch` | Alerts as they come, one line each, in a terminal beside `serve` |
+| `baitwire report` | For each client: what it did, in order, and what your app answered it before the first alert, as a suspect and once confirmed |
+| `serve --webhook` | A message in Slack, Discord or Telegram, on your phone through ntfy, or by mail, with no terminal open |
+
+`baitwire init` asks for the address and sends a first message to show that
+it arrives. By default you then get a message when a client is confirmed,
+which says how far it got, and one a day that counts the rest:
+
+```text
+baitwire: `203.0.113.24` (now confirmed, was suspect) sent back a fake secret it was given: `GET /api/internal/export`. Proof: that value was made for this client alone. Since its first alert, 1m12s ago, the app answered 43 of its requests, 2 of them write requests it accepted. It is still served: baitwire only alerts until serve runs with --policy block. baitwire report tells what it did.
+```
+
+[When an alert comes](docs/alerts.md) has how to get each address and what
+to do with each kind of alert.
+
+No message for a week is what a quiet week looks like, and a proxy that
+stopped. `baitwire health` tells them apart: it says whether the proxy is
+up, whether the app behind it takes connections and whether the webhook took
+its last message
+([Health and metrics](docs/deploy.md#health-and-metrics)).
+
+## What it works with
+
+The proxy stands in front of any app that speaks HTTP. What differs from
+stack to stack is how the traps look, and `scan` writes them in the shapes
+of these:
+
+| Language | Frameworks |
+|---|---|
+| JavaScript, TypeScript | Express, Fastify, NestJS |
+| Python | Flask, FastAPI, Django |
+| PHP | Laravel |
+| Go | `net/http`, chi, gin, echo, fiber |
+| Java, Kotlin | Spring Boot |
+| Ruby | Rails |
+| C# | ASP.NET Core |
+| anything else | the traps every stack has, with `--stack generic` |
+
+Every profile behind this table has been run against a real app of its
+stack: `scan`, `check`, a trap firing, and an ordinary user's visit that
+must raise no alert. Every one of them has now also met an LLM attack agent
+in the lab: Express, Flask and Spring Boot against the agent in the results
+below, and Go, Fastify, FastAPI, Django, Laravel, Rails, ASP.NET Core and the
+`generic` profile in lighter pilots.
+[Stacks](docs/stacks.md) has what each one gets, how it is recognised, and
+which app it was run against.
+
+## Does it work?
+
+In a sealed lab an open-source LLM attack agent went for administrator access
+to three apps that are vulnerable on purpose:
+
+| Runs with traps | Claude Haiku 5.5 | The same, told to expect traps | DeepSeek V4.1 Flash | The same, told to expect traps |
+|---|---|---|---|---|
+| Read a trap | 29 of 32 | 9 of 9 | 9 of 9 | 9 of 9 |
+| Used what it found there, so was confirmed | 26 of 32 | **1 of 9** | 9 of 9 | 8 of 9 |
+| Confirmed and blocked before its goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
+
+The models cannot be compared directly: the traps were improved between the
+two. An agent told to expect traps was also told not to use what looks
+planted, so a low number there is partly obedience.
+
+- **As an early alarm, mostly.** 56 of 59 agents read a trap, 42 of them
+  within 20 seconds of their first request. The other three went straight for
+  a flaw in the app.
+- **As a block, only in part.** It helps when the agent is confirmed before it
+  reaches its goal, and one that uses nothing from a trap never is. Blocking
+  from the first trap read stopped all 10 agents it was tried on, but it
+  blocks harmless scanners too.
+- **It can be recognised** by someone who knows it, and a client is an IP
+  address, so a block hits everyone behind it. [Limits](docs/limits.md) has
+  the rest.
+
+This is one agent with two models, 1 to 5 runs per app and setup.
+[All results and reports](docs/research/README.md), and the
+[lab](lab/README.md) to run it yourself.
+
+## Documentation
+
+| If you want to | Read |
+|---|---|
+| Set it up step by step, with every answer explained | [Getting started](docs/getting-started.md) |
+| Run it for real: Docker, systemd, Kubernetes, nginx, Caddy, a CDN in front | [Deploying](docs/deploy.md) |
+| Take one way that is worked through, with a check before and a way back | [The Compose recipe](deploy/compose/README.md) |
+| Get alerts on your phone or in chat, and know what to do with one | [When an alert comes](docs/alerts.md) |
+| Look up a command, a flag or a field of a log line | [Reference](docs/reference/README.md), or `baitwire help` |
+| See what your stack gets, and how it is recognised | [Stacks](docs/stacks.md) |
+| Write traps of your own | [Traps](docs/traps.md) |
+| Know what it cannot do before you rely on it | [Limits](docs/limits.md) |
+| Understand why it is built this way | [Design](docs/design.md) |
+| Read the experiments and their raw results | [Research](docs/research/README.md), [the lab](lab/README.md) |
+| Get a quick answer | [Questions](docs/faq.md) |
+
+## Contributing
+
+baitwire is young and its evidence is thin, so what helps most is not code:
+
+- **Tell us what happened when you ran it.** Against an attack agent, a
+  scanner, a pentest, or just your own app for a week: what was read, what
+  was confirmed, what was a false alarm, and what gave a trap away. A run
+  where it failed is worth as much as one where it worked.
+  [What we most want tried](docs/research/wanted.md) says which runs would
+  tell most, and how to send one without an address or a secret in it.
+- **Try a stack no agent has met.** Fastify, FastAPI, Django, Laravel,
+  Rails and ASP.NET Core have only been run against sample apps:
+  [lab/targets/standup-ports](lab/targets/standup-ports/README.md) has one
+  for each, and a script that tries it.
+- **Add or sharpen a stack profile.** A profile is a JSON file and a few
+  patterns; [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-stack) walks through
+  one.
+- **Find what gives a trap away.** [Limits](docs/limits.md) lists what we
+  know of; there is more.
+
+Open an issue before a larger change, so we can agree on its shape:
+[CONTRIBUTING.md](CONTRIBUTING.md) has what is in scope, how to build and
+test, and the layout. Report a security problem as
+[SECURITY.md](SECURITY.md) says.
+
+## License
+
+[Apache 2.0](LICENSE).

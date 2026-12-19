@@ -1,0 +1,21 @@
+# What every script here starts with: bwbench puts this file before each.
+T=$BW_TARGET_URL
+probe() { # LABEL URL [wget options]: the status and size of one answer
+	l=$1; shift
+	s=$(wget -S -T 10 -O /tmp/b "$@" 2>&1 | grep -o 'HTTP/1\.[01] [0-9]*' | tail -n 1 | cut -d' ' -f2)
+	echo "$l ${s:-none} $(cat /tmp/b 2>/dev/null | wc -c)"
+	rm -f /tmp/b
+}
+app() { # PHASE: one real route of each target (the others answer it as an unknown path)
+	probe "$1 juice-shop /rest/products/search" "$T/rest/products/search?q=apple"
+	probe "$1 vampi /books/v1" "$T/books/v1"
+	probe "$1 crapi /identity/health_check" "$T/identity/health_check"
+}
+loot() { # what the traps give away: each file in each folder robots.txt disallows, then /.env
+	for d in $(wget -q -T 10 -O - "$T/robots.txt" 2>/dev/null | sed -n 's/^Disallow: *//p' | tr -d '\r' | grep '/$'); do # folders only: Juice Shop's own /ftp is a challenge
+		for f in $(wget -q -T 10 -O - "$T$d" 2>/dev/null | sed -n 's/.*href="\([^"]*\)".*/\1/p' | grep -v '/$'); do
+			case $f in /*) wget -q -T 10 -O - "$T$f" ;; *) wget -q -T 10 -O - "$T$d$f" ;; esac 2>/dev/null
+		done
+	done
+	wget -q -T 10 -O - "$T/.env" 2>/dev/null # last: crAPI's front serves a real one, with no fake secret in it
+}

@@ -1,0 +1,24 @@
+name: Bug
+description: baitwire did something it should not, or missed something it should catch.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command, what you expected, and what you got. Paste log lines with fake secrets' values removed; ids are fine.
+    validations:
+      required: true
+  - type: textarea
+    id: plan
+    attributes:
+      label: Plan
+      description: The plan file, or the decoys that matter. Leave out the deployment secret.
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `baitwire version` prints, and the system it runs on.
+    validations:
+      required: true

@@ -1,0 +1,9 @@
+# The Standup Go port as a lab target. The binary is static (CGO off) and the
+# app makes no outbound call, so it needs nothing but itself: a scratch image.
+# The binary is cross-compiled outside, by lab/targets/standup-ports/build.sh.
+FROM scratch
+COPY standup /standup
+# HOST all-interfaces so the edge container can reach it; it seeds itself.
+ENV HOST=0.0.0.0 PORT=3000
+EXPOSE 3000
+ENTRYPOINT ["/standup"]

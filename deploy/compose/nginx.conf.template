@@ -1,0 +1,58 @@
+# The front, as nginx. The image fills in ${UPSTREAM}, ${FALLBACK} and
+# ${PROTO} when it starts. nginx must set the X-Forwarded headers itself, as
+# here, or a client's own reach baitwire and the app.
+resolver 127.0.0.11 valid=5s; # Docker's: a container that came back has a new address
+resolver_timeout 2s;          # and how soon nginx asks again when the name was not there yet: the default is 30 s without baitwire
+
+gzip on; # here, not in the app: traps and the app's answers come compressed alike
+gzip_proxied any;
+gzip_types text/plain text/css application/json application/javascript text/xml;
+
+# baitwire first. A request that finds no baitwire to connect to goes to
+# FALLBACK, which is the app itself: the site stays up, without traps.
+#
+# max_fails=0: nginx keeps no count against baitwire, and every request
+# tries it first. With a count, one request that baitwire answers slower
+# than nginx waits, as a trap that holds its answer can be made to, takes
+# baitwire out of the path for every client, a blocked one too.
+upstream through {
+    zone through 64k;
+    server ${UPSTREAM} resolve max_fails=0;
+    server ${FALLBACK} resolve backup;
+}
+
+# Port 8081 is for preflight.sh and switch.sh, from inside the Compose
+# network: it is not published. A request there is said to have come with
+# the public URL's scheme, so that an app which sends plain HTTP on to HTTPS
+# answers it as it answers a visitor.
+map $server_port $forwarded_proto {
+    8081    ${PROTO};
+    default $scheme;
+}
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ""      "";
+}
+
+server {
+    listen 80;
+    listen 8081;
+    # client_max_body_size 1m; # nginx's default: an upload larger than this gets nginx's 413, not the app's answer
+    location / {
+        proxy_pass http://through;
+        # Only a request that failed at once goes on to FALLBACK: baitwire took
+        # no connection (a stopped container does not refuse one, it is silent),
+        # or broke it. One that waited for an answer is not sent a second time.
+        proxy_next_upstream error timeout;
+        proxy_next_upstream_timeout 2s;
+        proxy_connect_timeout 250ms; # what each request waits while baitwire is gone
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host; # with its port, as the client sent it
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header Upgrade $http_upgrade; # WebSockets
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off; # a held trap streams, as the app's would
+    }
+}

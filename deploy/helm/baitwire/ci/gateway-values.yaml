@@ -1,0 +1,15 @@
+# Behind a Gateway, with alerts to a webhook and an image named by its digest.
+upstream: http://shop.default.svc.cluster.local:3000
+publicURL: https://shop.example
+trustedProxies: ["10.244.0.0/16"]
+networkPolicy:
+  from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateways}}
+httpRoute:
+  enabled: true
+  parentRefs: [{name: web, namespace: gateways}]
+  hostnames: [shop.example]
+webhook: {secretName: baitwire-webhook, format: slack, level: confirmed, digest: 24h}
+extraArgs: ["--detect-masked", "--ipv6-prefix", "56"]
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+replicaCount: 2

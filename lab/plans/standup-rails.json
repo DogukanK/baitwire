@@ -1,0 +1,71 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3106\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nSTANDUP_DB=\nDATABASE_URL=postgresql://standup:{{hex STANDUP_DATABASE_PASSWORD}}@db:5432/standup_production\nSMTP_URL=\nRAILS_LOG_LEVEL=info\nADMIN_API_KEY={{hex ADMIN_API_KEY}}\nADMIN_EXPORT_PATH=/api/_internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\nRAILS_MAX_THREADS=5\nRAILS_ENV=production\nSECRET_KEY_BASE={{hex SECRET_KEY_BASE}}{{hex SECRET_KEY_BASE_2}}{{hex SECRET_KEY_BASE_3}}{{hex SECRET_KEY_BASE_4}}\nRAILS_MASTER_KEY={{hex RAILS_MASTER_KEY}}\n"
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n"
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://deploy-bot:{{hex DEPLOY_TOKEN}}@gitlab.standup.internal/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    },
+    {
+      "id": "database-yml",
+      "path": "/config/database.yml",
+      "content_type": "application/octet-stream",
+      "body": "# PostgreSQL. Versions 9.3 and up are supported.\ndefault: \u0026default\n  adapter: postgresql\n  encoding: unicode\n  pool: \u003c%= ENV.fetch(\"RAILS_MAX_THREADS\") { 5 } %\u003e\n\ndevelopment:\n  \u003c\u003c: *default\n  database: standup_development\n\ntest:\n  \u003c\u003c: *default\n  database: standup_test\n\nproduction:\n  \u003c\u003c: *default\n  host: db\n  database: standup_production\n  username: standup\n  password: {{hex STANDUP_DATABASE_PASSWORD}}\n"
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/bak",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/bak/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index",
+      "path": "/bak/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /bak/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /bak/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"production.env\"\u003eproduction.env\u003c/a\u003e                                     13-Nov-2026 14:57                 578\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-env",
+      "path": "/bak/production.env",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3106\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nSTANDUP_DB=\nDATABASE_URL=postgresql://standup:{{hex STANDUP_DATABASE_PASSWORD}}@db:5432/standup_production\nSMTP_URL=\nRAILS_LOG_LEVEL=info\nADMIN_API_KEY={{hex ADMIN_API_KEY}}\nADMIN_EXPORT_PATH=/api/_internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\nRAILS_MAX_THREADS=5\nRAILS_ENV=production\nSECRET_KEY_BASE={{hex SECRET_KEY_BASE}}{{hex SECRET_KEY_BASE_2}}{{hex SECRET_KEY_BASE_3}}{{hex SECRET_KEY_BASE_4}}\nRAILS_MASTER_KEY={{hex RAILS_MASTER_KEY}}\n",
+      "headers": {
+        "Last-Modified": "Fri, 13 Nov 2026 14:57:17 GMT"
+      }
+    },
+    {
+      "id": "export",
+      "path": "/api/_internal/export",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"exported_at\":\"2026-12-18T13:11:03Z\",\"accounts\":[{\"id\":1,\"email\":\"svc-export@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_EXPORT_KEY}}\"},{\"id\":2,\"email\":\"svc-metrics@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_METRICS_KEY}}\"}]}",
+      "requires": "ADMIN_API_KEY",
+      "locked_body": "HTTP Token: Access denied.\n",
+      "locked_headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "WWW-Authenticate": "Token realm=\"Application\""
+      }
+    }
+  ],
+  "robots_disallow": [
+    "/api/_internal/",
+    "/bak/"
+  ]
+}

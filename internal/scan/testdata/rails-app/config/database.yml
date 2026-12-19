@@ -1,0 +1,4 @@
+production:
+  adapter: postgresql
+  password: <%= ENV["SHOP_FRONT_DATABASE_PASSWORD"] %>
+  host: <%= ENV.fetch("DATABASE_HOST") { "localhost" } %>

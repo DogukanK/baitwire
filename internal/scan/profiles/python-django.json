@@ -1,0 +1,37 @@
+{
+  "env_defaults": {"DEBUG": "False", "DJANGO_DEBUG": "False", "REDIS_URL": "redis://redis:6379/0"},
+  "extra_env": ["DEBUG", "SECRET_KEY", "[[.Token]]", "[[.Export]]"],
+  "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
+  "decoys": [
+    {
+      "id": "env", "path": "/.env", "content_type": "application/octet-stream",
+      "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[.Value]]\n[[end]]"
+    },
+    {"id": "git-head", "path": "/.git/HEAD", "content_type": "application/octet-stream", "body": "ref: refs/heads/[[.Branch]]\n"},
+    {
+      "id": "git-config", "path": "/.git/config", "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://[[.GitUser]]:{{hex [[.GitToken]]}}@[[.GitHost]]/[[.Org]]/[[.Repo]].git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"[[.Branch]]\"]\n\tremote = origin\n\tmerge = refs/heads/[[.Branch]]\n"
+    },
+    {
+      "id": "backup-redirect", "path": "/[[$.Backup]]", "status": 301, "headers": {"Location": "/[[$.Backup]]/"},
+      "content_type": "", "body": ""
+    },
+    {
+      "id": "backup-index-slash", "path": "/[[$.Backup]]/", "page": true, "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE HTML>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Directory listing for /[[$.Backup]]/</title>\n</head>\n<body>\n<h1>Directory listing for /[[$.Backup]]/</h1>\n<hr>\n<ul>\n<li><a href=\"[[$.BackupFile]]\">[[$.BackupFile]]</a></li>\n</ul>\n<hr>\n</body>\n</html>\n"
+    },
+    {
+      "id": "backup-config", "path": "/[[$.Backup]]/[[$.BackupFile]]", "headers": {"Last-Modified": "[[.Modified]]"}, "content_type": "text/x-python",
+      "body": "# [[.Repo]] production settings\n[[range .Env]][[.Name]] = [[py .Name .Value]]\n[[end]]"
+    },
+    {
+      "id": "openapi", "path": "/openapi.json", "content_type": "application/json", "unless": "spec",
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"[[.Repo]] [[.API.Title]]\",\"version\":\"[[.API.Version]]\"},\"paths\":{\"[[.Endpoint]]\":{\"get\":{\"summary\":\"[[.API.Summary]]\",\"parameters\":[{\"name\":\"[[.Tenant]]\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
+    },
+    {
+      "id": "export", "path": "[[.Endpoint]]", "content_type": "application/json", "requires": "[[.Token]]",
+      "locked_body": "{\"detail\":\"[[.Denied]]\"}",
+      "body": "{\"exported_at\":\"[[.Exported]]Z\",\"accounts\":[{\"id\":1,\"email\":\"[[.Admin.Name]]@[[.Mail]]\",\"role\":\"admin\",\"api_key\":\"{{hex [[.Admin.Key]]}}\"},{\"id\":2,\"email\":\"[[.Reports.Name]]@[[.Mail]]\",\"role\":\"reporting\",\"api_key\":\"{{hex [[.Reports.Key]]}}\"}]}"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+name: profiles
+
+# Each profile of scan against a real app of its stack, with baitwire's own
+# steps: lab/targets/standup-ports/try.sh. A failure names the stack, in the
+# job, and the step, in the error that try.sh marks the run with. Unit tests and the projects under
+# internal/scan/testdata do not run, so they do not show a profile's trap
+# that the framework itself answers: a real app does.
+#
+# Weekly, on demand, and when what it tries changes: on main, and in a pull
+# request once the repository is public. While it is private the runner is
+# one of our own, and a pull request's code does not run there: its jobs
+# share a tool cache with those of main.
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - internal/scan/**
+      - internal/check/**
+      - cmd/baitwire/rehearse*.go
+      - lab/targets/standup-ports/**
+      - lab/plans/**
+      - lab/benign/**
+      - lab/images.lock
+      - .github/workflows/profiles.yml
+  push:
+    branches: [main]
+    paths: # the same
+      - internal/scan/**
+      - internal/check/**
+      - cmd/baitwire/rehearse*.go
+      - lab/targets/standup-ports/**
+      - lab/plans/**
+      - lab/benign/**
+      - lab/images.lock
+      - .github/workflows/profiles.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  try:
+    if: >-
+      !github.event.repository.private ||
+      (github.event_name != 'pull_request' && (github.event_name != 'push' || vars.CI_RUNNER != ''))
+    name: ${{ matrix.stack }}
+    strategy:
+      fail-fast: false # each stack says its own
+      matrix:
+        # The eight samples, then two of the apps the lab runs agents against.
+        stack: [fastapi, django, go, fastify, node-plain, laravel, rails, aspnet, juice-shop, vampi]
+    # See ci.yml: a runner of our own only while the repository is private.
+    runs-on: ${{ github.event.repository.visibility != 'public' && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    env:
+      STACK: ${{ matrix.stack }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      # The runner of our own has no Docker, and no PHP. A stack it cannot
+      # run is said, in a warning and in the summary, and is not a failure:
+      # GitHub's runners have all of it.
+      - name: what this runner can run
+        id: can
+        run: |
+          lacks=
+          case $STACK in
+          rails | aspnet | juice-shop | vampi) docker info >/dev/null 2>&1 || lacks=Docker ;;
+          laravel) { command -v php && command -v composer; } >/dev/null 2>&1 || lacks="PHP and Composer" ;;
+          esac
+          if [ -n "$lacks" ]; then
+            echo "::warning title=$STACK was not tried::this runner has no $lacks"
+            echo "| $STACK | not tried: this runner has no $lacks |" >>"$GITHUB_STEP_SUMMARY"
+            echo "run=no" >>"$GITHUB_OUTPUT"
+          else
+            echo "run=yes" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.can.outputs.run == 'yes'
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.can.outputs.run == 'yes' && (matrix.stack == 'fastapi' || matrix.stack == 'django')
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.can.outputs.run == 'yes' && (matrix.stack == 'fastify' || matrix.stack == 'node-plain')
+        with:
+          node-version: "24"
+      - name: build baitwire
+        if: steps.can.outputs.run == 'yes'
+        run: go build -o baitwire ./cmd/baitwire
+      - name: scan, check, rehearse and a member's visit
+        if: steps.can.outputs.run == 'yes'
+        run: |
+          rc=0
+          BAITWIRE=$PWD/baitwire sh lab/targets/standup-ports/try.sh "$STACK" >try.out 2>&1 || rc=$?
+          cat try.out
+          if [ "$rc" -eq 0 ]; then
+            echo "| $STACK | $(sed -n 's/^check: *//p' try.out) |" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "| $STACK | **failed**: $(grep -m1 -i 'failed\|did not come up' try.out || echo 'see the log') |" >>"$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"

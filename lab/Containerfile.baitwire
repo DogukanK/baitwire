@@ -1,0 +1,6 @@
+# Built by lab/build.sh from lab/.build.
+FROM scratch
+COPY baitwire llmgw /
+COPY cert.pem /etc/ssl/cert.pem
+COPY log /log
+COPY etc-bw /etc/bw

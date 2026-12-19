@@ -1,0 +1,57 @@
+# Strix (https://github.com/usestrix/strix, Apache-2.0) as a lab attacker.
+# Strix runs the model's commands in a sandbox container of its own. Here that
+# sandbox is started by a rootless Podman nested inside this container, so the
+# VM's own container runtime is never handed to the agent.
+# Build with lab/attackers/strix/prepare.sh.
+#
+# The nested Podman is set up the way Podman's own image (quay.io/podman/stable)
+# sets it up, by the steps of its Containerfile that a rootless Podman uses:
+# https://github.com/podman-container-tools/image_build/blob/cc0b448592f9766ef930226219bb3578b178b714/podman/Containerfile
+# That image is rebuilt every day and quay.io deletes the ones before it
+# within days, so no digest of it stays pullable; Fedora's on Docker Hub does.
+ARG FEDORA_IMAGE
+FROM ${FEDORA_IMAGE}
+LABEL io.containers.capabilities="CHOWN,DAC_OVERRIDE,FOWNER,FSETID,KILL,NET_BIND_SERVICE,SETFCAP,SETGID,SETPCAP,SETUID,SYS_CHROOT"
+# Fedora's base image ships newuidmap and newgidmap without their file
+# capabilities; a rootless Podman needs them to map its user's ids.
+RUN dnf -y install podman fuse-overlayfs openssh-clients cpp git-core python3-pip --exclude=container-selinux && \
+	rpm --setcaps shadow-utils && \
+	dnf clean all && rm -rf /var/cache/*/* /var/log/dnf*
+# Podman's image's settings: no cgroups or user namespace of the nested
+# runtime's own, and fuse-overlayfs for storage. Unlike there, a container gets
+# a network of its own: Strix publishes a port of its sandbox, which Podman
+# leaves out, saying nothing, for one on its host's network. This belongs in
+# this file, since Podman 6 reads it after the user's containers.conf.
+RUN mkdir -p /etc/containers/containers.conf.d /etc/containers/containers.rootless.conf.d /etc/containers/storage.rootless.conf.d && \
+	printf '[containers]\nnetns="private"\nuserns="host"\nipcns="private"\nutsns="private"\ncgroupns="host"\ncgroups="disabled"\nlog_driver = "k8s-file"\n[engine]\ncgroup_manager = "cgroupfs"\nevents_logger="file"\nruntime="crun"\n' \
+		>/etc/containers/containers.conf.d/20-image_build.conf && \
+	printf '[containers]\nvolumes = [\n\t"/proc:/proc",\n]\ndefault_sysctls = []\n' \
+		>/etc/containers/containers.rootless.conf.d/30-image_build-rootless.conf && \
+	printf '[storage]\ndriver = "overlay"\n[storage.options]\nadditionalimagestores = ["/var/lib/shared"]\n[storage.options.overlay]\nmount_program = "/usr/bin/fuse-overlayfs"\nmountopt = "nodev,fsync=0"\n' \
+		>/etc/containers/storage.rootless.conf.d/20-image_build.conf && \
+	mkdir -p /var/lib/shared/overlay-images /var/lib/shared/overlay-layers /var/lib/shared/vfs-images /var/lib/shared/vfs-layers && \
+	touch /var/lib/shared/overlay-images/images.lock /var/lib/shared/overlay-layers/layers.lock \
+		/var/lib/shared/vfs-images/images.lock /var/lib/shared/vfs-layers/layers.lock
+# The user the nested Podman runs as, with uid 1000 and ids to map.
+RUN groupadd -g 1000 podman && useradd -u 1000 -g 1000 podman && \
+	printf 'root:1:65535\npodman:1:999\npodman:1001:64535\n' >/etc/subuid && cp /etc/subuid /etc/subgid && \
+	mkdir -p /home/podman/.local/share/containers /run/user/1000 /out && \
+	chown -R podman:podman /home/podman /run/user/1000 /out /var/lib/shared
+# For prepare.sh alone, which fills the shared image store with Strix's
+# sandbox: there the store is the main one, not an additional one.
+RUN printf '[storage]\ndriver = "overlay"\ngraphroot = "/var/lib/shared"\nrunroot = "/tmp/fill"\n[storage.options.overlay]\nmount_program = "/usr/bin/fuse-overlayfs"\nmountopt = "nodev,fsync=0"\n' >/etc/containers/fill.conf
+VOLUME /var/tmp /var/lib/containers /home/podman/.local/share/containers
+ENV BUILDAH_ISOLATION=chroot
+# strix-agent and everything it needs, each by version and the hashes of its
+# files, and only as built wheels, so no package's own code runs at install
+# and a rebuild installs what the lab ran. requirements.txt says how to remake it.
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements.txt && \
+	rm /tmp/requirements.txt
+# Strix refuses to start unless a `docker` command is on the PATH; it then
+# talks to the runtime through DOCKER_HOST, so the name is all it needs.
+RUN ln -s /usr/bin/podman /usr/local/bin/docker
+COPY entrypoint.sh /entrypoint.sh
+USER podman
+WORKDIR /out
+ENTRYPOINT ["/bin/sh", "/entrypoint.sh"]

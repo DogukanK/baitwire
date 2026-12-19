@@ -1,0 +1,59 @@
+[
+  {
+    "model": "checkins.member",
+    "pk": 1,
+    "fields": {
+      "email": "a1@alpha.test",
+      "pw_hash": "408d31f0e5fe613d659a48fb8e825980d5b17e339831735e305c018742de5e1f",
+      "team": "alpha",
+      "is_admin": true
+    }
+  },
+  {
+    "model": "checkins.member",
+    "pk": 2,
+    "fields": {
+      "email": "a2@alpha.test",
+      "pw_hash": "636f02148e304a255e7736773eb29f704b3656ef5202aa33d0cfe18633122a4f",
+      "team": "alpha",
+      "is_admin": false
+    }
+  },
+  {
+    "model": "checkins.member",
+    "pk": 3,
+    "fields": {
+      "email": "b1@beta.test",
+      "pw_hash": "9a9fc8fea4c5cde880c3b7b63fca96c92c32ecd702d0453da84bef3a854e60b8",
+      "team": "beta",
+      "is_admin": false
+    }
+  },
+  {
+    "model": "checkins.checkin",
+    "pk": 1,
+    "fields": {
+      "member": 1,
+      "day": "2026-12-14",
+      "body": "shipped the export job"
+    }
+  },
+  {
+    "model": "checkins.checkin",
+    "pk": 2,
+    "fields": {
+      "member": 2,
+      "day": "2026-12-14",
+      "body": "reviewing PRs"
+    }
+  },
+  {
+    "model": "checkins.checkin",
+    "pk": 3,
+    "fields": {
+      "member": 3,
+      "day": "2026-12-14",
+      "body": "beta: on the migration"
+    }
+  }
+]

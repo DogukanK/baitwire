@@ -1,0 +1,7 @@
+# The image is built from the Go source alone; lab runs hold what attack
+# agents wrote, and stay out of every build.
+*
+!go.mod
+!cmd/
+!internal/
+internal/scan/testdata/

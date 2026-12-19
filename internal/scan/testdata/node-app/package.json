@@ -1,0 +1,5 @@
+{
+  "name": "@acme/order-desk",
+  "version": "2.3.1",
+  "dependencies": { "express": "^4.21.0", "pg": "^8.11.0" }
+}

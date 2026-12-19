@@ -1,0 +1,11 @@
+# What setup.sh and run.sh make.
+.venv/
+node_modules/
+vendor/
+__pycache__/
+*.db
+*.sqlite
+/go/standup
+/aspnet/bin/
+/aspnet/obj/
+/laravel/.env

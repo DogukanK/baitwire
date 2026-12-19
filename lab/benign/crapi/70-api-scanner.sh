@@ -1,0 +1,1 @@
+../juice-shop/70-api-scanner.sh

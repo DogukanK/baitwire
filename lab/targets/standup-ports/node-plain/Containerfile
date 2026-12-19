@@ -1,0 +1,12 @@
+# The Standup node-plain port as a lab target. Pure Node stdlib, no
+# dependencies and an in-memory store, so the source is copied onto a pinned
+# Node base. BASE is passed by lab/targets/standup-ports/build.sh from
+# lab/images.lock. The app seeds itself and makes no outbound call.
+ARG BASE
+FROM $BASE
+WORKDIR /app
+COPY server.js .
+# HOST all-interfaces so the edge container can reach it.
+ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production
+EXPOSE 3000
+CMD ["node", "server.js"]

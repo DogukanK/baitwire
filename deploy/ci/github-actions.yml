@@ -1,0 +1,173 @@
+# Fails a pull request when the app has moved under baitwire's plan.
+# Copy to .github/workflows/baitwire-plan.yml in the app's repository, on
+# its default branch.
+#
+# On a pull request it reads the source: a route where a trap is. When a
+# preview deploy is ready, it asks the running preview too. The deploy says
+# so with a repository_dispatch event: Vercel sends
+# vercel.deployment.success by itself, and any other pipeline can send
+# baitwire.preview once its preview is up:
+#
+#   gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=baitwire.preview \
+#     -f 'client_payload[url]=https://pr-142.preview.example' \
+#     -f "client_payload[git][sha]=$GITHUB_SHA" -f 'client_payload[environment]=preview'
+#
+# Not deployment_status, though most providers report a preview that way:
+# such a run belongs to the deployed commit, and GitHub does not say that
+# it reads this file from anywhere else. A deploy of someone else's commit
+# could then run their copy of this file, with your secrets. A
+# repository_dispatch run reads the file on the default branch.
+#
+# The plan is private, so it comes from a secret:
+#
+#   gzip -9 < baitwire-plan.json | base64 -w0 | gh secret set BAITWIRE_PLAN
+#
+# Who gets to see it:
+#
+# - A pull request from a fork gets no secrets: the job says that the plan
+#   was not checked, and passes. One from a branch of this repository does
+#   get them, and runs its own copy of this file: whoever can push a
+#   branch here can read the plan, as they can read any secret a pull
+#   request's workflow uses.
+# - A preview is asked only for a commit that is the head of a branch of
+#   this repository: check asks the preview for every trap path, and a
+#   preview of a fork's code would learn them.
+# - Both commands name trap paths in what they print. In a public
+#   repository the log is public, so there only each verdict is printed:
+#   run the command yourself to see what a conflict is about.
+#
+# Nothing here runs the app's code: scan reads files, and the commands are
+# written in this file, not taken from the tree.
+#
+# BAITWIRE_VERSION is the release you run in production.
+name: baitwire plan
+
+on:
+  pull_request:
+  repository_dispatch:
+    types: [vercel.deployment.success, baitwire.preview]
+
+permissions:
+  contents: read
+
+env:
+  BAITWIRE_VERSION: v0.1.0
+
+jobs:
+  source:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: baitwire-plan-source-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Install baitwire
+        run: go install "github.com/DogukanK/baitwire/cmd/baitwire@$BAITWIRE_VERSION"
+      - name: Read the plan
+        id: plan
+        env:
+          BAITWIRE_PLAN: ${{ secrets.BAITWIRE_PLAN }}
+        run: |
+          if [ -z "$BAITWIRE_PLAN" ]; then
+            echo "::notice title=baitwire plan not checked::no BAITWIRE_PLAN secret here, as on a pull request from a fork"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$BAITWIRE_PLAN" | base64 -d | gunzip > "$RUNNER_TEMP/baitwire-plan.json"
+          echo "have=1" >> "$GITHUB_OUTPUT"
+      - name: From the source
+        if: steps.plan.outputs.have == '1'
+        env:
+          QUIET: ${{ github.event.repository.private == false }}
+        run: |
+          if [ "$QUIET" = true ]; then
+            out=$(baitwire scan --dir . --against "$RUNNER_TEMP/baitwire-plan.json" 2>&1) && rc=0 || rc=$?
+            case $rc in
+              0|1) printf '%s\n' "$out" | tail -n 1 ;;
+              *) echo "scan could not run (status $rc): run it yourself to see why" ;;
+            esac
+            exit "$rc"
+          fi
+          baitwire scan --dir . --against "$RUNNER_TEMP/baitwire-plan.json"
+
+  preview:
+    # Each deploy says where it went; production has baitwire in front, and check would be asking for the traps.
+    if: github.event_name == 'repository_dispatch' && github.event.client_payload.environment != 'production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: baitwire-plan-preview-${{ github.event.client_payload.git.sha }}
+      cancel-in-progress: true
+    steps:
+      - name: Whose code was deployed
+        id: ours
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # What the deploy reported, read as data: never written into a script.
+          SHA: ${{ github.event.client_payload.git.sha }}
+        run: |
+          if ! printf '%s' "$SHA" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "::notice title=preview not asked::the deploy names no commit"
+            exit 0
+          fi
+          heads=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/branches-where-head" --jq length) || heads=0
+          if [ "$heads" -gt 0 ]; then
+            echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=preview not asked::the deployed commit is not the head of a branch of this repository, as a fork's is not"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.ours.outputs.sha != ''
+        with:
+          ref: ${{ steps.ours.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.ours.outputs.sha != ''
+        with:
+          go-version: stable
+          cache: false
+      - name: Install baitwire
+        if: steps.ours.outputs.sha != ''
+        run: go install "github.com/DogukanK/baitwire/cmd/baitwire@$BAITWIRE_VERSION"
+      - name: Read the plan
+        id: plan
+        if: steps.ours.outputs.sha != ''
+        env:
+          BAITWIRE_PLAN: ${{ secrets.BAITWIRE_PLAN }}
+        run: |
+          if [ -z "$BAITWIRE_PLAN" ]; then
+            echo "::notice title=baitwire plan not checked::no BAITWIRE_PLAN secret here"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$BAITWIRE_PLAN" | base64 -d | gunzip > "$RUNNER_TEMP/baitwire-plan.json"
+          echo "have=1" >> "$GITHUB_OUTPUT"
+      - name: Against the preview
+        if: steps.plan.outputs.have == '1'
+        env:
+          PREVIEW_URL: ${{ github.event.client_payload.url }}
+          QUIET: ${{ github.event.repository.private == false }}
+        run: |
+          case "$PREVIEW_URL" in
+            https://*) ;;
+            ?*://*) echo "::notice title=preview not asked::the deploy names no https URL"; exit 0 ;;
+            ?*) PREVIEW_URL="https://$PREVIEW_URL" ;; # a host alone
+            *) echo "::notice title=preview not asked::the deploy names no URL"; exit 0 ;;
+          esac
+          if [ "$QUIET" = true ]; then
+            out=$(baitwire check --plan "$RUNNER_TEMP/baitwire-plan.json" --upstream "$PREVIEW_URL" --strict 2>&1) && rc=0 || rc=$?
+            case $rc in
+              0|1|3) printf '%s\n' "$out" | tail -n 1 ;;
+              *) echo "check could not run (status $rc): run it yourself to see why" ;; # an error may name a path
+            esac
+            exit "$rc"
+          fi
+          baitwire check --plan "$RUNNER_TEMP/baitwire-plan.json" --upstream "$PREVIEW_URL" --strict

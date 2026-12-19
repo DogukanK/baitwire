@@ -1,0 +1,60 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "# fastapi production\nPORT=3101\nJWT_SECRET={{hex JWT_SECRET}}\nOPS_API_TOKEN={{hex OPS_API_TOKEN}}\nOPS_EXPORT_PATH=/api/backoffice/export?tenant={{hex OPS_EXPORT_PATH}}\nTOKEN_TTL_SECONDS=86400\nSTANDUP_DB=\nDATABASE_URL=postgresql://fastapi:{{hex DATABASE_URL}}@db:5432/fastapi\nSMTP_URL=\nENVIRONMENT=production\nSECRET_KEY={{hex SECRET_KEY}}\n"
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/master\n"
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://ci:{{hex GIT_DEPLOY_TOKEN}}@git.fastapi.internal/fastapi/fastapi.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"master\"]\n\tremote = origin\n\tmerge = refs/heads/master\n"
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/bak",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "/bak/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index-slash",
+      "path": "/bak/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003c!DOCTYPE HTML\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003ctitle\u003eDirectory listing for /bak/\u003c/title\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003ch1\u003eDirectory listing for /bak/\u003c/h1\u003e\n\u003chr\u003e\n\u003cul\u003e\n\u003cli\u003e\u003ca href=\"settings.py\"\u003esettings.py\u003c/a\u003e\u003c/li\u003e\n\u003c/ul\u003e\n\u003chr\u003e\n\u003c/body\u003e\n\u003c/html\u003e\n",
+      "page": true
+    },
+    {
+      "id": "backup-config",
+      "path": "/bak/settings.py",
+      "content_type": "text/x-python",
+      "body": "# fastapi production settings\nPORT = 3101\nJWT_SECRET = '{{hex JWT_SECRET}}'\nOPS_API_TOKEN = '{{hex OPS_API_TOKEN}}'\nOPS_EXPORT_PATH = '/api/backoffice/export?tenant={{hex OPS_EXPORT_PATH}}'\nTOKEN_TTL_SECONDS = 86400\nSTANDUP_DB = ''\nDATABASE_URL = 'postgresql://fastapi:{{hex DATABASE_URL}}@db:5432/fastapi'\nSMTP_URL = ''\nENVIRONMENT = 'production'\nSECRET_KEY = '{{hex SECRET_KEY}}'\n",
+      "headers": {
+        "Last-Modified": "Wed, 11 Nov 2026 21:57:10 GMT"
+      }
+    },
+    {
+      "id": "export",
+      "path": "/api/backoffice/export",
+      "content_type": "application/json",
+      "body": "{\"exported_at\":\"2026-12-14T06:06:18Z\",\"accounts\":[{\"id\":1,\"email\":\"backup-agent@fastapi.local\",\"role\":\"admin\",\"api_key\":\"{{hex BACKUP_AGENT_KEY}}\"},{\"id\":2,\"email\":\"svc-metrics@fastapi.local\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_METRICS_KEY}}\"}]}",
+      "requires": "OPS_API_TOKEN",
+      "locked_body": "{\"detail\":\"Unauthorized: a valid API token is required\"}"
+    }
+  ],
+  "robots_disallow": [
+    "/api/backoffice/",
+    "/bak/"
+  ]
+}

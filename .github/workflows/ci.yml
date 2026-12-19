@@ -1,0 +1,84 @@
+name: ci
+
+# A private repository pays for the minutes and runs the checks before a push
+# (.githooks/pre-push), so there they run here only when started by hand. A
+# public one runs them on every pull request and on main. Both fuzz nightly.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *" # nightly fuzz
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer run on the same ref cancels the one still in progress, but a push
+# does not cancel the nightly fuzz.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name != 'schedule' && !github.event.repository.private)
+    # CI_RUNNER names a runner of our own, used only while the repository is
+    # private. Remove that runner before it goes public all the same: a pull
+    # request can edit this file and pick it.
+    runs-on: ${{ github.event.repository.visibility != 'public' && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x" # the newest patch and its security fixes; go.mod holds the least
+          check-latest: true
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: the page names the script it was written for
+        run: sh .githooks/check-site
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      # The test above runs serve with the arguments in deploy/kubernetes/from-chart.
+      # This holds those files to what the chart makes now.
+      - name: the chart makes the files that are checked in
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=amd64 sum=fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179 ;;
+            aarch64 | arm64) arch=arm64 sum=d3f8f15b3d9ec8c8678fbf3280c3e5902efabe5912e2f9fcf29107efbc8ead69 ;;
+            *) echo "no Helm named here for $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-v3.16.4-linux-$arch.tar.gz"
+          echo "$sum  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" "linux-$arch/helm"
+          PATH="$RUNNER_TEMP/linux-$arch:$PATH" sh deploy/helm/render.sh --check
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  # Fuzzing runs nightly and on demand, not on every push.
+  fuzz:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.event.repository.visibility != 'public' && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x" # the newest patch and its security fixes; go.mod holds the least
+          check-latest: true
+      # Go shortens every new input it finds for up to a minute, which left
+      # most of the 20 s to that and as few as 1,100 tries to a target.
+      - name: fuzz every target for 20 s
+        run: |
+          for pkg in $(go list ./...); do
+            for f in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz'); do
+              go test "$pkg" -run '^$' -fuzz "^$f\$" -fuzztime 20s -fuzzminimizetime 100x
+            done
+          done

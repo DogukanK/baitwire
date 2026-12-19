@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: docker # the Go image the Dockerfile builds with
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: npm # the docs site's build: Astro and Starlight
+    directory: /site/docs-site
+    schedule:
+      interval: monthly

@@ -1,0 +1,462 @@
+# Supported stacks
+
+baitwire is a reverse proxy: it stands in front of any app that speaks
+HTTP, whatever it is written in. What differs from stack to stack is how
+the traps look. `baitwire scan` reads your project's source, picks the
+profile its dependencies point to, and writes traps in that stack's own
+shapes: the file names, formats, redirects, listings and error answers a
+real deployment of it would give. What every trap is for is in
+[traps.md](traps.md).
+
+## At a glance
+
+| Language | Frameworks | Profile | Run against a real app | Tried against an agent |
+|---|---|---|---|---|
+| JavaScript, TypeScript | Express, NestJS on Express | `node-express` | OWASP Juice Shop | yes |
+| JavaScript, TypeScript | Fastify, NestJS on Fastify | `node-fastify` | Standup in Fastify 5 | pilot |
+| Python | Flask | `python-flask` | VAmPI, Standup | yes |
+| Python | FastAPI | `python-fastapi` | Standup in FastAPI 0.168 | pilot |
+| Python | Django | `python-django` | Standup in Django 6.1 | pilot |
+| PHP | Laravel | `php-laravel` | Standup in Laravel 13 | pilot |
+| Go | `net/http`, chi, gin, echo, fiber | `go-http` | Standup on `net/http` | pilot |
+| Java, Kotlin | Spring Boot | `java-spring` | OWASP crAPI | yes |
+| Ruby | Rails | `ruby-rails` | Standup in Rails 8.1 | pilot |
+| C# | ASP.NET Core | `dotnet-aspnet` | Standup in ASP.NET Core 10 | pilot |
+| any other | any | `generic` | Standup on Node's `http` | pilot |
+
+`scan` and `init` pick the profile themselves; `--stack` names one.
+
+- **Run against a real app** means `scan`, `check`, `rehearse` and a
+  member's ordinary visit through `serve` all pass against a running app
+  of that stack. Standup is a small sample written here in each
+  framework: [lab/targets/standup-ports](../lab/targets/standup-ports/README.md)
+  has them and the script that runs the four steps.
+- **Tried against an agent** says whether an LLM attack agent has met the
+  profile's traps in the [lab runs](research/README.md). *pilot* marks a run
+  meant to try the path, not a measured result
+  ([opencode-attacker.md](research/opencode-attacker.md)). For the others
+  nobody knows yet what an agent makes of them: a run against one is the
+  most useful thing to [contribute](../CONTRIBUTING.md).
+
+## What picks a profile, and what it adds
+
+| Profile | Picked when | Traps of its own |
+|---|---|---|
+| `node-express` | `package.json` lists `express`, or `@nestjs/platform-express` (NestJS on Express) | `config.json` in a `serve-index` listing, `/openapi.json` |
+| `node-fastify` | `package.json` lists `fastify`, or `@nestjs/platform-fastify` (NestJS on Fastify) | `config.json` in an `@fastify/static` JSON listing, `/openapi.json` |
+| `python-flask` | a requirements file, `pyproject.toml` or `Pipfile` lists `flask` | `config.py`, `/openapi.json` |
+| `python-fastapi` | one of those lists `fastapi` | `config.py` |
+| `python-django` | one of those lists `django` | `settings.py`, `/openapi.json` |
+| `php-laravel` | `composer.json` requires `laravel/framework` | `env.backup`, a Laravel `APP_KEY` |
+| `go-http` | `go.mod` is present, and Go code | `config.yaml` in a Go file-server listing, `/debug/pprof/*` |
+| `java-spring` | `pom.xml` or `build.gradle` uses Spring Boot | `application-prod.properties`, `/actuator/env`, `/actuator/health`, `/actuator/info`, `/v3/api-docs` |
+| `ruby-rails` | the `Gemfile` lists `rails` | `production.env`, `/config/database.yml`, a `SECRET_KEY_BASE` |
+| `dotnet-aspnet` | a `.csproj` uses `Microsoft.NET.Sdk.Web` | `/appsettings.Production.json` |
+| `generic` | only with `--stack generic` | `production.env` |
+
+Every profile also serves `/.env`, `/.git/HEAD`, `/.git/config`, a
+`/backup/` listing with one file in it, and a locked export endpoint
+beside the app's API.
+
+What only the tests use does not count: `package.json`'s `devDependencies`
+are not read. When the dependencies point to none or to more than one stack, as in a
+repository that holds two apps, name one with `--stack`, or scan the one
+service baitwire's traps should look like: `--dir services/identity`.
+Scan reads dependency files at the top of `--dir` only. Where no profile
+fits there, it lists the directories one or two levels down that hold an
+app, with the profile that fits each. For an app in a
+language no profile covers, `--stack generic` reads its example env files
+and any OpenAPI file and serves the traps every stack has. A stack of your
+own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).
+
+## What scan reads
+
+- **The project's name:** from `package.json`, `composer.json`, the
+  `go.mod` module path (never its host, which may be private:
+  `go.acme.io/billing` is `billing`), `settings.gradle` or `pom.xml` (the organisation
+  from the group id), `config/application.rb`'s module, or the web
+  project's `.csproj`. Where it names none, or only a placeholder such as
+  an Nx workspace's `@name/source`, the folder's name.
+- **Setting names:** from example env files (`.env.example`, `.env.sample`,
+  `.env.template`, `.env.dist`, `example.env`, `env.example`, and with a
+  word between or after, as `.env.local.example` or
+  `env-example-relational`), commented-out `# NAME=value` lines included,
+  and from the code that reads settings, per stack below. Of two example
+  files in one folder, the first gives values and the other names only:
+  they are two ways to deploy the app, and their values would mix a
+  MongoDB URL with a Postgres host.
+- **Routes:** from the code, per stack below, and from any OpenAPI file.
+
+It never opens `.env` itself, nor follows a symlink in the project, so a
+file linked to one is not read either; `--dir` itself may be a link to the
+app's folder. It reads only regular files of up to 1 MiB, and skips
+`node_modules`, `vendor`, virtualenvs, build output (`dist`, `build`,
+`target`, `bin`, `obj`), `scripts` (what builds, packages or seeds an app
+reads settings of its own), tests (`test`, `tests`, `__tests__`, `e2e`,
+`cypress`, `testdata`, a .NET `*.Tests` project, and files such as
+`*.test.js`, `*.spec.ts`, `*_spec.rb`, `test_*.py`, `conftest.py`,
+`*_test.go` or `*Test.java`) and dot-directories. It stops after
+20,000 files and says so; give `--dir` the app's own folder then.
+
+## Per stack
+
+### Express
+
+- **Settings:** `process.env`, with the default a `||` or `??` gives it,
+  and NestJS's `ConfigService.get` and `getOrThrow` with an upper-case
+  name. The shell's own variables, such as `PWD` and `HOME`, are left out.
+- **Routes:** `app.get` and the other verbs, `app.route`, routers
+  (`router`, and any named so, as `adminRouter` or `userRoutes`) and
+  their `app.use` prefixes; NestJS's `@Controller` and `@Get` and the other
+  verb decorators, under `app.setGlobalPrefix` and the controller's
+  `version` with URI versioning. When `setGlobalPrefix` is given no
+  string, the prefix is the constant it is given (`const globalPrefix =
+  'api'`) or the default of the setting it reads (`API_PREFIX`, or
+  ConfigService's `app.apiPrefix`), and only one shaped as a route
+  (`api`, `v2`): another setting named `*_PREFIX`, as a cache's key
+  prefix, is never taken for it.
+- **Backup:** a `config.json` listed by `serve-index` behind
+  `express.static`, as its README sets them up. The listing gives the
+  file's size and date, and the file's `Last-Modified` and `ETag` name the
+  same date. Static files name the charset as the Express version
+  `package.json` asks for does: `UTF-8` up to 4, `utf-8` from 5. NestJS 11
+  runs on Express 5, earlier versions on Express 4.
+- **Lock:** a NestJS app's locked endpoint refuses as its
+  `UnauthorizedException` does, on Express or on Fastify. Measured against
+  NestJS 11.
+
+### Fastify
+
+- **Settings:** `process.env`, and the properties of `@fastify/env`'s
+  schema with their defaults.
+- **Routes:** `fastify.get` and the other verbs, under the `prefix` a
+  plugin is registered with (`fastify.register(routes, { prefix: '/api' })`)
+  or the folders `@fastify/autoload` loads it from (`routes/api/_id/` as
+  `/api/:id`). NestJS on Fastify is read as NestJS on Express is.
+- **Backup:** a `config.json` in `@fastify/static`'s JSON listing, at
+  `/backup` and `/backup/` as `list: { names: ['/'] }` sets it up. The
+  locked endpoint refuses with Fastify's error body. Both bodies are
+  measured against Fastify 5; when the listing is served, and the backup
+  file's headers, come from the source and tests of `@fastify/static` 11
+  and `@fastify/send` 4.
+
+### Flask, FastAPI, Django
+
+- **Settings:** `os.environ`, `env(...)` as django-environ writes it,
+  python-decouple's `config(...)`, and the fields of a pydantic
+  `BaseSettings` class, or one that takes it through the app's own
+  (upper-cased, with its `env_prefix`; a `None` default is no example).
+- **Routes:** Flask's `route` and blueprints, FastAPI's routers and
+  `include_router` prefixes (also when the prefix is a setting such as
+  `settings.API_V1_STR` or `settings.api_prefix`; the app's own
+  `include_router` places the API, a router's places a section of it),
+  Django's `path()`, `re_path()` and `url()` in
+  `urls.py` files and Django REST Framework routers. A Django regex with
+  more than named groups is skipped.
+- **Backup:** `config.py` for Flask and FastAPI, `settings.py` for Django,
+  in a listing as Python's `http.server` writes it. FastAPI serves its own
+  `/openapi.json`, so that profile has no trap there.
+- **Host:** Django answers a `Host` outside `ALLOWED_HOSTS` with a 400. If
+  the upstream's host is not in it, give `serve` the URL clients use with
+  `--public-url`, so its start-up probes get the app's 404, not that 400.
+
+### Laravel
+
+- **Settings:** `env(...)`.
+- **Routes:** `routes/*.php`: `Route::get` and the other verbs, `match`,
+  `view`, `redirect`, `resource` and `apiResource`. Those in
+  `routes/api.php` go under the API prefix, `api` or `bootstrap/app.php`'s
+  `apiPrefix`, and a `prefix()` group. A `prefix()` group in another file
+  counts as the app's own folder: no trap goes under it.
+- **Secrets:** `APP_KEY` is a fake 32-byte key in Laravel's `base64:` form.
+  A cookie or payload encrypted with it confirms the client that sends it.
+- **Backup:** `env.backup` (nginx's listing leaves out a name that starts
+  with a dot). The locked endpoint answers `{"message":"Unauthenticated."}`
+  as Laravel does.
+
+### Go
+
+- **Settings:** `os.Getenv`, `os.LookupEnv`, and the `env:` and
+  `envconfig:` struct tags, with the default an `envDefault:` or
+  `default:` tag, `cmp.Or(os.Getenv("PORT"), "8080")`, or an
+  `if port == "" { port = "8080" }` (`if !ok { ... }` after
+  `os.LookupEnv`) after the read gives.
+  `_test.go` files are skipped, and so is any
+  setting whose name starts with `TEST_`, in every stack.
+- **Routes:** `net/http` patterns (Go 1.22 method patterns included), chi,
+  gin, echo and fiber, with the prefixes of `Group`, `Route` and `Mount`.
+  A `Handle` or `HandleFunc` pattern that ends in a slash, such as
+  `/backup/`, takes everything under it, as `net/http`'s mux does; a
+  router's `PUT("/:slug/")` is that one path.
+- **Backup:** a `config.yaml` in a Go file-server listing, dated as the
+  file server dates it and answering ranges. `/backup` redirects to
+  `/backup/` as Go's mux does, and `/backup/index.html` and
+  `/backup/config.yaml/` redirect as the file server does.
+- **pprof:** unless the app already imports `net/http/pprof` or gin's,
+  echo's or fiber's pprof middleware, or mounts chi's `Profiler`, the
+  `/debug/pprof/` pages answer as a small Go 1.27 server's do:
+  - the index, and `cmdline` with flags that carry the fake settings;
+  - each profile as text with `?debug=1`, and otherwise as a
+    gzip-compressed download that `go tool pprof` reads;
+  - `goroutine?debug=2` with its full stack dump, streamed as pprof
+    writes it;
+  - the CPU profile after the seconds asked, 30 by default, one client at
+    a time, as pprof does, with an idle process's profile;
+  - the trace with a 500, as where the app traces itself.
+
+  The traces name the main file by the module path the leaked
+  `.git/config`'s remote gives (`git.acme.internal/acme/orders-api/v2/cmd/server/main.go`),
+  never go.mod's own host, nor a `github.com` namespace someone else may
+  own. Each scan draws the process the pages show: where its memory and
+  binary are, the clock rate it measured, and its memory counts, all of
+  which agree with each other as one process's would.
+
+### Spring Boot
+
+- **Settings:** `${NAME}` placeholders in `application*.properties` and
+  `application*.yml` and in `@Value`, and `System.getenv`.
+- **Routes:** `@GetMapping` and the other mapping annotations in Java and
+  Kotlin, each of their paths, under the class's `@RequestMapping` and
+  `server.servlet.context-path`. `src/test` and `target` are skipped.
+- **Actuator:** `/actuator/env` answers as Spring Boot's actuator does with
+  values shown, the fake settings among the environment variables, and the
+  pod named as Kubernetes names one. Unless a build file or version
+  catalog lists the actuator, `/actuator`, `/actuator/health` and
+  `/actuator/info` answer too. `/actuator/env` is left out when the
+  settings, or `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` in a Dockerfile,
+  compose file or manifest, expose `env` or `*`, as the app serves it
+  then. It is also left out when the build lists the actuator and the
+  settings expose it without `env`: the app's own `/actuator` would list
+  no env beside it. They all go under the
+  context path, as Spring serves its actuator there.
+- **API document:** `/v3/api-docs` answers as springdoc does by default
+  and lists the locked endpoint, under the context path. It is left out
+  when a build file or version catalog lists springdoc or springfox, or the
+  tree holds an OpenAPI file.
+- **Backup:** `application-prod.properties`. The locked endpoint answers
+  as a bearer-token API does: an empty 401 with `WWW-Authenticate: Bearer`,
+  and `Bearer error="invalid_token"` for a wrong token, as Spring Security
+  6 does.
+
+### Rails
+
+- **Settings:** `ENV[...]` and `ENV.fetch` in Ruby and in `config/*.yml`,
+  with the default `ENV.fetch` or `||` gives.
+- **Routes:** `config/routes.rb`: `namespace`, `scope`, `resources` with
+  their `member` and `collection` blocks, the verbs, `mount` and `root`.
+- **Secrets:** `SECRET_KEY_BASE` is 128 hex characters, four fake secrets
+  end to end, each recognised when it comes back. A cookie encrypted with
+  the key Rails derives from it confirms the client that sends it.
+- **Traps:** `/config/database.yml` holds a production password, for
+  PostgreSQL or, when the `Gemfile` lists `mysql2` or `trilogy`, for MySQL
+  with that adapter. A `DATABASE_URL` in the leaked `.env` names the same
+  user, database and password. Rails serves only `public/`, so `.env`, `.git` and `config/database.yml` are
+  those of an nginx whose root is the app's folder. The locked endpoint
+  answers as Rails' token authentication does: a plain-text 401 with
+  `WWW-Authenticate: Token realm="Application"`.
+- **HTTPS:** with `force_ssl`, Rails redirects a request that did not come
+  over HTTPS. Where TLS ends in front of `serve`, give it the URL clients
+  use with `--public-url`, so its start-up probes get the app's 404.
+
+### ASP.NET Core
+
+- **Settings:** `appsettings*.json` (not `Logging`, `AllowedHosts` or
+  `Kestrel`), `Configuration[...]`, `GetValue`, `GetConnectionString` and
+  `GetEnvironmentVariable`, named as .NET reads them from the environment
+  (`Jwt__Key`), and read by the same rules as any other in their words:
+  `Jwt__TokenValidityInMinutes` is a duration, not a secret. Connection
+  strings take the form of the app's example:
+  Npgsql's, MySQL's, a cache's host and port, or by default SQL Server's.
+- **Routes:** `[Route]`, `[HttpGet]` and the other verb attributes under
+  the controller's own `[Route]` or its base controller's (`[controller]`
+  filled in), under the prefix a route convention puts before every
+  controller's (`Conventions.Add(new RoutePrefix(Configuration["ApiPrefix"]
+  ?? "api"))`, a class that calls `CombineAttributeRouteModel`),
+  conventional routes from `MapControllerRoute`, and minimal APIs
+  (`MapGet` and the others, under a `MapGroup`). Test projects are
+  skipped.
+- **Name:** from the web project's file: `Acme.Orders.Api` becomes
+  `acme/orders-api`.
+- **Traps:** `/appsettings.Production.json` with the settings nested by
+  section, at the root and in the backup listing. A setting with no value
+  is left out of it and of the `.env`: .NET reads `""` as set, so
+  `Database:Provider` empty would win over the
+  `?? configuration["Conduit_DatabaseProvider"]` after it. The locked
+  endpoint answers as JwtBearer does.
+
+## Values in the trap files
+
+- **Fake secrets:** every name that could hold a secret (`SECRET`, `TOKEN`,
+  `PASS`, `KEY`, `AUTH`, `DSN` and similar) gets one, made for each client
+  when served. A duration, size or count (`ACCESS_TOKEN_EXPIRE_MINUTES`,
+  `TOKEN_TTL`) keeps an example such as `3600` or `15m`, or stays empty. So
+  does a switch (`ENABLE_AUTH=true`); one with no example gets a
+  deployment's value (`AUTH_ENABLED=false`, `COOKIE_SECURE=true`). A
+  cookie's name (`COOKIE_NAME`, `JWT_AUTH_COOKIE`), its `SAMESITE` and a
+  prefix (`JWT_AUTH_HEADER_PREFIX`, `API_PREFIX`) keep only an example
+  that is public anyway: a cookie's name every visitor sees (`sessionid`,
+  letters only, as a digit may make it a token), an auth scheme
+  (`Bearer`, `Token`) or a route (`api`, `/api/v1`, no digits past a
+  version). Any other example, as a bucket or a key put in a prefix
+  setting, is not copied; they get `shop_session`, `Lax` and `Bearer`
+  instead. An address (`NEXTAUTH_URL`,
+  `DATABASE_DSN`) is made as a connection URL below, or stays empty. AWS key ids and
+  secret keys get AWS's shapes, also under Laravel's names (`AWS_KEY`,
+  `SES_SECRET`), Stripe keys their `sk_live_`,
+  `pk_live_` or `whsec_` prefix, OpenAI, Anthropic, GitHub, npm, Slack,
+  SendGrid, Resend, Twilio and Mailgun keys those services' own form, a `SENTRY_DSN` Sentry's URL with the
+  fake secret as its key, and a Google OAuth client its
+  `….apps.googleusercontent.com` ID and `GOCSPX-` secret. A Google or
+  Firebase project ID is a name, as `shop-123456`.
+- **Production:** the file is a live app's. A setting naming the
+  environment (`APP_ENV`, `SENTRY_ENVIRONMENT`) says `production` unless
+  its example names a live one (`prod`, `staging`), a debug switch
+  (`DEBUG_TOOLBAR_ENABLED=True`, `FLASK_DEBUG=1`) is turned off, and `ALLOWED_HOSTS` is
+  `*`, as behind a proxy, rather than empty. Given scan's `--public-url`,
+  the app's own address settings (`APP_URL`, `NEXTAUTH_URL`,
+  `*_BASE_URL`, `ALLOWED_HOSTS`, `APP_DOMAIN`, `BACKEND_DOMAIN`, Flask's
+  `SERVER_NAME`) name it
+  instead, as a URL or a host name as the app's example has it.
+- **Connection URLs:** they keep only their scheme and get made-up
+  credentials and a host such as `db:5432`. A database host setting
+  beside one says `db` too, not the example's `localhost`.
+- **Example values:** from an example file, or the default a setting is
+  read with (`env('SESSION_SECURE_COOKIE', false)`,
+  `os.environ.get('X', 'y')`, `ENV.fetch("PORT") { 3000 }`, `process.env.PORT ?? 3000`,
+  `Number(process.env.PORT) || 3000`, a number in
+  `process.env.PORT ? parseInt(process.env.PORT, 10) : 3000`, over lines
+  and through a chain of them (`process.env.APP_PORT ? ... :
+  process.env.PORT ? ... : 3000` gives both 3000),
+  `Configuration["X"] ?? "y"`, `GetValue("X", true)`; a switch from
+  `process.env.X === 'true'`, as the app takes it unset: `false`, and
+  `true` for `!== 'false'`). Copied only when they are a number of up
+  to six digits (up to ten in a size or a span, `FILE_MAX_SIZE=10485760`,
+  `SESSION_COOKIE_AGE=1209600`), a ratio such as `0.2`, a
+  duration such as `1h`, a switch, `localhost`, a listen address such as
+  `:3000`, a common word, a
+  framework's driver (`file`, `sync`, `redis`, `smtp`) or a SQLite file
+  in the app's folder (`./data/app.db`). A real host,
+  bucket or account name is never copied, nor a number that may open
+  something or name someone: any under a name such as `ADMIN_PIN` or
+  `DOOR_CODE`, and one of four digits or more unless its name says it is a
+  port, a size, a span or the like (`GITHUB_APP_ID`, `ACCOUNT_NUMBER`).
+- **Plain settings with no example:** get the value a deployment would
+  give them, from their name: `DB_HOST=db`, `MAIL_SERVER=smtp` (Flask-Mail's
+  name for its host), `ADDR` and `SERVER_ADDRESS` `:8080`, `DB_PORT=5432`,
+  `REDIS_PORT=6379`, `SMTP_PORT=587`, `DB_USER`, `DB_NAME` and
+  `MYSQL_DATABASE` the project's name, `TLS_ENABLED=false`,
+  `SMTP_STARTTLS=true`, `APP_NAME` and `PROJECT_NAME` the project's name,
+  and `PUSHER_APP_ID` and `FACEBOOK_APP_ID` the provider's shape of
+  number, an AWS region `us-east-1` (`AWS_S3_REGION_NAME`), a JWT
+  algorithm `HS256` beside the fake secret, and S3's signature `s3v4`; an
+  example's own region or algorithm is kept. A bucket's name stays
+  empty: a made-up one may be someone else's. A mail address gets a made-up one at the site's domain (from
+  `--public-url`, or the accounts' made-up domain): `FIRST_SUPERUSER` and
+  `ADMIN_EMAIL` `admin@`, `SUPPORT_EMAIL` `support@`, a sender such as
+  `MAIL_FROM_ADDRESS` or `EMAILS_FROM_EMAIL` `noreply@`, and a sender's
+  name the project's; an SMTP login such as `EMAIL_HOST_USER` stays empty.
+  So `FIRST_SUPERUSER` beside its fake `FIRST_SUPERUSER_PASSWORD` is a
+  sign-in an attacker can try. A name it cannot place stays empty. A route keeps its example
+  when the name says route and the path starts as routes do (`/api`,
+  `/v1`, `/docs`): `API_V1_STR=/api/v1`, `DOCS_URL=/docs`,
+  `OPENAPI_URL=/openapi.json`; so do a version (`VERSION=0.0.0`) and the
+  API docs' title in plain words (`TITLE`, `APP_TITLE`, `API_TITLE`,
+  `PROJECT_TITLE`), which the app's own API docs show anyone (not one
+  with a host's dots or a token's mix of letters and digits; not a
+  report's or a mail's title, as `INVOICE_TITLE`, which may name a
+  customer). Any
+  other path
+  may be a directory that names the host's layout or a user, and is left
+  out. A duration a Python default writes as `60 * 24 * 8` is worked
+  out. A certificate is public, so `TLS_CERTIFICATE`
+  is not given a fake secret; its key and its password are. A file the app is deployed with, such as
+  `appsettings.Production.json` or `application-prod.yml`, gives names
+  only, and a URL's scheme: `${MYSQL_URL:jdbc:mysql://db.internal/app}`
+  makes a MySQL URL to the made-up host, never that one.
+- **Settings agree:** a `DATABASE_URL` names the user, database and
+  password its `database.yml` does. A database provider setting picks
+  the made-up connection string's form and, where its own example names
+  none, the `DATABASE_URL`'s scheme: `postgres` gives Npgsql's
+  `Host=db;Port=5432;…`, `mysql` MySQL's, and `sqlite`, which no deployed
+  app runs on, says `sqlserver` beside SQL Server's (as
+  `Conduit_DatabaseProvider` in an ASP.NET Core app). A database host of
+  `localhost` names the made-up URL's host, `db`, or `mongo` where the
+  app's own `DATABASE_URL` is MongoDB's; a `MONGO_URL` beside the
+  database leaves `DB_HOST` alone.
+- **No key without a lock:** where the source names an algorithm that signs
+  tokens with a key pair (RS256, ES256, EdDSA and the like), no `JWT_SECRET`
+  is added. One the app reads itself stays.
+- **Left out:** the shell's and CI's own variables (`PWD`, `HOME`, `OSTYPE`,
+  `CI`, `GITHUB_ACTIONS`, `GITHUB_WORKFLOW`, `PYTHONBREAKPOINT`, Bundler's
+  `BUNDLE_GEMFILE`) and `TEST_*` settings, which no deployed app holds.
+- **No empty line for what only the code names:** a setting the code reads
+  without a default, which no example file lists and for which scan has no
+  value, is not in the trap files. A deployed file holds what someone set,
+  not every name the code asks for. One an example file lists stays, empty
+  or not.
+- **Production values:** each profile sets its stack's production values
+  (`APP_DEBUG=false`, `DEBUG=False`, `NODE_ENV=production`), which win over
+  the example's.
+- **Content types:** a trap file with no extension, or one no server knows
+  a type for (`.env`, `.git/HEAD`, `.properties`), is
+  `application/octet-stream`, as Express, Spring, Werkzeug, Django,
+  `http.server` and nginx's stock configuration serve it. Go's file server
+  sniffs it as `text/plain; charset=utf-8`.
+
+## The backup folder
+
+The listing is at `/backup/`, or at `/backups/` or `/bak/`: the folder
+is drawn per scan, and so is the file's name among its stack's (the
+first in the table above, or another, such as `production.json` or
+`config.production.json` for Express, `config.prod.yaml` for Go,
+`env.production` for Laravel, `settings_prod.py` for Django). `/backup`,
+without the slash, answers with
+the redirect the server that would list it sends: Python's `http.server`
+an empty 301, Go's mux a 307 with its link, Express `serve-static`'s 301
+page, and the other stacks nginx's 301 page, naming nginx's version when
+the app's `Server` header does. Their listing is nginx's autoindex, sent
+chunked and dated as its file is, and that file's `ETag` is nginx's of
+that date.
+
+## The locked endpoint
+
+It goes under the app's most common API prefix, or under the prefix its
+routers are mounted at (Express `app.use`, FastAPI `include_router`, Flask
+`register_blueprint`, Django `include()` in the `ROOT_URLCONF`, Laravel's
+API prefix, a chi, gin, echo or fiber group, a Spring context path), as
+`internal/export`, in a folder drawn per scan (`internal`, `_internal`,
+`ops` or `backoffice`). If the app has a route there, it tries
+`accounts/export` in that folder, then `internal/export`,
+`internal/accounts/export` and `_internal/export`. A catch-all at the
+root (`/*`) answers only what nothing else does, so it takes none of them.
+One under a folder, such as `app.all('/api/*')` (maybe a proxy) or
+Django's `admin/`, takes everything in that folder: the folder is not
+taken for the API prefix, and if it is the prefix all the same, the three
+names are tried at the root.
+
+`robots.txt` names the endpoint's folder and `/backup/`, unless the app
+has a page, a router or a catch-all at that folder itself.
+
+## Where traps still differ
+
+Measured against the servers they stand in for:
+
+- **Go's pprof:** an unknown profile name gets the app's not-found answer,
+  where pprof answers `Unknown profile`. The downloads are legacy text
+  profiles, which `go tool pprof` reads but cannot name the functions of,
+  and the CPU profile carries no time or duration. `?debug=2` on a profile
+  other than `goroutine` gets the binary profile, and a POST gets the
+  app's answer, not a 405.
+- **Spring Security 7:** it adds `resource_metadata` with the scheme and
+  host the app sees to its 401, which a plan cannot know. Where the app
+  refuses every path beside the endpoint itself, `serve` leaves the
+  refusals to it.
+- **`serve-index`:** it answers a file asked for as a folder
+  (`/backup/config.json/`) with a 500; the trap answers as the app's
+  not-found.
+- **nginx's 301:** it names the folder alone in `Location`, as nginx does
+  with `absolute_redirect off`; by default it names the host too. Measured
+  against nginx 1.29.
+
+`baitwire check --served` looks for what sets your deployment's traps
+apart from your app; see the [reference](reference/commands.md#check).

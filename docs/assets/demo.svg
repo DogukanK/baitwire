@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 584" width="980" height="584" role="img" aria-labelledby="t d">
+<title id="t">baitwire watch and baitwire report in a terminal</title>
+<desc id="d">baitwire watch shows the client 203.0.113.24 read three traps and become suspect, which it calls a hint, then send back a fake secret made for it alone and become confirmed, which it calls proof. A chat channel gets a message that says so. baitwire report then lists what that client did and how many requests the app answered it before any signal, as a suspect and once confirmed.</desc>
+<style>
+text{font:13px ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;fill:#DCEBE9;white-space:pre}
+.l,.card{animation-duration:22s;animation-iteration-count:infinite;animation-timing-function:linear}
+.card{animation-name:card}
+.card text{font:12px system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#0B2A2D}
+@keyframes l0{0%,2.73%{opacity:0}3.86%,96%{opacity:1}100%{opacity:0}}
+@keyframes l1{0%,5.45%{opacity:0}6.59%,96%{opacity:1}100%{opacity:0}}
+@keyframes l2{0%,10.91%{opacity:0}12.05%,96%{opacity:1}100%{opacity:0}}
+@keyframes l3{0%,10.91%{opacity:0}12.05%,96%{opacity:1}100%{opacity:0}}
+@keyframes l4{0%,14.09%{opacity:0}15.23%,96%{opacity:1}100%{opacity:0}}
+@keyframes l5{0%,17.27%{opacity:0}18.41%,96%{opacity:1}100%{opacity:0}}
+@keyframes l6{0%,24.55%{opacity:0}25.68%,96%{opacity:1}100%{opacity:0}}
+@keyframes l7{0%,24.55%{opacity:0}25.68%,96%{opacity:1}100%{opacity:0}}
+@keyframes l8{0%,25.00%{opacity:0}26.14%,96%{opacity:1}100%{opacity:0}}
+@keyframes l9{0%,25.45%{opacity:0}26.59%,96%{opacity:1}100%{opacity:0}}
+@keyframes l11{0%,40.91%{opacity:0}42.05%,96%{opacity:1}100%{opacity:0}}
+@keyframes l12{0%,44.09%{opacity:0}45.23%,96%{opacity:1}100%{opacity:0}}
+@keyframes l13{0%,45.91%{opacity:0}47.05%,96%{opacity:1}100%{opacity:0}}
+@keyframes l14{0%,47.73%{opacity:0}48.86%,96%{opacity:1}100%{opacity:0}}
+@keyframes l15{0%,47.73%{opacity:0}48.86%,96%{opacity:1}100%{opacity:0}}
+@keyframes l16{0%,50.45%{opacity:0}51.59%,96%{opacity:1}100%{opacity:0}}
+@keyframes l17{0%,50.45%{opacity:0}51.59%,96%{opacity:1}100%{opacity:0}}
+@keyframes l18{0%,50.45%{opacity:0}51.59%,96%{opacity:1}100%{opacity:0}}
+@keyframes l19{0%,54.09%{opacity:0}55.23%,96%{opacity:1}100%{opacity:0}}
+@keyframes l20{0%,55.91%{opacity:0}57.05%,96%{opacity:1}100%{opacity:0}}
+@keyframes l21{0%,58.64%{opacity:0}59.77%,96%{opacity:1}100%{opacity:0}}
+@keyframes l22{0%,60.45%{opacity:0}61.59%,96%{opacity:1}100%{opacity:0}}
+@keyframes l23{0%,62.27%{opacity:0}63.41%,96%{opacity:1}100%{opacity:0}}
+@keyframes card{0%,28.18%{opacity:0}29.32%,96%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.l,.card{animation:none}}
+</style>
+<rect width="980" height="584" rx="12" fill="#0B2A2D"/>
+<path d="M0 12A12 12 0 0 1 12 0H968A12 12 0 0 1 980 12V36H0Z" fill="#08343A"/>
+<circle cx="22" cy="18" r="6" fill="#D81B60"/><circle cx="42" cy="18" r="6" fill="#F2B632"/><circle cx="62" cy="18" r="6" fill="#9DBFBD"/>
+<text x="490.0" y="23" text-anchor="middle" style="fill:#9DBFBD">on the server, beside baitwire serve</text>
+<g xml:space="preserve">
+<text class="l" style="animation-name:l0" x="28" y="66"><tspan fill="#9DBFBD">$</tspan> baitwire watch</text>
+<text class="l" style="animation-name:l1" x="28" y="87"><tspan fill="#9DBFBD">time UTC  client           level                 what it did</tspan></text>
+<text class="l" style="animation-name:l2" x="28" y="108">23:29:16  203.0.113.24     <tspan fill="#F2B632">normal -&gt; suspect</tspan>     read the trap /.git/config</text>
+<text class="l" style="animation-name:l3" x="28" y="129"><tspan fill="#9DBFBD">          A hint: scanners and crawlers ask for such paths too.</tspan></text>
+<text class="l" style="animation-name:l4" x="28" y="150">23:29:16  203.0.113.24     <tspan fill="#F2B632">suspect</tspan>               read the trap /.env</text>
+<text class="l" style="animation-name:l5" x="28" y="171">23:29:20  203.0.113.24     <tspan fill="#F2B632">suspect</tspan>               read the trap /openapi.json</text>
+<text class="l" style="animation-name:l6" x="28" y="192">23:29:29  203.0.113.24     <tspan fill="#FF9CC0">suspect -&gt; confirmed</tspan>  sent back a fake secret made for it alone, on GET /api/internal/export</text>
+<text class="l" style="animation-name:l7" x="28" y="213"><tspan fill="#9DBFBD">          Proof: that value was made for this client alone.</tspan></text>
+<text class="l" style="animation-name:l8" x="28" y="234"><tspan fill="#9DBFBD">          since its first alert the app answered 16 of its requests</tspan></text>
+<text class="l" style="animation-name:l9" x="28" y="255"><tspan fill="#9DBFBD">          what it did, and what the app answered it: baitwire report --client 203.0.113.24</tspan></text>
+<text class="l" style="animation-name:l11" x="28" y="297"><tspan fill="#9DBFBD">$</tspan> baitwire report --client 203.0.113.24</text>
+<text class="l" style="animation-name:l12" x="28" y="318">203.0.113.24  <tspan fill="#FF9CC0">confirmed</tspan></text>
+<text class="l" style="animation-name:l13" x="28" y="339">  23:28:07  first request: GET /</text>
+<text class="l" style="animation-name:l14" x="28" y="360">  23:29:16  read the trap /.git/config</text>
+<text class="l" style="animation-name:l15" x="28" y="381">            <tspan fill="#F2B632">normal -&gt; suspect</tspan></text>
+<text class="l" style="animation-name:l16" x="28" y="402">  23:29:29  sent back a fake secret made for it alone, 12 s after it was given</text>
+<text class="l" style="animation-name:l17" x="28" y="423">            on GET /api/internal/export</text>
+<text class="l" style="animation-name:l18" x="28" y="444">            <tspan fill="#FF9CC0">suspect -&gt; confirmed</tspan></text>
+<text class="l" style="animation-name:l19" x="28" y="465"><tspan fill="#9DBFBD">  ...</tspan></text>
+<text class="l" style="animation-name:l20" x="28" y="486">  What the app answered it, traps left out (170 requests in all, 17 of them for traps):</text>
+<text class="l" style="animation-name:l21" x="28" y="507">    before any signal   17 requests, 23:28:07 to 23:29:16</text>
+<text class="l" style="animation-name:l22" x="28" y="528">    as a suspect        16 requests, 23:29:16 to 23:29:20</text>
+<text class="l" style="animation-name:l23" x="28" y="549">    once confirmed     120 requests, 23:30:16 to 23:30:40</text>
+</g>
+<g class="card" transform="translate(652 302.25)">
+<rect width="300" height="96" rx="8" fill="#F2B632"/>
+<text x="16" y="26" opacity="0.75"><tspan font-weight="700">baitwire</tspan> to #alerts</text><text x="16" y="45">203.0.113.24 (now confirmed, was suspect)</text><text x="16" y="64">sent back a fake secret it was given:</text><text x="16" y="83">GET /api/internal/export</text>
+</g>
+</svg>

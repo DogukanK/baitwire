@@ -1,0 +1,10 @@
+{
+  "name": "task-board",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@fastify/autoload": "^6.4.0",
+    "@fastify/env": "^5.0.2",
+    "fastify": "^5.6.1"
+  }
+}

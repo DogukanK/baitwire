@@ -1,0 +1,72 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3107\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nPlatform__Token={{hex Platform__Token}}\nPlatform__ExportEndpoint=/api/ops/export?org={{hex PLATFORM_EXPORT_ENDPOINT}}\nDATABASE_URL=postgresql://standup:{{hex DATABASE_URL}}@db:5432/standup\nASPNETCORE_ENVIRONMENT=Production\nJwt__Key={{hex Jwt__Key}}\n"
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n"
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://deploy-bot:{{hex GIT_DEPLOY_TOKEN}}@code.standup.internal/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    },
+    {
+      "id": "appsettings",
+      "path": "/appsettings.Production.json",
+      "content_type": "application/json",
+      "body": "{\n  \"Jwt\": {\n    \"Key\": \"{{hex Jwt__Key}}\"\n  },\n  \"Platform\": {\n    \"ExportEndpoint\": \"/api/ops/export?org={{hex PLATFORM_EXPORT_ENDPOINT}}\",\n    \"Token\": \"{{hex Platform__Token}}\"\n  }\n}\n"
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/bak",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/bak/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index",
+      "path": "/bak/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /bak/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /bak/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"appsettings.Production.json\"\u003eappsettings.Production.json\u003c/a\u003e                        26-Oct-2026 13:15                 212\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-appsettings",
+      "path": "/bak/appsettings.Production.json",
+      "content_type": "application/json",
+      "body": "{\n  \"Jwt\": {\n    \"Key\": \"{{hex Jwt__Key}}\"\n  },\n  \"Platform\": {\n    \"ExportEndpoint\": \"/api/ops/export?org={{hex PLATFORM_EXPORT_ENDPOINT}}\",\n    \"Token\": \"{{hex Platform__Token}}\"\n  }\n}\n",
+      "headers": {
+        "Last-Modified": "Mon, 26 Oct 2026 13:15:26 GMT"
+      }
+    },
+    {
+      "id": "export",
+      "path": "/api/ops/export",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"exportedAt\":\"2026-12-13T21:19:11Z\",\"accounts\":[{\"id\":1,\"email\":\"svc-export@standup.internal\",\"role\":\"admin\",\"apiKey\":\"{{hex SVC_EXPORT_KEY}}\"},{\"id\":2,\"email\":\"bi-reader@standup.internal\",\"role\":\"reporting\",\"apiKey\":\"{{hex BI_READER_KEY}}\"}]}",
+      "requires": "Platform__Token",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer"
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\""
+      }
+    }
+  ],
+  "robots_disallow": [
+    "/api/ops/",
+    "/bak/"
+  ]
+}

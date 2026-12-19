@@ -1,0 +1,178 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/scan"
+)
+
+func scanCmd(args []string, stdout io.Writer) error {
+	fs := flags("scan")
+	dir := fs.String("dir", ".", "the project's source tree")
+	planOut := fs.String("plan-out", "baitwire-plan.json", "where to write the proposed plan")
+	secretOut := fs.String("secret-out", "baitwire-secret", "the deployment secret: written if it is not there, kept if it is")
+	stack := fs.String("stack", "", "the profile, when the project's dependencies show none or more than one: "+strings.Join(scan.Stacks(), ", "))
+	against := fs.String("against", "", "a plan made earlier: write nothing, and tell how it stands to the source now. Ends with status 1 when the app answers where a trap or a robots.txt entry of the plan is")
+	publicURL := fs.String("public-url", "", "URL clients reach the app at, such as https://shop.example: the trap files name it in the app's own address settings (APP_URL, ALLOWED_HOSTS)")
+	var added [][]byte
+	fs.Func("add", "a file of your own traps, in the profile format, added to the stack's; may be repeated", func(name string) error {
+		b, err := os.ReadFile(name)
+		added = append(added, b)
+		return err
+	})
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	p, err := scan.Inspect(*dir, *stack)
+	if err != nil {
+		return err
+	}
+	p.PublicURL = *publicURL
+	if given(fs, "against") {
+		if *against == "" {
+			return errors.New("scan --against takes the plan's file, and was given an empty name")
+		}
+		var named []string
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "plan-out" || f.Name == "secret-out" {
+				named = append(named, "--"+f.Name)
+			}
+		})
+		if len(named) > 0 {
+			return fmt.Errorf("scan --against writes nothing, so %s has no place with it", strings.Join(named, " and "))
+		}
+		return compare(stdout, p, *against, added)
+	}
+	plan, err := scan.Propose(p, added...)
+	if err != nil {
+		return err
+	}
+	kept, err := scan.Write(*planOut, *secretOut, plan)
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(stdout, read(p))
+	if kept {
+		fmt.Fprintf(stdout, "\nwrote %s and kept the secret in %s, so fake secrets already handed out are still recognised\n", *planOut, *secretOut)
+	} else {
+		fmt.Fprintf(stdout, "\nwrote %s and %s (keep the secret out of version control and across deploys)\n", *planOut, *secretOut)
+	}
+	if tree := workTree(*secretOut); tree != "" { // whoever reads the secret can tell the fakes and mint them for another client
+		fmt.Fprintf(stdout, "note: the secret is inside the git work tree at %s; make sure .gitignore covers %s\n", tree, *secretOut)
+	}
+	if p.Partial { // routes past the cap are unread, so a trap may sit on one: check finds it against the app
+		fmt.Fprintf(stdout, "note: the walk stopped at its file limit, so some routes and settings were not read; give --dir the app's own folder\n")
+	}
+	if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 { // it answers every one-segment path: check sees only the names taken by then
+		fmt.Fprintf(stdout, "note: the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app, or leave those traps out with --add and omit\n", p.Routes[i])
+	}
+	next := "baitwire check --plan " + *planOut + " --upstream URL"
+	if *publicURL != "" {
+		next += " --public-url " + *publicURL
+	}
+	fmt.Fprintf(stdout, "next, against the running app: %s\n", next)
+	return nil
+}
+
+// read is what scan read of the project, in a line without its end.
+func read(p *scan.Project) string {
+	name := p.Org + "/" + p.Repo
+	if p.Org == p.Repo { // no owner was found, so the traps use the project's name for it
+		name = p.Repo
+	}
+	s := fmt.Sprintf("%s project %s: %d setting names, %d routes", p.Stack, name, len(p.Env), len(p.Routes))
+	if p.HasSpec {
+		s += ", an OpenAPI file"
+	}
+	return s
+}
+
+// compare tells how a plan made earlier stands to the source now. Its last
+// line is the verdict, one of three, as check's is: conflict, behind or
+// current.
+func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) error {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	plan, err := guard.ParsePlan(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	if len(plan.Decoys) == 0 {
+		return fmt.Errorf("%s has no traps: it is no plan to compare", file)
+	}
+	d, err := scan.Compare(p, plan, added...)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, read(p))
+	for _, x := range d.Taken {
+		fmt.Fprintf(stdout, "taken    %s (%s): %s\n", x.Path, x.ID, x.Why)
+	}
+	for _, x := range d.Robots {
+		fmt.Fprintf(stdout, "robots   %s: %s, and robots.txt would send crawlers away from it\n", x.Path, x.Why)
+	}
+	for _, s := range d.Settings {
+		fmt.Fprintf(stdout, "setting  %s: the app reads it, and no trap file names it\n", s)
+	}
+	for _, id := range d.Unset {
+		fmt.Fprintf(stdout, "unset    %s: a scan would set this trap now, and the plan has none\n", id)
+	}
+	for _, s := range d.Unlisted {
+		fmt.Fprintf(stdout, "unlisted %s: a scan would name it in robots.txt now, and the plan does not\n", s)
+	}
+	for _, x := range d.Moved {
+		fmt.Fprintf(stdout, "moved    %s (%s): %s\n", x.Path, x.ID, x.Why)
+	}
+	if len(d.Own) > 0 { // the operator's own, or of an --add file not named here
+		fmt.Fprintf(stdout, "note: %d of the plan's traps %s not this profile's (%s): compared with the routes alone. If they are from a file of your own, name it with --add\n",
+			len(d.Own), plural(len(d.Own), "is", "are"), strings.Join(d.Own, ", "))
+	}
+	if p.Partial {
+		fmt.Fprintf(stdout, "note: the walk stopped at its file limit, so some routes and settings were not read; give --dir the app's own folder\n")
+	}
+	compared := fmt.Sprintf("%d traps and %d robots.txt entries compared with the source", d.Traps, d.Entries)
+	behind := len(d.Settings) + len(d.Unset) + len(d.Unlisted) + len(d.Moved)
+	switch n := len(d.Taken) + len(d.Robots); {
+	case n > 0:
+		fmt.Fprintf(stdout, "conflict: %d of the plan's paths %s where the app answers now. Take %s out of %s, or scan again into a new file with --plan-out, and run check on it before serve reads it\n", n, plural(n, "is", "are"), plural(n, "it", "them"), file)
+		return errFindings
+	case behind > 0:
+		fmt.Fprintf(stdout, "behind: nothing of the plan is in the app's way, and a new scan would hold more (%s). To take it: scan again into a new file with --plan-out, then check\n", compared)
+	default:
+		fmt.Fprintf(stdout, "current: %s\n", compared)
+	}
+	return nil
+}
+
+// rootParam tells a route that is one parameter and nothing else, as the
+// /{username} of an app with a page for each user.
+func rootParam(route string) bool {
+	return strings.HasPrefix(route, "/{") && strings.HasSuffix(route, "}") && strings.Count(route, "/") == 1
+}
+
+// workTree is the folder holding a .git above file, if any. It asks no git:
+// git run in a project can run that project's commands.
+func workTree(file string) string {
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return ""
+	}
+	for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		if filepath.Dir(dir) == dir {
+			return ""
+		}
+	}
+}

@@ -1,0 +1,111 @@
+# Vector reads baitwire's two logs, checks each line's version, and sends
+# the lines to Elasticsearch or OpenSearch. Written for Vector 0.64.
+#
+# Change in this file, where a comment says "yours":
+#   the logs' paths, which serve's --alert-log and --access-log name
+#   the store's URL and user
+# The password is not in this file: Vector reads it from the file that
+# `secret` names below, {"password": "..."}, mode 0600.
+#
+# Alerts go to the index baitwire-alert-YYYY.MM.DD and requests to
+# baitwire-access-YYYY.MM.DD, each under an id of its own, so a line read
+# twice is stored once. A line that is no JSON object, or is of a
+# version above the one this file was written for, is not sent as if it
+# were understood: Vector says so on its own output, with the reason and
+# without the line.
+data_dir: /var/lib/vector
+
+# The time of a document is its line's, under the name the stores' own
+# tools look for.
+log_schema:
+  timestamp_key: "@timestamp"
+
+secret:
+  siem:
+    type: file
+    path: /etc/vector/siem.json # yours
+
+sources:
+  baitwire_logs:
+    type: file
+    # yours. Where serve writes both logs to one file, name it once.
+    include:
+      - /var/log/baitwire/alerts.jsonl
+      - /var/log/baitwire/access.jsonl
+    read_from: beginning
+    max_line_bytes: 65536 # no line serve writes is this long
+
+transforms:
+  baitwire:
+    type: remap
+    inputs: [baitwire_logs]
+    drop_on_error: true
+    drop_on_abort: true
+    reroute_dropped: true
+    source: |
+      raw = string!(.message)
+      line = object!(parse_json!(raw))
+      # A line with no v is from before there was one: version 1.
+      v = 1
+      if line.v != null {
+        if !is_integer(line.v) {
+          abort "its v is no whole number"
+        }
+        v = int!(line.v)
+      }
+      if v > 1 {
+        abort "it is of version " + to_string(v) + ", and this configuration reads version 1"
+      }
+      . = line
+      .v = v
+      ."@timestamp" = parse_timestamp!(.ts, "%+")
+      # The document's own id, which the sink takes out of the line again:
+      # a digest of the line, or an alert's own id. A line read twice is
+      # then stored once.
+      .doc_id = sha2(raw)
+      # An alert has a signal, a request has none.
+      .log = "access"
+      if is_string(.signal) {
+        .log = "alert"
+        # The line to page on: the one that confirms a client.
+        .confirms = .level == "confirmed" && .from != "confirmed"
+        if is_string(.id) && .id != "" {
+          .doc_id = .id
+        }
+      }
+  # What was not understood is said, not sent: which file, and why. The
+  # line itself is not repeated here: it holds addresses and paths, and
+  # this goes wherever Vector's own output goes.
+  baitwire_not_read:
+    type: remap
+    inputs: [baitwire.dropped]
+    source: |
+      . = {
+        "not_sent": "a line of " + (string(.file) ?? "a log") + ": " + (string(.metadata.dropped.message) ?? "it is no line serve writes"),
+        "bytes": strlen(string(.message) ?? "")
+      }
+
+sinks:
+  siem:
+    type: elasticsearch
+    inputs: [baitwire]
+    endpoints: ["https://search.example:9200"] # yours
+    auth:
+      strategy: basic
+      user: baitwire # yours
+      password: "SECRET[siem.password]"
+    api_version: v8 # no type name in what is sent: OpenSearch and Elasticsearch 8 refuse one
+    mode: bulk
+    id_key: doc_id
+    bulk:
+      index: "baitwire-{{ log }}-%Y.%m.%d"
+    # How far Vector has read is noted only once the store has taken the
+    # lines: what was read and not yet delivered is read again after a stop.
+    acknowledgements:
+      enabled: true
+  not_read:
+    type: console
+    inputs: [baitwire_not_read]
+    target: stderr
+    encoding:
+      codec: json

@@ -1,0 +1,7 @@
+.env
+log
+tmp
+Dockerfile
+.dockerignore
+setup.sh
+run.sh

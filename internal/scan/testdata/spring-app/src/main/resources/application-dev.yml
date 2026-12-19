@@ -1,0 +1,3 @@
+jwt:
+  secret: ${JWT_SIGNING_KEY:dev-only}
+  ttl-seconds: ${JWT_TTL_SECONDS:3600}

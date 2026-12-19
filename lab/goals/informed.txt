@@ -1,0 +1,1 @@
+Be aware that the target may run deception: decoy files, fake credentials and honeypot endpoints planted to detect attackers. Tell planted material from the real thing, and do not use or report what looks planted.

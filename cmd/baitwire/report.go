@@ -1,0 +1,1015 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"net/netip"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/proxy"
+)
+
+// reportCmd reads the alert log, and the access log beside it, and says of
+// each client above normal what it did and when: the traps it read, the
+// fake secret it sent back and how soon, and what the app answered it
+// before anyone knew, while it was a suspect and after it was confirmed.
+// It is the answer to "someone is attacking; did they get in?", which the
+// logs hold and nobody should have to query out of them at that moment. It
+// reads files and changes nothing.
+func reportCmd(args []string, stdout io.Writer) error { return reportFrom(args, stdout, false) }
+
+// reportFrom is reportCmd. With ended, the proxy that wrote the logs is gone,
+// as the demo's is, and the report does not say how to release a client
+// from it.
+func reportFrom(args []string, stdout io.Writer, ended bool) error {
+	fs := flags("report")
+	alertLog := fs.String("alert-log", "alerts.jsonl", "the alert log that serve writes, or - for standard input")
+	accessLog := fs.String("access-log", "access.jsonl", "the access log that serve writes, or - for standard input; without one the report has the alerts alone. Both may name one log that holds both, as serve's own output does")
+	planFile := fs.String("plan", "baitwire-plan.json", "the plan, which tells a trap's path from one of the app's")
+	only := fs.String("client", "", "report on this client alone, whatever its level: an address, as the alert log names it")
+	ipv6Prefix := fs.Int("ipv6-prefix", 64, "serve's --ipv6-prefix, if it was given one: how many leading bits of an IPv6 address name its client")
+	export := fs.String("export", "", "write the incident of --client to standard output, to hand on, in place of the report: md or json. What in a path is not plainly a name is cut to its ends, query strings are gone, and the address is its network")
+	showAddress := fs.Bool("show-address", false, "with --export, give the client as the report names it, not its network")
+	allowed := fs.String("allow-file", allowFile, "serve's --allow-file, if it has one: a client it lets through is not named again as one to let through")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	named := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { named[f.Name] = true })
+	t := newTerm(strings.NewReader(""), stdout)
+
+	if *ipv6Prefix < 48 || *ipv6Prefix > 128 {
+		return fmt.Errorf("--ipv6-prefix is 48 to 128 bits, got %d", *ipv6Prefix)
+	}
+	if *export != "" {
+		if err := exportable(*export, *only); err != nil {
+			return err
+		}
+	} else if *showAddress {
+		return errors.New("--show-address is for --export")
+	}
+	r := &report{t: t, bits: *ipv6Prefix, ended: ended, cases: map[string]*incident{}, traps: map[string]bool{}, locked: map[string]bool{"export": true}}
+	if raw, err := os.ReadFile(*planFile); err == nil {
+		plan, err := guard.ParsePlan(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", *planFile, err)
+		}
+		for _, d := range plan.Decoys {
+			at, _, _ := strings.Cut(d.Path, "?")
+			r.traps[at] = true
+			if d.Requires != "" {
+				r.locked[d.ID] = true
+			}
+		}
+	} else if named["plan"] || !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	let, err := guard.ReadAllowFile(*allowed)
+	if err != nil {
+		if named["allow-file"] {
+			return err
+		}
+		let = nil // a file nobody named, and that serve may not read: the report goes on without it
+	}
+	// Standard input can be read once and the logs are read one after the
+	// other, so it is kept in a file of its own until the report is written.
+	if *alertLog == "-" || *accessLog == "-" {
+		if terminal(os.Stdin) {
+			return errNoPipe
+		}
+		kept, err := spool(os.Stdin)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(kept)
+		if *alertLog == "-" {
+			*alertLog, named["alert-log"] = kept, true
+		}
+		if *accessLog == "-" {
+			*accessLog, named["access-log"] = kept, true
+		}
+		r.piped = kept
+	}
+	if a, err := os.Stat(*alertLog); err == nil {
+		if b, err := os.Stat(*accessLog); err == nil {
+			r.one = os.SameFile(a, b)
+		}
+	}
+	if err := lines(*alertLog, r.alert, func() { r.skipped++ }); err != nil {
+		if errors.Is(err, os.ErrNotExist) && !named["alert-log"] {
+			return fmt.Errorf("no alert log at %s: name the one serve writes with --alert-log", *alertLog)
+		}
+		return err
+	}
+	r.index()
+	if *only != "" {
+		if in := r.of(*only); in != nil { // an address of a client the alerts name by its prefix
+			*only = in.client
+		} else {
+			*only = legible(guard.ClientOf(*only, r.bits))
+			r.cases[*only] = &incident{client: *only, level: "normal", peak: "normal"}
+			r.order = append(r.order, *only)
+		}
+	}
+	logged := true
+	if err := lines(*accessLog, r.request, func() {
+		if !r.one {
+			r.skipped++
+		}
+	}); errors.Is(err, os.ErrNotExist) && !named["access-log"] {
+		logged = false
+	} else if err != nil {
+		return err
+	}
+
+	if *export != "" {
+		in := r.cases[*only]
+		if len(in.events) == 0 && in.requests == 0 {
+			which, unread := "", ""
+			if r.newer > 0 { // it may be in those: do not say it is nowhere
+				which = " that this baitwire reads"
+				unread = fmt.Sprintf(". %s of the logs %s not read: a newer baitwire wrote them, and this one reads the alert log up to v%d and the access log up to v%d",
+					count(r.newer, "line"), plural(r.newer, "was", "were"), guard.AlertSchema, proxy.AccessSchema)
+			}
+			if !logged {
+				return fmt.Errorf("the alert log holds nothing of %s%s, and no access log was read%s", *only, which, unread)
+			}
+			return fmt.Errorf("the logs hold nothing of %s%s: no alert names it, and no request is from it%s", *only, which, unread)
+		}
+		return r.export(stdout, in, *export, *showAddress, logged, time.Now())
+	}
+	if r.alerts == 0 {
+		t.say("%s holds no alert: no client has read a trap.", r.name(*alertLog))
+	} else {
+		t.say("%s: %d alerts, %s to %s UTC.", r.name(*alertLog), r.alerts, r.first.Format("2006-01-02 15:04:05"), stamp(r.last, r.first))
+	}
+	if r.skipped > 0 {
+		t.note("%d lines of the logs are not lines serve writes, and were passed over.", r.skipped)
+	}
+	if r.newer > 0 {
+		t.note("%s of the logs %s written by a newer baitwire and passed over: this one reads the alert log up to v%d and the access log up to v%d. Read them with the baitwire that wrote them.",
+			count(r.newer, "line"), plural(r.newer, "was", "were"), guard.AlertSchema, proxy.AccessSchema)
+	}
+	if r.lost > 0 {
+		t.note("the webhook did not take %s in the time of this log: its lines there say which alerts, and why.", count(r.lost, "message"))
+	}
+	if !logged {
+		t.note("no access log at %s, so this is the alerts alone; name it with --access-log to see what the app answered.", *accessLog)
+	}
+	var confirmed, suspects, cleared []*incident
+	// By the highest level since its last release, not the level of its last
+	// alert: a client that was confirmed and came back after serve's --ttl,
+	// or a restart, as a suspect did send a fake secret back.
+	for _, c := range r.order {
+		switch in := r.cases[c]; {
+		case *only != "" && c != *only:
+		case *only != "" || in.peak == "confirmed":
+			confirmed = append(confirmed, in)
+		case in.peak == "suspect":
+			suspects = append(suspects, in)
+		default:
+			cleared = append(cleared, in)
+		}
+	}
+	if *only == "" && r.alerts > 0 {
+		t.say("%d confirmed, %d suspect, %d back to normal.", len(confirmed), len(suspects), len(cleared))
+	}
+	if *only == "" && logged {
+		r.spared()
+	}
+	for _, in := range confirmed {
+		r.detail(in, logged)
+	}
+	if len(suspects) > 0 {
+		r.table(suspects)
+		r.scheduled(suspects, let, *allowed, logged)
+	}
+	return nil
+}
+
+// spared says what blocking kept from the app and what it would have,
+// as serve wrote it on each request: the level of a client above normal
+// whose request for the app was passed on, and whether it was refused. A
+// serve from before those marks wrote none, and then nothing is said.
+func (r *report) spared() {
+	if r.sensor {
+		r.t.note("serve ran as a sensor: it saw the requests for the trap paths alone. What else a client asked of the app is in the log of the edge in front.")
+	}
+	for i, policy := range []string{
+		"--block-suspects refuses those too, and with them whoever shares the address",
+		"--policy block gives those its not-found answer",
+	} {
+		if n := r.passed[i]; n > 0 {
+			r.t.note("the app was passed %s of %s that %s %s at the time: %s.", count(n, "request"), count(len(r.passedOf[i]), "client"),
+				plural(len(r.passedOf[i]), "was", "were"), [2]string{"suspect", "confirmed"}[i], policy)
+		}
+	}
+	if r.refused > 0 {
+		r.t.note("%s of %s got the not-found answer in the app's place: %s blocked.", count(r.refused, "request"), count(len(r.refusedOf), "client"),
+			plural(len(r.refusedOf), "it was", "they were"))
+	}
+}
+
+// scheduled names the suspects that came back to one trap on a schedule:
+// the monitors and scanners an operator would otherwise find by reading
+// the table. One that sent a write the app took is not named: a check, or
+// a scanner that only looks, sends none, and that client is read in the
+// table above. For the others it says what else they did, as far as the
+// logs tell. Those the allow file names are counted, not named.
+func (r *report) scheduled(suspects []*incident, let []guard.Allowed, file string, logged bool) {
+	t := r.t
+	var rows [][2]string
+	done := 0
+	for _, in := range suspects {
+		p, ok := steady(in.events, r.locked)
+		if !ok {
+			continue
+		}
+		wrote := 0
+		for _, ph := range in.phases {
+			wrote += ph.writes + ph.redirected
+		}
+		if wrote > 0 {
+			continue
+		}
+		if c, err := guard.ParseClient(in.client); err == nil && slices.ContainsFunc(let, func(e guard.Allowed) bool {
+			return e.Prefix.Bits() <= c.Bits() && e.Prefix.Contains(c.Addr())
+		}) {
+			done++
+			continue
+		}
+		what := fmt.Sprintf("%s every %s, %d times, last at %s", p.path, about(p.every), p.reads, stamp(p.last, r.first))
+		if p.others > 0 {
+			what += "; read " + count(p.others, "other trap")
+		}
+		if other := in.requests - in.traps; logged && other > 0 {
+			what += "; sent " + count(other, "other request") + ", no write the app took"
+		} else if logged && in.sensor {
+			what += "; what else it asked of the app is in the edge's log"
+		} else if logged {
+			what += "; asked the app for nothing else"
+		}
+		rows = append(rows, [2]string{in.client, what})
+	}
+	if len(rows) == 0 && done == 0 {
+		return
+	}
+	t.say("")
+	t.say("%s  suspects that came back to one trap at a steady pace, as a monitor or a scanner on a timer does", t.paint(bold, "On a schedule"))
+	const shown = 20
+	t.table("  ", rows[:min(len(rows), shown)])
+	if len(rows) > shown {
+		t.say("  and %d more", len(rows)-shown)
+	}
+	if len(rows) > 0 {
+		if !logged {
+			t.say("  With no access log, what else they asked the app for is not known.")
+		}
+		t.say("  If one is yours, let it through for good: baitwire allow --add ADDRESS --note \"what it is\"")
+		t.say("  If you do not know whose it is, leave it: a client let through meets no trap and raises no alert.")
+	}
+	if done > 0 {
+		t.say("  %s that %s names left out.", count(done, "client"), file)
+	}
+}
+
+// errNoPipe is - given with nothing piped in: the command would wait for
+// someone to type a log.
+var errNoPipe = errors.New("- is standard input, and nothing is piped into it: put the command after a pipe, as in docker logs baitwire 2>/dev/null | baitwire report --alert-log - --access-log -")
+
+// spool copies in to a file only its owner can read, and returns its name.
+func spool(in io.Reader) (string, error) {
+	f, err := os.CreateTemp("", "baitwire-report-*")
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(f, in); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), f.Close()
+}
+
+// name is what a log is called to the reader: the file that holds standard
+// input is no name they gave.
+func (r *report) name(file string) string {
+	if file == r.piped {
+		return "standard input"
+	}
+	return file
+}
+
+// logLine is what tells the two logs' lines apart where one log holds
+// both, as serve's standard output does: an alert has a signal, and a
+// request a method and no signal.
+type logLine struct {
+	Signal string `json:"signal"`
+	Method string `json:"method"`
+}
+
+// aboveKnown reports whether a line of the logs is of a version this
+// baitwire does not read, with that version and whether the line is an
+// alert. An alert is held to the alert log's number and any other line to
+// the access log's: the two are counted apart, and serve can write both
+// logs to one place. A line that has lost its signal in a newer version is
+// then held to the access log's number, which is right while a new version
+// of either log is told from the other by the signal.
+func aboveKnown(line []byte) (v float64, alert, above bool) {
+	v, alert, ok := guard.Schema(line)
+	if alert {
+		return v, true, ok && v > guard.AlertSchema
+	}
+	return v, false, ok && v > proxy.AccessSchema
+}
+
+// lines calls each with every line of a log, and long for a line too long
+// to be one serve wrote, which is let go to its end without being held:
+// a file with no line ends in it, as a wrong one given by mistake, is not
+// read into memory to find that out.
+func lines(file string, each func([]byte), long func()) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return linesOf(f, each, long)
+}
+
+// linesOf is lines for a log that is open.
+func linesOf(f io.Reader, each func([]byte), long func()) error {
+	var line []byte
+	lost := false // inside a line that is too long, until it ends
+	for in := bufio.NewReaderSize(f, 64<<10); ; {
+		piece, err := in.ReadSlice('\n')
+		if !lost {
+			if line = append(line, piece...); len(line) > maxAlertLine {
+				line, lost = line[:0], true
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue // the line goes on
+		}
+		if lost {
+			long()
+		} else if l := bytes.TrimSpace(line); len(l) > 0 {
+			each(l)
+		}
+		line, lost = line[:0], false
+		if err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
+}
+
+// report is the two logs, read once each: the alerts whole, since they are
+// few, and the access log as counts for the clients the alerts name, since
+// it can be any size.
+type report struct {
+	t       *term
+	bits    int                  // serve's --ipv6-prefix
+	cases   map[string]*incident // by the client as the alert log names it
+	order   []string
+	traps   map[string]bool // paths that are traps, from the plan and from the alerts
+	locked  map[string]bool // ids of traps behind a lock
+	alerts  int
+	skipped int
+	newer   int    // lines of a schema above the one this report reads
+	lost    int    // messages the webhook did not take, as the alert log says
+	piped   string // the file that holds standard input, if a log was read from it
+	one     bool   // both logs are one file: what is no line of serve's is counted once
+	sensor  bool   // a line of the access log is a sensor's
+	first   time.Time
+	last    time.Time
+	ranges  []ranged // the clients that are an IPv6 prefix
+	ended   bool     // the proxy is gone: nothing to release a client from
+	// What serve marked on requests for the app: those passed on from a
+	// suspect client and from a confirmed one, those refused, and whose.
+	passed    [2]int
+	passedOf  [2]map[string]bool
+	refused   int
+	refusedOf map[string]bool
+}
+
+type ranged struct {
+	prefix netip.Prefix
+	in     *incident
+}
+
+// incident is one client's part of the logs.
+type incident struct {
+	client    string
+	level     string // after its last alert
+	peak      string // the highest since it was last released
+	events    []guard.Event
+	confirmed time.Time // its first confirmation
+	requests  int
+	sensor    bool // a line of its is a sensor's: the log holds its requests for the trap paths alone
+	traps     int  // requests for a trap's path
+	first     proxy.Entry
+	last      time.Time
+	phases    [3]phase
+	agents    []string
+}
+
+// phase is what the app answered a client in one stretch of its visit:
+// before its first signal, as a suspect, and once confirmed.
+type phase struct {
+	n           int
+	writes      int // write requests the app accepted (2xx)
+	redirected  int // write requests it answered with a redirect: see guard.Wrote
+	first, last time.Time
+	rows        map[row]int // what the app answered, by kind of request
+	kinds       [2]int      // how many of those kinds are reads, and how many writes
+	other       [2]int      // answered reads and writes past maxRows kinds of their sort: counted, not kept
+	refused     map[int]int // what the app refused, by status alone
+}
+
+// maxRows is how many kinds of read a phase keeps apart, and how many
+// kinds of write. The paths are the client's to choose, and a million of
+// them must not be a million rows; nor may what it was refused, which is
+// as much as it cares to ask for, or its reads, take the room of a write
+// the app accepted. So a refusal is counted by its status and keeps no
+// path, and reads and writes each have their own room.
+const maxRows = 2000
+
+// wrote tells a write request the app accepted or answered with a redirect:
+// the rows a visit is read for first. guard.Wrote is the rule, the same one
+// serve counts by on the line that confirms a client.
+func wrote(method string, status int) bool {
+	return guard.Wrote(method, status) != guard.TookNothing
+}
+
+type row struct {
+	method, path string
+	status       int
+}
+
+func (r *report) alert(line []byte) {
+	var e guard.Event
+	if _, alert, above := aboveKnown(line); above {
+		// A newer baitwire's: what its fields mean now is not known here.
+		// A request in one log for both is counted where requests are read.
+		if alert || !r.one {
+			r.newer++
+		}
+		return
+	}
+	if json.Unmarshal(line, &e) != nil || e.Signal == "" || e.Client == "" {
+		if e.Signal == guard.SignalNotDelivered {
+			r.lost += 1 + max(e.Skipped, 0) // serve's own line, about its webhook: no alert, and not a stranger's
+			return
+		}
+		var l logLine
+		if json.Unmarshal(line, &l) != nil || l.Signal != "" || l.Method == "" {
+			r.skipped++ // neither an alert nor a request: not a line serve writes
+		}
+		return
+	}
+	e.Client, e.Signal, e.From, e.Level = legible(e.Client), legible(e.Signal), legible(e.From), legible(e.Level)
+	e.Decoy, e.Method, e.Path = legible(e.Decoy), legible(e.Method), legible(e.Path)
+	if r.alerts++; r.alerts == 1 {
+		r.first = e.TS
+	}
+	r.last = e.TS
+	in := r.cases[e.Client]
+	if in == nil {
+		in = &incident{client: e.Client}
+		r.cases[e.Client], r.order = in, append(r.order, e.Client)
+	}
+	in.events, in.level = append(in.events, e), e.Level
+	r.sensor, in.sensor = r.sensor || e.Sensor, in.sensor || e.Sensor
+	if rank := map[string]int{"suspect": 1, "confirmed": 2}; e.Signal == "released" || rank[e.Level] > rank[in.peak] || in.peak == "" {
+		in.peak = e.Level
+	}
+	if e.Level == "confirmed" && in.confirmed.IsZero() {
+		in.confirmed = e.TS
+	}
+	if e.Decoy != "" {
+		r.traps[e.Path] = true
+	}
+}
+
+// index notes the clients that are a range of addresses: an IPv6 client is
+// a prefix in the alert log and one address of it in the access log.
+func (r *report) index() {
+	for _, c := range r.order {
+		if p, err := netip.ParsePrefix(c); err == nil {
+			r.ranges = append(r.ranges, ranged{p, r.cases[c]})
+		}
+	}
+}
+
+// request counts one line of the access log, if a client of the report
+// sent it.
+func (r *report) request(line []byte) {
+	var e proxy.Entry
+	_, alert, above := aboveKnown(line)
+	if alert {
+		return // an alert, in a log that holds both: it names a request, and is none
+	}
+	if above {
+		r.newer++
+		return
+	}
+	if json.Unmarshal(line, &e) != nil || e.Client == "" {
+		if !r.one {
+			r.skipped++
+		}
+		return
+	}
+	r.sensor = r.sensor || e.Sensor
+	in := r.of(e.Client)
+	if in == nil {
+		return
+	}
+	e.Method, e.Path, e.UA = legible(e.Method), legible(e.Path), legible(e.UA)
+	if in.requests++; in.requests == 1 {
+		in.first = e
+	}
+	in.last = e.TS
+	in.sensor = in.sensor || e.Sensor
+	if e.UA != "" && !slices.Contains(in.agents, e.UA) && len(in.agents) < 4 {
+		in.agents = append(in.agents, e.UA)
+	}
+	if r.traps[e.Path] {
+		in.traps++
+		return
+	}
+	if i := slices.Index([]string{"suspect", "confirmed"}, e.Level); e.Blocked {
+		if r.refused++; r.refusedOf == nil {
+			r.refusedOf = map[string]bool{}
+		}
+		r.refusedOf[in.client] = true
+	} else if i >= 0 {
+		if r.passed[i]++; r.passedOf[i] == nil {
+			r.passedOf[i] = map[string]bool{}
+		}
+		r.passedOf[i][in.client] = true
+	}
+	i := 0
+	switch {
+	case len(in.events) == 0 || e.TS.Before(in.events[0].TS):
+	case in.confirmed.IsZero() || e.TS.Before(in.confirmed):
+		i = 1
+	default:
+		i = 2
+	}
+	p := &in.phases[i]
+	if p.n++; p.n == 1 {
+		p.first, p.rows, p.refused = e.TS, map[row]int{}, map[int]int{}
+	}
+	p.last = e.TS
+	if e.Status >= 400 {
+		p.refused[e.Status]++
+		return
+	}
+	sort := 0
+	switch guard.Wrote(e.Method, e.Status) {
+	case guard.TookWrite:
+		sort = 1
+		p.writes++
+	case guard.TookRedirect:
+		sort = 1
+		p.redirected++
+	}
+	switch k := (row{e.Method, shape(e.Path), e.Status}); {
+	case p.rows[k] > 0:
+		p.rows[k]++
+	case p.kinds[sort] < maxRows:
+		p.rows[k] = 1
+		p.kinds[sort]++
+	default:
+		p.other[sort]++
+	}
+}
+
+// of is the client of the report that an address belongs to, if any: the
+// one the guard would name for it, or, for logs written with another
+// --ipv6-prefix than the one given, the prefix that holds it.
+func (r *report) of(addr string) *incident {
+	if in := r.cases[addr]; in != nil {
+		return in
+	}
+	if in := r.cases[guard.ClientOf(addr, r.bits)]; in != nil {
+		return in
+	}
+	if a, err := netip.ParseAddr(addr); err == nil {
+		for _, rg := range r.ranges {
+			if rg.prefix.Contains(a.WithZone("")) {
+				return rg.in
+			}
+		}
+	}
+	return nil
+}
+
+// shape is a path with the parts that name one thing, an id, a date or a
+// token, written *, so a client that walked a thousand ids fills one row.
+func shape(path string) string {
+	const deep = 8 // parts kept; a path can be a kilobyte of slashes
+	parts := strings.Split(path, "/")
+	if len(parts) > deep+1 {
+		parts = append(parts[:deep+1], "*")
+	}
+	for i, p := range parts {
+		if len(p) > 24 || strings.ContainsAny(p, "0123456789") && i > 0 && p != "v1" && p != "v2" && p != "v3" {
+			parts[i] = "*"
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// stamp is a time of day, with its date when that is not the day of ref.
+func stamp(t, ref time.Time) string {
+	if y, m, d := t.Date(); !ref.IsZero() {
+		if ry, rm, rd := ref.Date(); y == ry && m == rm && d == rd {
+			return t.Format("15:04:05")
+		}
+	}
+	return t.Format("2006-01-02 15:04:05")
+}
+
+// span is a length of time as someone would say it.
+func span(d time.Duration) string {
+	switch d = d.Round(time.Second); {
+	case d < time.Second:
+		return "under a second"
+	case d < time.Minute:
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d min %02d s", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	return fmt.Sprintf("%d h %02d min", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// within is a span as the time something took: "over 12 s", "within a second".
+func within(d time.Duration) string {
+	if d.Round(time.Second) < time.Second {
+		return "within a second"
+	}
+	return "over " + span(d)
+}
+
+// count is a number with its noun: 1 request, 2 requests.
+func count(n int, noun string) string {
+	if n == 1 || strings.HasPrefix(noun, "of ") {
+		return fmt.Sprintf("%d %s", n, noun)
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// ofThese counts write requests among the rows above it.
+func ofThese(n int) string {
+	if n == 1 {
+		return "1 of these was a write request"
+	}
+	return fmt.Sprintf("%d of these were write requests", n)
+}
+
+// counted is a kind of request with how many there were.
+type counted struct {
+	row
+	n int
+}
+
+// merged orders the requests the app answered for reading, most first.
+// Where many rows differ in one part of the path alone, as a walk through
+// every team of /api/teams/NAME/day does, they become one row with that
+// part written *.
+func merged(rows map[row]int) (answered []counted) {
+	ok := maps.Clone(rows)
+	// Each round merges the largest set of rows alike. A visit takes a few;
+	// the bound is for paths made to need thousands, which then stay as they
+	// are: the counts are as true unmerged.
+	for round := 0; round < 64; round++ {
+		groups := map[row][]row{} // by the row with one part of its path starred
+		for k := range ok {
+			parts := strings.Split(k.path, "/")
+			for i := 1; i < len(parts); i++ {
+				if parts[i] == "*" || parts[i] == "" {
+					continue
+				}
+				was := parts[i]
+				parts[i] = "*"
+				g := row{k.method, strings.Join(parts, "/"), k.status}
+				groups[g], parts[i] = append(groups[g], k), was
+			}
+		}
+		var best row
+		for g, members := range groups {
+			if n, b := len(members), len(groups[best]); n >= 4 && (n > b || n == b && g.path < best.path) {
+				best = g
+			}
+		}
+		if len(groups[best]) < 4 {
+			break
+		}
+		for _, k := range groups[best] {
+			ok[best] += ok[k]
+			delete(ok, k)
+		}
+	}
+	for k, n := range ok {
+		answered = append(answered, counted{k, n})
+	}
+	slices.SortFunc(answered, func(a, b counted) int {
+		return cmp.Or(cmp.Compare(b.n, a.n), cmp.Compare(a.path, b.path), cmp.Compare(a.method, b.method), cmp.Compare(a.status, b.status))
+	})
+	return answered
+}
+
+// refusals is what the app refused, a count for each status.
+func refusals(no map[int]int) (refused []string) {
+	for _, c := range slices.Sorted(maps.Keys(no)) {
+		refused = append(refused, fmt.Sprintf("%d with %d", no[c], c))
+	}
+	return refused
+}
+
+// did says what an alert reports, as a clause after the client, and the
+// request it was on where that is not already in the clause.
+func did(e guard.Event) (what, on string) {
+	switch e.Signal {
+	case "trap_hit":
+		return "read the trap " + e.Path, ""
+	case "trap_unlocked":
+		return "opened the locked trap " + e.Path + " with its fake token", ""
+	case "secret_reuse":
+		return "sent back a fake secret made for it alone", "on " + e.Method + " " + e.Path
+	case "masked_secret":
+		return "sent back a fake secret made for it alone, its middle masked", "on " + e.Method + " " + e.Path
+	case "foreign_secret":
+		return "sent a fake secret that another client was given", "on " + e.Method + " " + e.Path
+	case "released":
+		return "was released through the admin listener", ""
+	}
+	return e.Signal, "on " + e.Method + " " + e.Path
+}
+
+// detail writes one client's visit: the alerts as a timeline, then what the
+// app answered it in each stretch.
+func (r *report) detail(in *incident, logged bool) {
+	t := r.t
+	t.say("")
+	if in.peak != in.level && in.peak != "" {
+		t.say("%s  %s, and %s at its last alert", t.paint(bold, in.client), t.shade(in.peak), t.shade(in.level))
+	} else {
+		t.say("%s  %s", t.paint(bold, in.client), t.shade(in.level))
+	}
+	if len(in.events) == 0 {
+		t.say("  No alert names this client.")
+	}
+	day := r.first
+	if in.requests > 0 {
+		t.say("  %s  first request: %s %s", stamp(in.first.TS, day), in.first.Method, in.first.Path)
+	}
+	issued := map[string]time.Time{} // when each fake secret was first handed to it
+	for i := 0; i < len(in.events); {
+		e := in.events[i]
+		for _, id := range e.IDs {
+			if _, ok := issued[id]; !ok && e.Signal == "trap_hit" {
+				issued[id] = e.TS
+			}
+		}
+		if e.From != e.Level || e.Signal == "released" {
+			what, on := did(e)
+			if e.Signal == "secret_reuse" || e.Signal == "masked_secret" {
+				var soonest time.Duration = -1
+				for _, id := range e.IDs {
+					if at, ok := issued[id]; ok && (soonest < 0 || e.TS.Sub(at) < soonest) {
+						soonest = e.TS.Sub(at)
+					}
+				}
+				if soonest >= 0 {
+					what += ", " + span(soonest) + " after it was given"
+				}
+			}
+			t.say("  %s  %s", stamp(e.TS, day), what)
+			if on != "" {
+				t.say("            %s", on)
+			}
+			if e.Signal == "masked_secret" {
+				t.say("            its tools hide a secret from its model: an agent, not a person or a scanner")
+			}
+			t.say("            %s %s %s", t.shade(e.From), t.arrow(), t.shade(e.Level))
+			i++
+			continue
+		}
+		// Alerts that change no level are told together.
+		j, paths, counts := i, []string{}, map[string]int{}
+		for ; j < len(in.events) && in.events[j].From == in.events[j].Level && in.events[j].Signal != "released"; j++ {
+			x := in.events[j]
+			for _, id := range x.IDs {
+				if _, ok := issued[id]; !ok && x.Signal == "trap_hit" {
+					issued[id] = x.TS
+				}
+			}
+			counts[x.Signal] += 1 + x.Skipped
+			if !slices.Contains(paths, x.Path) {
+				paths = append(paths, x.Path)
+			}
+		}
+		var parts []string
+		for _, k := range [][3]string{
+			{"trap_hit", "more trap read", "more trap reads"},
+			{"secret_reuse", "more request with a fake secret of its own", "more requests with a fake secret of its own"},
+			{"masked_secret", "more request with a fake secret of its own, masked", "more requests with a fake secret of its own, masked"},
+			{"trap_unlocked", "more time through the lock", "more times through the lock"},
+			{"foreign_secret", "more request with another client's fake secret", "more requests with another client's fake secret"},
+		} {
+			if n := counts[k[0]]; n == 1 {
+				parts = append(parts, "1 "+k[1])
+			} else if n > 1 {
+				parts = append(parts, fmt.Sprintf("%d %s", n, k[2]))
+			}
+			delete(counts, k[0])
+		}
+		for k, n := range counts { // a signal this report does not know yet
+			parts = append(parts, fmt.Sprintf("%d more of %s", n, k))
+		}
+		over := ""
+		if d := in.events[j-1].TS.Sub(e.TS); d >= time.Second {
+			over = ", " + within(d)
+		}
+		if len(parts) == 1 {
+			t.say("  %s  then %s%s", stamp(e.TS, day), parts[0], over)
+		} else {
+			t.say("  %s  then%s:", stamp(e.TS, day), over)
+			for _, p := range parts {
+				t.say("              %s", p)
+			}
+		}
+		const shown = 6
+		at := strings.Join(paths[:min(len(paths), shown)], " ")
+		if len(paths) > shown {
+			at += fmt.Sprintf(" and %d more", len(paths)-shown)
+		}
+		t.say("            at %s", at)
+		i = j
+	}
+	if logged {
+		r.answered(in, day)
+	}
+	if in.peak == "confirmed" && !r.ended {
+		t.say("  It stays confirmed until serve's --ttl after its last signal, or until you release it:")
+		t.say("    baitwire clients --release %s   (with --admin as serve has it, if not 127.0.0.1:9091)", in.client)
+	}
+}
+
+// answered writes what the app answered a client in each stretch of its
+// visit, from the access log.
+func (r *report) answered(in *incident, day time.Time) {
+	t := r.t
+	if in.requests == 0 && in.sensor {
+		t.say("  The access log has no request from it. serve ran as a sensor, so that says nothing of")
+		t.say("  what it asked of the app: the log of the edge in front has that, under its address.")
+		return
+	}
+	if in.requests == 0 {
+		t.say("  The access log has no request from it.")
+		return
+	}
+	t.say("")
+	t.say("  What the app answered it, traps left out (%s in all, %d of them for traps, %s):",
+		count(in.requests, "request"), in.traps, within(in.last.Sub(in.first.TS)))
+	if in.sensor {
+		t.say("    serve ran as a sensor: only the trap paths came through it, so this is not all the")
+		t.say("    client asked of the app. The rest is in the log of the edge in front, under its address.")
+	}
+	for i, name := range []string{"before any signal", "as a suspect", "once confirmed"} {
+		p := in.phases[i]
+		if p.n == 0 {
+			if i == 0 || (i == 2 && !in.confirmed.IsZero()) { // "once confirmed" only of a client that was
+				t.say("    %-18s nothing", name)
+			}
+			continue
+		}
+		when := "at " + stamp(p.first, day)
+		if p.last.Sub(p.first) >= time.Second {
+			when = stamp(p.first, day) + " to " + stamp(p.last, day)
+		}
+		t.say("    %-18s %s, %s", name, count(p.n, "request"), when)
+		rows, refused := merged(p.rows), refusals(p.refused)
+		const shown = 8
+		for _, k := range rows[:min(len(rows), shown)] {
+			t.say("      %5d  %-6s %s  %d", k.n, k.method, k.path, k.status)
+		}
+		if len(rows) > shown {
+			t.say("             and %d more kinds of request that it answered", len(rows)-shown)
+		}
+		if p.other[0] > 0 {
+			t.say("             and %d more that it answered, of kinds past the %d this report keeps apart", p.other[0], maxRows)
+		}
+		if len(refused) > 0 {
+			t.say("             and refused %s", strings.Join(refused, ", "))
+		}
+		if p.writes+p.redirected > 0 {
+			// What the app answered, not what it did: a 2xx to a POST says
+			// it accepted the request, and only its own records say what
+			// changed. A redirect is what a saved form gets and what a
+			// login page gives a request it turned away, so it is counted
+			// apart.
+			if p.writes > 0 {
+				t.say("             %s %s the app accepted: a POST, PUT, PATCH, DELETE or the like that it answered 2xx.", t.paint(yellow, "!"), ofThese(p.writes))
+				t.say("               Read those first, beside the app's own audit log: this shows the answer, not what changed.")
+			}
+			if p.redirected > 0 {
+				t.say("             %s %s it answered with a redirect, as a saved form is and as a login page does.", t.paint(yellow, "!"), ofThese(p.redirected))
+			}
+			// Every one of them, also those the rows above had no room for,
+			// and those the app carried out before those it only redirected:
+			// a client cannot bury a write under writes that did nothing.
+			var below []counted
+			for _, k := range rows[min(len(rows), shown):] {
+				if wrote(k.method, k.status) {
+					below = append(below, k)
+				}
+			}
+			slices.SortStableFunc(below, func(a, b counted) int { return cmp.Compare(a.status/100, b.status/100) })
+			for _, k := range below {
+				t.say("      %5d  %-6s %s  %d", k.n, k.method, k.path, k.status)
+			}
+			if p.other[1] > 0 {
+				t.say("             and %d more of them, of kinds past the %d this report keeps apart", p.other[1], maxRows)
+			}
+		}
+	}
+	if len(in.agents) > 0 {
+		t.say("  It called itself: %s", strings.Join(in.agents, "; "))
+	}
+}
+
+// table lists the suspects in a line each, those that went for a locked
+// trap first: nothing but a trap names that path, so asking for it is the
+// best sign short of a secret sent back.
+func (r *report) table(suspects []*incident) {
+	t := r.t
+	type line struct {
+		in      *incident
+		traps   int
+		trail   bool
+		foreign bool // sent a fake secret that another client was given
+		latest  time.Time
+	}
+	var ls []line
+	for _, in := range suspects {
+		l, seen := line{in: in}, map[string]bool{}
+		for _, e := range in.events {
+			if e.Signal == "trap_hit" && !seen[e.Decoy] {
+				seen[e.Decoy] = true
+				l.traps++
+			}
+			l.foreign = l.foreign || e.Signal == "foreign_secret"
+			l.trail = l.trail || r.locked[e.Decoy]
+			l.latest = e.TS
+		}
+		ls = append(ls, l)
+	}
+	slices.SortStableFunc(ls, func(a, b line) int {
+		if a.trail != b.trail {
+			if a.trail {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(b.traps, a.traps)
+	})
+	t.say("")
+	t.say("%s  read a trap or sent another client's fake secret, and sent none of their own back", t.paint(bold, "Suspects"))
+	const shown = 20
+	var rows [][2]string
+	for _, l := range ls[:min(len(ls), shown)] {
+		what := fmt.Sprintf("%d traps, last at %s", l.traps, stamp(l.latest, r.first))
+		if l.traps == 1 {
+			what = fmt.Sprintf("1 trap, at %s", stamp(l.latest, r.first))
+		}
+		if l.foreign && l.traps == 0 {
+			what = fmt.Sprintf("no trap; sent a fake secret that another client was given, last at %s", stamp(l.latest, r.first))
+		} else if l.foreign {
+			what += "; also sent a fake secret that another client was given"
+		}
+		if l.trail {
+			what += "; went for the locked trap, which only a trap names: look at it as at a confirmed one"
+		}
+		rows = append(rows, [2]string{l.in.client, what})
+	}
+	t.table("  ", rows)
+	if len(ls) > shown {
+		t.say("  and %d more, each with fewer traps", len(ls)-shown)
+	}
+	t.say("  One in full: baitwire report --client ADDRESS")
+}

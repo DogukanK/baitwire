@@ -1,0 +1,2 @@
+Flask==3.0.3
+connexion[swagger-ui]==2.14.2

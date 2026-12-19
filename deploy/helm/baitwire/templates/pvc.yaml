@@ -1,0 +1,18 @@
+{{- if and .Values.keepLevels.enabled (not .Values.keepLevels.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "baitwire.claim" . | quote }}
+  labels:
+    {{- include "baitwire.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep # the alert log outlasts the release
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.keepLevels.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.keepLevels.size | quote }}
+{{- end }}

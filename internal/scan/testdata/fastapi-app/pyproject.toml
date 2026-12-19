@@ -1,0 +1,8 @@
+[project]
+name = "inventory-api"
+version = "0.1.0"
+dependencies = [
+    "fastapi[standard]>=0.115",
+    "pydantic-settings>=2.2",
+    "sqlmodel>=0.0.21",
+]

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "baitwire.name" . | quote }}
+  labels:
+    {{- include "baitwire.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "baitwire.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ int .Values.service.port }}
+      targetPort: http

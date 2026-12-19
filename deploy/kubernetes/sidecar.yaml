@@ -1,0 +1,199 @@
+# baitwire as a sidecar: in the app's own pod, in front of the app.
+#
+# The Service points at baitwire's port, so every request passes it, and
+# baitwire asks the app on the pod's loopback. Each pod's baitwire keeps its
+# own levels, as each instance does.
+#
+# The admin listener is on a socket file, not on a loopback address: the
+# pod's loopback is the app's too, and the listener has no password, so
+# whatever can make the app send a request of its choosing could list the
+# clients and release a blocked one. The socket lies in a volume that only
+# baitwire's container mounts: the app shares the pod's network, not that
+# folder. `baitwire health` and `baitwire clients` are run in baitwire's
+# container:
+#
+#   kubectl exec deploy/shop -c baitwire -- /baitwire clients --admin unix:/run/baitwire/admin/admin.sock
+#
+# The metrics have no port in this layout. The chart gives baitwire a pod
+# of its own, and a loopback with it.
+#
+# The plan and the secret are the two files `baitwire scan` wrote:
+#
+#   kubectl create configmap baitwire-plan --from-file=plan.json=baitwire-plan.json
+#   kubectl create secret generic baitwire --from-file=secret=baitwire-secret
+#   kubectl apply -f sidecar.yaml
+#
+# What to change is marked CHANGE. docs/deploy.md#on-kubernetes says what
+# each part is for, and deploy/helm/baitwire is the other way to run it: as
+# a Deployment of its own in front of the app's Service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shop
+  template:
+    metadata:
+      labels:
+        app: shop
+    spec:
+      # The wait before baitwire stops, then the 30 s serve gives requests in flight.
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        # baitwire reads the secret through the pod's group: the Secret's
+        # files are given to it, with the mode below. If your pod has an
+        # fsGroup already, keep yours: baitwire reads through whichever it
+        # is. If it has none, know what one does to the app: its volumes
+        # are given to this group too, and a Secret file of mode 0400
+        # becomes 0440, which an SSH or a Postgres key is refused for.
+        fsGroup: 65532
+      containers:
+        - name: app
+          image: your-app:1.0 # CHANGE
+          # Have the app listen on 127.0.0.1:3000 alone. If it listens on
+          # every interface, another pod can ask it at the pod's address,
+          # around baitwire: the NetworkPolicy below closes that.
+          #
+          # The same wait as baitwire's below: both are told to stop at the
+          # same moment, and baitwire still passes requests on meanwhile.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+        - name: baitwire
+          image: ghcr.io/dogukank/baitwire:v0.1.0
+          args:
+            - serve
+            - --listen
+            - ":8080"
+            - --upstream
+            - http://127.0.0.1:3000 # CHANGE: the app's port
+            - --plan
+            - /etc/baitwire/plan/plan.json
+            - --secret-file
+            - /etc/baitwire/secret/secret
+            - --alert-log
+            - "-"
+            - --access-log
+            - "-"
+            - --public-url
+            - https://shop.example # CHANGE: the address clients reach the site at
+            - --trusted-proxies
+            - 10.244.0.0/16 # CHANGE: where the ingress controller's pods get their addresses
+            # The volume itself is for every user to write to, and serve
+            # takes no such folder for its socket: it makes one of its own
+            # in it, admin, for its user and group.
+            - --admin
+            - unix:/run/baitwire/admin/admin.sock
+          # The port has a name no app's port has. The Service and the
+          # NetworkPolicy below go by it, and a name the app's container
+          # has too, as http, would send them to the app, around baitwire.
+          ports:
+            - name: baitwire
+              containerPort: 8080
+          # serve waits up to two minutes for the app before it listens.
+          startupProbe:
+            exec:
+              command: [/baitwire, health, --alive, --admin, "unix:/run/baitwire/admin/admin.sock"]
+            periodSeconds: 2
+            timeoutSeconds: 5 # health itself gives serve 3 s
+            failureThreshold: 90
+          # Only a serve that does not answer fails the check: an app that
+          # is down is not mended by a new baitwire.
+          livenessProbe:
+            exec:
+              command: [/baitwire, health, --alive, --admin, "unix:/run/baitwire/admin/admin.sock"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            tcpSocket:
+              port: baitwire
+            periodSeconds: 5
+          # A pod that is told to stop is still sent requests for a moment.
+          # serve closes its listener at once, so wait first (the kubelet's
+          # own sleep, Kubernetes 1.30 and later: the image has none).
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: baitwire-plan
+              mountPath: /etc/baitwire/plan
+              readOnly: true
+            - name: baitwire-secret
+              mountPath: /etc/baitwire/secret
+              readOnly: true
+            # For the admin listener's socket. No other container mounts
+            # it, and that is what keeps the app from the socket: the
+            # pod's group above is the app's group too.
+            - name: baitwire-admin
+              mountPath: /run/baitwire
+      volumes:
+        - name: baitwire-plan
+          configMap:
+            name: baitwire-plan
+        - name: baitwire-secret
+          secret:
+            secretName: baitwire
+            defaultMode: 0440 # baitwire refuses a secret that others can read
+        - name: baitwire-admin
+          # In memory, and not only because a socket needs no disk: that
+          # volume is sticky, as /tmp is, so nobody else could move aside
+          # the folder serve makes in it. The one on disk is not, and
+          # serve refuses to keep its socket there.
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+spec:
+  selector:
+    app: shop
+  ports:
+    - name: http
+      port: 80
+      targetPort: baitwire # baitwire's port, not the app's
+---
+# Of the cluster's pods, only the ingress controller's may connect, and only
+# to baitwire's port. A pod's address lies in the range --trusted-proxies
+# names, so without this any pod in the cluster can ask baitwire with an
+# X-Forwarded-For of its own making: pass for any visitor, and get that
+# visitor blocked. It also closes the app's port to other pods, should the
+# app listen on every interface. A namespace selector lets in every pod of
+# that namespace: add a podSelector beside it where the controller shares
+# its namespace. A policy does not keep out the pod's own node, and a
+# controller on the node's network is matched by no selector: name the
+# nodes' addresses with an ipBlock. It needs a network plugin that enforces
+# NetworkPolicy; not every one does, and one that does not gives no error.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shop
+spec:
+  podSelector:
+    matchLabels:
+      app: shop
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress # CHANGE: the ingress controller's namespace
+      ports:
+        - port: baitwire

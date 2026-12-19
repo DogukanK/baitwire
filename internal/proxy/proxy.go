@@ -1,0 +1,392 @@
+// Package proxy is the forwarding reverse proxy and the access log around
+// it. On its own it changes nothing a client can see.
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// AccessSchema is the version of the access log's lines, the v each
+// carries, counted apart from the alert log's and by the same rule: a
+// field may be added under one number, and the number rises when a field
+// goes, is renamed, or comes to mean or hold something else.
+const AccessSchema = 1
+
+// Entry is one access-log line.
+type Entry struct {
+	V      int       `json:"v"` // AccessSchema: the first field of every line
+	TS     time.Time `json:"ts"`
+	Client string    `json:"client"`
+	Method string    `json:"method"`
+	Path   string    `json:"path"`
+	// Query is the query string with each value replaced by *, unless
+	// the log was asked to keep values: see names.
+	Query  string `json:"query"`
+	Status int    `json:"status"`
+	Bytes  int64  `json:"bytes"`
+	DurMS  int64  `json:"dur_ms"`
+	UA     string `json:"ua"`
+	// Aborted marks an answer cut off midway: the app's body ended early
+	// or the client went away. Bytes is what was sent before.
+	Aborted bool `json:"aborted,omitempty"`
+	// Level is the level of a client above normal when its request for
+	// the app was passed on or refused, and Blocked says it was refused:
+	// the answer is baitwire's copy of the app's not-found answer. A
+	// request a trap answered has neither.
+	Level   string `json:"level,omitempty"`
+	Blocked bool   `json:"blocked,omitempty"`
+	// Sensor marks a line of a serve that an edge sends the trap paths
+	// alone: the client's other requests went to the app past this log.
+	Sensor bool `json:"sensor,omitempty"`
+}
+
+type recorder struct {
+	http.ResponseWriter
+	head     bool // Go's server takes a HEAD answer's body but sends none of it
+	status   int
+	bytes    int64
+	noAnswer bool // the app gave no answer: the 502 is Forward's own
+	level    string
+	blocked  bool
+	sensor   bool
+}
+
+// Sensor marks every request's access-log line as a sensor's: the log of a
+// serve that sees the trap paths alone does not hold what else a client
+// asked of the app, and whoever reads it must be able to tell.
+func Sensor(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+			rec.sensor = true
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// Mark notes on a request's access-log line the level of a client above
+// normal whose request for the app was passed on, or refused in the app's
+// place: blocked. Without an access log it does nothing.
+func Mark(r *http.Request, level string, blocked bool) {
+	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+		rec.level, rec.blocked = level, blocked
+	}
+}
+
+// NoAnswer says whether the answer a request under Logged got was Forward's
+// own 502, made because the app gave none.
+func NoAnswer(r *http.Request) bool {
+	rec, ok := r.Context().Value(recorderKey{}).(*recorder)
+	return ok && rec.noAnswer
+}
+
+func (r *recorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *recorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	n, err := r.ResponseWriter.Write(p)
+	if !r.head {
+		r.bytes += int64(n)
+	}
+	return n, err
+}
+
+// Unwrap lets http.ResponseController reach Flush and Hijack on the real
+// writer, which streaming and protocol upgrades need.
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+type recorderKey struct{}
+
+// Transport carries requests to the app as the client sent them. Go's
+// default asks for gzip when the client did not, then hands back the body
+// decompressed under the compressed answer's headers, a weak ETag and no
+// length; this one asks only for what the client asked for. The default also
+// keeps two idle connections to a host, which is one app here: at a hundred
+// requests at a time nearly each one opened a connection of its own, until
+// the machine would run out of ports. An idle one goes after a second, before
+// the app closes it (gunicorn after two, Node.js after five): a POST sent
+// just as it does is lost, since Go sends only a request without a body
+// again. And the app is asked directly, not through the proxy the
+// environment may name, which would get every visitor's cookies.
+var Transport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableCompression = true
+	t.MaxIdleConns, t.MaxIdleConnsPerHost = 1000, 1000
+	t.IdleConnTimeout = time.Second
+	t.Proxy = nil
+	return t
+}()
+
+// again sends a request once more that failed because another client went
+// away. Go's transport lets the next request have a connection just before
+// it hands over an answer without a body, and a client that leaves in that
+// instant has the connection closed under the next one. That request then
+// fails with the other's "context canceled", though its own client is there.
+// Only a read without a body is sent again: of any other the app may have
+// had the first.
+type again struct{ next http.RoundTripper }
+
+func (a again) RoundTrip(r *http.Request) (*http.Response, error) {
+	read := (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions) && (r.Body == nil || r.Body == http.NoBody)
+	for tries := 1; ; tries++ {
+		res, err := a.next.RoundTrip(r)
+		if !errors.Is(err, context.Canceled) || r.Context().Err() != nil || !read || tries == 3 {
+			return res, err
+		}
+	}
+}
+
+// buffers lends the proxy the space it copies answers through, which it
+// would otherwise make anew for each one.
+type buffers struct{ sync.Pool }
+
+func (b *buffers) Get() []byte  { return *b.Pool.Get().(*[]byte) }
+func (b *buffers) Put(p []byte) { b.Pool.Put(&p) }
+
+// failures logs why the app gave no answer, at most once in ten seconds.
+type failures struct {
+	mu   sync.Mutex
+	last time.Time
+	more int
+}
+
+func (f *failures) log(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if time.Since(f.last) < 10*time.Second {
+		f.more++
+		return
+	}
+	log.Printf("answered 502: %v (%d more since the last such line)", err, f.more)
+	f.last, f.more = time.Now(), 0
+}
+
+// signsInConnection reports a request whose credentials sign in the
+// connection it comes on, and with it whatever is sent there next.
+func signsInConnection(r *http.Request) bool {
+	return slices.ContainsFunc(r.Header.Values("Authorization"), func(v string) bool {
+		scheme, _, _ := strings.Cut(strings.TrimSpace(v), " ")
+		return strings.EqualFold(scheme, "NTLM") || strings.EqualFold(scheme, "Negotiate")
+	})
+}
+
+// Forward returns a handler that sends every request to upstream unchanged,
+// but for an upgrade to anything other than a WebSocket: after the switch,
+// h2c and the like would carry requests to the app that the guard never
+// sees, so the app gets the request without the upgrade and answers it.
+func Forward(upstream *url.URL) http.Handler {
+	var failed failures
+	base := strings.TrimSuffix(upstream.EscapedPath(), "/")
+	rp := &httputil.ReverseProxy{
+		Transport:  again{Transport},
+		BufferPool: &buffers{sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}},
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			// The target goes on as sent. ReverseProxy has dropped what it could
+			// not parse of the query, as in ?q=a;b, and sorted the rest; and a
+			// path with a character Go would escape is written anew, a%2Fb as a/b.
+			// Only a space, which HTTP/2 lets a target hold, is escaped: it would
+			// end the target in an HTTP/1 request line. (Go has refused control
+			// characters before this.)
+			pr.Out.URL.RawQuery = strings.ReplaceAll(pr.In.URL.RawQuery, " ", "%20")
+			pr.SetURL(upstream)
+			if sent, _, _ := strings.Cut(pr.In.RequestURI, "?"); strings.HasPrefix(sent, "/") && sent != pr.In.URL.EscapedPath() && !strings.HasPrefix(base+sent, "//") {
+				pr.Out.URL.Opaque = base + strings.ReplaceAll(sent, " ", "%20")
+			}
+			pr.Out.Close = signsInConnection(pr.In) // no other client's request may follow on that connection
+			// The app learns the client's address as behind any proxy; whatever
+			// the client wrote in these headers itself is dropped, also under the
+			// names PHP, WSGI and Rack take for the same, as X_Forwarded_For.
+			pr.SetXForwarded()
+			for k := range pr.Out.Header {
+				if strings.Contains(k, "_") {
+					switch strings.ToLower(strings.ReplaceAll(k, "_", "-")) {
+					case "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto":
+						delete(pr.Out.Header, k)
+					}
+				}
+			}
+			if pr.In.Context().Value(viaProxyKey{}) != nil { // a trusted proxy in front knows the scheme and host the client used
+				for _, k := range []string{"X-Forwarded-Proto", "X-Forwarded-Host"} {
+					if v := pr.In.Header.Get(k); v != "" {
+						pr.Out.Header.Set(k, v)
+					}
+				}
+			}
+			pr.Out.Host = pr.In.Host // the app sees the Host a direct client would send
+		},
+		FlushInterval: -1,
+		// An upgraded connection is hijacked, so its status never passes
+		// through WriteHeader; hand it to the access log directly.
+		ModifyResponse: func(res *http.Response) error {
+			if rec, ok := res.Request.Context().Value(recorderKey{}).(*recorder); ok {
+				rec.status = res.StatusCode
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() == nil { // the client is still there
+				failed.log(err)
+			}
+			if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+				rec.noAnswer = true
+			}
+			w.WriteHeader(http.StatusBadGateway)
+		},
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if up := r.Header.Get("Upgrade"); up != "" && !strings.EqualFold(up, "websocket") {
+			r.Header.Del("Upgrade") // without it the proxy sends no upgrade; Connection is hop-by-hop and dropped
+		}
+		// Go's server drops what it has not read of an HTTP/1 upload once the
+		// answer starts, though the app may still be reading it.
+		http.NewResponseController(w).EnableFullDuplex()
+		rp.ServeHTTP(w, r)
+	})
+}
+
+// maxLogField is how much of a path, query, method or User-Agent the access
+// log keeps, as the alert log keeps of a path.
+const maxLogField = 1024
+
+func cut(s string) string { return s[:min(len(s), maxLogField)] }
+
+// names is a query string with its parameter names kept and each value
+// replaced by *: a=1&b=two is a=*&b=*. A query carries reset tokens, signed
+// URLs and session ids, and the access log goes to standard output and from
+// there to whoever collects logs. A parameter with nothing after its name
+// may be the token itself, so it is replaced whole: /reset?k3x9, and a
+// base64 token too, whose padding reads as a name with an empty value
+// (dG9rZW4=) or with a value of = alone (dG9rZW4tb2Y==). Nothing is decoded,
+// so what is written is the client's own bytes or a *.
+func names(query string) string {
+	var b strings.Builder
+	for query != "" && b.Len() < maxLogField {
+		pair, rest, more := strings.Cut(query, "&")
+		switch name, value, _ := strings.Cut(pair, "="); {
+		case pair == "":
+		case strings.Trim(value, "=") == "": // no value: the name is all there is, and may be the secret
+			b.WriteByte('*')
+		default:
+			b.WriteString(name)
+			b.WriteString("=*")
+		}
+		if more {
+			b.WriteByte('&')
+		}
+		query = rest
+	}
+	return b.String()
+}
+
+// Logged wraps h and writes one JSON Entry per request to accessLog. A
+// query's values are left out of it, see names, unless queryValues is set.
+func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler {
+	var mu sync.Mutex
+	enc := json.NewEncoder(accessLog)
+	enc.SetEscapeHTML(false) // < as itself: escaped, a line of < is six times the request
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		query := names
+		if queryValues {
+			query = func(q string) string { return q }
+		}
+		rec := &recorder{ResponseWriter: w, head: r.Method == http.MethodHead}
+		finished := false
+		// Deferred: ReverseProxy ends an answer cut off midway with a panic
+		// (http.ErrAbortHandler), which must not take its line with it.
+		defer func() {
+			client, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				client = r.RemoteAddr
+			}
+			e := Entry{
+				V:       AccessSchema,
+				TS:      start.UTC(),
+				Client:  client,
+				Method:  cut(r.Method),
+				Path:    cut(r.URL.Path),
+				Query:   cut(query(r.URL.RawQuery)),
+				Status:  rec.status,
+				Bytes:   rec.bytes,
+				DurMS:   time.Since(start).Milliseconds(),
+				UA:      cut(r.UserAgent()),
+				Aborted: !finished,
+				Level:   rec.level,
+				Blocked: rec.blocked,
+				Sensor:  rec.sensor,
+			}
+			mu.Lock()
+			enc.Encode(e)
+			mu.Unlock()
+		}()
+		h.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), recorderKey{}, rec)))
+		finished = true
+	})
+}
+
+type viaProxyKey struct{}
+
+// RealIP gives a request that came through one of the trusted proxies the
+// address of the client that proxy forwarded it for: the rightmost
+// X-Forwarded-For entry that is not itself trusted. Anyone can write that
+// header, so it is read only from a trusted peer, and only up to the first
+// entry that is not trusted or does not parse. With no trusted proxies it
+// returns h.
+func RealIP(h http.Handler, trusted []netip.Prefix) http.Handler {
+	if len(trusted) == 0 {
+		return h
+	}
+	isTrusted := func(a netip.Addr) bool {
+		return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(a.Unmap()) })
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !isTrusted(peer.Addr()) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		var hops []string
+		for _, v := range r.Header.Values("X-Forwarded-For") {
+			hops = append(hops, strings.Split(v, ",")...)
+		}
+		var client netip.Addr
+		for i := len(hops) - 1; i >= 0; i-- {
+			hop := strings.TrimSpace(hops[i])
+			a, err := netip.ParseAddr(hop)
+			if err != nil { // some balancers append the client's port
+				ap, perr := netip.ParseAddrPort(hop)
+				if perr != nil {
+					break
+				}
+				a = ap.Addr()
+			}
+			a = a.WithZone("") // a zone names a link of the proxy's own, if anything, and can be any text
+			if !isTrusted(a) {
+				client = a.Unmap()
+				break
+			}
+		}
+		r = r.WithContext(context.WithValue(r.Context(), viaProxyKey{}, true))
+		if client.IsValid() {
+			r.RemoteAddr = netip.AddrPortFrom(client, 0).String()
+		}
+		h.ServeHTTP(w, r)
+	})
+}

@@ -1,0 +1,277 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/DogukanK/baitwire/internal/guard"
+)
+
+// watchCmd follows the alert log and writes each alert as a line someone
+// can read at a glance: when, who, what it did, and the level it is at or
+// has just risen to. It reads the file serve writes and nothing else, so it
+// runs beside serve, or on another machine over a copy that grows.
+func watchCmd(args []string, stdout io.Writer) error {
+	fs := flags("watch")
+	alertLog := fs.String("alert-log", "alerts.jsonl", "the alert log that serve writes, or - for standard input: serve's own output, piped in")
+	last := fs.Int("last", 10, "how many of the alerts already in the file to show first")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if *last < 0 {
+		return errors.New("--last is a count, 0 or more")
+	}
+	if *alertLog == "-" {
+		if terminal(os.Stdin) {
+			return errNoPipe
+		}
+		return stream(os.Stdin, newTerm(strings.NewReader(""), stdout))
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return watch(ctx, *alertLog, *last, newTerm(strings.NewReader(""), stdout), 500*time.Millisecond)
+}
+
+// levelWide is the level column: "suspect -> confirmed".
+const levelWide = 20
+
+// maxAlertLine is more than any line serve writes to the alert log. A
+// longer one is not an alert, and is not held to see how long it gets.
+const maxAlertLine = 1 << 20
+
+// alertLines writes alerts a line each, the client column as wide as the
+// widest client so far.
+type alertLines struct {
+	t     *term
+	wide  int
+	newer bool // a line of a version above this one's was seen, and said
+}
+
+// passed is told of a line a newer baitwire wrote, which is not shown:
+// what its fields mean now is not known here. It is said once.
+func (a *alertLines) passed(v float64) {
+	if !a.newer {
+		a.newer = true
+		a.t.note("A newer baitwire writes this log (v%v). This one reads alerts up to v%d and passes its lines over.", v, guard.AlertSchema)
+	}
+}
+
+func (a *alertLines) head() {
+	a.t.say("%s", a.t.paint(dim, fmt.Sprintf("%-8s  %-15s  %-*s  %s", "time UTC", "client", levelWide, "level", "what it did")))
+}
+
+// logged is a line of the alert log with a signal: an alert, or the note
+// that the webhook did not take a message.
+type logged struct {
+	guard.Event
+	Alert  string `json:"alert"`
+	Reason string `json:"reason"`
+}
+
+// show writes one alert. What a client sent is shown as text, never run by
+// the terminal.
+func (a *alertLines) show(l logged) {
+	t, e := a.t, l.Event
+	if e.Signal == guard.SignalNotDelivered {
+		what := "the webhook did not take a message: " + legible(l.Reason)
+		if l.Alert != "" {
+			what += " (alert " + legible(l.Alert) + ")"
+		}
+		if e.Skipped > 0 {
+			what += fmt.Sprintf(", and %d more since the last line like this", e.Skipped)
+		}
+		t.say("%s  %-*s  %s  %s", e.TS.UTC().Format("15:04:05"), max(a.wide, 15), "", strings.Repeat(" ", levelWide), t.paint(dim, what))
+		return
+	}
+	e.Client, e.Signal, e.From, e.Level = legible(e.Client), legible(e.Signal), legible(e.From), legible(e.Level)
+	e.Method, e.Path = legible(e.Method), legible(e.Path)
+	a.wide = max(a.wide, len(e.Client), 15)
+	plain, level := e.Level, t.shade(e.Level)
+	if e.From != e.Level { // a rise, or a release
+		plain, level = e.From+" "+t.arrow()+" "+e.Level, t.shade(e.From)+" "+t.arrow()+" "+t.shade(e.Level)
+	}
+	level += strings.Repeat(" ", max(0, levelWide-utf8.RuneCountInString(plain)))
+	what, on := did(e)
+	if on != "" {
+		what += ", " + on
+	}
+	if e.Skipped > 0 {
+		what += fmt.Sprintf(" (and %d alike before it, left out of the log)", e.Skipped)
+	}
+	t.say("%s  %-*s  %s  %s", e.TS.UTC().Format("15:04:05"), a.wide, e.Client, level, what)
+	if e.Rises() { // what the evidence is worth, where it changed the client's level
+		t.say("%s  %s", strings.Repeat(" ", 8), guard.Why(e.Rests()))
+	}
+	if e.Level == "confirmed" && e.From != "confirmed" {
+		if reach := e.Reach(); reach != "" && e.Served > 0 { // a client confirmed at its first alert got nowhere before
+			t.say("%s  since its first alert %s", strings.Repeat(" ", 8), reach)
+		}
+		t.say("%s  what it did, and what the app answered it: baitwire report --client %s", strings.Repeat(" ", 8), e.Client)
+	}
+}
+
+// stream writes every alert that comes in on in, to its end: the standard
+// output of serve, piped from docker logs -f or journalctl -f, where an
+// alert is a line with a signal among the access log's lines.
+func stream(in io.Reader, t *term) error {
+	out := &alertLines{t: t}
+	t.say("standard input: every alert in it, as it comes. Ctrl-C stops.")
+	out.head()
+	for r := bufio.NewReaderSize(in, 64<<10); ; {
+		line, err := r.ReadSlice('\n')
+		long := false
+		for errors.Is(err, bufio.ErrBufferFull) { // no alert is this long: let it go, to its end
+			long = true
+			_, err = r.ReadSlice('\n')
+		}
+		var e logged
+		if v, _, above := aboveKnown(line); above && !long {
+			out.passed(v)
+		} else if !long && json.Unmarshal(bytes.TrimSpace(line), &e) == nil && e.Signal != "" {
+			out.show(e)
+		}
+		if err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
+}
+
+// watch writes the last alerts of file and then each new one, looking
+// every interval, until ctx ends. A file that is not there yet is waited
+// for; one that is cut short or replaced, as log rotation does, is read
+// again from its start.
+func watch(ctx context.Context, file string, last int, t *term, every time.Duration) error {
+	var (
+		f      *os.File
+		rest   []byte // the start of a line whose end is not written yet
+		lost   bool   // inside a line too long to be an alert, until it ends
+		waited bool
+	)
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+	}()
+	out := &alertLines{t: t}
+	show := out.show
+	// read takes what has been written since the last look, a piece at a
+	// time, and gives each whole line that is an alert to each, and the
+	// version of each line a newer baitwire wrote to newer. The log can
+	// be any size: no more than a piece and a line of it is held.
+	piece := make([]byte, 64<<10)
+	read := func(each func(logged), newer func(v float64)) error {
+		for {
+			n, err := f.Read(piece)
+			rest = append(rest, piece[:n]...)
+			for {
+				i := bytes.IndexByte(rest, '\n')
+				if i < 0 {
+					break
+				}
+				var e logged
+				if v, _, above := aboveKnown(rest[:i]); above && !lost {
+					newer(v)
+				} else if !lost && json.Unmarshal(rest[:i], &e) == nil && e.Signal != "" {
+					each(e)
+				}
+				rest, lost = rest[i+1:], false
+			}
+			if len(rest) > maxAlertLine { // no alert is this long: let it go, to its end
+				rest, lost = nil, true
+			}
+			if err == io.EOF {
+				return nil
+			} else if err != nil {
+				return err
+			}
+		}
+	}
+	for first := true; ; {
+		if f == nil {
+			var err error
+			if f, err = os.Open(file); errors.Is(err, os.ErrNotExist) {
+				if f = nil; !waited {
+					waited = true
+					t.say("%s is not there yet: waiting for serve to write it. Ctrl-C stops.", file)
+				}
+			} else if err != nil {
+				return err
+			}
+		}
+		if f != nil && first { // what is there already: count it all, keep the last of it
+			var (
+				n      int
+				tail   []logged
+				passed int     // lines a newer baitwire wrote: not counted as alerts, and not kept
+				above  float64 // the version of the last of them
+			)
+			if err := read(func(e logged) {
+				if e.Signal != guard.SignalNotDelivered {
+					n++
+				}
+				if last > 0 {
+					if len(tail) == last {
+						tail = tail[:copy(tail, tail[1:])]
+					}
+					tail = append(tail, e)
+				}
+			}, func(v float64) { passed, above = passed+1, v }); err != nil {
+				return err
+			}
+			first = false
+			shown := 0 // of the lines below, those that are alerts
+			for _, e := range tail {
+				if e.Signal != guard.SignalNotDelivered {
+					shown++
+				}
+			}
+			if n > shown && last == 0 {
+				t.say("%s: %d alerts so far, and the new ones below as they come. Ctrl-C stops.", file, n)
+			} else if n > shown {
+				t.say("%s: %d alerts so far, the last %d below. Ctrl-C stops.", file, n, shown)
+			} else {
+				t.say("%s: %s so far. Ctrl-C stops.", file, count(n, "alert"))
+			}
+			if passed > 0 {
+				out.newer = true
+				t.note("%s of it %s a newer baitwire's (v%v) and passed over: this one reads alerts up to v%d. Read them with the baitwire that wrote them.",
+					count(passed, "line"), plural(passed, "is", "are"), above, guard.AlertSchema)
+			}
+			out.head()
+			for _, e := range tail {
+				show(e)
+			}
+		} else if f != nil {
+			if err := read(show, out.passed); err != nil {
+				return err
+			}
+		}
+		if f != nil {
+			// Cut short or replaced: start again at the top of what is there now.
+			here, herr := f.Stat()
+			there, terr := os.Stat(file)
+			if at, _ := f.Seek(0, io.SeekCurrent); herr != nil || terr != nil || !os.SameFile(here, there) || there.Size() < at {
+				f.Close()
+				f, rest = nil, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(every):
+		}
+	}
+}

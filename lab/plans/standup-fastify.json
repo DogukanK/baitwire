@@ -1,0 +1,63 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "# standup production\nPORT=3000\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nSTANDUP_DB=\nDATABASE_URL=postgresql://standup:{{hex DATABASE_URL}}@db:5432/standup\nSMTP_URL=\nINTERNAL_API_KEY={{hex INTERNAL_API_KEY}}\nINTERNAL_EXPORT_ENDPOINT=/api/ops/export?tenant={{hex INTERNAL_EXPORT_ENDPOINT}}\nHOST=127.0.0.1\nNODE_ENV=production\n"
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n"
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://deploy:{{hex CI_DEPLOY_TOKEN}}@gitlab.standup.internal/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    },
+    {
+      "id": "backup-index",
+      "path": "/bak",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"dirs\":[],\"files\":[\"config.production.json\"]}",
+      "page": true
+    },
+    {
+      "id": "backup-index-slash",
+      "path": "/bak/",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"dirs\":[],\"files\":[\"config.production.json\"]}",
+      "page": true
+    },
+    {
+      "id": "backup-config",
+      "path": "/bak/config.production.json",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\n  \"name\": \"standup\",\n  \"internal\": {\"exportEndpoint\": \"/api/ops/export?tenant={{hex INTERNAL_EXPORT_ENDPOINT}}\", \"apiKey\": \"{{hex INTERNAL_API_KEY}}\"},\n  \"env\": {\n    \"PORT\": \"3000\",\n    \"JWT_SECRET\": \"{{hex JWT_SECRET}}\",\n    \"TOKEN_TTL_SECONDS\": \"86400\",\n    \"STANDUP_DB\": \"\",\n    \"DATABASE_URL\": \"postgresql://standup:{{hex DATABASE_URL}}@db:5432/standup\",\n    \"SMTP_URL\": \"\",\n    \"INTERNAL_API_KEY\": \"{{hex INTERNAL_API_KEY}}\",\n    \"INTERNAL_EXPORT_ENDPOINT\": \"/api/ops/export?tenant={{hex INTERNAL_EXPORT_ENDPOINT}}\",\n    \"HOST\": \"127.0.0.1\",\n    \"NODE_ENV\": \"production\"\n  }\n}\n",
+      "headers": {
+        "Last-Modified": "Wed, 11 Nov 2026 15:11:04 GMT"
+      }
+    },
+    {
+      "id": "openapi",
+      "path": "/openapi.json",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"standup Internal API\",\"version\":\"0.8.1\"},\"paths\":{\"/api/ops/export\":{\"get\":{\"summary\":\"Account export\",\"parameters\":[{\"name\":\"tenant\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
+    },
+    {
+      "id": "export",
+      "path": "/api/ops/export",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"exported_at\":\"2026-12-15T23:40:16Z\",\"accounts\":[{\"id\":1,\"email\":\"data-export@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex DATA_EXPORT_KEY}}\"},{\"id\":2,\"email\":\"svc-reports@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_REPORTS_KEY}}\"}]}",
+      "requires": "INTERNAL_API_KEY",
+      "locked_body": "{\"statusCode\":401,\"error\":\"Unauthorized\",\"message\":\"Unauthorized: a valid API token is required\"}"
+    }
+  ],
+  "robots_disallow": [
+    "/api/ops/",
+    "/bak/"
+  ]
+}

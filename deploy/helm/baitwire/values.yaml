@@ -1,0 +1,134 @@
+# baitwire in front of an app that runs in the cluster already. docs/deploy.md#on-kubernetes
+# says what each part is for, and what was tried.
+
+# The app, as baitwire reaches it: its Service. Required.
+upstream: "" # http://shop.default.svc.cluster.local:3000
+
+# The address clients reach the site at. baitwire asks the app as they do: with this host and scheme.
+publicURL: "" # https://shop.example
+
+# The plan `baitwire scan` wrote, in a ConfigMap of your making:
+#   kubectl create configmap baitwire-plan --from-file=plan.json=baitwire-plan.json
+plan:
+  configMap: baitwire-plan
+  key: plan.json
+
+# The secret scan wrote beside it, in a Secret of your making. The chart makes neither: a secret
+# in a values file ends up in the release's history.
+#   kubectl create secret generic baitwire --from-file=secret=baitwire-secret
+secret:
+  name: baitwire
+  key: secret
+
+# Where requests come from: the addresses of the ingress controller's pods, as CIDR ranges.
+# baitwire takes the client's address from X-Forwarded-For only on a connection from one of
+# these, and passes over every address in the header that lies in them. Left empty, every
+# visitor is one client: the ingress controller. Name the narrowest range that holds the
+# controller's pods: a node's own address often lies in the pod range too, and the guide says
+# what follows from that.
+trustedProxies: [] # ["10.244.0.0/16"]
+
+# observe: alert only. block: a confirmed client gets the app's not-found answer.
+policy: observe
+blockSuspects: false
+
+# How long a client stays above normal after its last signal, as 24h or 90m. Empty: serve's
+# default, 24h.
+ttl: ""
+
+# Alerts to a chat or a URL. The address is a secret: it is read from a Secret of your making,
+#   kubectl create secret generic baitwire-webhook --from-literal=url=https://hooks.slack.com/services/...
+webhook:
+  secretName: ""
+  key: url
+  format: "" # slack, discord, telegram, ntfy, email or json; empty: serve tells from the address
+  level: "" # suspect or confirmed
+  digest: "" # as 24h
+
+# The alert log and the access log both go to standard output, a line of JSON each, for the
+# cluster's log collection.
+
+# Levels live in memory: after a restart every client is normal again. With this on, the alert
+# log is a file on a volume that outlasts the pod, and serve reads the levels back from it. The
+# alerts then go to that file and not to standard output, and there is one pod, replaced and
+# not rolled: the volume is one pod's at a time. The volume must give its files to the pod's
+# group (fsGroup), as the usual block volumes do and NFS and hostPath do not. The claim the
+# chart makes stays when the release is removed: the alert log is in it.
+keepLevels:
+  enabled: false
+  size: 1Gi
+  storageClass: ""
+  existingClaim: ""
+
+# Sensor mode: only the plan's trap paths come to baitwire, and every other request stays with
+# the app's own Ingress or route, which you leave as it is. serve then sees no request for the
+# app: it blocks nobody, and a fake secret used against the app is not seen. The guide says
+# what this gives up. The chart cannot read the plan, so the paths are named here:
+#   baitwire edge --plan baitwire-plan.json --for helm > sensor-values.yaml
+# writes this block. Make it again when the plan changes.
+sensor:
+  enabled: false
+  paths: [] # ["/.env", "/backup/", "/robots.txt"]
+
+# More flags for serve, as they are written: ["--detect-masked", "--ipv6-prefix", "56"].
+extraArgs: []
+
+# Each pod keeps its own levels: a client confirmed on one is normal on another until it reads
+# a trap or sends a fake secret there. With more than one, have the controller keep a
+# visitor's address on one pod: the guide has the route that does it with Traefik.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/dogukank/baitwire
+  tag: "" # v and the chart's appVersion
+  digest: "" # sha256:..., in place of the tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The Service is of type ClusterIP: the chart is for a site behind an ingress controller or a
+# Gateway, which is what baitwire takes the client's address from.
+service:
+  port: 80
+
+# The Ingress that sends the site to baitwire, in place of the one that sent it to the app.
+# In sensor mode it has the trap paths alone, each as an exact path, and stands beside the
+# app's own: give it the class, the host, the tls and the annotations that one has.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: "" # shop.example
+  tls: [] # [{secretName: shop-tls, hosts: [shop.example]}]
+
+# The same through a Gateway (Gateway API), where the cluster has one in place of an ingress
+# controller. In sensor mode it matches the trap paths alone, beside the app's own route.
+httpRoute:
+  enabled: false
+  parentRefs: [] # [{name: web, namespace: gateways}]; a Gateway of another namespace must allow routes from this one
+  hostnames: [] # [shop.example]; empty: every name the Gateway listens for, which sensor mode does not take
+
+# Of the cluster's pods, only these may connect to baitwire: the ingress controller's. A pod's
+# address lies in trustedProxies, so without this any pod in the cluster can ask baitwire with
+# an X-Forwarded-For of its own making: pass for any visitor, and get that visitor blocked.
+# Required: name the controller's pods in `from`, or turn it off where another policy does the
+# same. A namespace selector lets in every pod of that namespace; add a podSelector beside it
+# where the controller shares its namespace. What a policy does not keep out: the pod's own
+# node, and with it a pod on the node's network (hostNetwork) there. A controller that runs on
+# the node's network is matched by no selector: name the nodes' addresses with an ipBlock.
+# It needs a network plugin that enforces NetworkPolicy; not every one does, and one that does
+# not gives no error.
+networkPolicy:
+  enabled: true
+  from: [] # [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}, podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}}]
+
+# What the pod asks for. An idle serve holds about 16 MiB. There is no limit: a pod that is
+# killed for its memory takes the site with it.
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

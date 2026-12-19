@@ -1,0 +1,7 @@
+# Strix 1.8.0, the newest on 2026-12-12, asks for cryptography below 49, which
+# has three open advisories (GHSA-m2h6-j472-rp4c, GHSA-jwv3-5hgf-82ww,
+# GHSA-g6cj-pr64-35w5: certificate paths, PKCS#7 decryption). No package
+# pinned here calls either, and the agent's container speaks plain HTTP to the
+# model gateway and the target and reaches nothing else. Raise it when Strix
+# does.
+strix-agent==1.8.0

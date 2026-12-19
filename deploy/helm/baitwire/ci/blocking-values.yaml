@@ -1,0 +1,17 @@
+# A site that blocks, and keeps levels across a restart on a volume.
+upstream: http://shop.default.svc.cluster.local:3000
+publicURL: https://shop.example
+trustedProxies: ["10.244.0.0/16", "fd00:10:244::/56"]
+networkPolicy:
+  from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+      podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+ingress:
+  enabled: true
+  className: traefik
+  host: shop.example
+  tls: [{secretName: shop-tls, hosts: [shop.example]}]
+policy: block
+blockSuspects: true
+ttl: 12h
+keepLevels: {enabled: true, size: 2Gi}

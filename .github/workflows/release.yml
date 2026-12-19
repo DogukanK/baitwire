@@ -1,0 +1,88 @@
+name: release
+
+# A tag v* builds the binaries and opens a draft release with them and their
+# checksums. Once a maintainer has read and published it, the image
+# ghcr.io/<owner>/baitwire:<tag> is pushed for linux/amd64 and linux/arm64. No
+# image is tagged latest: a deployment names a version or a digest.
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  release:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest # never our own runner: CI jobs share its tool cache, and this job signs
+    permissions:
+      contents: write
+      id-token: write # to sign the build provenance
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes: gh release reads GH_TOKEN
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x" # the newest patch and its security fixes; go.mod holds the least
+          check-latest: true
+          cache: false # what is signed here is built from nothing another job left
+      - run: go test -race -count=1 ./...
+      - name: build
+        run: |
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*} arch=${target#*/}
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags='-s -w' \
+              -o "dist/baitwire_${GITHUB_REF_NAME}_${os}_${arch}" ./cmd/baitwire
+          done
+          # Go marks a build from a changed checkout "+dirty"; dist/ itself is in .gitignore.
+          if go version -m dist/* | grep 'vcs.modified=true'; then exit 1; fi
+          (cd dist && sha256sum * > SHA256SUMS)
+      # A signed record that these binaries were built here from this tag:
+      # gh attestation verify FILE --repo DogukanK/baitwire. GitHub signs
+      # one only for a public repository on this plan.
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/baitwire_*
+      - name: draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes
+
+  image:
+    if: github.event_name == 'release' # its draft was opened only once the tests had passed
+    runs-on: ubuntu-latest # it builds with Docker, which our own runner has not
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build and push
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$GITHUB_REF_NAME" \
+            --tag "$image:$GITHUB_REF_NAME" --metadata-file meta.json --push .
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$(jq -r '."containerimage.digest"' meta.json)" >> "$GITHUB_OUTPUT"
+      # gh attestation verify oci://ghcr.io/<owner>/baitwire:<tag> --repo DogukanK/baitwire
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

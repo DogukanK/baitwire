@@ -1,0 +1,44 @@
+{{- if .Values.sensor.enabled -}}
+baitwire runs beside {{ .Values.upstream }}, in sensor mode: only the plan's trap paths come to it.
+{{- else -}}
+baitwire runs in front of {{ .Values.upstream }}.
+{{- end }}
+
+It needs two things of your making in the namespace {{ .Release.Namespace }}, from the files `baitwire scan` wrote:
+
+  kubectl -n {{ .Release.Namespace }} create configmap {{ .Values.plan.configMap }} --from-file={{ .Values.plan.key }}=baitwire-plan.json
+  kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.secret.name }} --from-file={{ .Values.secret.key }}=baitwire-secret
+
+{{- if .Values.sensor.enabled }}
+
+The site's own Ingress or route stays as it is. The trap paths, {{ len .Values.sensor.paths }} of them, go to the Service
+{{ include "baitwire.name" . }}, port {{ .Values.service.port }}{{ if not (or .Values.ingress.enabled .Values.httpRoute.enabled) }}: turn on ingress or httpRoute, or apply what
+`baitwire edge --for ingress` writes{{ end }}. Check through the controller that each is served:
+
+  baitwire check --plan baitwire-plan.json --upstream APP --served {{ .Values.publicURL | default "https://SITE" }}
+
+After a change of the plan the paths change too: `baitwire edge --for helm` writes them again.
+{{- else }}
+
+Send the site to the Service {{ include "baitwire.name" . }}, port {{ .Values.service.port }}, in place of the app's.
+{{- end }}
+{{- if not .Values.trustedProxies }}
+
+trustedProxies is empty: every visitor is one client, the ingress controller. Name the range its pods get
+their addresses from.
+{{- end }}
+
+Then read a trap from outside, and look at the alert: its client must be your own address.
+
+{{- if .Values.keepLevels.enabled }}
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "baitwire.name" . }} -- /baitwire report --plan /etc/baitwire/plan/{{ .Values.plan.key }} --alert-log /var/log/baitwire/alerts.jsonl
+{{- else }}
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "baitwire.name" . }} | grep '"signal"'
+{{- end }}
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "baitwire.name" . }} -- /baitwire health --admin 127.0.0.1:9091
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "baitwire.name" . }} -- /baitwire clients --admin 127.0.0.1:9091
+
+After a change of the plan: make the ConfigMap again, then
+  kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "baitwire.name" . }}

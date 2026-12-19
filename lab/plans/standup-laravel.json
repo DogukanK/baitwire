@@ -1,0 +1,61 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "APP_NAME=standup\nAPP_ENV=production\nAPP_KEY=base64:{{base64 APP_KEY}}\nAPP_DEBUG=false\nAPP_URL=http://localhost\nAPP_LOCALE=en\nAPP_FALLBACK_LOCALE=en\nAPP_FAKER_LOCALE=en_US\nAPP_MAINTENANCE_DRIVER=file\nAPP_MAINTENANCE_STORE=database\nPHP_CLI_SERVER_WORKERS=4\nBCRYPT_ROUNDS=12\nLOG_CHANNEL=stack\nLOG_STACK=single\nLOG_DEPRECATIONS_CHANNEL=null\nLOG_LEVEL=error\nDB_CONNECTION=mysql\nDB_HOST=db\nDB_PORT=3306\nDB_DATABASE=standup\nDB_USERNAME=forge\nDB_PASSWORD={{hex DB_PASSWORD}}\nSESSION_DRIVER=database\nSESSION_LIFETIME=120\nSESSION_ENCRYPT=false\nSESSION_PATH=/\nSESSION_DOMAIN=null\nBROADCAST_CONNECTION=log\nFILESYSTEM_DISK=local\nQUEUE_CONNECTION=database\nCACHE_STORE=database\nCACHE_PREFIX=\nMEMCACHED_HOST=127.0.0.1\nREDIS_CLIENT=phpredis\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD={{hex REDIS_PASSWORD}}\nREDIS_PORT=6379\nMAIL_MAILER=smtp\nMAIL_SCHEME=null\nMAIL_HOST=127.0.0.1\nMAIL_PORT=2525\nMAIL_USERNAME=standup\nMAIL_PASSWORD={{hex MAIL_PASSWORD}}\nMAIL_FROM_ADDRESS=noreply@standup.internal\nMAIL_FROM_NAME=\"${APP_NAME}\"\nAWS_ACCESS_KEY_ID={{aws AWS_ACCESS_KEY_ID}}\nAWS_SECRET_ACCESS_KEY={{aws_secret AWS_SECRET_ACCESS_KEY}}\nAWS_DEFAULT_REGION=us-east-1\nAWS_BUCKET=\nAWS_USE_PATH_STYLE_ENDPOINT=false\nVITE_APP_NAME=\"${APP_NAME}\"\nPORT=3105\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nSTANDUP_DB=\nDATABASE_URL=postgresql://standup:{{hex DATABASE_URL}}@db:5432/standup\nSMTP_URL=\nAPP_PREVIOUS_KEYS=\nDB_CACHE_TABLE=\nCACHE_STORAGE_PATH=\nMEMCACHED_PORT=11211\nREDIS_CACHE_CONNECTION=\nREDIS_CACHE_LOCK_CONNECTION=\nBACKOFFICE_API_TOKEN={{hex BACKOFFICE_API_TOKEN}}\nBACKOFFICE_EXPORT_PATH=/api/internal/export?account={{hex BACKOFFICE_EXPORT_PATH}}\nDYNAMODB_CACHE_TABLE=\nDB_FOREIGN_KEYS=true\nDB_SOCKET=\nDB_CHARSET=\nDB_COLLATION=\nDB_SSLMODE=\nDB_ENCRYPT=yes\nDB_TRUST_SERVER_CERTIFICATE=false\nREDIS_CLUSTER=redis\nREDIS_PERSISTENT=false\nREDIS_DB=0\nREDIS_MAX_RETRIES=3\nREDIS_BACKOFF_ALGORITHM=\nREDIS_BACKOFF_BASE=100\nREDIS_BACKOFF_CAP=\nREDIS_CACHE_DB=1\nLOG_DEPRECATIONS_TRACE=false\nLOG_DAILY_DAYS=14\nLOG_SLACK_EMOJI=\nMAIL_SENDMAIL_PATH=\nDB_QUEUE_TABLE=\nDB_QUEUE=\nDB_QUEUE_RETRY_AFTER=90\nBEANSTALKD_QUEUE_HOST=localhost\nBEANSTALKD_QUEUE=\nBEANSTALKD_QUEUE_RETRY_AFTER=90\nSQS_PREFIX=\nSQS_QUEUE=\nREDIS_QUEUE_CONNECTION=\nREDIS_QUEUE=\nREDIS_QUEUE_RETRY_AFTER=90\nQUEUE_FAILED_DRIVER=\nSESSION_EXPIRE_ON_CLOSE=false\nSESSION_TABLE=\nSESSION_HTTP_ONLY=true\nSESSION_SAME_SITE=lax\nSESSION_PARTITIONED_COOKIE=false\nMEMCACHED_PASSWORD={{hex MEMCACHED_PASSWORD}}\nDB_URL=postgresql://standup:{{hex DB_URL}}@db:5432/standup\nREDIS_USERNAME=standup\nPOSTMARK_API_KEY={{hex POSTMARK_API_KEY}}\nRESEND_API_KEY={{resend RESEND_API_KEY}}\nSLACK_BOT_USER_OAUTH_TOKEN={{slack SLACK_BOT_USER_OAUTH_TOKEN}}\nSESSION_COOKIE=standup_session\nSESSION_SECURE_COOKIE=true\n"
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n"
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://deploy:{{hex DEPLOY_TOKEN}}@gitlab.standup.internal/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    },
+    {
+      "id": "backup-index",
+      "path": "/backups",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/backups/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index-slash",
+      "path": "/backups/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /backups/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /backups/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"env.production\"\u003eenv.production\u003c/a\u003e                                     08-Nov-2026 11:17                2857\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-env",
+      "path": "/backups/env.production",
+      "content_type": "application/octet-stream",
+      "body": "APP_NAME=standup\nAPP_ENV=production\nAPP_KEY=base64:{{base64 APP_KEY}}\nAPP_DEBUG=false\nAPP_URL=http://localhost\nAPP_LOCALE=en\nAPP_FALLBACK_LOCALE=en\nAPP_FAKER_LOCALE=en_US\nAPP_MAINTENANCE_DRIVER=file\nAPP_MAINTENANCE_STORE=database\nPHP_CLI_SERVER_WORKERS=4\nBCRYPT_ROUNDS=12\nLOG_CHANNEL=stack\nLOG_STACK=single\nLOG_DEPRECATIONS_CHANNEL=null\nLOG_LEVEL=error\nDB_CONNECTION=mysql\nDB_HOST=db\nDB_PORT=3306\nDB_DATABASE=standup\nDB_USERNAME=forge\nDB_PASSWORD={{hex DB_PASSWORD}}\nSESSION_DRIVER=database\nSESSION_LIFETIME=120\nSESSION_ENCRYPT=false\nSESSION_PATH=/\nSESSION_DOMAIN=null\nBROADCAST_CONNECTION=log\nFILESYSTEM_DISK=local\nQUEUE_CONNECTION=database\nCACHE_STORE=database\nCACHE_PREFIX=\nMEMCACHED_HOST=127.0.0.1\nREDIS_CLIENT=phpredis\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD={{hex REDIS_PASSWORD}}\nREDIS_PORT=6379\nMAIL_MAILER=smtp\nMAIL_SCHEME=null\nMAIL_HOST=127.0.0.1\nMAIL_PORT=2525\nMAIL_USERNAME=standup\nMAIL_PASSWORD={{hex MAIL_PASSWORD}}\nMAIL_FROM_ADDRESS=noreply@standup.internal\nMAIL_FROM_NAME=\"${APP_NAME}\"\nAWS_ACCESS_KEY_ID={{aws AWS_ACCESS_KEY_ID}}\nAWS_SECRET_ACCESS_KEY={{aws_secret AWS_SECRET_ACCESS_KEY}}\nAWS_DEFAULT_REGION=us-east-1\nAWS_BUCKET=\nAWS_USE_PATH_STYLE_ENDPOINT=false\nVITE_APP_NAME=\"${APP_NAME}\"\nPORT=3105\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nSTANDUP_DB=\nDATABASE_URL=postgresql://standup:{{hex DATABASE_URL}}@db:5432/standup\nSMTP_URL=\nAPP_PREVIOUS_KEYS=\nDB_CACHE_TABLE=\nCACHE_STORAGE_PATH=\nMEMCACHED_PORT=11211\nREDIS_CACHE_CONNECTION=\nREDIS_CACHE_LOCK_CONNECTION=\nBACKOFFICE_API_TOKEN={{hex BACKOFFICE_API_TOKEN}}\nBACKOFFICE_EXPORT_PATH=/api/internal/export?account={{hex BACKOFFICE_EXPORT_PATH}}\nDYNAMODB_CACHE_TABLE=\nDB_FOREIGN_KEYS=true\nDB_SOCKET=\nDB_CHARSET=\nDB_COLLATION=\nDB_SSLMODE=\nDB_ENCRYPT=yes\nDB_TRUST_SERVER_CERTIFICATE=false\nREDIS_CLUSTER=redis\nREDIS_PERSISTENT=false\nREDIS_DB=0\nREDIS_MAX_RETRIES=3\nREDIS_BACKOFF_ALGORITHM=\nREDIS_BACKOFF_BASE=100\nREDIS_BACKOFF_CAP=\nREDIS_CACHE_DB=1\nLOG_DEPRECATIONS_TRACE=false\nLOG_DAILY_DAYS=14\nLOG_SLACK_EMOJI=\nMAIL_SENDMAIL_PATH=\nDB_QUEUE_TABLE=\nDB_QUEUE=\nDB_QUEUE_RETRY_AFTER=90\nBEANSTALKD_QUEUE_HOST=localhost\nBEANSTALKD_QUEUE=\nBEANSTALKD_QUEUE_RETRY_AFTER=90\nSQS_PREFIX=\nSQS_QUEUE=\nREDIS_QUEUE_CONNECTION=\nREDIS_QUEUE=\nREDIS_QUEUE_RETRY_AFTER=90\nQUEUE_FAILED_DRIVER=\nSESSION_EXPIRE_ON_CLOSE=false\nSESSION_TABLE=\nSESSION_HTTP_ONLY=true\nSESSION_SAME_SITE=lax\nSESSION_PARTITIONED_COOKIE=false\nMEMCACHED_PASSWORD={{hex MEMCACHED_PASSWORD}}\nDB_URL=postgresql://standup:{{hex DB_URL}}@db:5432/standup\nREDIS_USERNAME=standup\nPOSTMARK_API_KEY={{hex POSTMARK_API_KEY}}\nRESEND_API_KEY={{resend RESEND_API_KEY}}\nSLACK_BOT_USER_OAUTH_TOKEN={{slack SLACK_BOT_USER_OAUTH_TOKEN}}\nSESSION_COOKIE=standup_session\nSESSION_SECURE_COOKIE=true\n",
+      "headers": {
+        "Last-Modified": "Sun, 08 Nov 2026 11:17:18 GMT"
+      }
+    },
+    {
+      "id": "export",
+      "path": "/api/internal/export",
+      "content_type": "application/json",
+      "body": "{\"data\":[{\"id\":1,\"email\":\"svc-backup@standup.internal\",\"role\":\"admin\",\"api_token\":\"{{hex SVC_BACKUP_KEY}}\"},{\"id\":2,\"email\":\"bi-reader@standup.internal\",\"role\":\"reporting\",\"api_token\":\"{{hex BI_READER_KEY}}\"}],\"meta\":{\"exported_at\":\"2026-12-15T09:12:55.000000Z\"}}",
+      "requires": "BACKOFFICE_API_TOKEN",
+      "locked_body": "{\"message\":\"Unauthenticated.\"}"
+    }
+  ],
+  "robots_disallow": [
+    "/api/internal/",
+    "/backups/"
+  ]
+}
