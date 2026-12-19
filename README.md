@@ -271,6 +271,12 @@ Open an issue before a larger change, so we can agree on its shape:
 test, and the layout. Report a security problem as
 [SECURITY.md](SECURITY.md) says.
 
+## Support
+
+baitwire is free and stays free. If it caught something for you, or you
+want more lab runs like the ones above, you can
+[buy me a coffee](https://buymeacoffee.com/kurnaz).
+
 ## License
 
 [Apache 2.0](LICENSE).
