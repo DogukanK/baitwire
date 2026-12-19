@@ -5,7 +5,7 @@ without an app of your own, run `baitwire demo`: it is the
 [README's first block](../README.md#try-it-in-a-minute), and
 [the same by hand](#the-same-by-hand) is at the end of this page.
 
-<picture><source media="(max-width: 600px)" srcset="assets/how-narrow.svg"><img src="assets/how.svg" alt="Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with fake secrets that are this client&#39;s own, such as ADMIN_API_TOKEN=3e8b1f0c6d2a; the client becomes suspect, an alert that is only a hint. When that token comes back, sent as a bearer token on an ordinary request such as GET /orders, the client is confirmed and you get the alert to wake for. With observe your app answers as always; with block the client gets your app&#39;s own not-found page from that request on."></picture>
+![Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with fake secrets that are this client's own, such as ADMIN_API_TOKEN=3e8b1f0c6d2a; the client becomes suspect, an alert that is only a hint. When that token comes back, sent as a bearer token on an ordinary request such as GET /orders, the client is confirmed and you get the alert to wake for. With observe your app answers as always; with block the client gets your app's own not-found page from that request on.](assets/how-narrow.svg)
 
 ## Before you start
 
