@@ -2,7 +2,7 @@
 
 Notable changes, newest first. Releases follow [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.0 (2026-12-19)
 
 The first release, a research prototype. What each part does is in the
 [reference](docs/reference/README.md); this lists what is there.

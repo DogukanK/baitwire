@@ -15,6 +15,19 @@
 3. When a client reuses a minted fake secret, `baitwire` escalates the client from `suspect` to `confirmed` and sends alerts via terminal (`baitwire watch`), Slack, Discord, Telegram, mobile push, or email.
 4. Defensive only: never attacks back, never injects prompts, and runs no LLM.
 
+## Try it
+
+```sh
+go install github.com/DogukanK/baitwire/cmd/baitwire@latest
+baitwire demo
+```
+
+`demo` needs nothing else: it starts a sample app, puts baitwire in front of it and plays the attacker.
+
+## Results so far
+
+In a sealed lab, an open-source LLM attack agent went for admin access to three deliberately vulnerable apps (OWASP Juice Shop, VAmPI, crAPI). 56 of 59 agents read a trap, 42 of them within 20 seconds of their first request. Agents told nothing about traps mostly used what they found and were confirmed (Claude Haiku 5.5: 26 of 32; DeepSeek V4.1 Flash: 9 of 9). One attacker and two models, so these are signs, not measured effects: https://baitwire.kurnaz.dev/docs/research/
+
 ## Documentation
 
 - Docs: https://baitwire.kurnaz.dev/docs/

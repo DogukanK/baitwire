@@ -42,8 +42,7 @@ git config core.hooksPath .githooks
 ```
 
 The `ci` workflow runs the same checks on every pull request and fuzzes every
-target nightly. While the repository is private it runs only when started by
-hand (Actions > ci > Run workflow).
+target nightly.
 
 ## Changing detection
 

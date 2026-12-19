@@ -1,54 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 448" width="980" height="448" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 460" width="980" height="460" role="img" aria-labelledby="t d">
 <title id="t">How baitwire handles a request</title>
-<desc id="d">Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with a file of fake secrets made for this client alone; your app never sees it, and the client becomes suspect. A request that brings one of those fake secrets back, such as a bearer token on GET /api/internal/export, makes the client confirmed and sends you an alert; with observe your app answers as always, with block it gets your app's not-found page from that request on.</desc>
+<desc id="d">Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with fake secrets that are this client's own, such as ADMIN_API_TOKEN=3e8b1f0c6d2a; the client becomes suspect, an alert that is only a hint. When that token comes back, sent as a bearer token on an ordinary request such as GET /orders, the client is confirmed and you get the alert to wake for. With observe your app answers as always; with block the client gets your app's own not-found page from that request on.</desc>
 <defs><marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5 0 10Z" fill="context-stroke"/></marker></defs>
 <style>
-text{font:15px system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#0B2A2D}
-.h{font-weight:700;font-size:17px}
+text{font:16px system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#0B2A2D}
+.h{font-weight:700;font-size:18px}
 .a{font-weight:600}
-.c{fill:#45605F;font-size:14px}
-.b{fill:#9DBFBD;font-size:13px}
-.t{font-size:13px;font-weight:600}
-.m,.w{font:14px ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.c{fill:#45605F;font-size:15px}
+.b{fill:#9DBFBD;font-size:15px}
+.t{font-size:14px;font-weight:600}
+.m{font:15px ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
 .go{fill:none;stroke:#0B2A2D;stroke-width:2;marker-end:url(#head)}
 .lit{stroke:#DCEBE9;marker-end:none}
 .back{stroke:#B8144F}
 .lit.back{stroke:#FF9CC0}
 </style>
-<rect width="980" height="448" rx="12" fill="#DFECEA"/>
-<rect x="380" y="12" width="200" height="424" fill="#0B2A2D"/>
-<rect x="640" y="12" width="316" height="424" fill="#FFFFFF"/>
+<rect width="980" height="460" rx="12" fill="#DFECEA"/>
+<rect x="380" y="12" width="200" height="436" fill="#0B2A2D"/>
+<rect x="640" y="12" width="316" height="436" fill="#FFFFFF"/>
 <text x="24" y="42" class="h">A client sends</text>
-<text x="480.0" y="42" class="h" text-anchor="middle" style="fill:#DCEBE9">baitwire</text>
+<text x="480" y="42" class="h" text-anchor="middle" style="fill:#DCEBE9">baitwire</text>
 <text x="660" y="42" class="h">Your app</text>
-<path d="M24 188H356M660 188H936" stroke="#B3CAC7" stroke-width="1.5"/>
-<path d="M396 188H564" stroke="#24484B" stroke-width="1.5"/>
-<path d="M24 312H356M660 312H936" stroke="#B3CAC7" stroke-width="1.5"/>
-<path d="M396 312H564" stroke="#24484B" stroke-width="1.5"/>
 <text x="24" y="92" class="c">Anything else</text>
-<rect x="24" y="104" width="134" height="34" fill="#FFFFFF"/><text x="36" y="126" class="m" style="fill:#0B2A2D">GET /products</text>
-<path d="M164 121H650" class="go"/>
+<rect x="24" y="104" width="142" height="34" fill="#FFFFFF"/><text x="36" y="126" class="m" style="fill:#0B2A2D">GET /products</text>
+<path d="M172 121H650" class="go"/>
 <path d="M380 121H580" class="go lit"/>
-<text x="480.0" y="148" class="b" text-anchor="middle">passes it on</text>
-<text x="660" y="116" class="a">Answers, as always</text>
-<text x="660" y="138" class="c">Nothing it sends is changed.</text>
-<text x="24" y="216" class="c">A trap path</text>
-<rect x="24" y="228" width="100" height="34" fill="#FFFFFF"/><text x="36" y="250" class="m" style="fill:#0B2A2D">GET /.env</text>
-<rect x="24" y="268" width="227" height="34" fill="#FCE0EA"/><text x="36" y="290" class="m" style="fill:#B8144F">JWT_SECRET=9f2c4e7a1b8d…</text>
-<path d="M130 245H380" class="go"/>
-<path d="M380 245H468.0q18 0 18 18v4q0 18-18 18H380" class="go lit back"/>
-<path d="M380 285H259" class="go back"/>
-<rect x="396" y="202" width="73" height="24" fill="#FCE0EA"/><text x="404" y="219" class="t" style="fill:#B8144F">suspect</text>
-<text x="660" y="240" class="a">Never sees it</text>
-<text x="660" y="262" class="c">The file is made up on the spot,</text>
-<text x="660" y="282" class="c">different for every client.</text>
-<text x="24" y="340" class="c">A fake secret comes back</text>
-<rect x="24" y="352" width="227" height="54" fill="#FFFFFF"/><rect x="93" y="379" width="114" height="20" fill="#FCE0EA"/><text x="36" y="374" class="m" style="fill:#0B2A2D">GET /api/internal/export</text><text x="36" y="394" class="m" style="fill:#0B2A2D">Bearer <tspan style="fill:#B8144F" class="w">3e8b1f0c6d2a…</tspan></text>
-<path d="M257 376H650" class="go"/>
-<path d="M380 376H580" class="go lit"/>
-<rect x="396" y="326" width="90" height="24" fill="#F2B632"/><text x="404" y="343" class="t" style="fill:#0B2A2D">confirmed</text>
-<text x="480.0" y="404" class="b" text-anchor="middle" style="fill:#F2B632">and you get an alert</text>
-<text x="660" y="364" class="a">Observe: answers, as always</text>
-<text x="660" y="388" class="a">Block: your own not-found page,</text>
-<text x="660" y="410" class="c">from this request on</text>
+<text x="480" y="160" class="b" text-anchor="middle">passes it on</text>
+<text x="660" y="104" class="a">Answers, as always</text>
+<path d="M24 192H356M660 192H936" stroke="#B3CAC7" stroke-width="1.5"/>
+<path d="M396 192H564" stroke="#24484B" stroke-width="1.5"/>
+<text x="24" y="220" class="c">A trap path</text>
+<rect x="24" y="232" width="105" height="34" fill="#FFFFFF"/><text x="36" y="254" class="m" style="fill:#0B2A2D">GET /.env</text>
+<rect x="24" y="276" width="286" height="34" fill="#FCE0EA"/><text x="36" y="298" class="m" style="fill:#B8144F">ADMIN_API_TOKEN=3e8b1f0c6d2a…</text>
+<path d="M135 249H380" class="go"/>
+<path d="M380 249H398q18 0 18 18v4q0 18-18 18H380" class="go lit back"/>
+<path d="M380 289H318" class="go back"/>
+<rect x="396" y="204" width="78" height="26" fill="#FCE0EA"/><text x="405" y="222" class="t" style="fill:#B8144F">suspect</text>
+<text x="498" y="279" class="b" text-anchor="middle">answers it itself;</text>
+<text x="498" y="298" class="b" text-anchor="middle">the alert is a hint</text>
+<text x="660" y="232" class="a">Does not answer it</text>
+<text x="660" y="254" class="c">The fake values are this client&#x27;s</text>
+<text x="660" y="276" class="c">own, the same on every read.</text>
+<path d="M24 320H356M660 320H936" stroke="#B3CAC7" stroke-width="1.5"/>
+<path d="M396 320H564" stroke="#24484B" stroke-width="1.5"/>
+<text x="24" y="348" class="c">A fake secret comes back</text>
+<rect x="24" y="360" width="341" height="54" fill="#FFFFFF"/><rect x="233" y="387" width="122" height="20" fill="#FCE0EA"/><text x="36" y="382" class="m" style="fill:#0B2A2D">GET /orders</text><text x="36" y="402" class="m" style="fill:#0B2A2D">Authorization: Bearer <tspan style="fill:#B8144F">3e8b1f0c6d2a…</tspan></text>
+<path d="M371 387H650" class="go"/>
+<path d="M380 387H580" class="go lit"/>
+<rect x="396" y="332" width="95" height="26" fill="#F2B632"/><text x="405" y="350" class="t" style="fill:#0B2A2D">confirmed</text>
+<text x="480" y="416" class="b" text-anchor="middle" style="fill:#F2B632">the alert to wake for</text>
+<text x="660" y="360" class="a">Observe: answers, as always</text>
+<text x="660" y="382" class="a">Block: your own not-found page,</text>
+<text x="660" y="404" class="c">from this request on</text>
 </svg>

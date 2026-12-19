@@ -37,6 +37,11 @@ test('fenced code is left alone', () => {
 	assert.equal(rewriteLinks(md, 'docs/faq.md', map), 'see [traps](/docs/traps/)\n```\n[y](traps.md)\n```\n<a href="/docs/limits/">l</a>');
 });
 
+test('a picture source is rewritten like an image', () => {
+	const md = '<picture><source media="(max-width: 600px)" srcset="assets/how-narrow.svg"><img src="assets/how.svg" alt=""></picture>';
+	assert.equal(rewriteLinks(md, 'docs/faq.md', map), '<picture><source media="(max-width: 600px)" srcset="/docs/assets/how-narrow.svg"><img src="/docs/assets/how.svg" alt=""></picture>');
+});
+
 test('title and description come from the first heading and paragraph', () => {
 	const out = frontmatter('# Traps\n\nA trap is a [path](x.md) your app\n`does not` serve.\n\n## More', 'docs/traps.md');
 	assert.match(out, /^---\ntitle: "Traps"\ndescription: "A trap is a path your app does not serve."\neditUrl: "https:\/\/github.com\/DogukanK\/baitwire\/edit\/main\/docs\/traps.md"\n---\n\nA trap/);

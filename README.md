@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/rig.svg" width="880" alt="baitwire: leave fake secrets where attack agents look. Baits named /backup/, /.env, /.git/config and /api/internal/export hang from a wire into the water. A fish takes the /.env bait, the pull runs along the wire to the bell at your end, and the bell rings: 203.0.113.24 used the fake token from /.env.">
+  <img src="docs/assets/rig.svg" width="880" alt="baitwire: leave fake secrets where attack agents look. Baits named /backup/, /.env, /.git/config and /api/internal/export hang from a wire into the water. A fish takes the /.env bait, the pull runs along the wire to the bell at your end, the bell rings: 203.0.113.24 used the fake token from /.env.">
 </p>
 
 <p align="center">
@@ -55,7 +55,10 @@ binary, standard library only, and works in front of an app in any language.
    the trap holds that value.
 
 <p align="center">
-  <img src="docs/assets/how.svg" width="880" alt="Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with a file of fake secrets made for this client alone: your app never sees it, and the client becomes suspect. A request that brings one of those fake secrets back makes the client confirmed and sends you an alert. With observe your app answers as always; with block the client gets your app's not-found page from that request on.">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/assets/how-narrow.svg">
+    <img src="docs/assets/how.svg" width="880" alt="Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with fake secrets that are this client&#39;s own, such as ADMIN_API_TOKEN=3e8b1f0c6d2a; the client becomes suspect, an alert that is only a hint. When that token comes back, sent as a bearer token on an ordinary request such as GET /orders, the client is confirmed and you get the alert to wake for. With observe your app answers as always; with block the client gets your app&#39;s own not-found page from that request on.">
+  </picture>
 </p>
 
 | A client is | When | What it means |
@@ -253,8 +256,8 @@ baitwire is young and its evidence is thin, so what helps most is not code:
   where it failed is worth as much as one where it worked.
   [What we most want tried](docs/research/wanted.md) says which runs would
   tell most, and how to send one without an address or a secret in it.
-- **Try a stack no agent has met.** Fastify, FastAPI, Django, Laravel,
-  Rails and ASP.NET Core have only been run against sample apps:
+- **Run a stack harder.** Fastify, FastAPI, Django, Laravel, Rails and
+  ASP.NET Core have met an agent only in a light pilot on a sample app:
   [lab/targets/standup-ports](lab/targets/standup-ports/README.md) has one
   for each, and a script that tries it.
 - **Add or sharpen a stack profile.** A profile is a JSON file and a few

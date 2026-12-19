@@ -66,7 +66,7 @@ export function rewriteLinks(text, from, map, linked) {
 			return line
 				.replace(/\[([a-z0-9-]+)\.md\]\(/g, '[$1](') // "traps.md" reads as a file name; on the site it is a page
 				.replace(/\]\(([^)\s]+)\)/g, (_, t) => `](${rewriteTarget(t, from, map, linked)})`)
-				.replace(/\b(href|src)="([^"]+)"/g, (_, a, t) => `${a}="${rewriteTarget(t, from, map, linked)}"`);
+				.replace(/\b(href|src|srcset)="([^"]+)"/g, (_, a, t) => `${a}="${rewriteTarget(t, from, map, linked)}"`);
 		})
 		.join('\n');
 }
