@@ -2,6 +2,62 @@
 
 Notable changes, newest first. Releases follow [semantic versioning](https://semver.org/).
 
+## 0.1.1 (2026-12-19)
+
+Fixes found by trying 0.1.0 the way a newcomer would, and by reviewing it
+again.
+
+### scan
+
+- The locked endpoint goes only under a public-looking API prefix, such as
+  `/api` or `/v1`. An app's hidden mount, as `/admin-x` beside `/api` or a
+  prefix setting, was taken as the prefix and named in `robots.txt` and the
+  trap files.
+- .NET appsettings sections keyed by data, as tenants or customers, give no
+  setting names, and the lines of a multi-line quoted value in an
+  `.env.example`, as a PEM key, give none either.
+- A folder scan cannot open is skipped with a note; it ended the scan.
+- A prefix or context path with a word such as `canary` no longer makes the
+  plan invalid. `fixtures` folders, and `spec/` in a Rails app, are skipped
+  as tests are.
+- Values in env-file traps are quoted where dotenv needs it; values are
+  copied only in the shapes stacks.md lists.
+- A one-line PEP 621 dependency list, a Gemfile with `railties` alone and a
+  Nest app that lists both platforms are detected. APIFlask apps get no spec
+  trap.
+
+### serve
+
+- A fake secret sent back with JSON escapes (`\u00XX`, `\/`) confirms the
+  client, as percent-encoding did.
+- Blocking no longer shows: a blocked client's body is read to its end with
+  no deadline, and one sent with `Expect: 100-continue` is left unread, as
+  the app leaves it.
+- A request with an `Upgrade` header but no upgrade in `Connection` counts in
+  what the confirmation says the app answered.
+- `robots.txt` with a request body works when the app's file is too large
+  to edit; it answered 502.
+- A plan or secret serve cannot read says how to fix it.
+
+### check, init and report
+
+- `check` and `init` see past a nonce or request id in the app's not-found
+  page; every trap was called a clash.
+- `baitwire-serve.sh` runs the binary that wrote it, not the first
+  `baitwire` on `PATH`.
+- `report` puts the request that confirms a client under once confirmed.
+
+### Image
+
+- `demo` and a piped `report` run in the image, which has a `/tmp` now.
+- The image carries OCI labels and annotations: source, version, revision
+  and license.
+
+### Docs and site
+
+- The docs match the code where they did not; dark code blocks meet WCAG
+  AA; wide tables scroll in place; docs pages share with an image.
+
 ## 0.1.0 (2026-12-19)
 
 The first release, a research prototype. What each part does is in the

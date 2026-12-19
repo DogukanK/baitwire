@@ -26,7 +26,7 @@ It needs Docker with Compose v2.24 or later, on Linux, and `curl` for
 `preflight.sh public`. Unless `.env` names an image, `setup.sh` builds one
 from this checkout, as `baitwire:local`, the first time it runs; to use a
 release instead, put `BAITWIRE_IMAGE=ghcr.io/dogukank/baitwire:VERSION` in
-`.env` first, as `BAITWIRE_IMAGE=ghcr.io/dogukank/baitwire:v0.1.0`.
+`.env` first, as `BAITWIRE_IMAGE=ghcr.io/dogukank/baitwire:v0.1.1`.
 
 ## Try it with the sample app
 
