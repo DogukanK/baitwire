@@ -47,6 +47,8 @@ leak of *this* app. The evidence and its sources are in
 
 ```mermaid
 flowchart LR
+    accTitle: How the parts fit
+    accDescr: baitwire scan reads names, routes and the stack from your source and writes the plan and a secret, which stay private. baitwire check makes sure no trap path is one the app serves. baitwire serve then takes the clients: a trap path gets the trap with that client's fake secrets, anything else goes to your app and is searched for fake secrets, and a confirmed client gets the policy, observe or block.
     S([your source]) --> SC["baitwire scan<br/><i>reads names,<br/>routes, stack</i>"]
     SC --> P["the plan,<br/>a secret<br/><i>private config</i>"]
     P --> CH["baitwire check<br/><i>no trap path is one<br/>the app serves</i>"]
@@ -97,6 +99,8 @@ A client is `normal`, `suspect` or `confirmed`, and only moves up until
 
 ```mermaid
 stateDiagram-v2
+    accTitle: How a client's level moves
+    accDescr: A normal client becomes suspect when it reads a trap or sends another client's secret. A suspect or normal client becomes confirmed when it sends back a fake secret it was given. A suspect or confirmed client is normal again when --ttl passes or the operator releases it.
     direction LR
     normal --> suspect: read a trap, or sent<br/>another client's secret
     suspect --> confirmed: sent back a fake<br/>secret it was given
@@ -115,7 +119,8 @@ stateDiagram-v2
 An agent that expects traps may read them, go where they lead and leave the
 secrets alone. So the export endpoint's address is one of the fake secrets:
 the settings give it with a parameter made for the client that reads them
-(`?tenant=…`), and asking for it as it stands confirms. The bare path, which
+(`?tenant=…`, where `tenant` is one of five names each scan draws from),
+and asking for it as it stands confirms. The bare path, which
 is the same for everyone, only makes a client suspect. Anyone can pass that
 on, in a page, a message or an app's image field, and whatever loads it
 there has read no trap.
@@ -169,8 +174,11 @@ each scan draws its own names, dates and process facts; see
 [traps.md](traps.md#what-makes-each-deployment-different).
 
 `baitwire check --served` then looks for what is left: a trap whose
-answer changes between two requests, headers that differ from the app's,
-a different `Server` banner, answers far faster than the app's.
+answer changes across three identical requests, headers that differ from
+the app's, a different `Server` banner, answers far faster than the app's,
+a trap left uncompressed where the app compresses an answer of its type
+and size, and a trap that does not set a cookie every answer of the app
+sets.
 
 ## Blocking
 
@@ -198,7 +206,8 @@ A honeypot that is found gets attacked, so:
   candidate for a fake secret checked once, 64 tokens or payloads checked
   and 1 024 JSON objects parsed per request, 100 000 clients, and no
   regular expression run over a request's headers or body;
-- the admin listener only on loopback, refusing anything a browser sends;
+- the admin listener only on loopback or a `unix:PATH` socket, refusing
+  anything a browser sends;
 - the secret and the plan written mode 0600 and never written over: a plan
   that `init` replaces is kept beside the new one;
 - fuzz tests on the trap server, the proxy, the secret search and

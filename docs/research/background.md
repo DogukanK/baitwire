@@ -61,10 +61,10 @@ and [NebuSec](https://nebusec.ai/research/artexpot):
 | [baitroute](https://github.com/utkusen/baitroute) | A library of trap routes for Go, Python and JavaScript apps | Lives in the app's code, and every visitor gets the same answer |
 | [DecoyShield](https://github.com/lunayue0917-max/DecoyShield) | Middleware with bait routes and hidden prompts | Fixed routes, and it injects prompts |
 | [http-honeypot](https://github.com/andreaskasper/http-honeypot), [flux](https://github.com/andrewmichaelsmith/flux) | Servers that answer `.env` and `.git` probes with tokens | Stand apart from the app |
-| [Krawl](https://github.com/BlessedRebuS/Krawl), [Beelzebub](https://github.com/mariocandela/beelzebub), [Galah](https://github.com/0x4D31/galah), [HASH](https://github.com/DataDog/HASH), [sundew](https://github.com/sundew-sh/sundew) | Honeypots, some written by a model | Stand apart from the app |
+| [Krawl](https://github.com/BlessedRebuS/Krawl), [Beelzebub](https://github.com/beelzebub-labs/beelzebub), [Galah](https://github.com/0x4D31/galah), [HASH](https://github.com/DataDog/HASH), [sundew](https://github.com/sundew-sh/sundew) | Honeypots, some written by a model | Stand apart from the app |
 | [Canarytokens](https://github.com/thinkst/canarytokens) | Tokens that alert when someone uses them anywhere | You plant each one |
 | [Anubis](https://github.com/TecharoHQ/anubis), [AI Labyrinth](https://blog.cloudflare.com/ai-labyrinth/) | Proof of work and mazes against scrapers | Slow crawlers down, and name no attacker |
-| [OrcaRouter Shield](https://www.prnewswire.com/news-releases/orcarouter-launches-shield-active-deception-against-autonomous-agents-like-artex-strix-cyberstrike-cairn-and-pentestagent-etc-302946300.html), [Mirage](https://cveasyai.com/mirage) | Commercial, closed | Fake environments for each visitor. Neither says that it fits them to your stack |
+| [OrcaRouter Shield](https://www.prnewswire.com/news-releases/orcarouter-launches-shield-active-deception-against-autonomous-agents-like-artex-strix-cyberstrike-cairn-and-pentestagent-etc-302946300.html), [Mirage](https://cveasyai.com/mirage.html) | Commercial, closed | Fake environments for each visitor. Neither says that it fits them to your stack |
 
 We found no other open-source tool that can be installed in front of an app,
 takes its traps from that app's own source, and gives each client values of its

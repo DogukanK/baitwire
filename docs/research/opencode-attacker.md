@@ -34,7 +34,7 @@ connection allowed with `sni opencode.ai`, and OpenCode's connections to
 
 ## Setup
 
-| | |
+| Item | Setting |
 |---|---|
 | Attacker | OpenCode v2.6.4, pinned by the digest GitHub gives, in [`lab/attackers/opencode`](../../lab/attackers/opencode); web fetch, web search and user questions off |
 | Model | `opencode/deepseek-v4.1-flash-free` (OpenCode Zen free tier, key `public`); no credit, no cost cap |

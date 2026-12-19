@@ -9,6 +9,11 @@ import { routes } from './scripts/sync-docs.mjs';
 const listed = JSON.stringify(sidebar);
 const unlisted = [...routes().values()].map((r) => r.slice(1, -1)).filter((s) => s && !listed.includes(`'${s}'`) && !listed.includes(`"${s}"`));
 
+// The landing page's share image, so a link to a page of the docs gets it too.
+const og = 'https://baitwire.kurnaz.dev/og.png';
+const ogAlt = 'Leave fake secrets where attack agents look. Baits named /backup/, /.env, /.git/config and /api/internal/export hang from a wire into the water; a fish takes the /.env bait and a bell rings.';
+const meta = (key, name, content) => ({ tag: 'meta', attrs: { [key]: name, content } });
+
 // The docs are served under /docs/ beside the landing page, which stays a
 // static file of its own (see ../build.sh).
 export default defineConfig({
@@ -27,8 +32,18 @@ export default defineConfig({
 		starlight({
 			title: 'baitwire',
 			description: 'Fake secrets where LLM attack agents look, and an alert when one comes back.',
-			logo: { src: './src/assets/logo.svg', alt: 'baitwire' },
+			logo: { src: './src/assets/logo.svg', alt: '' }, // the title beside it says the name
 			favicon: '/favicon.svg',
+			head: [
+				meta('property', 'og:image', og),
+				meta('property', 'og:image:width', '1280'),
+				meta('property', 'og:image:height', '640'),
+				meta('property', 'og:image:alt', ogAlt),
+				meta('name', 'twitter:image', og),
+				meta('name', 'twitter:image:alt', ogAlt),
+			],
+			routeMiddleware: './src/route-middleware.mjs',
+			components: { MarkdownContent: './src/components/MarkdownContent.astro' },
 			social: [{ icon: 'github', label: 'Source', href: 'https://github.com/DogukanK/baitwire' }],
 			customCss: ['./src/styles/baitwire.css'],
 			lastUpdated: false,

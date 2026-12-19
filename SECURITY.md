@@ -6,7 +6,7 @@ vulnerability** under the repository's **Security** tab. Do not open a
 public issue. One person maintains this, so expect an answer in days rather
 than hours.
 
-Only the latest commit on `main` is supported until there is a release.
+The latest release and the latest commit on `main` are supported.
 
 Useful to include: the version or commit, the plan file if it matters, and
 a request sequence that shows the problem.

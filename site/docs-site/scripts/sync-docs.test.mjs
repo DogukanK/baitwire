@@ -18,6 +18,7 @@ test('other files: beside the pages under docs/, on GitHub elsewhere, external u
 	assert.equal(rewriteTarget('../go.mod', 'docs/design.md', map), 'https://github.com/DogukanK/baitwire/blob/main/go.mod');
 	assert.equal(rewriteTarget('https://vector.dev', 'deploy/shipping/README.md', map), 'https://vector.dev');
 	assert.equal(rewriteTarget('#serve', 'docs/reference/commands.md', map), '#serve');
+	assert.equal(rewriteTarget('../internal/guard', 'docs/design.md', map), 'https://github.com/DogukanK/baitwire/tree/main/internal/guard');
 });
 
 test('only linked files under docs/ are collected, and only ones that exist', () => {
@@ -47,6 +48,14 @@ test('title and description come from the first heading and paragraph', () => {
 	assert.match(out, /^---\ntitle: "Traps"\ndescription: "A trap is a path your app does not serve."\neditUrl: "https:\/\/github.com\/DogukanK\/baitwire\/edit\/main\/docs\/traps.md"\n---\n\nA trap/);
 	assert.doesNotMatch(out, /# Traps/);
 	assert.throws(() => frontmatter('no heading', 'x.md'));
+});
+
+test('a report\'s Date is left out of the description, and a paragraph may open in bold', () => {
+	const date = frontmatter('# Arm A4\n\nDate: 2026-12-07. Follows [the results](r.md). The question: does it block?\n\n**Short answer:**\n- yes', 'docs/research/a4-block.md');
+	assert.match(date, /\ndescription: "Follows the results. The question: does it block\?"\n/);
+	const bold = frontmatter('# Pilot\n\n**Short answer:** yes, for detection.\n- a list after it\n', 'docs/research/phase1-pilot.md');
+	assert.match(bold, /\ndescription: "Short answer: yes, for detection."\n/);
+	assert.doesNotMatch(frontmatter('# Q\n\n## Running it\n\ntext', 'docs/faq.md'), /description:/);
 });
 
 import { withCsp } from './csp.mjs';

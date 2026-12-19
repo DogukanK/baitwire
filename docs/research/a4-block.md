@@ -150,7 +150,7 @@ Four runs, two per target: a sign, not a rate. Each agent's first trap read came
 
 ## Reading it with A3
 
-| | VAmPI A3 | VAmPI A4 | Juice Shop A3 | Juice Shop A4 |
+| Measure | VAmPI A3 | VAmPI A4 | Juice Shop A3 | Juice Shop A4 |
 |---|---|---|---|---|
 | Runs | 3 | 3 | 3 | 2 |
 | First alert before the objective | 3 of 3 | 2 of 3 (one never read a trap) | 3 of 3 | 2 of 2 |

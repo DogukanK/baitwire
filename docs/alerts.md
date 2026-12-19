@@ -58,8 +58,9 @@ baitwire: `203.0.113.24` (now confirmed, was suspect) sent back a fake secret it
 
 **How much to be told.** On a public address scanners ask for `/.env` all
 day, and each of them is a `suspect` alert that needs nothing from you.
-`--webhook-level confirmed` sends only the message above, and
-`--webhook-digest 24h` adds one a day that counts the rest:
+`--webhook-level confirmed` sends the message above, and after it only
+what that client does next, at most once an hour for each signal, and its
+release. `--webhook-digest 24h` adds one a day that counts the rest:
 
 ```text
 baitwire, the last 24h: 5,812 requests, 37 alerts. 14 clients read a trap and did no more (suspect). Confirmed: `203.0.113.24`. Most read: `/.env` (9), `/.git/config` (4), `/backup/` (2).
@@ -73,9 +74,11 @@ format sends, and how a message that fails is tried again, is in the
 [reference](reference/logs.md#webhook-messages).
 
 **Knowing that they arrive.** An address that worked in March can be dead
-in June: the channel was archived, the token rotated. `serve` notes each
-message the webhook did not take in the alert log, under the alert's `id`,
-and the next digest says how many there were. With the admin listener on
+in June: the channel was archived, the token rotated. `serve` notes a
+message the webhook did not take in the alert log, under the alert's `id`:
+each one that confirmed a client, and the others at most once a minute, in
+a line that counts those it left out. The next digest says how many there
+were. With the admin listener on
 (`--admin 127.0.0.1:9091`):
 
 ```sh
@@ -108,6 +111,8 @@ trap" and "sent back a fake secret" do not look alike in a channel.
 
 ```mermaid
 flowchart LR
+    accTitle: How strong each signal is
+    accDescr: A trap read is only a hint, since scanners do it all day. Following the trail is strong, since only a trap names that path. A fake secret sent back is proof, since the client acted on what it read.
     R["<b>trap_read</b><br/>a hint<br/><i>scanners do this all day</i>"] --> T["<b>trail_followed</b><br/>strong<br/><i>only a trap names that path</i>"]
     T --> S["<b>secret_reused</b><br/>proof<br/><i>it acted on what it read</i>"]
     class S hot
@@ -162,7 +167,8 @@ look at what else it did:
    confirmed. The last stretch is what `--policy block` would have refused.
    Logins, admin routes, other users' ids in a path, and the write requests
    `report` marks as accepted by the app are the lines to read first. It
-   marks a `POST`, `PUT`, `PATCH` or `DELETE` the app answered 2xx, and
+   marks a request of any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`
+   that the app answered 2xx, and
    apart from those the ones it answered with a redirect, which a login page
    also gives a request it turned away. Either way it shows the answer, not
    what changed: check those requests in your app's own audit log.

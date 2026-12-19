@@ -279,10 +279,10 @@ The first release, a research prototype. What each part does is in the
   in, of the cluster's pods, only the ingress controller's, an Ingress or
   a Gateway route, and the alert log on a volume where levels should
   outlast a restart. `deploy/kubernetes/from-chart` has what it makes of
-  three sets of values, for a cluster without Helm.
+  five sets of values, for a cluster without Helm.
 - `deploy/kubernetes/sidecar.yaml` is the other way, to copy from: baitwire
-  in the app's pod, without the admin listener, whose loopback the app
-  would share.
+  in the app's pod, with the admin listener on a socket file rather than on
+  the loopback the app would share, and `health --alive` as its probes.
 - The [guide](docs/deploy.md#on-kubernetes) says what each part is for,
   when a visitor's own `X-Forwarded-For` would be believed, and what was
   tried: one node of kind with Traefik in front, with one pod and with

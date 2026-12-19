@@ -14,7 +14,7 @@ What moves a client from `normal` to `suspect` to `confirmed`, and what blocking
 
 Levels only rise. They fall back to `normal` after `--ttl` without a new signal, or at once through the [admin listener](admin.md).
 
-#### Levels across a restart
+### Levels across a restart
 
 Levels live in memory, and the alert log is the only record of them. With `--keep-levels`, `serve` reads that log back before it takes its first request:
 
@@ -38,7 +38,7 @@ The log is believed as it stands. Whoever can write to it can have any client bl
 
 A trap hit alone never confirms, because scanners, rude crawlers and mistyped URLs read traps too.
 
-#### When a fake secret counts as returned
+### When a fake secret counts as returned
 
 | It comes back as | Details |
 |---|---|
@@ -58,7 +58,7 @@ A signed token or an encrypted payload does not open a lock: only the secret its
 - **WebSockets:** the upgrade request is searched as any other, but not the messages sent once it is open. When its client is blocked, its open WebSockets are closed. Any other upgrade, such as h2c, is not passed on, so every request goes through the guard.
 - **Padding does not hide a secret sent as text:** every distinct candidate of the right shape is checked. Of well-formed payloads, at most 64 distinct ones of each framework are checked in the URL and headers together and 64 in the body; of signed values, at most 64 KiB, the shortest first. `Cookie` and `Authorization` are searched before the rest, so padding elsewhere cannot spend these caps first.
 
-#### A masked secret
+### A masked secret
 
 Some agents never show their model a whole secret: their tools rewrite what a command prints before the model reads it. Hermes Agent does so by default. A key with a service's prefix (`sk-…`, `ghp_…`, `AKIA…`) is rewritten wherever it stands, and a line such as `JWT_SECRET=4f9c2a7b1e8d3c6a5b0f9e8d7c6b5a41` when a script prints it or a command reads it out of a file. What the model gets is `4f9c2a...5a41`, the first six and last four characters around three dots; OpenClaw's masker writes the same with an ellipsis (`4f9c2a…5a41`). The model then sends what it saw. That verifies as nothing, so such a client reads the trap, uses what it found, and stays a suspect.
 
@@ -74,11 +74,11 @@ With `--detect-masked`, `serve` also takes the two ends:
 
 It is off unless asked for. The forms are read from the two maskers' source and from [a study of them](https://arxiv.org/abs/2611.12386), not yet from a run against either. What it misses: a secret shorter than 18 characters, which both maskers replace whole with `***`; a fake Anthropic key, of whose six and four characters all but two are the same in every key; a masker that keeps fewer than four characters of an end, or none; and a client whose level a restart or `--ttl` took away before it sent the masked secret.
 
-#### Another client's secret
+### Another client's secret
 
 `foreign_secret` does not confirm. Any web page can make a visitor's browser send a value its author read from a trap, and confirming on that would let anyone get a visitor blocked. The alert's `ids` still tie the secret to the client it was handed to, so an attacker that moved to a new address shows up.
 
-#### Requests a page made the browser send
+### Requests a page made the browser send
 
 A page can send its visitors' browsers to a trap, with an image for instance. A browser says so in `Sec-Fetch-Site`, so:
 
@@ -92,7 +92,7 @@ What this does not cover:
 - **Browsers that send no such header:** Safari before 16.4, and every browser on a site served over plain HTTP. A page can still send them to a trap. Where the app also sends `Access-Control-Allow-Origin` on every answer, a page can read the trap back from such a browser's cache and get the visitor confirmed.
 - **A page that shares the visitor's address** (a NAT) or gets the visitor's copy from a [shared cache](clients.md#shared-caches): it holds the same secrets, so it too can get the visitor confirmed.
 
-#### How many clients are tracked
+### How many clients are tracked
 
 At most 100 000. When the table is full, a tenth of it makes room: clients whose `--ttl` has run out first, then suspects, then confirmed clients, the oldest first within each. A client dropped so is back to normal with no `released` line.
 

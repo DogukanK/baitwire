@@ -50,7 +50,8 @@ export function rewriteTarget(target, from, map, linked = new Set()) {
 		linked.add(abs);
 		return `/${abs}${hash}`;
 	}
-	return blob + abs + hash;
+	const dir = existsSync(join(repo, abs)) && statSync(join(repo, abs)).isDirectory();
+	return (dir ? blob.replace('/blob/', '/tree/') : blob) + abs + hash; // GitHub shows a folder under tree/
 }
 
 // Rewrites the Markdown and HTML links of one file, leaving fenced code alone.
@@ -93,7 +94,9 @@ export function asides(text) {
 	return out.join('\n');
 }
 
-// Takes the first "# " heading as the title and the paragraph after it as the description.
+// Takes the first "# " heading as the title and the paragraph after it as the
+// description. A report's opening "Date: 2026-12-07." is left out of it, and a
+// paragraph may open in bold; it ends at a list or a table.
 export function frontmatter(text, from) {
 	const lines = text.split('\n');
 	const at = lines.findIndex((l) => l.startsWith('# '));
@@ -103,11 +106,12 @@ export function frontmatter(text, from) {
 	const para = [];
 	for (const l of lines.slice(at + 1)) {
 		if (!l.trim()) { if (para.length) break; continue; }
-		if (!para.length && /^(#|\||-|>|<|```|\*\*|Date:)/.test(l.trim())) break;
+		if ((para.length ? /^([-*+]|\d+\.)\s|^\|/ : /^(#|\||-|>|<|```)/).test(l.trim())) break; // a list or a table after it
 		para.push(l.trim());
 	}
 	let description = para
 		.join(' ')
+		.replace(/^Date: \d{4}-\d{2}-\d{2}\.\s*/, '')
 		.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
 		.replace(/[`*_]/g, '')
 		.replace(/\s+/g, ' ')

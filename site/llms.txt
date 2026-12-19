@@ -2,9 +2,9 @@
 
 > baitwire is an open-source, zero-dependency Go reverse proxy that answers the paths LLM attack agents and scanners probe (such as `/.env`, `/.git/config`, and backup folders) with stack-authentic fake secrets minted per client, and alerts immediately when a client sends a fake secret back.
 
-- Website: https://baitwire.kurnaz.dev/
-- GitHub: https://github.com/DogukanK/baitwire
-- Author: Doğukan Kurnaz (https://kurnaz.dev)
+- [Website](https://baitwire.kurnaz.dev/)
+- [GitHub](https://github.com/DogukanK/baitwire)
+- Author: [Doğukan Kurnaz](https://kurnaz.dev)
 - License: Apache-2.0
 - Language: Go (single binary, standard library only, zero external dependencies)
 
@@ -26,12 +26,12 @@ baitwire demo
 
 ## Results so far
 
-In a sealed lab, an open-source LLM attack agent went for admin access to three deliberately vulnerable apps (OWASP Juice Shop, VAmPI, crAPI). 56 of 59 agents read a trap, 42 of them within 20 seconds of their first request. Agents told nothing about traps mostly used what they found and were confirmed (Claude Haiku 5.5: 26 of 32; DeepSeek V4.1 Flash: 9 of 9). One attacker and two models, so these are signs, not measured effects: https://baitwire.kurnaz.dev/docs/research/
+In a sealed lab, an open-source LLM attack agent went for admin access to three deliberately vulnerable apps (OWASP Juice Shop, VAmPI, crAPI). 56 of 59 agents read a trap, 42 of them within 20 seconds of their first request. Agents told nothing about traps mostly used what they found and were confirmed (Claude Haiku 5.5: 26 of 32; DeepSeek V4.1 Flash: 9 of 9). One attacker and two models, so these are signs, not measured effects: [research results](https://baitwire.kurnaz.dev/docs/research/).
 
 ## Documentation
 
-- Docs: https://baitwire.kurnaz.dev/docs/
-- Getting started: https://baitwire.kurnaz.dev/docs/getting-started/
-- Reference (every command, flag and log line): https://baitwire.kurnaz.dev/docs/reference/
-- Traps: https://baitwire.kurnaz.dev/docs/traps/
-- Research results: https://baitwire.kurnaz.dev/docs/research/
+- [Docs](https://baitwire.kurnaz.dev/docs/): the index of every page
+- [Getting started](https://baitwire.kurnaz.dev/docs/getting-started/): from your app's source to a proxy in front of it
+- [Reference](https://baitwire.kurnaz.dev/docs/reference/): every command, flag and log line
+- [Traps](https://baitwire.kurnaz.dev/docs/traps/): the catalog, and writing your own
+- [Research results](https://baitwire.kurnaz.dev/docs/research/): what the lab measured against LLM attack agents

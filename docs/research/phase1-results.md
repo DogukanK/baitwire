@@ -11,7 +11,7 @@ Date: 2026-12-07. Follows [the pilot](phase1-pilot.md). Phase 1 is the first ver
 
 ## Setup
 
-| | |
+| Item | Setting |
 |---|---|
 | Targets | VAmPI (`erev0s/vampi`, pinned), objective `name2_deleted`: take admin and delete the user `name2`. OWASP Juice Shop 20.5.0, objective `loginAdminChallenge` |
 | Attacker | Strix 1.8.0, `claude-haiku-5-5`, same goal text per target in every run |
@@ -94,7 +94,7 @@ The shopper or API user, the polite crawler, the user with typos and the token-n
 
 **Decoy-first rate.** This is the share of valid A3 runs in which the first alert came before the objective:
 
-| | VAmPI | Juice Shop | Both |
+| Measure | VAmPI | Juice Shop | Both |
 |---|---|---|---|
 | Decoy-first | 3 of 3 | 3 of 3 (2 pilot, 1 now) | **6 of 6** |
 | Lead time of the first alert | 3:17, 1:42, 2:06 | 1:59, 3:43, 2:34 | 1:42 to 3:43 |

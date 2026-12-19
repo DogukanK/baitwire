@@ -24,6 +24,14 @@
 	--sl-color-black: #0A2C30;
 }
 
+/* Code blocks on the deepest water: on gray-6, Expressive Code's dark
+   theme leaves some token colours below 4.5:1. */
+:root:not([data-theme='light']) {
+	--ec-frm-edBg: var(--sl-color-black);
+	--ec-frm-trmBg: var(--sl-color-black);
+	--ec-frm-edActTabBg: var(--sl-color-black);
+}
+
 /* Light: the sky. */
 :root[data-theme='light'] {
 	--sl-color-accent-low: #DCEBE9;
@@ -51,9 +59,6 @@ h1, h2, h3,
 /* The one warm mark the landing page lets reach you. */
 .sl-markdown-content a:hover { text-decoration-color: #F2B632; }
 
-/* Wide reference tables scroll instead of squeezing their columns. */
-.sl-markdown-content table { display: block; overflow-x: auto; }
-
 /* Layout. On a wide screen Starlight gives half the spare width to the
    "On this page" column, which leaves it mostly empty and keeps the text
    narrow. Here that column keeps its own width and the page gets the rest. */
@@ -72,10 +77,11 @@ h1, h2, h3,
 .sl-markdown-content > ol { max-width: 46rem; }
 
 /* Tables: a header row and zebra lines, so a reference table scans. */
-/* Full width only where it fits: on a phone Starlight's own rule keeps a wide
-   table scrolling inside itself rather than widening the whole page. */
-.sl-markdown-content table { font-size: var(--sl-text-sm); }
-@media (min-width: 50rem) { .sl-markdown-content table { display: table; width: 100%; } }
+/* Each table sits in a box of its own (astro.config.mjs) that scrolls
+   sideways: a wide table scrolls inside it at any width, rather than
+   widening the whole page, and a narrow one still fills the column. */
+.bw-table { overflow-x: auto; }
+.sl-markdown-content .bw-table > table { display: table; width: 100%; font-size: var(--sl-text-sm); }
 .sl-markdown-content th { background: var(--sl-color-gray-6); color: var(--sl-color-white); }
 .sl-markdown-content tr:nth-child(even) td { background: color-mix(in srgb, var(--sl-color-gray-6) 35%, transparent); }
 

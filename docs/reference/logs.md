@@ -65,7 +65,7 @@ On a line that raises the client's level, the message says after its first sente
 
 A message goes for a line that changes a client's level or releases it, and otherwise for the first of each signal from a client in an hour; and not faster than one every 3 s (confirmations aside), so a service's rate limit keeps room for confirmations. A line that was dropped or failed does not count as told: the client's next one like it goes. `json` is sent every line.
 
-**Fewer messages.** On a public address scanners read `/.env` all day, and each is a `suspect` message. `--webhook-level confirmed` sends only the line that confirms a client, and the release of one. `--webhook-digest 24h` then sends one message a day with the rest:
+**Fewer messages.** On a public address scanners read `/.env` all day, and each is a `suspect` message. `--webhook-level confirmed` sends the line that confirms a client, that client's later lines (in a chat format at most one an hour for each signal), and its release. `--webhook-digest 24h` then sends one message a day with the rest:
 
 ```text
 baitwire, the last 24h: 5,812 requests, 37 alerts. 14 clients read a trap and did no more (suspect). Confirmed: `203.0.113.24`. Most read: `/.env` (9), `/.git/config` (4), `/backup/` (2).
@@ -74,7 +74,7 @@ baitwire, the last 24h: 5,812 requests, 37 alerts. 14 clients read a trap and di
 It counts from when `serve` started or last sent one, names at most five confirmed clients and five traps, and is sent whatever the level: a channel that hears only of confirmations is as silent for weeks as one whose proxy has stopped. If messages did not arrive in that time, an earlier digest among them, it ends with how many: `3 messages did not reach this address in that time; the alert log has every alert, and baitwire webhook --resend sends again what serve still holds.` As `json` it is a line with `"signal":"digest"` and the fields `period_seconds`, `requests`, `alerts`, `suspect`, `confirmed`, `confirmed_clients`, `traps` and `not_delivered`; it is not written to the alert log.
 
 Whatever the format:
-- a 5 s timeout per POST, and 20 s for a mail;
+- a 5 s timeout per POST; for a mail, 5 s to connect and then 20 s for the rest;
 - a queue of 256 alerts, and lines are dropped from the webhook, never from the log, when the queue is full;
 - a line that raises a client to `confirmed` waits in a queue of 64 of its own and is sent before the others, so a flood of trap reads cannot crowd it out. A confirmed client's later lines wait with the rest;
 - such a line is sent again, up to twice, when the endpoint answers 429 or 5xx or not at all, after the seconds its `Retry-After` asks (at most 30). Other lines are sent once;

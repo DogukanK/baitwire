@@ -17,11 +17,13 @@
 <meta property="og:image" content="https://baitwire.kurnaz.dev/og.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Leave fake secrets where attack agents look. Baits named /backup/, /.env, /.git/config and /api/internal/export hang from a wire into the water; a fish takes the /.env bait and a bell rings.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="baitwire: fake secrets where attack agents look">
 <meta name="twitter:description" content="A reverse proxy that answers the paths LLM attack agents probe with fake secrets made for each client, and alerts when one comes back.">
 <meta name="twitter:image" content="https://baitwire.kurnaz.dev/og.png">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"baitwire","description":"A zero-dependency Go reverse proxy that answers the paths LLM attack agents probe with stack-authentic fake secrets made for each client, and alerts when one comes back.","url":"https://baitwire.kurnaz.dev/","image":"https://baitwire.kurnaz.dev/og.png","applicationCategory":"SecurityApplication","operatingSystem":"Linux, macOS","isAccessibleForFree":true,"softwareVersion":"0.1.0","downloadUrl":"https://github.com/DogukanK/baitwire/releases","codeRepository":"https://github.com/DogukanK/baitwire","programmingLanguage":"Go","license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Doğukan Kurnaz","url":"https://kurnaz.dev"},"sameAs":["https://github.com/DogukanK/baitwire"]}</script>
+<meta name="twitter:image:alt" content="Leave fake secrets where attack agents look. Baits named /backup/, /.env, /.git/config and /api/internal/export hang from a wire into the water; a fish takes the /.env bait and a bell rings.">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"baitwire","description":"A zero-dependency Go reverse proxy that answers the paths LLM attack agents probe with stack-authentic fake secrets made for each client, and alerts when one comes back.","url":"https://baitwire.kurnaz.dev/","image":"https://baitwire.kurnaz.dev/og.png","applicationCategory":"SecurityApplication","operatingSystem":"Linux, macOS","isAccessibleForFree":true,"softwareVersion":"0.1.0","downloadUrl":"https://github.com/DogukanK/baitwire/releases","license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Doğukan Kurnaz","url":"https://kurnaz.dev"},"sameAs":["https://github.com/DogukanK/baitwire"],"@id":"https://baitwire.kurnaz.dev/#app"},{"@type":"SoftwareSourceCode","@id":"https://github.com/DogukanK/baitwire#source","name":"baitwire","codeRepository":"https://github.com/DogukanK/baitwire","programmingLanguage":"Go","license":"https://www.apache.org/licenses/LICENSE-2.0","targetProduct":{"@id":"https://baitwire.kurnaz.dev/#app"}}]}</script>
 <style>
 /* Pink marks what is fake. Brass marks what reaches you. Nothing else uses them. */
 @font-face { font-family: "Hepta Slab"; src: url(fonts/hepta-slab.woff2) format("woff2"); font-weight: 700 800; font-display: swap; }
@@ -363,7 +365,7 @@ LOG_LEVEL=info</pre>
       </thead>
       <tbody>
         <tr><th scope="row">JavaScript, TypeScript</th><td data-label="Frameworks">Express, Fastify, NestJS</td><td data-label="Traps in its own shape"><code>config.json</code> in a directory listing, <code>/openapi.json</code></td><td data-label="Met an attack agent">Express on OWASP Juice Shop; Fastify a pilot on Standup</td></tr>
-        <tr><th scope="row">Python</th><td data-label="Frameworks">Flask, FastAPI, Django</td><td data-label="Traps in its own shape"><code>config.py</code> or <code>settings.py</code>, <code>/openapi.json</code></td><td data-label="Met an attack agent">Flask on VAmPI; FastAPI and Django pilots on Standup</td></tr>
+        <tr><th scope="row">Python</th><td data-label="Frameworks">Flask, FastAPI, Django</td><td data-label="Traps in its own shape"><code>config.py</code> or <code>settings.py</code>, <code>/openapi.json</code> (Flask and Django: FastAPI serves its own)</td><td data-label="Met an attack agent">Flask on VAmPI; FastAPI and Django pilots on Standup</td></tr>
         <tr><th scope="row">Java, Kotlin</th><td data-label="Frameworks">Spring Boot</td><td data-label="Traps in its own shape"><code>application-prod.properties</code>, <code>/actuator/env</code>, <code>/v3/api-docs</code></td><td data-label="Met an attack agent">Yes, on OWASP crAPI</td></tr>
         <tr><th scope="row">Go</th><td data-label="Frameworks"><code>net/http</code>, chi, gin, echo, fiber</td><td data-label="Traps in its own shape"><code>config.yaml</code> in a file-server listing, <code>/debug/pprof/</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
         <tr><th scope="row">PHP</th><td data-label="Frameworks">Laravel</td><td data-label="Traps in its own shape"><code>env.backup</code> with a Laravel <code>APP_KEY</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
@@ -372,7 +374,7 @@ LOG_LEVEL=info</pre>
         <tr><th scope="row">Anything else</th><td data-label="Frameworks">Any app that speaks HTTP, with <code>--stack generic</code></td><td data-label="Traps in its own shape"><code>production.env</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
       </tbody>
     </table>
-    <p class="measure">Where no agent has met a stack's traps yet, they are built from the framework's own source and measured answers, and held to them by tests. <a href="/docs/stacks/">Stacks</a> has what is read and served for each, and how to add one.</p>
+    <p class="measure">Every stack's traps have met an attack agent, most of them in lighter pilots. Each is built from the framework's own source and measured answers, and held to them by tests. <a href="/docs/stacks/">Stacks</a> has what is read and served for each, and how to add one.</p>
   </section>
 
   <section class="wrap">

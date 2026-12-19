@@ -41,8 +41,8 @@ turn it on in your clone:
 git config core.hooksPath .githooks
 ```
 
-The `ci` workflow runs the same checks on every pull request and fuzzes every
-target nightly.
+The `ci` workflow runs the same checks on every pull request and every push
+to `main`, and fuzzes every target nightly.
 
 ## Changing detection
 
@@ -60,7 +60,7 @@ never paste it into a model prompt or run it.
 | Path | What |
 |---|---|
 | `deploy/compose` | One way to run it, worked through: Compose files and the scripts that set it up, check it and take it out |
-| `cmd/baitwire` | The command: `serve`, `check` and `scan`, and what is built on them: `init` (the guided setup), `rehearse`, `demo`, `watch`, `report` and `help` |
+| `cmd/baitwire` | The command: `serve`, `check` and `scan`, and what is built on them: `init` (the guided setup), `rehearse`, `demo`, `watch`, `report`, `health`, `webhook`, `allow`, `clients`, `edge`, `version` and `help` |
 | `internal/scan` | Reading a project and proposing a plan; the stack profiles are in `profiles/`, test projects in `testdata/` |
 | `internal/guard` | Serving traps, learning how the app answers, client levels, blocking, alerts |
 | `internal/canary` | Making fake secrets and finding them in requests |

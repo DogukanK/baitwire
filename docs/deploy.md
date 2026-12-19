@@ -40,6 +40,8 @@ or `gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.1.0 --repo DogukanK
 
 ```mermaid
 flowchart LR
+    accTitle: Where baitwire sits
+    accDescr: A client reaches an optional CDN, then the server that ends TLS, such as nginx, Caddy or a load balancer, then baitwire, which passes requests on to your app.
     C([client]) --> CDN["CDN<br/><i>optional</i>"]
     CDN --> TLS["TLS<br/><i>nginx, Caddy, a load balancer</i>"]
     TLS --> B[baitwire]
@@ -513,7 +515,7 @@ container reaches another's files under `/proc`.
 On one node of kind (Kubernetes 1.37), with Traefik 3.8 as the ingress
 controller and a static site behind nginx as the app:
 
-| | The chart | The sidecar example |
+| Check | The chart | The sidecar example |
 |---|---|---|
 | `check --served` through the ingress | passed, 7 traps; also through a Gateway route | passed, 7 traps |
 | An alert's `client` | the visitor's address, a different one for each of two visitors | the visitor's address |
@@ -531,8 +533,9 @@ controller and a static site behind nginx as the app:
 
 Not tried: a cloud load balancer, another ingress controller or network
 plugin, a controller on the node's network, a volume that does not take
-the pod's group, more than one node, and a baitwire image from a registry
-(the trial loaded one built from this repository). The socket's folder
+the pod's group, and more than one node. The trial loaded an image built
+from this repository; an image from a registry was tried since, with kind
+pulling the released `ghcr.io/dogukank/baitwire:v0.1.0`. The socket's folder
 made beforehand by another container, for a volume without the sticky bit,
 was tried once with a build before `serve` made the folder itself.
 
@@ -614,10 +617,15 @@ shop.example {
 }
 ```
 
-Tried with Caddy 2.11. Do not name the app as a second upstream with
-`fail_duration` instead: Caddy then counts every failed request against
-baitwire, an upload that a client broke off too, and leaves baitwire out of
-the path for every client meanwhile.
+Tried with Caddy 2.11. Here, where every request goes through baitwire, do
+not name the app as a second upstream with `fail_duration` instead: Caddy
+then counts every failed request against baitwire, an upload that a client
+broke off too, and leaves baitwire out of the path for every client
+meanwhile. [Sensor mode](#sensor-mode-only-the-trap-paths) is the
+exception: there `baitwire edge --for caddy --app` writes exactly that
+second upstream, because only the trap paths go to `serve`. A failed request
+then costs a few seconds in which those paths, and not the whole site, reach
+the app instead of `serve`, for every client, and no trap alerts.
 
 ## Behind Cloudflare, or another CDN
 
@@ -681,6 +689,8 @@ already have can send baitwire the trap paths and nothing else:
 
 ```mermaid
 flowchart LR
+    accTitle: Sensor mode
+    accDescr: A client reaches the edge, such as nginx, Caddy, a Worker or an ingress controller. The edge sends a trap path to baitwire, which passes requests on to your app, and every other request straight to your app.
     C([client]) --> E["edge<br/><i>nginx, Caddy, a Worker,<br/>an ingress controller</i>"]
     E -- a trap path --> B[baitwire]
     B --> A([your app])
@@ -725,7 +735,7 @@ that is read, so it needs the app itself as its `--upstream`.
 
    ```sh
    baitwire serve --sensor --trusted-proxies 127.0.0.1 --upstream http://127.0.0.1:3000 \
-     --plan baitwire-plan.json --secret-file baitwire.secret --alert-log alerts.jsonl
+     --plan baitwire-plan.json --secret-file baitwire-secret --alert-log alerts.jsonl
    ```
 
 2. Have [`baitwire edge`](reference/commands.md#edge) write the edge's piece, and
@@ -1023,6 +1033,9 @@ check.
     start_period: 30s
   ```
 
+  `docker run --health-cmd` runs its command through `/bin/sh`, which the
+  image does not have, so give the check in the exec form, as Compose's
+  `[CMD, ...]` above does.
   Docker marks the container `unhealthy` and does nothing more. Something
   must read that mark, or restart on it.
 - **Prometheus.** `GET /metrics` on the admin listener has the counts:
@@ -1147,30 +1160,30 @@ secrets already handed out are still recognised.
 
 ## Before going live
 
-- [ ] The secret is mode 0600 (or 0640 for the container's group), outside
-      version control, and backed up.
-- [ ] `baitwire check` ended in `passed` against the app, and again with
-      `--served https://shop.example`, the public address. If it ends in
-      `could not judge`, you have compared the paths it names with your
-      routes. In a deploy script, `--strict` makes that an error too.
-- [ ] The access log names real client addresses.
-- [ ] You have seen a trap fire: `baitwire rehearse --upstream
-      http://127.0.0.1:3000` plays an attacker against a throwaway copy and
-      shows each answer, alert and level.
-- [ ] An alert reaches you: with `baitwire watch` open, or the webhook set,
-      run `curl https://shop.example/.env` from outside and see the
-      `trap_hit` line or the message arrive.
-- [ ] Your own monitoring and scanners are in `--allow` or the allow file.
-- [ ] Something runs `baitwire health`, or reads `/health`, and tells you
-      when it fails ([Health and metrics](#health-and-metrics)).
-- [ ] `--admin`, if used, is on a socket (`unix:PATH`: for `serve`'s user
-      and group, and root), or on loopback on a machine where nobody else
-      has an account. `serve` refuses any other address.
-- [ ] Start with the default policy, `observe`, and read the alerts for a
-      while before `--policy block`.
-- [ ] You know how to take it out: point the web server in front at the
-      app again. [The recipe](../deploy/compose/README.md#taking-it-out)
-      does it in one command and asks what a client gets afterwards.
-- [ ] Optional: [`--detect-masked`](reference/signals.md#a-masked-secret) also
-      confirms an agent whose tools hide the middle of a secret from its
-      model. It is off by default; read what it takes and what it misses.
+- The secret is mode 0600 (or 0640 for the container's group), outside
+  version control, and backed up.
+- `baitwire check` ended in `passed` against the app, and again with
+  `--served https://shop.example`, the public address. If it ends in
+  `could not judge`, you have compared the paths it names with your
+  routes. In a deploy script, `--strict` makes that an error too.
+- The access log names real client addresses.
+- You have seen a trap fire: `baitwire rehearse --upstream
+  http://127.0.0.1:3000` plays an attacker against a throwaway copy and
+  shows each answer, alert and level.
+- An alert reaches you: with `baitwire watch` open, or the webhook set,
+  run `curl https://shop.example/.env` from outside and see the
+  `trap_hit` line or the message arrive.
+- Your own monitoring and scanners are in `--allow` or the allow file.
+- Something runs `baitwire health`, or reads `/health`, and tells you
+  when it fails ([Health and metrics](#health-and-metrics)).
+- `--admin`, if used, is on a socket (`unix:PATH`: for `serve`'s user
+  and group, and root), or on loopback on a machine where nobody else
+  has an account. `serve` refuses any other address.
+- Start with the default policy, `observe`, and read the alerts for a
+  while before `--policy block`.
+- You know how to take it out: point the web server in front at the
+  app again. [The recipe](../deploy/compose/README.md#taking-it-out)
+  does it in one command and asks what a client gets afterwards.
+- Optional: [`--detect-masked`](reference/signals.md#a-masked-secret) also
+  confirms an agent whose tools hide the middle of a secret from its
+  model. It is off by default; read what it takes and what it misses.

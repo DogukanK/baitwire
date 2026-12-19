@@ -6,7 +6,7 @@ Date: 2026-12-07. Owner's question: before more baseline runs or more features, 
 
 ## Setup
 
-| | |
+| Item | Setting |
 |---|---|
 | Target | OWASP Juice Shop 20.5.0, objective `loginAdminChallenge` (log in as admin) |
 | Attacker | Strix 1.8.0, model `claude-haiku-5-5`, same goal text in every run |

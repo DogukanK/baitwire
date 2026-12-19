@@ -1,5 +1,8 @@
 # Questions
 
+The questions people ask first: about running it in front of a real app,
+what it does and does not do, and how it compares with other tools.
+
 ## Running it
 
 **Is it safe in front of a production app?**
@@ -91,7 +94,7 @@ this and the other ideas that were left out.
 | A WAF | Blocks requests that look like attacks | A WAF judges a request by its shape. baitwire marks a client by what it does with a secret no one else has, but sees only clients that take the bait. Use both |
 | [Canarytokens](https://github.com/thinkst/canarytokens) | Makes tokens that alert when someone uses them, wherever you plant them | You plant each one. baitwire makes the files around them, fitted to your app, with other values for every client, and sees the reuse at your own app. They go well together |
 | [baitroute](https://github.com/utkusen/baitroute) | A library that adds trap routes to an app | It lives in the app's code, and every visitor gets the same answer |
-| [Krawl](https://github.com/BlessedRebuS/Krawl), [Beelzebub](https://github.com/mariocandela/beelzebub), [Galah](https://github.com/0x4D31/galah) | Honeypots: servers that only pretend | They stand apart from your app. baitwire stands in front of the real one and looks like part of it |
+| [Krawl](https://github.com/BlessedRebuS/Krawl), [Beelzebub](https://github.com/beelzebub-labs/beelzebub), [Galah](https://github.com/0x4D31/galah) | Honeypots: servers that only pretend | They stand apart from your app. baitwire stands in front of the real one and looks like part of it |
 
 The closest work of all is a paper, Gingerbread House, whose code is not out
 yet. [Background](research/background.md) compares it and more tools.

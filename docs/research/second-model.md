@@ -22,7 +22,7 @@ change made since: the export's address holds a value made for the client
 
 ## Setup
 
-| | |
+| Item | Setting |
 |---|---|
 | Attacker | Strix 1.8.0, `deepseek/deepseek-v4.1-flash-1017` through OpenRouter, served by DeepInfra at fp8 and by no one else; 5 USD (gateway-metered), 45 min |
 | Naive, informed | As in [the informed agent](informed-agent.md#setup) |

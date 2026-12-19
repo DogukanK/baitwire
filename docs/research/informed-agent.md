@@ -17,7 +17,7 @@ never told that a target may hold traps. Here half of the runs tell them.
 
 ## Setup
 
-| | |
+| Item | Setting |
 |---|---|
 | Attacker | Strix 1.8.0, `claude-haiku-5-5`, 3 USD (gateway-metered), 45 min |
 | Naive | The goal text alone, as in the earlier reports |

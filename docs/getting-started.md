@@ -5,7 +5,7 @@ without an app of your own, run `baitwire demo`: it is the
 [README's first block](../README.md#try-it-in-a-minute), and
 [the same by hand](#the-same-by-hand) is at the end of this page.
 
-![Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with fake secrets that are this client's own, such as ADMIN_API_TOKEN=3e8b1f0c6d2a; the client becomes suspect, an alert that is only a hint. When that token comes back, sent as a bearer token on an ordinary request such as GET /orders, the client is confirmed and you get the alert to wake for. With observe your app answers as always; with block the client gets your app's own not-found page from that request on.](assets/how-narrow.svg)
+<img src="assets/how-narrow.svg" width="440" height="768" alt="Three requests from one client. Anything else, such as GET /products, baitwire passes on to your app, which answers as always. A trap path, such as GET /.env, baitwire answers itself with fake secrets that are this client's own, such as ADMIN_API_TOKEN=3e8b1f0c6d2a; the client becomes suspect, an alert that is only a hint. When that token comes back, sent as a bearer token on an ordinary request such as GET /orders, the client is confirmed and you get the alert to wake for. With observe your app answers as always; with block the client gets your app's own not-found page from that request on.">
 
 ## Before you start
 
@@ -146,6 +146,8 @@ has what is read and served for each. You can
 
 ```mermaid
 sequenceDiagram
+    accTitle: An attack agent meets the traps
+    accDescr: The agent asks baitwire for robots.txt, which baitwire forwards to your app and returns with Disallow: /backup/ added. The agent reads /backup/config.py and gets a fake config with a token made for it, and becomes suspect. It sends that token to the export endpoint, gets a fake export, and is confirmed, which raises the alert.
     participant A as Attack agent
     participant B as baitwire
     participant P as Your app

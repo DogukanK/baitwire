@@ -84,7 +84,7 @@ The webhook is a problem while its last message was not delivered, and stops bei
 | `baitwire_requests_total{handled}` | counter | Requests, by who answered: `app`, `trap`, `blocked` (the not-found answer a blocked client gets) or `allowed` (an address in `--allow`, sent straight to the app). A request at a trap's path that the app answered after all, as when it [refuses there](commands.md#what-a-trap-takes-from-the-app-each-time), is `app` |
 | `baitwire_app_requests_above_normal_total{level}` | counter | Requests for the app that were passed on from a client above normal, by its level then: `suspect` or `confirmed`. `--policy block` would have refused those of `confirmed`, and `--block-suspects` those of both: this is their dry run. What blocking does refuse is `handled="blocked"`, and not here |
 | `baitwire_app_responses_total{code}` | counter | The app's answers to the `app` requests, by class, `2xx` to `5xx`. A `502` is also what the proxy answers when the app gives none. The answers to `allowed` requests are not counted |
-| `baitwire_alerts_total{signal}` | counter | Alert lines written, by [signal](signals.md#signals-and-levels) |
+| `baitwire_alerts_total{signal}` | counter | Alert lines written, by [signal](signals.md#signals-and-levels); `other` counts a signal that is none of those |
 | `baitwire_confirmations_total` | counter | Clients raised to `confirmed` |
 | `baitwire_clients{level}` | gauge | Clients that are `suspect` and `confirmed` now |
 | `baitwire_webhook_messages_total{result}` | counter | Messages for the webhook: `delivered`, `failed` or `dropped`, as [above](#what-health-says) |

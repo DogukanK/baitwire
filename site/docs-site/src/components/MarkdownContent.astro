@@ -1,0 +1,11 @@
+---
+// Puts every table in a box that scrolls sideways (baitwire.css), so a wide
+// table scrolls inside itself and a narrow one can still fill the column.
+// The box takes focus, so a keyboard can scroll it too. Markdown writes a
+// table as a bare <table>, and code shows one escaped.
+import Default from '@astrojs/starlight/components/MarkdownContent.astro';
+
+const html = (await Astro.slots.render('default')).replaceAll('<table>', '<div class="bw-table" tabindex="0"><table>').replaceAll('</table>', '</table></div>');
+---
+
+<Default><Fragment set:html={html} /></Default>

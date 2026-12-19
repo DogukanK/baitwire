@@ -23,9 +23,10 @@ log in a volume. If baitwire stops, the site stays up without it.
 | `logs.sh` | `watch` and `report`, on the logs the container wrote; `health`, `metrics`, `webhook`, `clients` and `allow`, from serve itself |
 
 It needs Docker with Compose v2.24 or later, on Linux, and `curl` for
-`preflight.sh public`. Until a release is published, `setup.sh` builds the
-image from this checkout; to use a published one, put
-`BAITWIRE_IMAGE=ghcr.io/dogukank/baitwire:VERSION` in `.env` first.
+`preflight.sh public`. Unless `.env` names an image, `setup.sh` builds one
+from this checkout, as `baitwire:local`, the first time it runs; to use a
+release instead, put `BAITWIRE_IMAGE=ghcr.io/dogukank/baitwire:VERSION` in
+`.env` first, as `BAITWIRE_IMAGE=ghcr.io/dogukank/baitwire:v0.1.0`.
 
 ## Try it with the sample app
 
