@@ -73,7 +73,11 @@ func FuzzValue(f *testing.F) {
 			reTitle.MatchString(key) && fuzzTitle.MatchString(example) ||
 			slices.ContainsFunc(fuzzConnFixed, func(f string) bool { return strings.Contains(f, example) }) ||
 			fuzzMadeUp(example, repo)
-		if len(example) >= 4 && strings.Contains(got, example) && !public {
+		// What the setting's own name or the app's holds is not the example's to give away.
+		// A token is served as a fresh value, so the example is looked for around them.
+		fromName := strings.Contains(strings.ToLower(name+" "+repo), strings.ToLower(example))
+		served := token.ReplaceAllString(got, "\x00")
+		if len(example) >= 4 && strings.Contains(served, example) && !public && !fromName {
 			t.Fatalf("%s=%q in %s: the example is served as %q", name, example, repo, got)
 		}
 		for _, w := range fuzzTell.FindAllString(example, -1) { // a host or a token, also from inside a connection string
