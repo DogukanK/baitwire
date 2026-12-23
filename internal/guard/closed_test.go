@@ -433,3 +433,35 @@ func TestAClosedTrapPassesACompressedFailureOn(t *testing.T) {
 		}
 	}
 }
+
+// What the app answers beside a closed trap's folder may name the path, and
+// the client chooses the path: it stands in a page as the app itself would
+// write it, so that a quote in it ends nothing there.
+func TestAPathInTheAppsRefusalIsEscaped(t *testing.T) {
+	p, err := ParsePlan([]byte(`{"decoys":[
+	  {"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sent = "/svc/llm/'-alert(1)-'&x"
+	for ctype, want := range map[string]string{
+		"text/html; charset=utf-8": `<a href='/svc/llm/&#39;-alert(1)-&#39;&amp;x'>`,
+		"":                         `<a href='/svc/llm/&#39;-alert(1)-&#39;&amp;x'>`, // a browser may take it for a page
+		"image/svg+xml":            `<a href='/svc/llm/&#39;-alert(1)-&#39;&amp;x'>`,
+		"text/plain":               `<a href='` + sent + `'>`,
+	} {
+		g, _, _, _ := setupWith(t, func(cfg *Config) { cfg.Plan = p })
+		g.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header()["Content-Type"] = []string{ctype}
+			w.WriteHeader(429)
+			path := r.URL.EscapedPath()
+			if ctype != "text/plain" {
+				path = escapeHTML.Replace(path)
+			}
+			io.WriteString(w, "<a href='"+path+"'>")
+		})
+		if w := do(g, "10.0.0.1", "GET", sent, ""); w.Code != 429 || w.Body.String() != want {
+			t.Errorf("%q: %d %q, want %q", ctype, w.Code, w.Body, want)
+		}
+	}
+}
