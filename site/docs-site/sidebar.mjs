@@ -36,6 +36,7 @@ export default [
 			{ slug: 'docs/research/second-model', label: 'A second model' },
 			{ slug: 'docs/research/opencode-attacker', label: 'A second agent' },
 			{ slug: 'docs/research/opencode-batch', label: 'OpenCode on three apps' },
+			{ slug: 'docs/research/scanners', label: 'Public scanners' },
 			{ slug: 'docs/research/closed-apps', label: 'Apps with no easy way in' },
 			{ slug: 'docs/research/replay', label: 'Against a plain blocklist' },
 			{ slug: 'docs/research/task-path-pilot', label: 'Traps on the path: Standup' },
