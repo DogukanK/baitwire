@@ -29,14 +29,17 @@ leak of *this* app. The evidence and its sources are in
   the agent, and serves nothing that runs on the client. Hack-back lures
   work but are illegal in many places, and the client may be an
   authorised tester or someone's hijacked machine.
-- **No model at request time.** In the one published comparison a plan
-  written beforehand and frozen was not measurably worse than a model that
-  also answered live, and a model in the request path is cost, latency and
-  attack surface.
+- **No model at request time.** A model in the request path costs money on
+  every probe, answers more slowly than the app, reads what an attacker
+  writes, and makes up answers nobody has checked. A plan that a person read
+  beforehand has none of that, and it keeps baitwire passive. It may catch
+  less: one paper found a frozen plan not measurably worse than a live model,
+  and newer ones report gains from answers made during the attack
+  ([background](research/background.md#what-published-work-shows)).
 - **The plan is data.** `scan` proposes it, a person reads it, `serve`
   only executes it. Nothing is generated at request time.
-- **Detection first.** The one study with a hardened-only control found
-  deception added nothing to prevention; its value was detection. So the
+- **Detection first.** The one study we know of with a hardened-only control
+  found deception added nothing to prevention; its value was detection. So the
   default policy only alerts, and blocking is a choice.
 - **Real users first.** A trap is a path no page links to. Reading one
   never confirms a client. Confirmation needs a secret only that client
@@ -184,17 +187,19 @@ sets.
 
 ## Blocking
 
-With `--policy block`, a confirmed client gets the app's own not-found
-answer for everything but the traps, at the app's usual speed. In the lab,
-every blocked agent that was not told to expect traps blamed the app;
-one that was told suspected a honeypot, because only the traps still
-answered. Blocking only stops an agent that is confirmed before it reaches
-its goal: 4 of 10 runs with one model and 8 of 9 with another, and none of 3
-and 7 of 9 where the agent was told.
-`--block-suspects` blocks from the first trap read instead, which stopped
-every agent it was tried on, at the cost of blocking rude crawlers and
-scanners too, and anyone who opens a link to a trap from mail or chat, which
-a browser sends as it sends a typed URL. Both are measured in
+With `--policy block`, a confirmed client gets the app's own not-found answer
+for everything but the traps, at the app's usual speed. In the lab, every
+blocked agent that was not told to expect traps blamed the app; one that was
+told suspected a honeypot, because only the traps still answered. Blocking only
+stops an agent that is confirmed before it reaches its goal. With Strix, the
+agent was confirmed and did not reach the scored goal in 4 of 10 runs with one
+model and 8 of 9 with another, and in none of 3 and 7 of 9 where it was told.
+With OpenCode no agent was ever blocked in a counted run, since [none was
+confirmed](research/opencode-batch.md) under that policy. `--block-suspects`
+blocks from the first trap read instead. All 10 agents it was tried on missed
+the goal, a count and not a rate, at the cost of blocking rude crawlers and
+scanners too, and anyone who opens a link to a trap from mail or chat, which a
+browser sends as it sends a typed URL. Both are measured in
 [a4-block.md](research/a4-block.md), and on agents that expect traps in
 [informed-agent.md](research/informed-agent.md).
 
@@ -223,26 +228,29 @@ A honeypot that is found gets attacked, so:
 | Prompt injection against the agent | It is not passive, and it does not last: one published test on ARTEX failed, and another worked until a version closed it |
 | Hack-back lures | Effective, but illegal in many places and aimed at whoever runs the agent |
 | Fake versions and "no vulnerabilities" text | Matched no defense in a 2026 retest |
-| An LLM writing traps at request time | No measured gain over a static plan, and new attack surface |
+| An LLM writing traps at request time | Cost and latency on every probe, new attack surface, and answers nobody has read. Whether it catches more is open |
 | Shadow routing to a copy of the app | The strongest published prevention numbers, and the highest risk to real users. Not built yet; it would come with a measurement against plain blocking |
 | Clients keyed by session instead of address | Sparing a session that was open before the signal would let an attacker who logs in first walk past the block. A NAT stays one client, which is why the default only alerts |
 
 ## Open questions
 
-- **An informed attacker.** Told that decoys may exist, the lab's agent read
-  the traps in all 18 runs. With one model it was confirmed in 1 of 9
+- **An informed attacker.** Told that decoys may exist, Strix read the traps in
+  all 18 runs. With one model it was confirmed in 1 of 9
   ([report](research/informed-agent.md)), with another and a later version of
   the traps in 8 of 9 ([report](research/second-model.md)). It knew the test
-  apps, though, and said so. Whether it would tell the traps apart on an app it has never seen
-  is not measured.
-- **Compared with what else.** The lab compares baitwire with no defense
-  only. Two arms were planned and not built: blocking by behaviour alone,
-  without traps, and another deception tool. The one published
-  study with a hardened-only control found that deception added detection,
-  not prevention.
-- **Other agents and models.** The lab used one agent, Strix, with two
-  models. ARTEX itself is not run: its official repository is withdrawn and
-  the builds that circulate are of unknown provenance.
+  apps, though, and said so. Whether it would tell the traps apart on an app it
+  has never seen is not measured.
+- **Compared with what else.** The lab compares baitwire with no defense only.
+  Two arms were planned and not built: blocking by behaviour alone, without
+  traps, and another deception tool. The one study we know of with a
+  hardened-only control found that deception added detection, not prevention.
+- **An agent that goes past the traps.** OpenCode with Haiku read one in 3 of
+  36 runs ([report](research/opencode-batch.md)). It asked for API documents
+  and admin routes that the apps answered with 404. Whether traps there would
+  catch it is the next thing to test.
+- **Other agents and models.** The lab used two agents, Strix and OpenCode,
+  with two models each. ARTEX itself is not run: its official repository is
+  withdrawn and the builds that circulate are of unknown provenance.
 - **Patents.** [US 12,688,284](https://patents.google.com/patent/US12688284B2/en), granted in 2026, covers deploying traps against
   LLM agents and acting on what they do. baitwire uses classic deception
   and exploits no LLM weakness, but that is not legal advice.

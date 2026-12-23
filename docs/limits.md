@@ -8,7 +8,9 @@ run it. If you find one that is not here, please
 ## What it does not catch
 
 - **An agent that reads no trap.** One that goes straight for a flaw in the
-  app is never seen. In the lab that was 3 of 59 runs.
+  app is never seen. In the lab that was 3 of 59 runs with Strix. With
+  [OpenCode](research/opencode-batch.md) and the same Haiku model it was 33 of
+  36: how much baitwire sees depends on the agent.
 - **An agent that uses nothing it read.** It stays a suspect and is not
   confirmed, so `--policy block` does not act on it. With one model, 8 of 9
   agents told to expect traps [did this](research/informed-agent.md), though
@@ -307,7 +309,10 @@ and an internal folder are in many a real robots.txt. What it gives away:
 
 ## How far it has been tested
 
-One attack agent (Strix) with two models, on an Express, a Flask and a Spring
-Boot app, a few runs each. The other stacks' traps pass the same fingerprint
-tests in `internal/check`, but have not met an agent. The numbers are in the
-[results](research/README.md#results).
+Two attack agents, Strix and OpenCode, each with two models, on an Express, a
+Flask and a Spring Boot app, a few runs each. The traps of the other eight
+profiles pass the same fingerprint tests in `internal/check`. They have met
+OpenCode alone, in one or two runs each on a small sample app, and [none of
+them was
+read](research/opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen).
+The numbers are in the [results](research/README.md#results).
