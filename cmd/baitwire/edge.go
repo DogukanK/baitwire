@@ -40,6 +40,7 @@ func edgeCmd(args []string, stdout io.Writer) error {
 	gateway := fs.String("gateway", "", "for httproute: the Gateway the site is on, as NAME or NAMESPACE/NAME")
 	tap := fs.String("tap", "", "where serve's --tap listens: every request but those for the trap paths is then also copied there, to be searched for fake secrets. For nginx an address and port, as 127.0.0.1:8091; for httproute baitwire's Service and the port it has for the tap, as baitwire:8091, and the piece says what to add to the app's own route")
 	edgeSecret := fs.String("edge-secret", "", "for nginx and caddy: the file serve's --edge-secret names. The piece then sends that secret with each request and so holds it: keep the piece as private as the file. A worker and nextjs read it from BAITWIRE_EDGE_SECRET at run time, and are made without this flag")
+	clientIP := fs.String("client-ip", "vercel", "for nextjs: where the app finds the client's address, which serve then believes. vercel: X-Forwarded-For, on Vercel alone, which writes it itself. last-xff: the last address in X-Forwarded-For, where a proxy of yours in front of the app adds it. header:NAME: a header your proxy sets anew on every request. none: serve is told no address")
 	app := fs.String("app", "", "where the app listens, as host:port (for nginx and caddy): with it a trap path's request goes to the app while serve cannot be reached, so robots.txt stays up and a trap is the app's not-found answer; without it those paths answer 502 meanwhile")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -67,6 +68,9 @@ func edgeCmd(args []string, stdout io.Writer) error {
 				return fmt.Errorf("%s is for %s", f.name, f.what)
 			}
 		}
+	}
+	if given(fs, "client-ip") && *kind != "nextjs" {
+		return errors.New("--client-ip is for a Next.js app, with --for nextjs: the other edges see the client's address themselves")
 	}
 	if *tap != "" {
 		if why := noTap[*kind]; why != "" {
@@ -248,7 +252,11 @@ func edgeCmd(args []string, stdout io.Writer) error {
 			return fmt.Errorf("--to is where %s reaches serve, as https://HOST, got %q", map[string]string{"worker": "a Cloudflare Worker", "nextjs": "the Next.js app"}[*kind], *to)
 		}
 		if *kind == "nextjs" {
-			nextEdge(stdout, madeBy(*planFile, *kind, "https://"+u.Host, ""), "https://"+u.Host, paths)
+			from, ok := nextClient(*clientIP)
+			if !ok {
+				return fmt.Errorf("--client-ip is vercel, last-xff, header:NAME or none, got %q", *clientIP)
+			}
+			nextEdge(stdout, madeBy(*planFile, *kind, "https://"+u.Host, "")+" --client-ip "+*clientIP, "https://"+u.Host, from, paths)
 			return nil
 		}
 		workerEdge(stdout, madeBy(*planFile, *kind, "https://"+u.Host, ""), "https://"+u.Host, paths)
@@ -808,7 +816,30 @@ func slashed(paths []string) (out []string) {
 	return out
 }
 
-func nextEdge(w io.Writer, made, to string, paths []string) {
+var reHeaderName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+
+// nextClient is the expression by which proxy.ts finds the client's address,
+// for a --client-ip. The secret vouches for what it gives, so it is never the
+// header as it came, which a client may have begun: one that is a list where
+// one address belongs is dropped by oneAddress.
+func nextClient(from string) (expression string, ok bool) {
+	const xff = `request.headers.get("x-forwarded-for")`
+	switch from {
+	case "vercel":
+		return `process.env.VERCEL === "1" ? ` + xff + " : null", true
+	case "last-xff":
+		return xff + `?.split(",").at(-1)`, true
+	case "none":
+		return "null", true
+	}
+	name, ok := strings.CutPrefix(from, "header:")
+	if !ok || !reHeaderName.MatchString(name) || strings.EqualFold(name, "X-Forwarded-For") { // last-xff is for that one
+		return "", false
+	}
+	return fmt.Sprintf("request.headers.get(%q)", strings.ToLower(name)), true
+}
+
+func nextEdge(w io.Writer, made, to, client string, paths []string) {
 	lines := []string{
 		"",
 		"Next.js 16: save it as proxy.ts beside the folder app or pages, in src",
@@ -817,6 +848,13 @@ func nextEdge(w io.Writer, made, to string, paths []string) {
 		"is the app's. serve is reached at the address below and runs with",
 		"  --sensor --edge-secret baitwire-edge-secret",
 		"and with the app itself as its --upstream.",
+		"",
+		"THE CLIENT'S ADDRESS is what clientAddress() below finds, by --client-ip,",
+		"and serve believes it. Choose what whoever is in front of the app writes",
+		"itself: vercel on Vercel, last-xff or header:NAME behind a proxy of your",
+		"own. next start that clients reach directly cannot know the address: all",
+		"it has is what the client wrote. Leave it at vercel there, which then",
+		"sends none, and serve names the app's own address in its alerts.",
 		"",
 		"The app has a proxy.ts or a middleware.ts already? Next.js takes one:",
 		"copy all but proxy and config into it, begin its function with",
@@ -828,7 +866,11 @@ func nextEdge(w io.Writer, made, to string, paths []string) {
 		for i, d := range dirs {
 			dirs[i] = regexp.QuoteMeta(strings.TrimPrefix(d, "/"))
 		}
-		source, _ := json.Marshal("/:path((?!(?:" + strings.Join(dirs, "|") + ")/$).+)/")
+		// The path goes into the redirect's Location: one that began with two
+		// slashes, or with a backslash, would be another site's address there.
+		// So no part of it is empty, holds a backslash or begins with either encoded.
+		const part = `(?!%2[fF]|%5[cC])[^/\\]+`
+		source, _ := json.Marshal("/:path((?!(?:" + strings.Join(dirs, "|") + ")/$)" + part + "(?:/" + part + ")*)/")
 		lines = append(lines, "",
 			"NOTE: a trap here ends in a slash, and Next.js takes the slash off with a",
 			"redirect before this runs: a client would go round between the two. Put",
@@ -857,12 +899,13 @@ func nextEdge(w io.Writer, made, to string, paths []string) {
 		fmt.Fprintf(w, "const SHAPES = %s.map((shape) => new RegExp(shape));\n", js(shapes))
 		routed = "(" + routed + " || SHAPES.some((shape) => shape.test(path)))"
 	}
-	fmt.Fprint(w, strings.Replace(nextBody, "ROUTED", routed, 1))
+	fmt.Fprint(w, strings.NewReplacer("ROUTED", routed, "CLIENT", client).Replace(nextBody))
 	list := strings.ReplaceAll(js(nextMatchers(paths)), "\n", "\n  ")
 	fmt.Fprintf(w, "// Next.js reads this when it builds, so it must stay as plain text. It also\n// matches a trap's path with .json after it, which baitwire() leaves to the app.\nexport const config = {\n  matcher: %s,\n};\n", list)
 }
 
-// nextBody is the rest of proxy.ts, with ROUTED for the test of a path.
+// nextBody is the rest of proxy.ts, with ROUTED for the test of a
+// path and CLIENT for nextClient.
 const nextBody = `// Of one connection, or set anew by fetch, which refuses some of them.
 const NOT_SENT = new Set([
   "connection", "content-length", "expect", "host", "keep-alive", "proxy-connection",
@@ -886,13 +929,20 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
   if (await asksTheApp(request.headers.get("x-loop-check"), secret)) {
     return null;
   }
-  // The same request, to baitwire. X-Forwarded-For goes on as the platform or
-  // the proxy in front of the app wrote it: its last address is the client.
+  // The same request, to baitwire, but for who sent it: the client may have
+  // written the headers for that itself.
   const headers = new Headers(request.headers);
   for (const name of [...headers.keys()]) {
     if (NOT_SENT.has(name) || name.startsWith("x-vercel-")) {
       headers.delete(name);
     }
+  }
+  for (const name of ["x-forwarded-for", "forwarded", "x-real-ip"]) {
+    headers.delete(name);
+  }
+  const client = clientAddress(request);
+  if (client) {
+    headers.set("x-forwarded-for", client);
   }
   headers.set("accept-encoding", "identity"); // fetch would unpack the answer
   headers.set("x-forwarded-host", request.headers.get("host") ?? "");
@@ -923,6 +973,13 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
   } catch {
     return null; // not reached. The error may quote a header, so it is not logged.
   }
+}
+
+// The client's address, from where nobody but the platform or your own proxy
+// can write it, or null. A list, or anything else that is not one address, is null.
+function clientAddress(request: NextRequest): string | null {
+  const found = (CLIENT)?.trim();
+  return found && /^[0-9A-Fa-f.:[\]]+$/.test(found) ? found : null;
 }
 
 // serve asks the app too, as for its robots.txt, and marks what it asks with

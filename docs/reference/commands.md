@@ -32,7 +32,7 @@ baitwire webhook [--admin 127.0.0.1:PORT|unix:PATH] [--test] [--resend] [--timeo
 baitwire allow [--add ADDRESS --note TEXT] [--file FILE] [--admin 127.0.0.1:PORT|unix:PATH]
 baitwire clients [--release CLIENT] [--all] [--admin 127.0.0.1:PORT|unix:PATH]
 baitwire edge --for nginx|caddy|worker|nextjs|paths [--plan FILE] [--to ADDRESS] [--app ADDRESS]
-              [--edge-secret FILE] [--tap ADDRESS]
+              [--edge-secret FILE] [--client-ip SOURCE] [--tap ADDRESS]
               --for ingress|httproute|helm [--plan FILE] [--to SERVICE:PORT] [--host NAME]
               [--class NAME] [--tls SECRET] [--gateway [NAMESPACE/]NAME] [--tap SERVICE:PORT]
 baitwire version
@@ -641,6 +641,7 @@ Writes the piece of an edge's configuration that sends the plan's trap paths, an
 | `--to` | `127.0.0.1:8080` | Where `serve` listens, as the edge reaches it: `HOST:PORT` for nginx and Caddy. For a Worker and Next.js it is asked for, as `https://HOST`. For an Ingress or an HTTPRoute it is baitwire's Service and its port, `baitwire:80` if left out |
 | `--app` | none | Where the app listens, as `HOST:PORT`, for nginx and Caddy. With it a trap path's request goes to the app while `serve` cannot be reached: the app's own `robots.txt`, and its not-found answer where a trap was. Without it those paths answer 502 meanwhile |
 | `--edge-secret` | none | For nginx and Caddy: the file [`serve --edge-secret`](#serve) names. The piece then sends that secret and so holds it: keep it mode 0600. Caddy takes it without `--app` only, since the app would be sent it too. A Worker and Next.js read theirs from `BAITWIRE_EDGE_SECRET` when they run, and are made without the flag |
+| `--client-ip` | `vercel` | For Next.js: where the app finds the client's address, which `serve` then believes. `vercel`, `last-xff`, `header:NAME` or `none`: [which one](../deploy.md#the-clients-address) |
 | `--tap` | none | Where `serve`'s [`--tap`](#serve) listens: every request but those for the trap paths is then copied there too. For nginx an address and port, as `127.0.0.1:8091`. For an HTTPRoute baitwire's Service and the port it has for the tap, as `baitwire:8091`. Refused for the others: [why](../deploy.md#a-tap-copies-of-the-other-requests) |
 | `--host` | none | For an Ingress or an HTTPRoute, which need it: the site's name, as the app's own Ingress or route has it, `shop.example` or `*.shop.example`. Rules with no name would be for every site the controller serves |
 | `--class` | none | For an Ingress: its `ingressClassName`, as the app's own Ingress has it |

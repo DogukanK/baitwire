@@ -1207,6 +1207,8 @@ named [`proxy.ts`](https://nextjs.org/docs/app/api-reference/file-conventions/pr
 baitwire edge --for nextjs --to https://traps.shop.example > proxy.ts
 ```
 
+That is for Vercel. Elsewhere, add [`--client-ip`](#the-clients-address).
+
 1. Save it beside the folder `app` or `pages`, so in `src` where that is.
 2. Set `BAITWIRE_EDGE_SECRET` in the app's environment to
    [the edge secret](#an-edge-with-no-address-of-its-own-the-edge-secret). On
@@ -1214,7 +1216,9 @@ baitwire edge --for nextjs --to https://traps.shop.example > proxy.ts
    Without it every request is the app's.
 3. If the file's head says so, add its lines to `next.config`. A trap such as
    `/.git/` ends in a slash, which Next.js takes off with a redirect before
-   `proxy.ts` runs. The lines keep that redirect for every other path.
+   `proxy.ts` runs, whatever its `matcher`. The lines keep that redirect for
+   every other path, but one with a part that begins with an encoded slash or
+   backslash, which gets the app's not-found answer.
 4. Run `serve` with `--sensor` and `--edge-secret`, on a machine of yours the
    app can reach over HTTPS. Its `--upstream` is the app's public address:
    `proxy.ts` tells `serve`'s own requests by an HMAC in `X-Loop-Check` and
@@ -1249,15 +1253,30 @@ if (trap) return trap;
   entry of a `matcher`: `/.env.json` is left to the app, and `/.env.rsc` and
   `/_next/data/BUILD/.env.json` get the trap.
 
-**The client's address** is the last one in `X-Forwarded-For`:
+#### The client's address
 
-- **On Vercel** that is the client's. Vercel's documentation says it
-  [overwrites the header](https://vercel.com/docs/headers/request-headers#x-forwarded-for)
-  and does not pass on what a client sent. Its trusted proxy, an Enterprise
-  option, changes that.
-- **Under `next start`** your own proxy in front must set it, as
-  [nginx does above](#behind-nginx). Next.js passes on what a client wrote:
-  with nothing in front, anyone can name any address.
+The secret vouches for the address `proxy.ts` sends, so it must not be one the
+client wrote. `edge --client-ip` says where to find it. Only one address is
+sent, never the header as it came, and none where the source gives none:
+`serve` then names the app's own address.
+
+| `--client-ip` | Use it | What it sends |
+|---|---|---|
+| `vercel` (default) | On Vercel | `X-Forwarded-For`, and only where the environment has `VERCEL=1` |
+| `last-xff` | Behind a proxy of yours that adds the client to `X-Forwarded-For` or sets it | The last address in it |
+| `header:NAME` | Behind a proxy of yours that sets that header anew on every request | That header, if it is one address |
+| `none` | Anywhere else | Nothing |
+
+- **On Vercel** a client cannot write it: by Vercel's documentation the
+  platform [overwrites `X-Forwarded-For`](https://vercel.com/docs/headers/request-headers#x-forwarded-for)
+  and does not pass on what was sent. `VERCEL` is there when the project gives
+  access to [system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables).
+- **`next start` that clients reach directly cannot know the address.**
+  Next.js hands on the header as the client wrote it. Leave the default, or
+  put a proxy in front, as [nginx above](#behind-nginx), and let clients reach
+  the app through it alone.
+- **With a second proxy in front of yours,** as a CDN, the last address is that
+  one's: have yours [find the client](#behind-cloudflare-or-another-cdn) first.
 
 **What can still tell a trap from a file of the app's:** `next start` sends the
 answers of `proxy.ts` without a `Content-Length` and with their header names in
@@ -1271,7 +1290,9 @@ is not available here.
 
 **Tried** with Next.js 16.5 under `next start` on one machine, with the app as
 `serve`'s own upstream: `check --served`; a visit that reads a trap and opens
-the lock, named by its `X-Forwarded-For`; requests straight to `serve` with no
+the lock, named by the address a proxy in front added, with a made-up one
+before it; no address sent where the app was reached directly; the redirect
+with 13 paths that name another site; requests straight to `serve` with no
 secret or a wrong one; a rotation; `serve` stopped; and a search of both logs
 for the secret. **Not tried on Vercel.** There, look at three things first: the
 alert must name your own address; `serve`'s requests must get past Deployment

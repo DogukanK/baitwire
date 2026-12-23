@@ -60,7 +60,7 @@ const usage = `usage:
   baitwire allow [--add ADDRESS --note TEXT] [--file FILE] [--admin 127.0.0.1:PORT|unix:PATH]
   baitwire clients [--release CLIENT] [--all] [--admin 127.0.0.1:PORT|unix:PATH]
   baitwire edge --for nginx|caddy|worker|nextjs|paths [--plan FILE] [--to ADDRESS] [--app ADDRESS]
-                [--edge-secret FILE] [--tap ADDRESS]
+                [--edge-secret FILE] [--client-ip SOURCE] [--tap ADDRESS]
                 --for ingress|httproute|helm [--plan FILE] [--to SERVICE:PORT] [--host NAME]
                 [--class NAME] [--tls SECRET] [--gateway [NAMESPACE/]NAME] [--tap SERVICE:PORT]
   baitwire version`

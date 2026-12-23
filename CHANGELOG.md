@@ -25,8 +25,8 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 ### edge
 
 - `--for nextjs` writes a `proxy.ts` for Next.js 16 that sends the trap paths to
-  `serve` ([how](docs/deploy.md#a-nextjs-app-as-the-edge)). Tried under
-  `next start`, not on Vercel.
+  `serve` ([how](docs/deploy.md#a-nextjs-app-as-the-edge)). `--client-ip` says
+  where it finds the client's address. Tried under `next start`, not on Vercel.
 - The Worker sends the edge secret from its binding `BAITWIRE_EDGE_SECRET`. With
   it another customer's Worker can no longer raise an alert on an address it
   chooses. Make the Worker again, set the binding, and run `serve` with

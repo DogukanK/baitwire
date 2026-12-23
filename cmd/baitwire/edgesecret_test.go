@@ -254,7 +254,7 @@ func TestEdgeWritesTheMatcherOfNextjs(t *testing.T) {
 	for _, want := range []string{
 		"\nexport async function proxy(request: NextRequest) {", // the name Next.js 16 asks for
 		"skipTrailingSlashRedirect: true,",
-		`source: "/:path((?!(?:\\.git)/$).+)/"`,
+		`source: "/:path((?!(?:\\.git)/$)(?!%2[fF]|%5[cC])[^/\\\\]+(?:/(?!%2[fF]|%5[cC])[^/\\\\]+)*)/"`,
 		"process.env.BAITWIRE_EDGE_SECRET",
 	} {
 		if !strings.Contains(out, want) {
@@ -271,14 +271,19 @@ func TestEdgeWritesTheMatcherOfNextjs(t *testing.T) {
 
 // nextHarness runs proxy.ts as it was written, with stand-ins for Next.js
 // and for the way to serve.
-const nextHarness = `import { proxy } from "./proxy.ts";
+const nextHarness = `import { proxy as byDefault } from "./proxy.ts";
+import { proxy as last } from "./last.ts";
+import { proxy as header } from "./header.ts";
+import { proxy as none } from "./none.ts";
+let proxy = byDefault;
+process.env.VERCEL = "1";
 const calls = [];
 let mode = "ok";
 globalThis.fetch = async (url, init) => {
   const h = init.headers;
   calls.push({ method: init.method, url, redirect: init.redirect, body: init.body ? new TextDecoder().decode(init.body) : "",
     xff: h.get("x-forwarded-for"), xfh: h.get("x-forwarded-host"), xfp: h.get("x-forwarded-proto"), edge: h.get("x-baitwire-edge"),
-    coding: h.get("accept-encoding"), left: ["connection", "upgrade", "expect", "x-vercel-oidc-token", "host"].filter((k) => h.has(k)).join() });
+    coding: h.get("accept-encoding"), left: ["connection", "upgrade", "expect", "x-vercel-oidc-token", "host", "forwarded", "x-real-ip"].filter((k) => h.has(k)).join() });
   if (mode === "throw") throw new TypeError("connect failed: " + h.get("x-baitwire-edge"));
   if (mode === "redirect") return new Response("MOVED", { status: 301, headers: { location: "/.git/" } });
   return new Response("TRAP", { status: mode === "ok" ? 200 : mode, headers: { etag: "W/1" } });
@@ -291,7 +296,7 @@ async function run(name, answers, path, init = {}, more = {}) {
   mode = answers;
   const url = "https://shop.example" + path;
   const req = new Request(url, { ...init, headers: { Host: "shop.example", "X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "https", "Accept-Encoding": "gzip",
-    "X-Baitwire-Edge": "the client's", "X-Vercel-Oidc-Token": "t", ...more } });
+    "X-Baitwire-Edge": "the client's", "X-Vercel-Oidc-Token": "t", Forwarded: "for=198.51.100.66", "X-Real-Ip": "198.51.100.66", ...more } });
   const u = new URL(url);
   Object.defineProperty(req, "nextUrl", { value: { basePath: "", pathname: u.pathname, search: u.search, protocol: u.protocol } });
   const res = await proxy(req);
@@ -313,6 +318,24 @@ await run("serve asks", "ok", "/robots.txt", {}, { "X-Loop-Check": mine });
 await run("serve asks, rotated", "ok", "/robots.txt", {}, { "X-Loop-Check": both });
 await run("another serve", "ok", "/robots.txt", {}, { "X-Loop-Check": other });
 await run("a guess", "ok", "/robots.txt", {}, { "X-Loop-Check": "zz,,0" });
+// Whose address is sent, where the client wrote one of its own.
+const chain = { "X-Forwarded-For": "198.51.100.66, 203.0.113.9" };
+await run("vercel, a list", "ok", "/.env", {}, chain);
+delete process.env.VERCEL;
+await run("not on vercel", "ok", "/.env");
+await run("not on vercel, a list", "ok", "/.env", {}, chain);
+proxy = last;
+await run("last, a list", "ok", "/.env", {}, chain);
+await run("last, no address", "ok", "/.env", {}, { "X-Forwarded-For": "198.51.100.66, what" });
+await run("last, empty", "ok", "/.env", {}, { "X-Forwarded-For": "198.51.100.66," });
+await run("last, v6", "ok", "/.env", {}, { "X-Forwarded-For": "198.51.100.66, 2001:db8::9" });
+proxy = header;
+await run("header", "ok", "/.env", {}, { ...chain, "X-Client-Ip": "203.0.113.10" });
+await run("header, a list", "ok", "/.env", {}, { ...chain, "X-Client-Ip": "198.51.100.66, 203.0.113.10" });
+await run("header, not there", "ok", "/.env", {}, chain);
+proxy = none;
+await run("none", "ok", "/.env", {}, chain);
+proxy = byDefault;
 delete process.env.BAITWIRE_EDGE_SECRET;
 await run("no secret", "ok", "/.env");
 out.said = { got: said.join("\n"), calls: [] };
@@ -333,9 +356,15 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sources := map[string]string{}
+	for name, from := range map[string]string{"last": "last-xff", "header": "header:X-Client-Ip", "none": "none"} {
+		if sources[name], err = edge(t, plan, "--for", "nextjs", "--to", "https://traps.shop.example", "--client-ip", from); err != nil || !strings.Contains(sources[name], " --client-ip "+from+"\n") {
+			t.Fatalf("%s: %v\n%s", from, err, sources[name])
+		}
+	}
 	dir := t.TempDir()
 	for name, text := range map[string]string{
-		"proxy.ts": ts, "harness.mjs": nextHarness, "package.json": `{"type":"module"}`,
+		"proxy.ts": ts, "last.ts": sources["last"], "header.ts": sources["header"], "none.ts": sources["none"], "harness.mjs": nextHarness, "package.json": `{"type":"module"}`,
 		"node_modules/next/package.json": `{"type":"module","exports":{"./server":"./server.js"}}`,
 		"node_modules/next/server.js":    `export const NextResponse = { next: () => "NEXT" };`,
 	} {
@@ -394,11 +423,69 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	if c := out["trap"].Calls[0]; c != (call{"GET", "https://traps.shop.example/.env?a=b", "manual", "", "203.0.113.9", "shop.example", "https", edgeKey, "identity", ""}) {
 		t.Errorf("a trap was asked for as %+v", c)
 	}
+	// The secret vouches for one address from a source the operator named, or for none.
+	for name, want := range map[string]string{
+		"vercel, a list": "", "not on vercel": "", "not on vercel, a list": "",
+		"last, a list": "203.0.113.9", "last, no address": "", "last, empty": "", "last, v6": "2001:db8::9",
+		"header": "203.0.113.10", "header, a list": "", "header, not there": "", "none": "",
+	} {
+		if got := out[name]; len(got.Calls) != 1 || got.Calls[0].Xff != want || got.Calls[0].Edge != edgeKey {
+			t.Errorf("%s: %+v, want the address %q", name, got, want)
+		}
+	}
+	for name, got := range out {
+		for _, c := range got.Calls {
+			if strings.Contains(c.Xff, "198.51.100.66") || strings.Contains(c.Xff, ",") {
+				t.Errorf("%s: serve was sent the client's own word, %q", name, c.Xff)
+			}
+			if c.Left != "" {
+				t.Errorf("%s: sent on: %s", name, c.Left)
+			}
+		}
+	}
 	if c := out["post"].Calls[0]; c.Method != "POST" || c.Body != "key=abc" {
 		t.Errorf("a POST to a trap: %+v", c)
 	}
-	if c := out["odd headers"].Calls[0]; c.Left != "" {
-		t.Errorf("sent on: %s", c.Left)
+}
+
+func TestEdgeRefusesAClientIPItCannotUse(t *testing.T) {
+	for _, from := range []string{"", "xff", "header:", "header:X-Forwarded-For", "header:x-forwarded-for", `header:x"y`, "header:a b", "Vercel"} {
+		if _, err := edge(t, edgePlan, "--for", "nextjs", "--to", "https://t.example", "--client-ip", from); err == nil || !strings.Contains(err.Error(), "--client-ip is vercel, last-xff") {
+			t.Errorf("%q: %v", from, err)
+		}
+	}
+	if _, err := edge(t, edgePlan, "--for", "nginx", "--client-ip", "vercel"); err == nil || !strings.Contains(err.Error(), "with --for nextjs") {
+		t.Errorf("nginx: %v", err)
+	}
+}
+
+// The redirect that edge has the operator put in next.config takes the slash
+// off a path of this site's, and never makes another site's address.
+func TestTheRedirectForNextjsStaysOnTheSite(t *testing.T) {
+	node, err := exec.LookPath("node") // Go's patterns have no lookahead
+	if err != nil {
+		t.Skip("no node here to match the pattern with")
+	}
+	out, err := edge(t, edgePlan, "--for", "nextjs", "--to", "https://t.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`source: ("[^\n]*"), destination: "/:path"`).FindStringSubmatch(out)
+	var source string
+	if m == nil || json.Unmarshal([]byte(m[1]), &source) != nil {
+		t.Fatalf("no redirect in\n%s", out)
+	}
+	pattern := "^" + strings.Replace(source, "/:path(", "/(", 1) + "$" // as path-to-regexp makes it
+	for path, want := range map[string]bool{
+		"/about/": true, "/a/b.c/": true, "/backups/": true, "/backup/x/": true, "/a%2Fb/": true, "/evil.example/": true,
+		"/backup/": false, "/": false, "/about": false,
+		"//evil.example/": false, "///evil.example/": false, `/\evil.example/`: false, `/\/evil.example/`: false, `//\evil.example/`: false,
+		"/%2Fevil.example/": false, "/%2f/evil.example/": false, "/%5Cevil.example/": false, "/%5cevil.example/": false, "/a//evil.example/": false,
+	} {
+		got, err := exec.Command(node, "-e", "process.stdout.write(String(new RegExp(process.argv[1]).test(process.argv[2])))", pattern, path).Output()
+		if err != nil || string(got) != map[bool]string{true: "true", false: "false"}[want] {
+			t.Errorf("%s: redirected %s (%v), want %v", path, got, err, want)
+		}
 	}
 }
 
