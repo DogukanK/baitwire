@@ -87,7 +87,7 @@ func TestServeTakesObserveOnlyAndInstance(t *testing.T) {
 	withTerminal(t, false) // SIGHUP is then a reload
 	dir := t.TempDir()
 	base := func(log string) []string {
-		return []string{"--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", strings.Repeat("k", 40)),
+		return []string{"--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
 			"--alert-log", filepath.Join(dir, log), "--policy", "block", "--block-suspects"}
 	}
 	if err := run(append([]string{"serve", "--observe-only", filepath.Join(dir, "none")}, base("a")...), io.Discard); err == nil || !strings.Contains(err.Error(), "--observe-only: ") {
@@ -133,5 +133,18 @@ func TestServeTakesObserveOnlyAndInstance(t *testing.T) {
 				t.Error("still let through after the file was read again")
 			}
 		})
+	}
+}
+
+// A serve started with no --policy and no --trusted-proxies marks the proxy
+// in front of it, so that CrowdSec beside it does not ban every visitor.
+func TestServeMarksAnUnnamedProxyWhenItBlocksNobody(t *testing.T) {
+	up := httptest.NewServer(http.NotFoundHandler())
+	defer up.Close()
+	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
+	addr, _ := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret), "--alert-log", alerts)
+	from(t, "203.0.113.20", "http://"+addr+"/.env")
+	if raw, _ := os.ReadFile(alerts); !strings.Contains(string(raw), `"unlisted_proxy":"127.0.0.1"`) {
+		t.Errorf("the alert does not mark the proxy: %s", raw)
 	}
 }

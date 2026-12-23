@@ -2,12 +2,17 @@ package guard
 
 import (
 	"encoding/json"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DogukanK/baitwire/internal/canary"
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 // The Fail2Ban filter reads an alert's fields in the order serve writes them,
@@ -79,16 +84,52 @@ func TestCrowdSecSampleIsAsWritten(t *testing.T) {
 	}
 }
 
-// Whatever serve gives as a reason not to block, no scenario raises an alert
-// for: one could be set to ban.
+// Whatever serve gives as a reason not to block, no scenario that bans, or
+// that an operator may set to ban, takes. One that never bans tells of a
+// proxy nobody named, and none of an address --observe-only names.
 func TestCrowdSecPassesOverWhomServeSpares(t *testing.T) {
 	files, err := filepath.Glob("../../deploy/crowdsec/scenarios/*.yaml")
-	if err != nil || len(files) < 4 {
+	if err != nil || len(files) < 5 {
 		t.Fatal(files, err)
 	}
 	for _, f := range files {
-		if b, err := os.ReadFile(f); err != nil || !strings.Contains(string(b), "&& evt.Meta.not_blocked == ''") {
-			t.Errorf("%s does not look at not_blocked: %v", f, err)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "&& evt.Meta.not_blocked == ''"
+		if filepath.Base(f) == "baitwire-unlisted-proxy.yaml" {
+			want = "&& evt.Meta.not_blocked == '" + NotBlockedProxy + "'"
+			if !strings.Contains(string(b), "\n  remediation: false\n") {
+				t.Errorf("%s may ban every visitor", f)
+			}
+		}
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s lacks %s", f, want)
+		}
+	}
+}
+
+// Beside a serve that blocks nobody, what bans from the log goes by the log
+// alone: a proxy nobody named is marked there under every policy, from its
+// first trap read on.
+func TestAnUnlistedProxyIsMarkedUnderEveryPolicy(t *testing.T) {
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(os.Stderr)
+	for _, block := range []bool{false, true} {
+		g, _, alerts, m := setupWith(t, func(c *Config) { c.Block, c.SpareUnlisted = block, true })
+		h := proxy.RealIP(g, nil) // as serve wraps it
+		tok, _ := m.Mint(canary.Hex, "10.0.0.2", "", "ADMIN_API_TOKEN")
+		do(h, "10.0.0.2", "GET", "/.env", "", "X-Forwarded-For", "203.0.113.7")
+		do(h, "10.0.0.2", "GET", "/api/x", "", "X-Forwarded-For", "203.0.113.7", "Authorization", "Bearer "+tok)
+		ev := alerts.events(t)
+		if len(ev) != 2 || ev[1].Level != "confirmed" {
+			t.Fatalf("block %v: %+v", block, ev)
+		}
+		for _, e := range ev {
+			if e.UnlistedProxy != "10.0.0.2" {
+				t.Errorf("block %v: %s is not marked: %+v", block, e.Signal, e)
+			}
 		}
 	}
 }

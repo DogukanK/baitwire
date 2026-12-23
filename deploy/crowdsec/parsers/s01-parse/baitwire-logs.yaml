@@ -53,7 +53,8 @@ statics:
     expression: "evt.Unmarshaled.baitwire.no_renew == true ? 'true' : ''"
   # Why serve does not block this client, or would not: a proxy that every
   # visitor comes through, or an address --observe-only names. A serve that
-  # blocks nobody still names the proxy, in unlisted_proxy. The scenarios
-  # pass over such a line, so no ban cuts off whom serve spares.
+  # blocks nobody still names the proxy, in unlisted_proxy. No
+  # scenario that can ban takes such a line, so no ban cuts off whom serve
+  # spares; baitwire-unlisted-proxy tells of the proxy.
   - meta: not_blocked
     expression: "evt.Unmarshaled.baitwire.not_blocked != nil ? evt.Unmarshaled.baitwire.not_blocked : (evt.Unmarshaled.baitwire.unlisted_proxy != nil ? 'unlisted_proxy' : '')"
