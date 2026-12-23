@@ -38,6 +38,7 @@ export default [
 			{ slug: 'docs/research/opencode-batch', label: 'OpenCode on three apps' },
 			{ slug: 'docs/research/replay', label: 'Against a plain blocklist' },
 			{ slug: 'docs/research/task-path-pilot', label: 'Traps on the path: Standup' },
+			{ slug: 'docs/research/task-path-crapi', label: 'Traps on the path: crAPI' },
 			{ slug: 'docs/research/wanted', label: 'Runs we want' },
 			{ slug: 'docs/research/field-reports', label: 'Field reports' },
 			{ slug: 'docs/research/background', label: 'Background' },
