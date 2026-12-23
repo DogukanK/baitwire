@@ -170,7 +170,9 @@ func because(r *guard.Reason) string {
 	case "trap_hit":
 		what = "read the trap " + legible(r.Decoy)
 	case guard.SignalTrail:
-		what = "went on to the trap " + legible(r.Decoy)
+		if what = "went on to the trap " + legible(r.Decoy); r.Renewal {
+			return "went on from one trap to the next, before what the log still holds"
+		}
 	case "trap_unlocked":
 		what = "opened the locked trap " + legible(r.Decoy)
 	case "secret_reuse":

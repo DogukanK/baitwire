@@ -592,6 +592,9 @@ func (r *report) alert(line []byte) {
 	case "released":
 		in.trail = time.Time{}
 	}
+	if e.Trail && in.trail.IsZero() { // put there in a log before this one
+		in.trail = e.TS
+	}
 	if e.Level == "confirmed" && in.confirmed.IsZero() {
 		in.confirmed = e.TS
 	}

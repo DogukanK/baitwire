@@ -71,6 +71,12 @@ type Event struct {
 	// above normal: its level is not renewed by it, and --ttl counts on from
 	// its signal before.
 	NoRenew bool `json:"no_renew,omitempty"`
+	// Trail is on every line of a client that is on the trail, and Steps are
+	// the kinds of trap it had read before that line: see Trail. A level can
+	// be renewed for longer than ttl, and then the lines that began it are
+	// too old for Recall, which takes both from any line that renewed it.
+	Trail bool     `json:"trail,omitempty"`
+	Steps []string `json:"steps,omitempty"`
 	// NotBlocked is why the client is let through though the policy blocks
 	// one at its level: NotBlockedProxy.
 	NotBlocked string `json:"not_blocked,omitempty"`
@@ -668,7 +674,10 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 	from, now := g.state.raiseFor(e.Client, to, Reason{Alert: e.ID, TS: e.TS, Signal: e.Signal, Decoy: e.Decoy})
 	e.From, e.Level = from.String(), now.String()
 	e.NoRenew = to == Normal && now != Normal
-	covered := g.covered(standing{now, g.state.standing(e.Client).trail})
+	if now != Normal {
+		e.Trail, e.Steps = g.state.trailOf(e.Client)
+	}
+	covered := g.covered(standing{now, e.Trail})
 	if peer := peerOf(r); g.spared(peer) {
 		e.UnlistedProxy = peer.String()
 		if covered {

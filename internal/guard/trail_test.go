@@ -398,3 +398,53 @@ func TestLearningAsksBesideAPathWithAValue(t *testing.T) {
 		t.Errorf("asked for %v", asked)
 	}
 }
+
+// A level can be renewed for longer than the ttl, and the line that put the
+// client on the trail, or told its first step, is then too old to be read
+// back. The lines that renewed the level carry both.
+func TestTheTrailOutlastsItsOwnLine(t *testing.T) {
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	edit := func(c *Config) {
+		blocking(c)
+		trailPlan(c, false)
+		c.BlockTrail, c.TTL, c.Now = true, 24*time.Hour, func() time.Time { return now }
+	}
+	g, _, alerts, m := setupWith(t, edit)
+	foreign, _ := m.Mint(canary.Hex, "10.9.9.9", "", "GIT_TOKEN")
+	do(g, "10.0.0.1", "GET", "/.env", "")
+	do(g, "10.0.0.1", "GET", "/.git/config", "")
+	do(g, "10.0.0.2", "GET", "/.env", "") // one step, and no more
+	now = now.Add(20 * time.Hour)
+	do(g, "10.0.0.1", "GET", "/.env", "") // renewed by a trap of a kind that alone is no trail
+	do(g, "10.0.0.2", "GET", "/?k="+foreign, "")
+	now = now.Add(10 * time.Hour)
+
+	restarted := func(lines []Event) *Guard {
+		g, _, _, _ := setupWith(t, edit)
+		for _, e := range lines {
+			line, _ := json.Marshal(e)
+			g.Recall(line)
+		}
+		g.Recalled()
+		return g
+	}
+	for name, g := range map[string]*Guard{"running": g, "restarted": restarted(alerts.events(t))} {
+		if w := do(g, "10.0.0.1", "GET", "/account", ""); w.Code != 404 {
+			t.Errorf("%s: the client on the trail gets %d", name, w.Code)
+		}
+		if w := do(g, "10.0.0.2", "GET", "/account", ""); w.Code != 200 {
+			t.Errorf("%s: a client with one step gets %d", name, w.Code)
+		}
+		do(g, "10.0.0.2", "GET", "/api/internal/export", "")
+		if w := do(g, "10.0.0.2", "GET", "/account", ""); w.Code != 404 {
+			t.Errorf("%s: its next step leaves it with %d", name, w.Code)
+		}
+	}
+
+	// A line names no kind of trap that the plan does not have.
+	g = restarted([]Event{{TS: now, Client: "10.0.0.3", Signal: "foreign_secret", From: "normal", Level: "suspect", Steps: []string{"/made-up"}}})
+	do(g, "10.0.0.3", "GET", "/api/internal/export", "")
+	if g.state.standing("10.0.0.3").trail {
+		t.Error("a kind the plan lacks counts as a step")
+	}
+}

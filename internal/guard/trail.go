@@ -3,6 +3,7 @@ package guard
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -41,6 +42,12 @@ func (t *Trail) Read(path string, locked, secrets bool) bool {
 	for _, k := range t.read {
 		another = another || k != "" && k != kind
 	}
+	t.add(kind)
+	return another && secrets
+}
+
+// add notes a kind of trap as read.
+func (t *Trail) add(kind string) {
 	for i, k := range t.read {
 		if k == kind {
 			break
@@ -50,7 +57,6 @@ func (t *Trail) Read(path string, locked, secrets bool) bool {
 			break
 		}
 	}
-	return another && secrets
 }
 
 // started says whether a trap was read that counts as a first step.
@@ -121,14 +127,48 @@ func (t *tracker) follow(client string, d *Decoy, why Reason) bool {
 	return on
 }
 
-// onTrail puts a client on the trail for a line of the log that says so.
-func (t *tracker) onTrail(client string, why Reason) {
+// trailOf is what a line of the alert log says of the client's trail.
+func (t *tracker) trailOf(client string) (on bool, steps []string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if e, ok := t.m[client]; ok {
-		e.trail = why
-		t.m[client] = e
+	e := t.m[client]
+	for _, k := range e.steps.read {
+		if k != "" {
+			steps = append(steps, k)
+		}
 	}
+	return e.trail.Signal != "", steps
+}
+
+// retrace takes up what a line of the log says of a client's trail: the
+// kinds of trap read before it, and why it is on the trail, if it is. A
+// line that only says that it still is does not replace the one that put
+// it there.
+func (t *tracker) retrace(client string, steps []string, on bool, why Reason) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.m[client]
+	if !ok {
+		return
+	}
+	for _, k := range steps {
+		e.steps.add(k)
+	}
+	if on && (!why.Renewal || e.trail.Signal == "") {
+		e.trail = why
+	}
+	t.m[client] = e
+}
+
+// kindsOf are those of the kinds a line names that the plan has traps of,
+// in the plan's own words: the log is not to fill the memory.
+func (g *Guard) kindsOf(named []string) (kinds []string) {
+	for i := range g.Plan.Decoys {
+		if k := TrapKind(g.Plan.Decoys[i].Path); slices.Contains(named, k) && !slices.Contains(kinds, k) {
+			kinds = append(kinds, k)
+		}
+	}
+	return kinds
 }
 
 // started says whether the client has read a trap that a trail starts at.

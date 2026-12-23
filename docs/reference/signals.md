@@ -30,7 +30,7 @@ What does not count:
 - **An API document as the first read.** Ordinary API clients read `/openapi.json`, and it names the export endpoint. Nor is the export endpoint itself a first read.
 - **A read [a page made the browser send](#requests-a-page-made-the-browser-send),** first or second.
 
-The level stays `suspect`. Levels say what is known of a client, and only a fake secret of its own, sent back, proves something. The trail is a mark beside the level: `watch`, [`report`](commands.md#report) and [`clients`](commands.md#clients) show it, `--keep-levels` reads it back after a restart, with the first steps of a client that was not on the trail yet, and it ends with the level. [`--block-from trail`](#blocking) blocks from there on.
+The level stays `suspect`. Levels say what is known of a client, and only a fake secret of its own, sent back, proves something. The trail is a mark beside the level: `watch`, [`report`](commands.md#report) and [`clients`](commands.md#clients) show it, each later alert of the client carries it, `--keep-levels` reads it back after a restart, with the first steps of a client that was not on the trail yet, and it ends with the level. [`--block-from trail`](#blocking) blocks from there on.
 
 ### Levels across a restart
 

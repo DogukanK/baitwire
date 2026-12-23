@@ -43,6 +43,8 @@ func (g *Guard) Recall(line []byte) (known bool) {
 		Client  string    `json:"client"`
 		Signal  string    `json:"signal"`
 		Level   string    `json:"level"`
+		Trail   bool      `json:"trail"`
+		Steps   []string  `json:"steps"`
 		NoRenew bool      `json:"no_renew"`
 		Proxy   string    `json:"unlisted_proxy"`
 	}
@@ -67,12 +69,16 @@ func (g *Guard) Recall(line []byte) (known bool) {
 			why.Decoy = d.ID
 		}
 		taken := g.state.recall(client, levelOf(e.Level), e.TS, why, levelOf(e.Level) > levelOf(e.From))
-		switch {
-		case !taken:
-		case e.Signal == SignalTrail:
-			g.state.onTrail(client, why)
-		case e.Signal == "trap_hit" && d != nil:
-			g.state.follow(client, d, why)
+		if taken {
+			from := why
+			if e.Signal != SignalTrail { // it was on the trail before this line, which says no more
+				from = Reason{Alert: why.Alert, TS: why.TS, Signal: SignalTrail, Renewal: true}
+			}
+			g.state.retrace(client, g.kindsOf(e.Steps), e.Trail || e.Signal == SignalTrail, from)
+			if e.Signal == "trap_hit" && d != nil {
+				why.Signal = SignalTrail
+				g.state.follow(client, d, why)
+			}
 		}
 		// A peer that was spared stays so: its client is above normal now, so
 		// the header it sends next would come too late to spare it.

@@ -27,6 +27,7 @@ One JSON object per line:
 | `more_ids` | How many more came back than `ids` lists, when over 64: secrets read from many addresses and sent back at once |
 | `skipped` | How many alerts like this one were left out since the last one written, see below |
 | `no_renew` | `true` on a line whose signal says nothing of the client itself, as a trap read that a page of another site may have sent, written for a client above normal. Its level is as before and `--ttl` counts on from its signal before. Absent otherwise |
+| `trail`, `steps` | `trail` is `true` on every line of a client that is [on the trail](signals.md#the-trail). `steps` are the kinds of trap it had read before this line, two at most, as `["/.env","/.git"]`. `--keep-levels` reads both back. Absent otherwise |
 | `not_blocked` | `unlisted_proxy` where the policy blocks a client at this `level` and `serve` lets this one through: its address looks like that of [a proxy that is not named](clients.md#a-proxy-that-is-not-named). Absent otherwise |
 | `unlisted_proxy` | The exact address of [a proxy that is not named](clients.md#a-proxy-that-is-not-named) and that blocking leaves alone, or would with another policy or at a higher level. `--keep-levels` reads it back. Absent otherwise |
 | `since`, `served`, `writes`, `redirected` | Only on the line that raises a suspect client to `confirmed`: when its first alert was, how many of its requests the app has answered since then, how many of those were write requests the app accepted (any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`, answered 2xx), and how many were write requests it answered with a redirect (3xx, but not 304). A redirect is counted apart because a login page gives one to a request it turned away. These tell what the app answered, not what changed: that is in the app's own audit log. A webhook message and `watch` say them as how far the client got; [`report`](commands.md#report) has the requests themselves and counts them by the same rule |
@@ -96,6 +97,8 @@ One JSON object per request, traps included:
 
 `v` is the version of the access log's lines, `1`: see [Log versions](#log-versions).
 
+`path` is the request's path, with `*` for a fake secret in it and for what stands in the client's place in the export endpoint's address: `/api/internal/tenants/*/export`.
+
 `query` holds the names of the query's parameters and `*` for each value: `/reset?token=k3x9&next=/home` is logged as `token=*&next=*`. A query carries reset tokens, signed URLs and session ids, and this log goes to standard output, and from there to whoever collects logs. A parameter with nothing after its name is written as `*` whole, since it may be the token itself: `/reset?k3x9`, and a base64 token, whose padding reads as a name with an empty value (`dG9rZW4=`). `--log-query-values` writes the query as it was sent. The path is always written whole, so a token in a path (`/reset/k3x9`) is logged.
 
 The method, path, query and `ua` keep at most their first KiB each, so a long request writes a short line.
@@ -104,7 +107,7 @@ An answer cut off midway, because the app's body ended before its `Content-Lengt
 
 Every line of a `serve` that runs with `--sensor` has `"sensor":true`: such a log holds the requests for the trap paths alone, and [`report`](commands.md#report) says so of what it tells from it.
 
-A request for the app from a client above normal has two more fields: `"level"`, the client's level when `serve` passed the request on or refused it, `suspect` or `confirmed`; and `"blocked":true` where it was refused, and the answer is `serve`'s copy of the app's not-found answer. So what [blocking](signals.md#blocking) refused, and what it would have refused had it been on, is in the log itself, whatever status the not-found answer has. A request a trap answered has neither field, nor has `robots.txt`: blocking does not touch those.
+A request for the app from a client above normal has two more fields: `"level"`, the client's level when `serve` passed the request on or refused it, `suspect` or `confirmed`; and `"blocked":true` where it was refused, and the answer is `serve`'s copy of the app's not-found answer. One from a client [on the trail](signals.md#the-trail) has `"trail":true` too. So what [blocking](signals.md#blocking) refused, and what it would have refused had it been on, is in the log itself, whatever status the not-found answer has. A request a trap answered has neither field, nor has `robots.txt`: blocking does not touch those.
 
 ## When a log cannot be written
 
