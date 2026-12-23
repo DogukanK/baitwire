@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -261,7 +263,9 @@ func TestAHeaderGoRefusesDoesNotHideACopy(t *testing.T) {
 	for name, head := range map[string]string{
 		"a control character": "Host: a\r\nX-Junk: \x01\x0b\x7f\r\n",
 		"a folded line":       "Host: a\r\nX-Junk: a\r\n \x02\r\n",
-		"a name":              "Host: a\r\nX(Junk: a\r\nX : b\r\n",
+		"a name":              "Host: a\r\nX(Junk: a\r\nX : b\r\n: c\r\n",
+		"no colon":            "Host: a\r\nno colon\r\n",
+		"a first line folded": " a: b\r\nHost: a\r\n",
 	} {
 		for _, each := range []int{1 << 20, 1} {
 			if code := send("GET /orders HTTP/1.1\r\n"+head+from+"Authorization: Bearer "+secret+"\r\n\r\n", each); code != http.StatusNoContent {
@@ -292,8 +296,35 @@ func TestAHeaderGoRefusesDoesNotHideACopy(t *testing.T) {
 			t.Errorf("%q: %d copies counted as unreadable", target, n)
 		}
 	}
-	if code := send("GET /orders HTTP/1.1\r\nHost: a\r\nno colon\r\n\r\n", 1<<20); code != http.StatusBadRequest {
-		t.Errorf("a line that is no header: answered %d", code)
+	for name, c := range map[string]struct{ head, host string }{
+		"a quote":         {"Host: shop\"example:80\r\n", "shop%22example:80"},
+		"a sign":          {"Host: shop@example\r\n", "shop%40example"},
+		"high bytes":      {"Host: caf\xc3\xa9<\x01 x\r\n", "caf%C3%A9%3C%01%20x"},
+		"folded":          {"Host: a\r\n b\r\n", "a%20b"},
+		"none":            {"", ""},
+		"an empty one":    {"Host:\r\n", ""},
+		"two":             {"hOST: a\r\nHost: b\r\n", "a"},
+		"with a shadow":   {"Host: shop-shadow\r\n", "shop-shadow"},
+		"an Expect":       {"Host: a\r\nExpect: foo\r\n", "a"},
+		"the Expect":      {"Host: a\r\nExpect: 100-Continue\r\n", "a"},
+		"many headers":    {"Host: a\r\n" + strings.Repeat("a:b\r\n", 5000), "a"},
+		"a key in Expect": {"Host: a\r\nExpect: KEY\r\n", "a"},
+	} {
+		_, addr, alerts, _ = tapServer(t)
+		auth := "X-Key: KEY\r\n"
+		if strings.Contains(c.head, "KEY") {
+			auth = ""
+		}
+		if code := send(strings.ReplaceAll("GET /orders HTTP/1.1\r\n"+c.head+from+auth+"\r\n", "KEY", secret), 1<<20); code != http.StatusNoContent {
+			t.Errorf("%s: answered %d", name, code)
+		}
+		if ev := alerts.events(t); len(ev) != 1 || ev[0].Client != "203.0.113.9" || ev[0].Level != "confirmed" || ev[0].Host != c.host {
+			t.Errorf("%s: alerts %+v, want the host %q", name, ev, c.host)
+		}
+	}
+	g, addr, _, _ = tapServer(t)
+	if code := send("G(T /orders HTTP/1.1\r\nHost: a\r\n\r\n", 1<<20); code != http.StatusBadRequest {
+		t.Errorf("a method that is none: answered %d", code)
 	}
 	for range 500 {
 		if g.n.copiesUnread.Load() == 1 {
@@ -322,28 +353,36 @@ func TestOnlyWhatGoRefusesOfARequestLineIsMended(t *testing.T) {
 	}
 }
 
-// Only the bytes Go refuses change, in the headers alone.
-func TestTheHeadCleanerLeavesTheRestAlone(t *testing.T) {
-	in := "POST /a\x01 HTTP/1.1\r\nHost: shop.example:80\r\nHostile: \"a\"\tb\x80\r\nX: a:\x01b\r\n\r\nHost: \"\x01\r\n\r\nX: \x01"
-	want := "POST /a\x01 HTTP/1.1\r\nHost: shop.example:80\r\nHostile: \"a\"\tb\x80\r\nX: a: b\r\n\r\nHost: \"\x01\r\n\r\nX: \x01"
-	p := []byte(in)
-	new(headCleaner).clean(p)
-	if string(p) != want {
-		t.Errorf("got %q", p)
+// The rest of a head stays as it is, and so does all of the body. What is
+// changed in a Host is what Go refuses there, byte for byte.
+func TestTheRestOfAHeadStaysAsItIs(t *testing.T) {
+	const line = "POST /a HTTP/1.1\r\n"
+	head := line + "Host: shop.example:80\r\nHostile: \"a\"\tb\x80\r\nX: a:b\r\nX: \r\n\r\n"
+	if got := string(mendedHead([]byte(head))); got != head {
+		t.Errorf("got %q", got)
 	}
-}
-
-// Envoy names the host of a copy with -shadow after it.
-func TestTheTapTakesTheShadowOffTheHost(t *testing.T) {
-	for in, want := range map[string]string{"shop.example-shadow": "shop.example", "shop.example-shadow:8080": "shop.example:8080", "shop.example": "shop.example", "a-shadow.example": "a-shadow.example"} {
-		if got := unshadowed(in); got != want {
-			t.Errorf("%s: %s, want %s", in, got, want)
+	client, server := net.Pipe()
+	body := "Host: \"\x01\r\n\r\nX(: \x01"
+	go func() { io.WriteString(client, head+body); client.Close() }()
+	if got, err := io.ReadAll(&copyConn{Conn: server}); err != nil || string(got) != head+body {
+		t.Errorf("read %q, %v", got, err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.Start()
+	defer srv.Close()
+	for b := range 256 {
+		if strings.ContainsRune("\r\n \t", rune(b)) {
+			continue
 		}
-	}
-	_, tap, alerts, _, m := tapped(t, nil)
-	secret, _ := m.Mint(canary.Hex, "203.0.113.9", "", "ADMIN_API_TOKEN")
-	do(tap, tapEdge, "GET", "http://shop.example-shadow/orders", "", "X-Forwarded-For", "203.0.113.9", "X-Key", secret)
-	if ev := alerts.events(t); len(ev) != 1 || ev[0].Host != "shop.example" {
-		t.Errorf("alerts %+v", ev)
+		conn := dialTap(t, srv.Listener.Addr().String())
+		io.WriteString(conn, line+"Host: a"+string([]byte{byte(b)})+"b\r\nConnection: close\r\n\r\n")
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if taken := res.StatusCode == http.StatusOK; taken != isHost[b] {
+			t.Errorf("Go takes the byte %#x in a Host: %v, and the tap thinks %v", b, taken, isHost[b])
+		}
 	}
 }

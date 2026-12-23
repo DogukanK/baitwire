@@ -948,17 +948,30 @@ the method, path, query, headers and body, put the client's address in
 `X-Forwarded-For`, and send from a trusted address. A copy of a trap path is
 passed over. Neither controller was tried.
 
-**What the tap may still miss.** Go's server refuses some requests that an
-edge passes on. Before Go reads a copy, the tap escapes what breaks its target (`#`, a `%`
-that begins no escape, a space, a control character), and replaces control
-characters in header values and characters no header name may have. So a
-path in the access log may be spelled a little differently from the edge's.
-Still refused is an `Expect` other than `100-continue`, which nginx drops.
-What is refused counts in
+**What a copy looks like in the logs.** Go's server refuses some requests
+that an edge passes on, so the tap mends a copy's head before Go reads it.
+An alert and the access log show it mended:
+
+- In the target, `#`, a `%` that begins no escape, a space and a control
+  character are written as escapes.
+- In the `Host`, so is every byte Go does not take there: `shop"example` is
+  `shop%22example`. A copy with no `Host` has none in its alert, and a second
+  `Host` is read as `X-Host`.
+- An `Expect` other than `100-continue` is read as `X-Expect`.
+- In other headers, a control character is a space, and a byte that no
+  header's name may have is `_`.
+
+Envoy may add `-shadow` to the host of a copy, by its version and settings:
+`shop.example-shadow` in an alert is then `shop.example`.
+
+**What the tap may still miss** is a request whose method or protocol version
+Go does not know, whose lengths contradict each other, whose target is a
+whole URL with a host Go cannot parse, or whose head is over 1 MiB, if your
+edge passes one on. These count in
 `baitwire_tap_copies_total{result="unreadable"}`: look at the edge's log when
 it rises.
 
-Tried with nginx 1.30, and with Envoy Gateway 1.10 outside a cluster, with
+Tried with nginx 1.24 and 1.30, and with Envoy Gateway 1.10 outside a cluster, with
 its `Backend` objects in place of Services.
 
 ### On Kubernetes: the ingress controller as the edge
