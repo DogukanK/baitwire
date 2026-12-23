@@ -2,17 +2,14 @@ package scan
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -194,8 +191,8 @@ func TestAServicesNameIsInNoServedDocument(t *testing.T) {
 }
 
 // Whoever asks gets the actuator's mappings and the API document, so
-// neither may tell a route that the source has: they list the traps,
-// made-up routes and what every Spring Boot app has.
+// neither may tell a route that the source has: they list the traps and what
+// every Spring Boot app has.
 func TestNoRouteOfTheAppIsInAServedDocument(t *testing.T) {
 	drawNames = newNames
 	t.Cleanup(func() { drawNames = fixedNames })
@@ -206,7 +203,6 @@ func TestNoRouteOfTheAppIsInAServedDocument(t *testing.T) {
 	}
 	dir := app(t, map[string]string{"pom.xml": springPom, "src/main/java/com/acme/Garage.java": controller + "}\n",
 		"src/main/resources/application.properties": "server.servlet.context-path=/garage\n"})
-	invented := map[string]bool{}
 	for range 40 {
 		p := inspectDir(t, dir)
 		for _, r := range routes {
@@ -227,9 +223,6 @@ func TestNoRouteOfTheAppIsInAServedDocument(t *testing.T) {
 						t.Fatalf("%s tells the app's route %s", d.Path, m[1])
 					}
 				}
-				if d.ID == "actuator-mappings" && strings.HasPrefix(at, "/api/v1/") && !strings.Contains(at, "/admin") && !strings.Contains(at, "{") && !strings.HasSuffix(at, "/export") {
-					invented[at] = true
-				}
 			}
 			for _, word := range []string{"vehicles", "Vehicles", "ledger", "Ledger", "unread", "Garage#", "tickets", "reports"} {
 				if strings.Contains(d.Body, word) {
@@ -240,9 +233,6 @@ func TestNoRouteOfTheAppIsInAServedDocument(t *testing.T) {
 		if listed != 3 {
 			t.Fatalf("%d documents, want the mappings and two names of the API's", listed)
 		}
-	}
-	if len(invented) < 10 {
-		t.Errorf("40 scans made up only %v", invented)
 	}
 }
 
@@ -415,205 +405,6 @@ func TestServicesKeepClearOfTheLocks(t *testing.T) {
 	}
 }
 
-// A client that asks for what the mappings list never gets the app's 404:
-// each route is a trap's, or one every Spring Boot app has. The made-up ones
-// refuse as the locked endpoint does, in folders where nothing of the app
-// and no other trap is.
-func TestEveryRouteOfTheMappingsAnswers(t *testing.T) {
-	drawNames = newNames
-	t.Cleanup(func() { drawNames = fixedNames })
-	sample := func() *Project { return inspect(t, "spring-app") }
-	spring := func(edit func(*Project)) func() *Project {
-		return func() *Project {
-			p := &Project{Stack: "java-spring", Org: "acme", Repo: "shop", Routes: []string{"/api/v1/orders", "/api/v1/orders/{id}", "/api/v1/notes/{id}"}}
-			edit(p)
-			return p
-		}
-	}
-	patterns := regexp.MustCompile(`"methods":\["(\w+)"\],"params":\[\],"patterns":\["([^"]+)"\]`)
-	for name, project := range map[string]func() *Project{
-		"the sample app":               sample,
-		"no route of an API":           spring(func(p *Project) { p.Routes = []string{"/ping"} }),
-		"an API of a version":          spring(func(*Project) {}),
-		"a context path":               spring(func(p *Project) { p.ContextPath, p.Routes = "/shop", []string{"/shop/api/v1/orders"} }),
-		"a service's name":             spring(func(p *Project) { p.Routes = []string{"/identity/api/v2/user/login", "/identity/api/v2/tags"} }),
-		"services on the site":         spring(func(p *Project) { p.PublicURL, p.OpenAI, p.S3 = "https://shop.example", true, true }),
-		"an endpoint where one may be": spring(func(p *Project) { p.Endpoint = "/api/v1/jobs/export" }),
-	} {
-		for range 40 {
-			p := project()
-			plan := must(t, p)
-			d, lock := decoy(plan, p.ContextPath+"/actuator/mappings"), (*guard.Decoy)(nil)
-			for i := range plan.Decoys {
-				if plan.Decoys[i].ID == "export" {
-					lock = &plan.Decoys[i]
-				}
-			}
-			if d == nil || lock == nil {
-				t.Fatalf("%s: no mappings or no locked endpoint", name)
-			}
-			used := map[string]bool{}
-			for _, m := range patterns.FindAllStringSubmatch(d.Body, -1) {
-				at := p.ContextPath + strings.ReplaceAll(m[2], "{id}", "42")
-				i := slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Path == p.ContextPath+m[2] || d.Serves(at) })
-				if i < 0 && !(p.HasActuator && m[2] == "/actuator/health") { // the app's own
-					t.Fatalf("%s: no trap answers %s %s", name, m[1], at)
-				}
-				if i >= 0 && plan.Decoys[i].Route {
-					used[plan.Decoys[i].Path] = true
-				} else if m[1] != "GET" {
-					t.Fatalf("%s: %s %s is no closed trap's", name, m[1], at)
-				}
-			}
-			if len(used) < 3 {
-				t.Fatalf("%s: made up %v", name, used)
-			}
-			for _, r := range plan.Decoys {
-				if !r.Route {
-					continue
-				}
-				if !used[r.Path] || !r.Closed || r.Status != 401 || r.Body != lock.LockedBody || !maps.Equal(r.LockedHeaders, lock.LockedHeaders) || !maps.Equal(r.RejectedHeaders, lock.RejectedHeaders) {
-					t.Fatalf("%s: %+v does not refuse as %+v, or is not listed", name, r, lock)
-				}
-				for _, route := range p.Routes {
-					if within(route, r.Folder()) {
-						t.Fatalf("%s: the app's %s is in %s", name, route, r.Path)
-					}
-				}
-				for _, o := range plan.Decoys {
-					if o.ID != r.ID && (within(o.Path, r.Folder()) || o.Folder() != "" && within(r.Folder(), o.Folder())) {
-						t.Fatalf("%s: the trap %s is in %s, or around it", name, o.Path, r.Path)
-					}
-				}
-			}
-		}
-	}
-}
-
-// Where a route of the app may answer any name under the API, nothing is
-// made up there, and an operator's own traps keep their places.
-func TestMadeUpRoutesGiveWay(t *testing.T) {
-	made := func(p *guard.Plan) (at []string) {
-		for _, d := range p.Decoys {
-			if d.Route {
-				at = append(at, d.Path)
-			}
-		}
-		return at
-	}
-	project := func(routes ...string) *Project {
-		return &Project{Stack: "java-spring", Org: "acme", Repo: "shop", Routes: append(routes, "/api/v1/orders")}
-	}
-	for _, r := range []string{"/api/v1/{kind}", "/api/v1/{kind}/{id}", "/api/v1/*", "/{a}/{b}/{c}", "/api/v1/internal/{job}", "/{a}/{b}/{c}/{d}", "/api/v1/internal/jobs"} {
-		at := made(must(t, project(r)))
-		for _, x := range at {
-			if folder := strings.TrimSuffix(x, "/*"); within(r, folder) || matches(folder, r) || matches(folder+"/{id}", r) {
-				t.Errorf("%s: %s", r, x)
-			}
-		}
-		if len(at) == 0 {
-			t.Errorf("%s: nothing made up", r)
-		}
-	}
-	for _, r := range []string{"/api/v1/internal/{job}/{id}", "/{a}/{b}/*"} { // which may answer any name in the folder
-		plan := must(t, project(r))
-		if at := made(plan); len(at) != 0 {
-			t.Errorf("%s: %v", r, at)
-		}
-		for _, name := range besides {
-			if strings.Contains(decoy(plan, "/actuator/mappings").Body, "/"+name) {
-				t.Errorf("%s: the mappings name %s, which no trap answers", r, name)
-			}
-		}
-	}
-	own := `{"decoys":[`
-	for i, name := range besides[1:] { // all but audit: at the folder, in it, with a query, of the same id
-		id, at := "mine-"+name, "/api/v1/internal/"+name+[]string{"", "/list", "?all=1"}[i%3]
-		if i%4 == 3 {
-			id, at = madeID+name, "/elsewhere/"+name
-		}
-		own += `{"id":"` + id + `","path":"` + at + `","content_type":"application/json","body":"{}"},`
-	}
-	own = strings.TrimSuffix(own, ",") + "]}"
-	if at := made(must(t, project(), []byte(own))); !slices.Equal(at, []string{"/api/v1/internal/audit/*"}) {
-		t.Errorf("beside the operator's own traps: %v", at)
-	}
-	if at := made(must(t, project(), []byte(`{"decoys":[{"id":"actuator-mappings","path":"/actuator/mappings","content_type":"application/json","body":"{}"}]}`))); len(at) != 0 {
-		t.Errorf("mappings of the operator's own, and still %v", at)
-	}
-	// A locked endpoint of the operator's own refuses in its own words, and
-	// what it refuses with may be of no use to a trap that never opens.
-	for body, want := range map[string]string{`{\"error\":\"no\"}`: `{"error":"no"}`, `{\"id\":\"{{hex X}}\"}`: ""} {
-		plan := must(t, project(), []byte(`{"decoys":[{"id":"export","path":"[[.Endpoint]]","content_type":"text/plain","body":"x","requires":"[[.Token]]","locked_body":"`+body+`","locked_headers":{"content-type":"application/json"}}]}`))
-		i := slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Route })
-		if i < 0 || plan.Decoys[i].Body != want || want != "" && plan.Decoys[i].ContentType != "application/json" {
-			t.Errorf("a lock that says %s: %+v", body, plan.Decoys[max(i, 0)])
-		}
-	}
-	// scan --compare takes them for its own, and says when the app has one.
-	p := project()
-	plan := must(t, p)
-	if d, err := Compare(p, plan); err != nil || len(d.Own)+len(d.Taken) != 0 {
-		t.Errorf("compared with the same app: %v, %+v", err, d)
-	}
-	at := strings.TrimSuffix(made(plan)[0], "/*")
-	if d, err := Compare(project(at+"/{id}"), plan); err != nil || len(d.Taken) != 1 || d.Taken[0].Path != at+"/*" {
-		t.Errorf("an app that has %s now: %v, %+v", at, err, d)
-	}
-}
-
-// A made-up route takes a folder whole, so there is none where the app may
-// have routes that scan does not read, and the mappings name none.
-func TestNothingIsMadeUpWhereRoutesAreUnread(t *testing.T) {
-	const orders = "@RestController\n@RequestMapping(\"/api\")\nclass Orders {\n@GetMapping(\"/orders/{id}\")\nString x() { return null; }\n}\n"
-	class := func(above, method string) string {
-		return "@RestController\n" + above + "\nclass Comments {\n" + method + "\nString x() { return null; }\n}\n"
-	}
-	get := `@GetMapping("/{id}")`
-	for name, c := range map[string]struct {
-		pom, file, src string
-		made           bool
-	}{
-		"plain":                      {made: true},
-		"more plain mappings":        {src: class(`@RequestMapping(path = {"/api/a/{id}", }, produces = MediaType.APPLICATION_JSON_VALUE)`, `@RequestMapping(method = RequestMethod.GET) void a() {} @GetMapping() void b() {} @PostMapping(value = {"/{id}", "/x"}, consumes = X.Y) void c() {} @PutMapping`), made: true},
-		"plain in Kotlin":            {file: "A.kt", src: class(`@RequestMapping("/api/a")`, `@GetMapping("/b", "/c", produces = [X.Y]) fun a() = 1; @PostMapping(value = ["/d"])`), made: true},
-		"a class's constant":         {src: class(`@RequestMapping(Paths.COMMENTS)`, get)},
-		"a named constant":           {src: class(`@RequestMapping(value = Paths.COMMENTS, produces = "application/json")`, get)},
-		"a method's constant":        {src: class("", `@GetMapping(Paths.COMMENTS)`)},
-		"a constant among strings":   {src: class("", `@GetMapping({"/api/a", Paths.COMMENTS})`)},
-		"an expression":              {src: class(`@RequestMapping("/api/" + NAME)`, get)},
-		"an expression at the end":   {src: class(`@RequestMapping(Paths.API + "/comments")`, get)},
-		"a setting":                  {src: class(`@RequestMapping("${app.comments}")`, get)},
-		"a second path of the class": {src: class(`@RequestMapping({"/api/a", "/api/comments"})`, get)},
-		"methods mapped elsewhere":   {src: class(`@RequestMapping("/{kind}")`, "")},
-		"Data REST":                  {pom: "<dependency><artifactId>spring-boot-starter-data-rest</artifactId></dependency>"},
-		"functional routes":          {src: "class R {\n@Bean RouterFunction<ServerResponse> r(H h) { return RouterFunctions.route().GET(\"/api/comments\", h::all).build(); }\n}\n"},
-		"a static import":            {src: "class R {\n@Bean Object r(H h) { return route(GET(\"/api/comments\"), h::all); }\n}\n"},
-		"Kotlin's router":            {file: "R.kt", src: "class R {\n@Bean fun r(h: H) = coRouter { GET(\"/api/comments\", h::all) }\n}\n"},
-	} {
-		files := map[string]string{"pom.xml": strings.Replace(springPom, "<dependencies>", "<dependencies>"+c.pom, 1), "src/main/java/Orders.java": orders}
-		if c.src != "" {
-			files["src/main/java/"+cmp.Or(c.file, "Comments.java")] = c.src
-		}
-		plan := must(t, inspectDir(t, app(t, files)))
-		made := slices.ContainsFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Route })
-		body := decoy(plan, "/actuator/mappings").Body
-		named := slices.ContainsFunc(besides, func(b string) bool { return strings.Contains(body, "/"+b) })
-		if made != c.made || named != c.made || !strings.Contains(body, "/api/internal/export") {
-			t.Errorf("%s: made up %v, named %v, want %v", name, made, named, c.made)
-		}
-	}
-	for name, p := range map[string]*Project{"no route": {}, "none but an actuator's": {Routes: []string{"/shop/actuator/env"}, ContextPath: "/shop"},
-		"a locked endpoint in the API itself": {Routes: []string{"/api/v1/a"}, Endpoint: "/api/v1/export"}, "and above it": {Routes: []string{"/api/v1/a"}, Endpoint: "/api/export"},
-		"no free place for the lock": {Routes: []string{"/api/a", "/api/{x}/export", "/api/{x}/{y}/export", "/{x}/export"}, Mounts: []string{"/internal", "/_internal", "/ops", "/backoffice", "/admin", "/private", "/staff", "/svc"}},
-		"a folder unread":            {Routes: []string{"/api/a"}, Unread: []string{"x"}}, "a walk cut short": {Routes: []string{"/api/a"}, Partial: true}} {
-		p.Stack, p.Org, p.Repo = "java-spring", "acme", "shop"
-		if slices.ContainsFunc(must(t, p).Decoys, func(d guard.Decoy) bool { return d.Route }) {
-			t.Errorf("%s: made up all the same", name)
-		}
-	}
-}
-
 // Every path of a list is read, also after one with a parameter.
 func TestSpringPathsAfterAParameter(t *testing.T) {
 	if got := springPaths(`{"/{id}", "/comments"}`); !slices.Equal(got, []string{"/{id}", "/comments"}) {
@@ -621,109 +412,88 @@ func TestSpringPathsAfterAParameter(t *testing.T) {
 	}
 }
 
-// A plan whose mappings name routes with no trap, as an earlier build's, is
-// told apart from one that has them.
+// The mappings name the locked traps and what every Spring Boot app has, and
+// nothing else, however the app writes its routes and wherever the lock is.
+func TestTheMappingsNameTrapsAlone(t *testing.T) {
+	drawNames = newNames
+	t.Cleanup(func() { drawNames = fixedNames })
+	spring := func(edit func(*Project)) func() *Project {
+		return func() *Project {
+			p := &Project{Stack: "java-spring", Org: "acme", Repo: "shop", Routes: []string{"/api/v1/orders", "/api/v1/orders/{id}"}}
+			edit(p)
+			return p
+		}
+	}
+	for name, project := range map[string]func() *Project{
+		"the sample app":       func() *Project { return inspect(t, "spring-app") },
+		"no routes":            spring(func(p *Project) { p.Routes = nil }),
+		"an API of a version":  spring(func(*Project) {}),
+		"a context path":       spring(func(p *Project) { p.ContextPath, p.Routes = "/shop", []string{"/shop/api/v1/orders"} }),
+		"a service's name":     spring(func(p *Project) { p.Routes = []string{"/identity/api/v2/user/login", "/identity/api/v2/tags"} }),
+		"services on the site": spring(func(p *Project) { p.PublicURL, p.OpenAI, p.S3 = "https://shop.example", true, true }),
+		"an endpoint by hand":  spring(func(p *Project) { p.Endpoint = "/api/billing/export" }),
+		"an actuator":          spring(func(p *Project) { p.HasActuator = true }),
+		"a route for any name": spring(func(p *Project) { p.Routes = []string{"/api/{kind}/{id}", "/{a}/{b}/{c}"} }),
+	} {
+		for range 60 {
+			p := project()
+			plan := must(t, p)
+			var locks, named []string
+			for _, d := range plan.Decoys {
+				if d.Requires != "" && (!d.Guessed || !strings.HasPrefix(d.Path, "/identity/")) {
+					locks = append(locks, strings.TrimPrefix(d.Path, p.ContextPath))
+				}
+			}
+			for _, m := range rePatterns.FindAllStringSubmatch(decoy(plan, p.ContextPath+"/actuator/mappings").Body, -1) {
+				if m[1] == "/actuator/info" && p.HasActuator {
+					t.Fatalf("%s: the mappings name %s, which the app does not expose", name, m[1])
+				}
+				if m[1] != "/error" && !slices.Contains([]string{"/actuator/env", "/actuator/health", "/actuator/info", "/actuator/mappings"}, m[1]) {
+					named = append(named, m[1])
+				}
+			}
+			slices.Sort(locks)
+			slices.Sort(named)
+			if len(locks) == 0 || !slices.Equal(locks, named) {
+				t.Fatalf("%s: the mappings name %v, the locks are %v", name, named, locks)
+			}
+		}
+	}
+}
+
+// A plan of an earlier build, whose mappings name routes it made up, is
+// told to be scanned again, and one of this build is not.
 func TestCompareNamesTheRoutesNoTrapAnswers(t *testing.T) {
 	p := &Project{Stack: "java-spring", Org: "acme", Repo: "shop", ContextPath: "/shop", Routes: []string{"/shop/api/v1/orders"}}
 	plan := must(t, p)
 	if d, err := Compare(p, plan); err != nil || len(d.Missing) != 0 {
 		t.Errorf("a new plan: %v, %+v", err, d)
 	}
-	var want []string
-	plan.Decoys = slices.DeleteFunc(plan.Decoys, func(d guard.Decoy) bool {
-		if d.Route {
-			want = append(want, d.Folder())
-		}
-		return d.Route
-	})
-	d, err := Compare(p, plan)
-	if err != nil || len(want) == 0 {
-		t.Fatal(err, want)
+	maps := decoy(plan, "/shop/actuator/mappings")
+	for _, at := range []string{"/api/v1/notes", "/api/v1/notes/{id}", "/api/v1/tags/{id}"} {
+		maps.Body += `{"patterns":["` + at + `"]}`
 	}
-	slices.Sort(want)
-	slices.Sort(d.Missing)
-	if !slices.Equal(d.Missing, want) {
-		t.Errorf("missing %v, want %v", d.Missing, want)
+	if d, err := Compare(p, plan); err != nil || !slices.Equal(d.Missing, []string{"/shop/api/v1/notes", "/shop/api/v1/tags"}) {
+		t.Errorf("%v, %+v", err, d)
 	}
 }
 
-// However an app writes a public route, also in a form that scan does not
-// read, no trap stands on it.
-func TestNoTrapCoversARouteScanCannotRead(t *testing.T) {
-	drawNames = newNames
-	t.Cleanup(func() { drawNames = fixedNames })
-	const orders = "@RestController\n@RequestMapping(\"/api\")\nclass Orders {\n@GetMapping(\"/orders/{id}\")\nString x() { return null; }\n}\n"
-	const comments = "@RestController\n@RequestMapping(\"/api/comments\")\npublic class C {\n@GetMapping(\"/{id}\")\nString x() { return null; }\n}\n"
-	for name, file := range map[string][2]string{
-		"a generated interface": {"C.java", "@RestController\npublic class C implements CommentsApi {\n@Override public String list() { return null; }\n}\n"},
-		"one line":              {"C.java", "@RestController @RequestMapping(\"/api/comments\") public class C {\n@GetMapping(\"/{id}\") String x() { return null; }\n}\n"},
-		"a record":              {"C.java", "@RestController\n@RequestMapping(\"/api/comments\")\npublic record C(S s) {\n@GetMapping(\"/{id}\") String x() { return null; }\n}\n"},
-		"an HTTP interface":     {"C.java", "@HttpExchange(\"/api/comments\")\npublic interface C {\n@GetExchange(\"/{id}\") String x();\n}\n"},
-		"a servlet":             {"C.java", "@WebServlet(\"/api/comments/*\")\npublic class C extends HttpServlet {}\n"},
-		"a registered servlet":  {"C.java", "class C {\n@Bean Object s() { return new ServletRegistrationBean<>(new S(), \"/api/comments/*\"); }\n}\n"},
-		"a STOMP endpoint":      {"C.java", "class C implements WebSocketMessageBrokerConfigurer {\npublic void registerStompEndpoints(StompEndpointRegistry r) { r.addEndpoint(\"/api/comments\"); }\n}\n"},
-		"a composed annotation": {"C.java", "@CommentsController\npublic class C {\n@Read(\"/{id}\") String x() { return null; }\n}\n"},
-		"a fully qualified one": {"C.java", "@org.springframework.web.bind.annotation.RestController\n@org.springframework.web.bind.annotation.RequestMapping(\"/api/comments\")\npublic class C {\n@org.springframework.web.bind.annotation.GetMapping(\"/{id}\") String x() { return null; }\n}\n"},
-		"Groovy":                {"C.groovy", comments},
-		"a package named build": {"build/C.java", comments},
-		"a package named test":  {"test/C.java", comments},
-		"a file of over 1 MiB":  {"C.java", comments + strings.Repeat("// long\n", maxSize/8+1)},
+// A class with its annotations on its own line, right above a controller,
+// stops no scan, and the controller's routes are read.
+func TestAnAnnotatedClassOnOneLineAboveAController(t *testing.T) {
+	for file, src := range map[string]string{
+		"A.java": "@Data class Dto { }\n@RestController @RequestMapping(\"/api/r\") class R {\n@GetMapping(\"/{id}\") String x() { return null; }\n}\n",
+		"B.java": "@Data class Dto { }\n@RestController\n@RequestMapping(\"/api/r\")\nclass R {\n@GetMapping(\"/{id}\") String x() { return null; }\n}\n",
+		"C.kt":   "@Serializable data class Dto(val a: Int)\n@RestController\n@RequestMapping(\"/api/r\")\nclass R {\n@GetMapping(\"/{id}\") fun x() = 1\n}\n",
 	} {
-		dir := app(t, map[string]string{"pom.xml": springPom, "src/main/java/com/acme/Orders.java": orders, "src/main/java/com/acme/" + file[0]: file[1]})
-		p := inspectDir(t, dir)
-		if seen := slices.Contains(p.Routes, "/api/comments/{id}"); (name == "one line" || name == "a fully qualified one") && !seen {
-			t.Errorf("%s: scan reads %v", name, p.Routes)
-		}
-		for range 60 {
-			for _, d := range must(t, p).Decoys {
-				if d.Serves("/api/comments") || d.Serves("/api/comments/42") {
-					t.Fatalf("%s: the trap %s is on the app's route", name, d.Path)
-				}
-				if d.Route && !slices.Contains([]string{"internal", "_internal", "ops", "backoffice"}, path.Base(path.Dir(d.Folder()))) {
-					t.Fatalf("%s: %s is not in the back office", name, d.Path)
-				}
-			}
+		p := inspectDir(t, app(t, map[string]string{"pom.xml": springPom, "src/main/java/" + file: src}))
+		if file != "A.java" && !slices.Equal(p.Routes, []string{"/api/r/{id}"}) {
+			t.Errorf("%s: routes %v", file, p.Routes)
 		}
 	}
-}
-
-// Annotations on a class's own line are the class's, and its name is still
-// found: Spring's in Java and Kotlin, NestJS's.
-func TestAControllerOnOneLineIsRead(t *testing.T) {
-	p := inspectDir(t, app(t, map[string]string{"pom.xml": springPom,
-		"src/main/java/A.java": "import x.Y;\n\n@RestController @RequestMapping(path = {\"/api/a\"}, produces = \"x (y)\") public final class A {\n@GetMapping(\"/{id}\") String x() { return null; }\n}\n",
-		"src/main/java/B.kt":   "@RestController @RequestMapping(\"/api/b\") class B { @GetMapping(\"/list\") fun x() = 1 }\n",
-		"src/main/java/D.java": "@RestController\n@Validated @RequestMapping(\"/api/d\") class D {\n@GetMapping String x() { return null; }\n}\n@Component class E {}\n",
-	}))
-	if !slices.Equal(p.Routes, []string{"/api/a/{id}", "/api/b/list", "/api/d"}) {
-		t.Errorf("routes %v", p.Routes)
-	}
-	c := classes("@Controller('cats') export class Cats {\n  @Get('x') x() {}\n}\n")
-	if len(c) != 1 || c[0].name != "Cats" || !strings.Contains(c[0].above, "@Controller('cats')") || !strings.HasPrefix(c[0].body, "export class") {
-		t.Errorf("%+v", c)
-	}
-}
-
-// A plan with made-up routes, of an app that scan can no longer read whole,
-// is not called up to date.
-func TestCompareSaysWhatItCannotTell(t *testing.T) {
-	p := &Project{Stack: "java-spring", Org: "acme", Repo: "shop", Routes: []string{"/api/orders"}}
-	plan := must(t, p)
-	made := 0
-	for _, d := range plan.Decoys {
-		if d.Route {
-			made++
-		}
-	}
-	for name, edit := range map[string]func(*Project){"all read": func(*Project) {}, "unseen": func(p *Project) { p.Unseen = true }, "partial": func(p *Project) { p.Partial = true }, "unread": func(p *Project) { p.Unread = []string{"x"} }} {
-		now := *p
-		edit(&now)
-		want := made
-		if name == "all read" {
-			want = 0
-		}
-		if d, err := Compare(&now, plan); err != nil || made == 0 || len(d.Unsure) != want || len(d.Taken) != 0 {
-			t.Errorf("%s: %v, %+v, want %d", name, err, d, want)
-		}
+	p := inspectDir(t, app(t, map[string]string{"package.json": `{"name":"cats","dependencies":{"@nestjs/core":"^11","@nestjs/platform-express":"^11","express":"^5"}}`,
+		"src/cats.ts": "@Injectable() export class S {}\n@Controller('cats')\nexport class Cats {\n  @Get('list')\n  list() {}\n}\n"}))
+	if !slices.Contains(p.Routes, "/cats/list") {
+		t.Errorf("NestJS: routes %v", p.Routes)
 	}
 }

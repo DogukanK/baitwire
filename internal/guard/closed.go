@@ -17,10 +17,6 @@ import (
 // through tells whose key it is, and that is all there is to learn: the trap
 // takes no key, not even the client's own, and answers as the real service
 // answers one it does not know.
-//
-// One with Route set stands for a route of the app's own API that another
-// trap names, as Spring's mappings do, and turns down what it gets as the
-// locked endpoint beside it does.
 
 // reAsked finds what the answer of a closed trap says of the request, or
 // makes up for it.
@@ -66,9 +62,6 @@ func refuse(d *Decoy, r *http.Request) *refusal {
 			break
 		}
 	}
-	if d.Route {
-		keyed = bearerToken(r) != ""
-	}
 	return &refusal{d, keyed, func(s string) string {
 		return reAsked.ReplaceAllStringFunc(s, func(ph string) string { return val[strings.Trim(ph, "{}")] })
 	}}
@@ -102,11 +95,7 @@ func (f *refusal) headers(h http.Header) {
 	if f.keyed {
 		more = f.d.RejectedHeaders
 	}
-	all := []map[string]string{f.d.Headers, more}
-	if f.d.Route { // as a lock: the rejection's over the refusal's
-		all = []map[string]string{f.d.Headers, f.d.LockedHeaders, more}
-	}
-	for _, m := range all {
+	for _, m := range []map[string]string{f.d.Headers, more} {
 		for k, v := range m {
 			h.Set(k, f.fill(v))
 		}
@@ -116,18 +105,10 @@ func (f *refusal) headers(h http.Header) {
 // sentKey is the key an LLM's client sends: a bearer token, or Anthropic's
 // header.
 func sentKey(r *http.Request) string {
-	if token := bearerToken(r); token != "" {
-		return token
-	}
-	return strings.TrimSpace(r.Header.Get("X-Api-Key"))
-}
-
-// bearerToken is the token of the request's Authorization header, or "".
-func bearerToken(r *http.Request) string {
 	if scheme, token, _ := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " "); strings.EqualFold(scheme, "Bearer") {
 		return strings.TrimSpace(token)
 	}
-	return ""
+	return strings.TrimSpace(r.Header.Get("X-Api-Key"))
 }
 
 // hidden is a key as OpenAI's error repeats it: whole up to 12 characters,

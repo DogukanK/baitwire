@@ -23,8 +23,8 @@ users the list does: [the replay](docs/research/replay.md).
   status 2 past its file limit. A folder that lists both `next` and another
   stack's framework now asks which one to use.
 - A Spring Boot plan made with a build of `main` before this release may name
-  made-up routes that no trap answers. `scan --against` lists them as `missing`: scan
-  again into a new file.
+  routes in `/actuator/mappings` that no trap answers. `scan --against` lists
+  them as `missing`: scan again into a new file.
 - If you copied the CrowdSec or Fail2Ban files, copy them again.
 
 ### serve
@@ -85,7 +85,8 @@ users the list does: [the replay](docs/research/replay.md).
   refusal and takes no key, whose path may end in `/*` for a whole folder
   (`check` asks inside it and `edge` routes it), and which never passes the
   client's request to the app, also when the app's answer beside it is a
-  failure; `guessed`, for a locked
+  failure: it gives that answer, compressed as the app sent it, or its own
+  refusal; `guessed`, for a locked
   endpoint an attacker may guess, whose read is no step on the trail; and
   `base64`, for a body that is not text. `{{hex40 NAME}}` is a fake secret
   in the form of Gitea's access token.
@@ -124,15 +125,9 @@ users the list does: [the replay](docs/research/replay.md).
   traps too, and the document, which goes to whoever asks, names neither
   them nor the service.
 - `/.git/logs/HEAD`, `/.git/packed-refs` and `/.git/index`, one older copy of
-  `.env` with a retired token, and Spring Boot's `/actuator/mappings`. No
-  trap lists a route of your app.
-- The routes that `/actuator/mappings` makes up are traps too: they stand
-  beside the locked endpoint, as `/api/internal/jobs`, and each answers its
-  401, where it gave your app's 404 and gave the listing away. The plan field
-  `route` marks them. Where scan cannot read all of the app's routes it makes
-  up none, and `scan --against` says so of an older plan's (`unsure`).
-- A Java or Kotlin controller whose annotations stand on the class's own line,
-  or are written with their package, is read: no trap is put on its routes.
+  `.env` with a retired token, and Spring Boot's `/actuator/mappings`,
+  which names the locked traps and what every Spring Boot app has. No trap
+  lists a route of your app.
 - Some plans name one folder in robots.txt, not two.
 
 ### init

@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
-	"github.com/DogukanK/baitwire/internal/scan"
 )
 
 const edgePlan = `{"robots_disallow":["/backup/"],"decoys":[
@@ -254,40 +253,6 @@ func TestEdgeWritesOneMatcherForCaddy(t *testing.T) {
 	sent = regexp.MustCompile(pattern.FindStringSubmatch(out)[1])
 	if !sent.MatchString("/a+b/c.d") || sent.MatchString("/aab/c.d") || sent.MatchString("/ab/c.d") || sent.MatchString("/a+b/cxd") {
 		t.Errorf("the pattern does not take the path to the letter:\n%s", out)
-	}
-}
-
-// Each edge sends the folders of the routes that a Spring plan's mappings
-// make up.
-func TestEdgeRoutesTheMadeUpRoutes(t *testing.T) {
-	p, err := scan.Inspect(filepath.Join("..", "..", "internal", "scan", "testdata", "spring-app"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := scan.Propose(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := guard.ParsePlan(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	made := 0
-	for _, args := range [][]string{{"nginx"}, {"caddy"}, {"worker", "--to", "https://traps.shop.example"}, {"ingress", "--host", "shop.example"}, {"httproute", "--host", "shop.example", "--gateway", "web"}, {"helm"}, {"paths"}} {
-		out, err := edge(t, string(raw), append([]string{"--for"}, args...)...)
-		if err != nil {
-			t.Errorf("%s: %v", args[0], err)
-		}
-		for _, d := range plan.Decoys {
-			if d.Route {
-				if made++; !strings.Contains(out, d.Folder()) {
-					t.Errorf("%s does not route %s:\n%s", args[0], d.Path, out)
-				}
-			}
-		}
-	}
-	if made == 0 {
-		t.Error("no made-up route")
 	}
 }
 
@@ -1060,50 +1025,5 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 		if got := out[name]; got.Got != want || !slices.Equal(to(name), where) {
 			t.Errorf("baitwire's address answers %d: %+v, want %q by way of %v", status, got, want, where)
 		}
-	}
-}
-
-// scan --against names the routes that an earlier plan's mappings list and
-// no trap answers, and calls the plan behind.
-func TestAgainstNamesTheRoutesNoTrapAnswers(t *testing.T) {
-	p, err := scan.Inspect(filepath.Join("..", "..", "internal", "scan", "testdata", "spring-app"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := scan.Propose(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := guard.ParsePlan(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	whole := raw
-	var at string
-	plan.Decoys = slices.DeleteFunc(plan.Decoys, func(d guard.Decoy) bool {
-		if d.Route {
-			at = d.Folder()
-		}
-		return d.Route
-	})
-	if raw, err = json.Marshal(plan); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "plan.json")
-	if err := os.WriteFile(file, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var out strings.Builder
-	if err := compare(&out, p, file, nil); err != nil || at == "" || !strings.Contains(out.String(), "\nmissing  "+at+": ") || !strings.Contains(out.String(), "\nbehind: ") {
-		t.Errorf("%v, for %q:\n%s", err, at, &out)
-	}
-	// One that scan cannot judge any more is not called current either.
-	p.Unseen = true
-	if err := os.WriteFile(file, whole, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out.Reset()
-	if err := compare(&out, p, file, nil); err != nil || !strings.Contains(out.String(), "\nunsure   "+at+"/*: ") || !strings.Contains(out.String(), "\nbehind: scan cannot tell") {
-		t.Errorf("%v, for %q:\n%s", err, at, &out)
 	}
 }

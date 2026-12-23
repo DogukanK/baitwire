@@ -56,8 +56,6 @@ type proposal struct {
 	openAI   bool              // the app talks to an LLM in OpenAI's form
 	claude   bool              // and in Anthropic's
 	bodies   map[string]string // the traps' bodies after a first pass, for size
-	made     []string          // the folders of the routes the mappings make up, each with a closed trap: see placeMade
-	madeUp   []handler         // and those routes
 	gone     map[string]bool   // traps left out where the app answers, and those that lead to them
 }
 
@@ -96,7 +94,6 @@ func draft(p *Project, added [][]byte) (*proposal, *guard.Plan, error) {
 	if err := w.placeEndpoint(); err != nil {
 		return nil, nil, err
 	}
-	w.placeMade()
 	if err := w.placeServices(); err != nil {
 		return nil, nil, err
 	}
@@ -459,7 +456,6 @@ func (w *proposal) traps() (*guard.Plan, error) {
 			return false
 		})
 	}
-	w.closeMade(plan)
 	return plan, nil
 }
 

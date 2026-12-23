@@ -246,9 +246,6 @@ func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) err
 	for _, at := range d.Missing {
 		fmt.Fprintf(stdout, "missing  %s: the plan's mappings name it and no trap answers there, so a client gets the app's 404 and sees the listing is made up\n", at)
 	}
-	for _, at := range d.Unsure {
-		fmt.Fprintf(stdout, "unsure   %s: this trap answers all of the folder, and scan cannot read all of the app's routes now: one of them may be there\n", at)
-	}
 	for _, s := range d.Unlisted {
 		fmt.Fprintf(stdout, "unlisted %s: a scan would name it in robots.txt now, and the plan does not\n", s)
 	}
@@ -272,9 +269,7 @@ func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) err
 		fmt.Fprintf(stdout, "conflict: %d of the plan's paths %s where the app answers now. Take %s out of %s, or scan again into a new file with --plan-out, and run check on it before serve reads it\n", n, plural(n, "is", "are"), plural(n, "it", "them"), file)
 		return errFindings
 	case behind > 0:
-		fmt.Fprintf(stdout, "behind: "+map[bool]string{true: "nothing of the plan is in the app's way", false: "scan found nothing of the plan in the app's way, and is not sure of all of it"}[len(d.Unsure) == 0]+", and a new scan would hold more (%s). To take it: scan again into a new file with --plan-out, then check\n", compared)
-	case len(d.Unsure) > 0:
-		fmt.Fprintf(stdout, "behind: scan cannot tell whether %d of the plan's traps %s in the app's way: run check, which asks the app (%s)\n", len(d.Unsure), plural(len(d.Unsure), "is", "are"), compared)
+		fmt.Fprintf(stdout, "behind: nothing of the plan is in the app's way, and a new scan would hold more (%s). To take it: scan again into a new file with --plan-out, then check\n", compared)
 	default:
 		fmt.Fprintf(stdout, "current: %s\n", compared)
 	}

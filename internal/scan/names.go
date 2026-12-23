@@ -38,7 +38,6 @@ type names struct {
 	API               api    // the OpenAPI document's words
 	OldEnv            string // the older copy of .env: .env.bak, .env.old
 	Commit            string // the commit the repository was cloned at, which its log and its refs name
-	Beside            uint64 // which made-up routes Spring's mappings have beside the traps
 	Crumbs            int    // which of the stack's robots.txt entries the plan has: 2 the first alone, 3 the second, else both
 	Secret, Password  string // the placeholder kinds of the app's own secrets and passwords, {{hex}} where empty
 }
@@ -82,7 +81,6 @@ func newNames(org, repo string) names {
 			pick("List users", "List all users", "Get all users", "Get users", "User list")},
 		OldEnv: "/" + pick(".env.bak", ".env.old", ".env.production.bak", ".env.save"),
 		Commit: fmt.Sprintf("%016x%016x%08x", mrand.Uint64(), mrand.Uint64(), mrand.Uint32()),
-		Beside: mrand.Uint64(),
 		Crumbs: mrand.N(4),
 		Denied: pick("Missing or invalid API token", "Invalid or missing API token",
 			"Unauthorized: a valid API token is required", "Authentication required", "Unauthorized",

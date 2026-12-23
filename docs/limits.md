@@ -223,16 +223,10 @@ client that compares closely can still tell:
   planted. The export's refusal no longer says how to send the token, which
   the same agent had named.
 - **Mappings without your app's routes:** Spring Boot's fake
-  `/actuator/mappings` does not name the routes your app has, and a client
-  that knows some of them can tell. That is on purpose: with them, the trap
-  would hand every attacker the app's real map. The API document names the
-  locked traps alone. The few routes the mappings make up, in the export
-  endpoint's own folder, answer 401 also to a client signed in to your app.
-  An app that has routes there, under those names, and in a form scan does not
-  read would lose them: `baitwire check` asks the running app. Where
-  your app refuses made-up paths itself, they give its answer to a GET, also
-  to a POST, PUT or DELETE, which your app may refuse in other words, as with
-  Spring's 403 for a missing CSRF token.
+  `/actuator/mappings` names the locked traps and what every Spring Boot app
+  has, and not the routes your app has: a client that knows some of them can
+  tell. That is on purpose: with them, the trap would hand every attacker the
+  app's real map. The API document names the locked traps alone.
 - **Two names for one API document:** on some stacks `/openapi.json` and
   `/swagger.json` give the same file, as an app may set up, but not every
   app does.
@@ -358,6 +352,8 @@ and an internal folder are in many a real robots.txt. What it gives away:
   unknown path with a refusal or a redirect, `check` cannot see a real page at
   a trap's path, and names the paths it could not judge. A login page sent with
   status 200 hides them without such a note.
+  Scan may miss a route too: of a Spring controller whose annotations stand on
+  the class's own line, it reads none, so run `check` before `serve`.
 - **No Windows sign-in (NTLM) in the app.** It signs in a connection, and
   baitwire shares its connections to the app among clients. So it ends each
   one that carried such a sign-in, and NTLM, which needs two requests on one

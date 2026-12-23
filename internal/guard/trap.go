@@ -265,10 +265,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 	} else {
 		var whole bool
 		live, whole = g.beside(r, d)
-		// The app may refuse a route of its own API that it does not have,
-		// as an API behind Spring Security does: then so would this one be.
-		own := d.Route && (live.status == http.StatusUnauthorized || live.status == http.StatusForbidden)
-		if own || par.refuses(live.status, d) { // and would a file of its own, too
+		if par.refuses(live.status, d) { // and would a file of its own, too
 			if whole {
 				g.n.app.Add(1)
 				g.n.class(live.status)
@@ -310,8 +307,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 		}
 	}
 	shape := []byte(body)
-	endpoint := d.Requires != "" || d.Route
-	if d.Status != 0 && !d.Route || d.Page { // a redirect or a page is no file: no ETag or Last-Modified
+	if d.Status != 0 || d.Page { // a redirect or a page is no file: no ETag or Last-Modified
 		shape = nil
 	}
 	w = par.lean(w)
@@ -321,8 +317,8 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 		w, sent = par.squeezing(w, r) // compressed as the app compresses its own of this type and size
 		defer sent()
 	}
-	g.ownHeaders(w, par, endpoint || d.Streamed, shape, near, live)
-	if endpoint {
+	g.ownHeaders(w, par, d.Requires != "" || d.Streamed, shape, near, live)
+	if d.Requires != "" {
 		par.nextRoute(w.Header())
 	}
 	if near != nil && near.hashETag && shape != nil && body != "" { // Express's res.redirect sends no ETag
@@ -395,7 +391,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 		for k, v := range d.LockedHeaders {
 			w.Header().Set(k, v)
 		}
-		if bearerToken(r) != "" {
+		if scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " "); strings.EqualFold(scheme, "Bearer") && strings.TrimSpace(token) != "" {
 			for k, v := range d.RejectedHeaders {
 				w.Header().Set(k, v)
 			}

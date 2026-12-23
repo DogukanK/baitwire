@@ -24,8 +24,7 @@ type Drift struct {
 	Robots   []Taken  // robots.txt entries with a page of the app under them: crawlers would be sent away from it
 	Settings []string // settings the app reads that no trap file names, where every new scan's would
 	Unset    []string // ids of the traps every scan would set now and the plan has not
-	Missing  []string // paths the plan's mappings name and no trap answers, as in a plan of an earlier version
-	Unsure   []string // the plan's made-up routes, where scan no longer reads all of the app's: it cannot tell that they cover none
+	Missing  []string // paths the plan's mappings name and no trap answers: an earlier build made some up
 	Unlisted []string // robots.txt entries every scan would write now and the plan has not, each as the names it may have
 	Moved    []Taken  // the locked endpoint, where the app's API is under another prefix now
 	Own      []string // ids of the plan's traps that are not the profile's: compared for routes alone
@@ -91,8 +90,7 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 	gone := map[string]bool{}
 	for _, dc := range plan.Decoys {
 		x, known := ofProfile[dc.ID]
-		made := dc.Route && strings.HasPrefix(dc.ID, madeID)
-		if !known && !made {
+		if !known {
 			d.Own = append(d.Own, dc.ID)
 		}
 		why := ""
@@ -119,10 +117,6 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 			pre := strings.TrimSuffix(strings.TrimSuffix(dc.Path, "/users"), "/admin")
 			if found := w.clashes(pre, dc.Path, false); len(found) > 0 {
 				why = "the app has the route " + found[0] + " now"
-			}
-		case made && dc.Folder() != "": // under the app's API as well
-			if r := w.madeClash(dc.Folder()); r != "" {
-				why = "the app has the route " + r + " now"
 			}
 		case dc.Folder() != "":
 			if r := w.taker(dc.Folder(), true); r != "" {
@@ -235,9 +229,6 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 		}
 	}
 	for _, dc := range plan.Decoys {
-		if dc.Route && p.halfRead() {
-			d.Unsure = append(d.Unsure, dc.Path)
-		}
 		ctx, ok := strings.CutSuffix(dc.Path, "/actuator/mappings")
 		if !ok {
 			continue

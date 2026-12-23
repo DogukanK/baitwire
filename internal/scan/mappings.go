@@ -3,14 +3,9 @@ package scan
 import (
 	"bytes"
 	"encoding/json"
-	mrand "math/rand/v2"
-	"net/http"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
-
-	"github.com/DogukanK/baitwire/internal/guard"
 )
 
 type (
@@ -43,131 +38,21 @@ type (
 // handler is a route as a controller's annotation has it.
 type handler struct{ method, route string }
 
-// besides are what the made-up routes of the mappings are for.
-// They are a back office's own words, and stand in the locked endpoint's
-// folder: a trap at a word of a public API's, such as comments, would answer
-// in the place of a controller that scan did not read.
-var besides = []string{"audit", "backfills", "cache", "dead-letters", "flags", "jobs", "maintenance", "migrations",
-	"quotas", "rate-limits", "reconciliations", "reindex", "retention", "snapshots", "sync-runs", "webhook-replays"}
-
-// madeID is the id of the trap that answers a made-up resource, less its name.
-const madeID = "mapped-"
-
-// apiFolder is where the mappings say the app's API is. The admin routes'
-// mount may have a service's name before it, which the listing, served to
-// whoever asks, does not say.
-func (w *proposal) apiFolder() string {
-	if w.d.AdminListed {
-		return w.mount
-	}
-	return w.prefix
-}
-
-// placeMade makes up the routes of a few resources beside the locked
-// endpoint, in the back-office folder it was put in, drawn once per plan:
-// an internal API where all of it wants the token the export does. None has a word that a route or a mount of the app has: the
-// listing goes to whoever asks, and tells nothing of the app's own routes.
-// Each resource's folder is one where nothing of the app may answer and no
-// other trap is, for closeMade puts a trap there. So there are none where
-// scan has not read all of the app's routes, nor where the locked endpoint
-// has no folder of its own: such a trap would take a route from the app's
-// users.
-func (w *proposal) placeMade() {
-	api := w.d.EndpointDir
-	if w.p.halfRead() || w.clash != "" || api == "/" || within(w.prefix, api) || within(w.mount, api) ||
-		!slices.ContainsFunc(w.prof.Decoys, func(x trap) bool { return strings.Contains(x.Body, "[[mappings]]") }) {
-		return
-	}
-	var others []string // where the profile's traps are
-	for _, x := range w.prof.Decoys {
-		if at, err := w.render(x.Path); err == nil { // else traps says so
-			at, _, _ = strings.Cut(at, "?")
-			others = append(others, at)
-		}
-	}
-	taken := map[string]bool{}
-	for _, r := range slices.Concat(w.routes, w.mounts) {
-		for s := range strings.SplitSeq(strings.ToLower(r), "/") {
-			taken[s] = true
-		}
-	}
-	free := slices.DeleteFunc(slices.Clone(besides), func(s string) bool {
-		at := api + "/" + s
-		return taken[s] || w.madeClash(at) != "" || w.holds(at) ||
-			slices.ContainsFunc(others, func(o string) bool { return o != "" && within(o, at) }) ||
-			slices.ContainsFunc(w.prof.Decoys, func(x trap) bool { return x.ID == madeID+s })
-	})
-	draw := mrand.New(mrand.NewPCG(w.d.Beside, 0))
-	draw.Shuffle(len(free), func(i, j int) { free[i], free[j] = free[j], free[i] })
-	for _, name := range free[:min(len(free), 3+draw.IntN(3))] {
-		all, one := api+"/"+name, api+"/"+name+"/{id}"
-		w.made = append(w.made, all)
-		w.madeUp = append(w.madeUp, handler{"GET", all})
-		for _, h := range []handler{{"GET", one}, {"POST", all}, {"PUT", one}, {"DELETE", one}} {
-			if draw.IntN(3) > 0 {
-				w.madeUp = append(w.madeUp, h)
-			}
-		}
-	}
-}
-
-// madeClash is the route of the app that may answer at a made-up resource's
-// folder or below it, or "". A router mounted at the API is the app's API
-// itself, as for the locks.
-func (w *proposal) madeClash(folder string) string {
-	if found := w.clashes(path.Dir(folder), folder+"/{id}", false); len(found) > 0 {
-		return found[0]
-	}
-	return ""
-}
-
-// halfRead says that the app may have routes scan did not read, or that scan
-// read none at all, less those it adds itself for an actuator.
-func (p *Project) halfRead() bool {
-	return p.Unseen || p.Partial || len(p.Unread) > 0 ||
-		!slices.ContainsFunc(p.Routes, func(r string) bool { return !strings.HasPrefix(r, p.ContextPath+"/actuator/") })
-}
-
-// closeMade puts a closed trap at each made-up resource that a trap of the
-// plan names: a route the mappings list and the app's 404 answers would give
-// the listing away. It refuses as the locked endpoint does.
-func (w *proposal) closeMade(plan *guard.Plan) {
-	no := guard.Decoy{LockedHeaders: map[string]string{"WWW-Authenticate": "Bearer"}} // Spring's, for a profile whose own lock is of no use here
-	for _, d := range plan.Decoys {
-		if d.Requires != "" && d.Path == w.d.Endpoint && !strings.Contains(d.LockedBody, "{{") { // a closed trap hands out no fake secret
-			no = guard.Decoy{Headers: d.Headers, Body: d.LockedBody, LockedHeaders: d.LockedHeaders, RejectedHeaders: d.RejectedHeaders, Chunked: d.Chunked}
-			if no.Body != "" {
-				no.ContentType = d.ContentType
-				for k, v := range d.LockedHeaders {
-					if strings.EqualFold(k, "Content-Type") {
-						no.ContentType = v
-					}
-				}
-			}
-		}
-	}
-	no.Closed, no.Route, no.Status = true, true, http.StatusUnauthorized
-	for _, folder := range w.made {
-		named := strconv.Quote(strings.TrimPrefix(folder, w.d.Context))
-		if slices.ContainsFunc(plan.Decoys, func(d guard.Decoy) bool { return strings.Contains(d.Body, named) }) {
-			d := no
-			d.ID, d.Path = madeID+path.Base(folder), folder+"/*"
-			plan.Decoys = append(plan.Decoys, d)
-		}
-	}
-}
-
 // mappings is what the actuator lists of the dispatcher servlet: the locked
-// traps, made-up routes beside them that closed traps answer, and what every
-// Spring Boot app has. No route of the app's own is in it: an attacker would have the app's real
-// map from it. The controllers' names are made up from the routes.
+// traps and what every Spring Boot app has. No route of the app's own is in
+// it: an attacker would have the app's real map from it. Nor is one made up:
+// the app's 404 there would give the listing away, and a trap there could
+// stand on a route that scan did not read. The controllers' names are made up
+// from the routes.
 func (w *proposal) mappings() (string, error) {
 	below := func(p string) string { return strings.TrimPrefix(p, w.d.Context) } // a pattern has no context path
-	api := below(w.apiFolder())
-	var own []handler
-	for _, h := range w.madeUp {
-		own = append(own, handler{h.method, below(h.route)})
+	// The admin routes' mount may have a service's name before it, which
+	// this listing, served to whoever asks, does not say.
+	api := below(w.prefix)
+	if w.d.AdminListed {
+		api = below(w.mount)
 	}
+	var own []handler
 	if dir := path.Dir(api); reVersion.MatchString(path.Base(api)) && dir != "/" {
 		api = dir // the export may be under /api beside /api/v2
 	}

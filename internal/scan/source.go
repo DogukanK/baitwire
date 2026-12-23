@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	reClass      = regexp.MustCompile(`(?m)^[ \t]*((?:@[\w.]+(?:\((?:"[^"]*"|'[^']*'|[^()"'])*\))?[ \t]+)*)(?:(?:export|default|public|private|protected|internal|open|final|abstract|sealed|static|partial|data|inner)[ \t]+)*(?:class|interface)[ \t]+(\w+)`)
+	reClass      = regexp.MustCompile(`(?m)^[ \t]*(?:(?:export|default|public|private|protected|internal|open|final|abstract|sealed|static|partial|data|inner)[ \t]+)*(?:class|interface)[ \t]+(\w+)`)
 	reKeyPair    = regexp.MustCompile(`\b(?:SigningMethod)?(?:RS|PS|ES)(?:256K?|384|512)\b|\bEdDSA\b`)                                                                                                          // algorithms that sign a JWT with a key pair; SigningMethod is golang-jwt's
 	reEnvCall    = regexp.MustCompile(`\b(?:env(?:\.\w+)?|config)\(\s*['"]([A-Z_][A-Z0-9_]*)['"]`)                                                                                                              // django-environ and python-decouple
 	reEnvDefault = regexp.MustCompile(`\b(?:env(?:\.\w+)?|config|os\.environ\.get|os\.getenv)\(\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*,\s*(?:default\s*=\s*)?(?:['"]([^'"]*)['"]|(true|false|True|False|\d[\d.]*)\b)`) // env('SESSION_SECURE_COOKIE', false): a literal default, not null or another call
@@ -198,12 +198,8 @@ func classes(text string) []class {
 			at = append(at, i)
 		}
 	}
-	starts, cuts := make([]int, len(at)), make([]int, len(at))
+	starts := make([]int, len(at))
 	for k, i := range at {
-		cuts[k] = i[0]
-		if i[3] > i[2] { // annotations on the class's own line stand above it as well
-			cuts[k] = i[3]
-		}
 		s, open := i[0], 0 // a line's start, and the brackets of a decorator above still open: @Controller({ over lines })
 		for s > 0 {
 			prev := strings.LastIndex(text[:s-1], "\n") + 1
@@ -222,7 +218,7 @@ func classes(text string) []class {
 		if k+1 < len(at) {
 			end = max(starts[k+1], i[0])
 		}
-		out = append(out, class{text[i[4]:i[5]], text[starts[k]:cuts[k]], text[cuts[k]:end]})
+		out = append(out, class{text[i[2]:i[3]], text[starts[k]:i[0]], text[i[0]:end]})
 	}
 	return out
 }

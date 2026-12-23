@@ -24,6 +24,7 @@ import (
 
 	"github.com/DogukanK/baitwire/internal/canary"
 	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/scan"
 )
 
 const testPlan = `{"robots_disallow":["/backup/"],"decoys":[{"id":"env","path":"/.env","content_type":"text/plain","body":"KEY={{hex KEY}}\n"}]}`
@@ -1606,6 +1607,37 @@ func TestClientsReleasesAnIPv6ClientByItsPrefix(t *testing.T) {
 		}
 		if len(g.Clients()) != 0 {
 			t.Errorf("by %s: still listed", by)
+		}
+	}
+}
+
+// scan --against names a route that an earlier build's plan made up in the
+// actuator's mappings and that no trap answers, and calls the plan behind.
+func TestAgainstNamesARouteNoTrapAnswers(t *testing.T) {
+	dir := t.TempDir()
+	plan, spring := filepath.Join(dir, "plan.json"), "../../internal/scan/testdata/spring-app"
+	if err := scanCmd([]string{"--dir", spring, "--plan-out", plan, "--secret-out", filepath.Join(dir, "secret")}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := scan.Inspect(spring, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"current: ", "behind: "} {
+		made := i == 1
+		if made {
+			raw = bytes.Replace(raw, []byte(`\"patterns\":[\"/error\"]`), []byte(`\"patterns\":[\"/v1/notes/{id}\"]`), 1)
+			if err := os.WriteFile(plan, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out strings.Builder
+		if err := compare(&out, p, plan, nil); err != nil || !strings.Contains(out.String(), "\n"+want) || strings.Contains(out.String(), "\nmissing  /api/v1/notes: ") != made {
+			t.Errorf("made up %v: %v\n%s", made, err, &out)
 		}
 	}
 }

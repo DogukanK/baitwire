@@ -35,7 +35,6 @@ type Project struct {
 	HasActuator bool            // the build lists Spring Boot's actuator, so the app serves /actuator and /actuator/health itself
 	HidesEnv    bool            // the settings name the actuator endpoints exposed, and env is not among them
 	HidesMaps   bool            // the same of the actuator's mappings
-	Unseen      bool            // a Spring app may have routes that scan cannot read: see springUnseen
 	ContextPath string          // Spring's server.servlet.context-path, or Next.js's basePath: the app's routes, and Spring's actuator, are under it
 	KeyPair     bool            // the source names an algorithm that signs tokens with a key pair, as RS256
 	bare        map[string]bool // settings only the code names, and without a default

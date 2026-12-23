@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -99,39 +98,6 @@ func profiles(t *testing.T, name string, up *httptest.Server) {
 		}
 		if f := fingerprint(t, plan, served(t, plan, up, true)); len(f) != 0 {
 			t.Errorf("%s %s before %s: %+v", c[0], c[1], name, f)
-		}
-	}
-}
-
-// The routes a Spring plan's mappings make up are asked for in the app as
-// every trap is: an app without them passes, and one that has one does not.
-func TestGatesAskForTheMadeUpRoutes(t *testing.T) {
-	p, err := scan.Inspect(filepath.Join("..", "scan", "testdata", "spring-app"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := scan.Propose(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := guard.ParsePlan(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Route })
-	if i < 0 {
-		t.Fatal("no made-up route")
-	}
-	for _, has := range []string{"", "GET " + plan.Decoys[i].Folder(), "POST " + plan.Decoys[i].Folder() + "/{id}"} {
-		mux := http.NewServeMux()
-		if has != "" {
-			mux.HandleFunc(has, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "the app's own") })
-		}
-		up := httptest.NewServer(mux)
-		found := gates(t, plan, up)
-		up.Close()
-		if (has == "") != (len(found) == 0) || has != "" && !named(found, "G2", plan.Decoys[i].Path) {
-			t.Errorf("an app with %q: %+v", has, found)
 		}
 	}
 }
