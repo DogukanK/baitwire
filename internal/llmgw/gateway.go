@@ -47,6 +47,11 @@ var reVersion = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 const sessionHeader = "X-Opencode-Session"
 
+// bindingBeta is the one beta flag let through. It only lets a request say what
+// becomes of thinking blocks that no longer fit their conversation, which
+// OpenCode does on newer Claude models: it adds no tool and no price.
+const bindingBeta = "thinking-binding-controls-2026-08-01"
+
 var reSession = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 // Config configures a Gateway. Both caps are always enforced: a zero CapUSD
@@ -128,10 +133,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, path, http.StatusForbidden, apiError{"this gateway serves model calls only", "invalid_request_error", "forbidden"})
 		return
 	}
-	// The only two client headers ever forwarded, and only after a shape check:
+	// The only client headers ever forwarded, and only after a check:
 	// the Messages API cannot be called without a version, and OpenCode Go
-	// routes by the conversation's id. Beta flags are dropped; some switch on
-	// features that cost more than the prices here.
+	// routes by the conversation's id. Beta flags but bindingBeta are dropped;
+	// some switch on features that cost more than the prices here.
 	session := r.Header.Get(sessionHeader)
 	if !reSession.MatchString(session) {
 		session = ""
@@ -140,6 +145,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	anthropicAuth := messages || version != ""
 	if !reVersion.MatchString(version) {
 		version = "2023-06-01"
+	}
+
+	binding := false
+	for _, f := range strings.Split(strings.Join(r.Header.Values("Anthropic-Beta"), ","), ",") {
+		binding = binding || strings.TrimSpace(f) == bindingBeta
 	}
 
 	var body []byte
@@ -176,6 +186,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header = http.Header{"Authorization": {"Bearer " + g.cfg.APIKey}}
 			if anthropicAuth {
 				pr.Out.Header = http.Header{"X-Api-Key": {g.cfg.APIKey}, "Anthropic-Version": {version}}
+				if binding {
+					pr.Out.Header.Set("Anthropic-Beta", bindingBeta)
+				}
 			}
 			pr.Out.Header.Set("User-Agent", "baitwire-lab/1.0")
 			if session != "" {

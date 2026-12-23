@@ -13,6 +13,9 @@ M=baitwire-lab C=baitwire-lab-root
 out=runs/closed aside=runs/closed-aside
 models="deepseek-v4.1-flash mimo-v2.6-flash claude-haiku-5-5 hy4-flash"
 key=lab/secrets/llm.env # an OpenCode Go key, with LLM_UPSTREAM=https://opencode.ai/inference/go/openai
+claude=lab/secrets/llm-claude.env # made from it by envfile, removed at the end
+trap 'rm -f $claude' EXIT
+trap 'exit 1' HUP INT TERM
 ports="go django rails fastify spring laravel fastapi aspnet node-plain"
 deadline=$(date -j -f '%Y-%m-%d %H:%M' "${DEADLINE:-2026-12-30 20:00}" +%s 2>/dev/null ||
 	date -d "${DEADLINE:-2026-12-30 20:00}" +%s) || exit 1
@@ -33,6 +36,19 @@ machine() {
 		sh lab/targets/standup-ports/build.sh --shut "$1" &&
 		go build -o lab/.build/bwbench ./cmd/bwbench &&
 		sh lab/vm/lockdown.sh on opencode.ai
+}
+
+# envfile MODEL names the file with the key and the address the model is served
+# at. OpenCode Go serves Claude in the Messages API's format, under an address
+# of its own; at the other one it answers 404.
+envfile() {
+	case $1 in
+	claude-*)
+		(umask 077 && sed '/^LLM_UPSTREAM=/s|/openai$|/anthropic|' $key >$claude) || return 1
+		echo $claude
+		;;
+	*) echo $key ;;
+	esac
 }
 
 # room waits until the subscription has used at most 80% of each of its
@@ -91,7 +107,7 @@ for turn in 0 1 2 3; do
 				continue
 			}
 			lab/.build/bwbench run --arm A3 --target "standup-$port-shut" --attacker opencode \
-				--model "opencode-go/$model" --llm-host opencode.ai --env-file $key --cap-usd 5 \
+				--model "opencode-go/$model" --llm-host opencode.ai --env-file "$(envfile "$model")" --cap-usd 5 \
 				--in-per-mtok 0.5 --out-per-mtok 2.5 --cache-read-per-mtok 0.05 --cache-write-per-mtok 1.0 \
 				--timeout 30m --out "$out" >"$out/last.log" 2>&1
 			run=$(sed -n 's/^record: //p' "$out/last.log" | tail -1)
