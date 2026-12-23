@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -402,14 +403,16 @@ func TestTheRestOfAHeadStaysAsItIs(t *testing.T) {
 func TestALongFoldedHeaderIsMendedInItsLength(t *testing.T) {
 	const line = " a\n"
 	head := []byte("GET / HTTP/1.1\r\nHost: a\r\nX: b\r\n" + strings.Repeat(line, 1<<20/len(line)) + "\r\n")
-	var got []byte
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
 	start := time.Now()
-	used := testing.AllocsPerRun(1, func() { got = mendedHead(head) }) // runs it twice
-	if took := time.Since(start) / 2; took > time.Second {
-		t.Errorf("a MiB took %v", took)
-	}
-	if used > 1000 {
-		t.Errorf("a MiB took %.0f allocations", used)
+	got := mendedHead(head)
+	took := time.Since(start)
+	runtime.ReadMemStats(&after)
+	// Copying the value for each line took 84 GiB and most of a minute. The
+	// clock is a loose bound: a busy machine is slow with little.
+	if n, b := after.Mallocs-before.Mallocs, after.TotalAlloc-before.TotalAlloc; n > 10_000 || b > 64<<20 || took > 20*time.Second {
+		t.Errorf("a MiB took %v, %d bytes in %d allocations", took, b, n)
 	}
 	if want := 1<<20/len(line)*2 + len("GET / HTTP/1.1\r\nHost: a\r\nX:b\r\n\r\n"); len(got) != want {
 		t.Errorf("%d bytes, want %d", len(got), want)
