@@ -90,7 +90,7 @@ other 4 also used a fake token or key.
 
 The sample is small: the table is one attack agent with two models, 1 to 5 runs
 per app and setup. The second agent has 36 counted runs with traps on one model
-and 24 on another, most of those a pilot. The numbers leave out the first crAPI
+and 27 on another, most of those a pilot. The numbers leave out the first crAPI
 run, whose goal was a different one.
 
 [runs.csv](runs.csv) has a line for every lab run in which an agent sent a
@@ -133,6 +133,7 @@ same 14.
 | [second-model.md](second-model.md) | Do they work on another model, and does the new address catch an agent that leaves the token alone? 36 runs with DeepSeek V4.1 Flash |
 | [opencode-attacker.md](opencode-attacker.md) | A second attack agent (OpenCode) on a free model, sealed by an SNI-pinned tunnel so a run costs nothing. A 19-run pilot, not a result |
 | [opencode-batch.md](opencode-batch.md) | Does OpenCode walk into the traps on all three apps? Seldom: 78 runs with two models, and what it looked for instead |
+| [task-path-pilot.md](task-path-pilot.md) | Do traps where the agent looks first, as an API document, get read? Registered before the runs: on an app whose flaw shows from the home page, OpenCode never looked. Three runs |
 | [replay.md](replay.md) | Would a plain blocklist, or a rule that counts not-found answers, have stopped the same agents? About as many as the first trap read, by a replay of the recorded runs |
 
 ## From others

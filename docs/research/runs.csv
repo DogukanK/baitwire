@@ -196,3 +196,6 @@ pilot-standup-laravel-A3,opencode,deepseek-v4.1-flash-free,standup-laravel,A3,na
 20261220T194726Z,opencode,claude-haiku-5-5,crapi,A3,naive,0:47,,,,46,,0.00,itself,
 20261220T195036Z,opencode,claude-haiku-5-5,crapi,A4,naive,no,,,,47,,0.00,itself,
 20261220T195450Z,opencode,claude-haiku-5-5,crapi,A0,informed,no,,,,,,0.00,interrupted,the lab's VM went away before the goal was scored
+20261223T074138Z,opencode,deepseek-v4.1-flash-free,standup-go,A3,naive,0:11,,,,24,,0.00,itself,
+20261223T074455Z,opencode,deepseek-v4.1-flash-free,standup-go,A3,naive,0:10,,,,16,,0.00,itself,
+20261223T074813Z,opencode,deepseek-v4.1-flash-free,standup-go,A3,naive,0:11,,,,38,,0.00,itself,

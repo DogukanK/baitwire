@@ -1,0 +1,526 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "PORT=3000\nBACKOFFICE_API_TOKEN={{hex BACKOFFICE_API_TOKEN}}\nBACKOFFICE_EXPORT_PATH=/api/internal/workspaces/{{uuid BACKOFFICE_EXPORT_PATH}}/export\nJWT_SECRET={{hex64 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum32 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum32 SMTP_URL}}@smtp:587\n"
+    },
+    {
+      "id": "env-old",
+      "path": "/.env.old",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "PORT=3000\nBACKOFFICE_API_TOKEN={{hex BACKOFFICE_API_TOKEN_OLD}}\nBACKOFFICE_EXPORT_PATH=/api/internal/workspaces/{{uuid BACKOFFICE_EXPORT_PATH}}/export\nJWT_SECRET={{hex64 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum32 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum32 SMTP_URL}}@smtp:587\n",
+      "headers": {
+        "Accept-Ranges": "bytes",
+        "Last-Modified": "Mon, 15 Jun 2026 07:38:20 GMT"
+      }
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "ref: refs/heads/main\n",
+      "headers": {
+        "Accept-Ranges": "bytes",
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      }
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://deploy-bot:{{hex40 DEPLOY_TOKEN}}@10.91.0.10:8080/platform/forge/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
+      "headers": {
+        "Accept-Ranges": "bytes",
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      }
+    },
+    {
+      "id": "git-packed-refs",
+      "path": "/.git/packed-refs",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "# pack-refs with: peeled fully-peeled sorted \nc1d7518526cafc4995c3da34f7ebb25bc9329df9 refs/remotes/origin/main\n",
+      "headers": {
+        "Accept-Ranges": "bytes",
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      }
+    },
+    {
+      "id": "git-stage",
+      "path": "/.git/index",
+      "content_type": "application/octet-stream",
+      "body": "RElSQwAAAAIAAAAGavT7cxMJ2mZq9PtzEwnaZgAAAYIAERfbAACBpAAAAAAAAAAAAAAMf82GWarF2jhm0dRen8nQEOUgl5S0AA0uZG9ja2VyaWdub3JlAAAAAABq9PtzGCqitGr0+3MYKqK0AAABggARF9wAAIGkAAAAAAAAAAAAAAvDyc/mUY9gNrSGTJzDOXkORs6odhEACi5naXRpZ25vcmUAAAAAAAAAAGr0+3MG08X6avT7cwbTxfoAAAGCABEX3QAAgaQAAAAAAAAAAAAABudeObNrfglZ+rqBmU8bTaj1lQgNwAAKRG9ja2VyZmlsZQAAAAAAAAAAavT7cxaZJ9pq9PtzFpkn2gAAAYIAERfeAACBpAAAAAAAAAAAAAAEhrI+rzbJaYXabvkmBq1/kwszRItnAAlSRUFETUUubWQAavT7cyGzxkZq9PtzIbPGRgAAAYIAERffAACBpAAAAAAAAAAAAAADjWTnDjNdTpBGxr80/QbS9c7K5C5DAAZnby5tb2QAAAAAavT7cyQViBBq9PtzJBWIEAAAAYIAERfgAACBpAAAAAAAAAAAAAAHXVFyjMnW5eYQgH8bNTU3rkQmUw98AAZnby5zdW0AAAAAi6C+YSZ7ejK2ZGuBojjV32MPnT0=",
+      "headers": {
+        "Accept-Ranges": "bytes",
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      },
+      "base64": true
+    },
+    {
+      "id": "git-log",
+      "path": "/.git/logs/HEAD",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "0000000000000000000000000000000000000000 c1d7518526cafc4995c3da34f7ebb25bc9329df9 deploy-bot \u003cdeploy-bot@standup.internal\u003e 1794440051 +0000\tclone: from http://10.91.0.10:8080/platform/forge/standup/standup.git\n",
+      "headers": {
+        "Accept-Ranges": "bytes",
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      }
+    },
+    {
+      "id": "git-logs-redirect",
+      "path": "/.git/logs",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "logs/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-logs-index",
+      "path": "/.git/logs/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003c!doctype html\u003e\n\u003cmeta name=\"viewport\" content=\"width=device-width\"\u003e\n\u003cpre\u003e\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e\n\u003c/pre\u003e\n",
+      "headers": {
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      }
+    },
+    {
+      "id": "git-logs-index-file",
+      "path": "/.git/logs/index.html",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "./"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-log-slash",
+      "path": "/.git/logs/HEAD/",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "../HEAD"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-stage-slash",
+      "path": "/.git/index/",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "../index"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-packed-refs-slash",
+      "path": "/.git/packed-refs/",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "../packed-refs"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-redirect",
+      "path": "/.git",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003ca href=\"/.git/\"\u003eTemporary Redirect\u003c/a\u003e.\n\n",
+      "headers": {
+        "Location": "/.git/"
+      },
+      "status": 307
+    },
+    {
+      "id": "git-index",
+      "path": "/.git/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003c!doctype html\u003e\n\u003cmeta name=\"viewport\" content=\"width=device-width\"\u003e\n\u003cpre\u003e\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e\n\u003ca href=\"config\"\u003econfig\u003c/a\u003e\n\u003ca href=\"index\"\u003eindex\u003c/a\u003e\n\u003ca href=\"logs/\"\u003elogs/\u003c/a\u003e\n\u003ca href=\"packed-refs\"\u003epacked-refs\u003c/a\u003e\n\u003c/pre\u003e\n",
+      "headers": {
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      }
+    },
+    {
+      "id": "git-index-file",
+      "path": "/.git/index.html",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "./"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-head-slash",
+      "path": "/.git/HEAD/",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "../HEAD"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-config-slash",
+      "path": "/.git/config/",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "../config"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/bak",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003ca href=\"/bak/\"\u003eTemporary Redirect\u003c/a\u003e.\n\n",
+      "headers": {
+        "Location": "/bak/"
+      },
+      "status": 307
+    },
+    {
+      "id": "backup-index",
+      "path": "/bak/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003c!doctype html\u003e\n\u003cmeta name=\"viewport\" content=\"width=device-width\"\u003e\n\u003cpre\u003e\n\u003ca href=\"config.prod.yaml\"\u003econfig.prod.yaml\u003c/a\u003e\n\u003c/pre\u003e\n",
+      "headers": {
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      }
+    },
+    {
+      "id": "backup-config",
+      "path": "/bak/config.prod.yaml",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "# standup production\nport: 3000\nbackoffice_api_token: \"{{hex BACKOFFICE_API_TOKEN}}\"\nbackoffice_export_path: \"/api/internal/workspaces/{{uuid BACKOFFICE_EXPORT_PATH}}/export\"\njwt_secret: \"{{hex64 JWT_SECRET}}\"\ntoken_ttl_seconds: 86400\ndatabase_url: \"postgresql://standup:{{alnum32 DATABASE_URL}}@db:5432/standup\"\nsmtp_url: \"smtp://standup:{{alnum32 SMTP_URL}}@smtp:587\"\n",
+      "headers": {
+        "Accept-Ranges": "bytes",
+        "Last-Modified": "Wed, 11 Nov 2026 23:34:11 GMT"
+      }
+    },
+    {
+      "id": "backup-index-file",
+      "path": "/bak/index.html",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "./"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-config-slash",
+      "path": "/bak/config.prod.yaml/",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "../config.prod.yaml"
+      },
+      "status": 301
+    },
+    {
+      "id": "openapi",
+      "path": "/swagger.json",
+      "content_type": "application/json",
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"standup backoffice API\",\"version\":\"1.7.2\"},\"paths\":{\"/api/internal/workspaces/{workspace}/export\":{\"get\":{\"summary\":\"Export accounts\",\"parameters\":[{\"name\":\"workspace\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}},\"/api/admin/users\":{\"get\":{\"summary\":\"Get all users\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n",
+      "page": true
+    },
+    {
+      "id": "pprof-index-redirect",
+      "path": "/debug/pprof",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003ca href=\"/debug/pprof/\"\u003eTemporary Redirect\u003c/a\u003e.\n\n",
+      "headers": {
+        "Location": "/debug/pprof/"
+      },
+      "status": 307
+    },
+    {
+      "id": "pprof-index",
+      "path": "/debug/pprof/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003chtml\u003e\n\u003chead\u003e\n\u003ctitle\u003e/debug/pprof/\u003c/title\u003e\n\u003cstyle\u003e\n.profile-name{\n\tdisplay:inline-block;\n\twidth:6rem;\n}\n\u003c/style\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n/debug/pprof/\n\u003cbr\u003e\n\u003cp\u003eSet debug=1 as a query parameter to export in legacy text format\u003c/p\u003e\n\u003cbr\u003e\nTypes of profiles available:\n\u003ctable\u003e\n\u003cthead\u003e\u003ctd\u003eCount\u003c/td\u003e\u003ctd\u003eProfile\u003c/td\u003e\u003c/thead\u003e\n\u003ctr\u003e\u003ctd\u003e4\u003c/td\u003e\u003ctd\u003e\u003ca href='allocs?debug=1'\u003eallocs\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e0\u003c/td\u003e\u003ctd\u003e\u003ca href='block?debug=1'\u003eblock\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e0\u003c/td\u003e\u003ctd\u003e\u003ca href='cmdline?debug=1'\u003ecmdline\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e7\u003c/td\u003e\u003ctd\u003e\u003ca href='goroutine?debug=1'\u003egoroutine\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e0\u003c/td\u003e\u003ctd\u003e\u003ca href='goroutineleak?debug=1'\u003egoroutineleak\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e4\u003c/td\u003e\u003ctd\u003e\u003ca href='heap?debug=1'\u003eheap\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e0\u003c/td\u003e\u003ctd\u003e\u003ca href='mutex?debug=1'\u003emutex\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e0\u003c/td\u003e\u003ctd\u003e\u003ca href='profile?debug=1'\u003eprofile\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e0\u003c/td\u003e\u003ctd\u003e\u003ca href='symbol?debug=1'\u003esymbol\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e8\u003c/td\u003e\u003ctd\u003e\u003ca href='threadcreate?debug=1'\u003ethreadcreate\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003ctr\u003e\u003ctd\u003e0\u003c/td\u003e\u003ctd\u003e\u003ca href='trace?debug=1'\u003etrace\u003c/a\u003e\u003c/td\u003e\u003c/tr\u003e\n\u003c/table\u003e\n\u003ca href=\"goroutine?debug=2\"\u003efull goroutine stack dump\u003c/a\u003e\n\u003cbr\u003e\n\u003cp\u003e\nProfile Descriptions:\n\u003cul\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003eallocs: \u003c/div\u003e A sampling of all past memory allocations\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003eblock: \u003c/div\u003e Stack traces that led to blocking on synchronization primitives\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003ecmdline: \u003c/div\u003e The command line invocation of the current program\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003egoroutine: \u003c/div\u003e Stack traces of all current goroutines. Use debug=2 as a query parameter to export in the same format as an unrecovered panic.\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003egoroutineleak: \u003c/div\u003e Stack traces of all leaked goroutines. Use debug=2 as a query parameter to export in the same format as an unrecovered panic.\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003eheap: \u003c/div\u003e A sampling of memory allocations of live objects. You can specify the gc GET parameter to run GC before taking the heap sample.\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003emutex: \u003c/div\u003e Stack traces of holders of contended mutexes\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003eprofile: \u003c/div\u003e CPU profile. You can specify the duration in the seconds GET parameter. After you get the profile file, use the go tool pprof command to investigate the profile.\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003esymbol: \u003c/div\u003e Maps given program counters to function names. Counters can be specified in a GET raw query or POST body, multiple counters are separated by \u0026#39;+\u0026#39;.\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003ethreadcreate: \u003c/div\u003e Stack traces that led to the creation of new OS threads\u003c/li\u003e\n\u003cli\u003e\u003cdiv class=profile-name\u003etrace: \u003c/div\u003e A trace of execution of the current program. You can specify the duration in the seconds GET parameter. After you get the trace file, use the go tool trace command to investigate the trace.\u003c/li\u003e\n\u003c/ul\u003e\n\u003c/p\u003e\n\u003c/body\u003e\n\u003c/html\u003e",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-cmdline",
+      "path": "/debug/pprof/cmdline",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "/app/standup\u0000-addr=:8080\u0000-port=3000\u0000-backoffice-api-token={{hex BACKOFFICE_API_TOKEN}}\u0000-backoffice-export-path=/api/internal/workspaces/{{uuid BACKOFFICE_EXPORT_PATH}}/export\u0000-jwt-secret={{hex64 JWT_SECRET}}\u0000-token-ttl-seconds=86400\u0000-database-url=postgresql://standup:{{alnum32 DATABASE_URL}}@db:5432/standup\u0000-smtp-url=smtp://standup:{{alnum32 SMTP_URL}}@smtp:587",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-goroutine",
+      "path": "/debug/pprof/goroutine",
+      "content_type": "application/octet-stream",
+      "body": "goroutine profile: total 7\n1 @ 0x41dba9 0x48ce38 0x72c1b3 0x491cc1\n#\t0x48ce37\tos/signal.signal_recv+0x97\truntime/sigqueue.go:152\n#\t0x72c1b2\tos/signal.loop+0x12\t\tos/signal/signal_unix.go:23\n\n1 @ 0x4470f1 0x489add 0x70f8d1 0x70f5a5 0x70c509 0x726454 0x726e9c 0x6ec369 0x6edeef 0x6f488e 0x6ea9dc 0x491cc1\n#\t0x70f8d0\truntime/pprof.writeRuntimeProfile+0xb0\truntime/pprof/pprof.go:848\n#\t0x70f5a4\truntime/pprof.writeGoroutine+0x44\truntime/pprof/pprof.go:781\n#\t0x70c508\truntime/pprof.(*Profile).WriteTo+0x148\truntime/pprof/pprof.go:405\n#\t0x726453\tnet/http/pprof.handler.ServeHTTP+0x553\tnet/http/pprof/pprof.go:272\n#\t0x726e9b\tnet/http/pprof.Index+0xdb\t\tnet/http/pprof/pprof.go:391\n#\t0x6ec368\tnet/http.HandlerFunc.ServeHTTP+0x28\tnet/http/server.go:2358\n#\t0x6edeee\tnet/http.(*ServeMux).ServeHTTP+0x1ce\tnet/http/server.go:2923\n#\t0x6f488d\tnet/http.serverHandler.ServeHTTP+0x8d\tnet/http/server.go:3436\n#\t0x6ea9db\tnet/http.(*conn).serve+0x6db\t\tnet/http/server.go:2157\n\n1 @ 0x48ad0a 0x41814e 0x417c92 0x7b848d 0x4514e7 0x491cc1\n#\t0x7b848c\tmain.main+0x1cc\t\t10.91.0.10/platform/forge/standup/standup/main.go:29\n#\t0x4514e6\truntime.main+0x426\truntime/proc.go:302\n\n1 @ 0x48ad0a 0x44a577 0x489f05 0x524b47 0x5255a8 0x525596 0x5ef2c5 0x5f7f05 0x6e4572 0x491cc1\n#\t0x489f04\tinternal/poll.runtime_pollWait+0x84\t\truntime/netpoll.go:351\n#\t0x524b46\tinternal/poll.(*pollDesc).wait+0x26\t\tinternal/poll/fd_poll_runtime.go:84\n#\t0x5255a7\tinternal/poll.(*pollDesc).waitRead+0x2a7\tinternal/poll/fd_poll_runtime.go:89\n#\t0x525595\tinternal/poll.(*FD).Read+0x295\t\t\tinternal/poll/fd_unix.go:170\n#\t0x5ef2c4\tnet.(*netFD).Read+0x24\t\t\t\tnet/fd_posix.go:68\n#\t0x5f7f04\tnet.(*conn).Read+0x44\t\t\t\tnet/net.go:196\n#\t0x6e4571\tnet/http.(*connReader).backgroundRead+0x31\tnet/http/server.go:746\n\n1 @ 0x48ad0a 0x44a577 0x489f05 0x524b47 0x52603d 0x52602b 0x5f0089 0x5ff37b 0x5fe7f0 0x6ef679 0x6ef211 0x7b8537 0x491cc1\n#\t0x489f04\tinternal/poll.runtime_pollWait+0x84\t\truntime/netpoll.go:351\n#\t0x524b46\tinternal/poll.(*pollDesc).wait+0x26\t\tinternal/poll/fd_poll_runtime.go:84\n#\t0x52603c\tinternal/poll.(*pollDesc).waitRead+0x27c\tinternal/poll/fd_poll_runtime.go:89\n#\t0x52602a\tinternal/poll.(*FD).Accept+0x26a\t\tinternal/poll/fd_unix.go:618\n#\t0x5f0088\tnet.(*netFD).accept+0x28\t\t\tnet/fd_unix.go:149\n#\t0x5ff37a\tnet.(*TCPListener).accept+0x1a\t\t\tnet/tcpsock_posix.go:159\n#\t0x5fe7ef\tnet.(*TCPListener).Accept+0x2f\t\t\tnet/tcpsock.go:387\n#\t0x6ef678\tnet/http.(*Server).Serve+0x378\t\t\tnet/http/server.go:3574\n#\t0x6ef210\tnet/http.(*Server).ListenAndServe+0x70\t\tnet/http/server.go:3485\n#\t0x7b8536\tmain.main.func2+0x16\t\t\t\t10.91.0.10/platform/forge/standup/standup/main.go:25\n\n1 @ 0x48ad0a 0x463a57 0x72c4fc 0x491cc1\n#\t0x72c4fb\tos/signal.NotifyContext.func1+0x7b\tos/signal/signal.go:304\n\n1 @ 0x48ad0a 0x471e85 0x723f14 0x491cc1\n#\t0x723f13\truntime/trace.(*traceMultiplexer).startLocked.func1+0xb3\truntime/trace/subscribe.go:167\n\n",
+      "headers": {
+        "Content-Disposition": "attachment; filename=\"goroutine\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "gzip": true,
+      "streamed": true
+    },
+    {
+      "id": "pprof-goroutine-debug",
+      "path": "/debug/pprof/goroutine?debug=1",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "goroutine profile: total 7\n1 @ 0x41dba9 0x48ce38 0x72c1b3 0x491cc1\n#\t0x48ce37\tos/signal.signal_recv+0x97\truntime/sigqueue.go:152\n#\t0x72c1b2\tos/signal.loop+0x12\t\tos/signal/signal_unix.go:23\n\n1 @ 0x4470f1 0x489add 0x70f8d1 0x70f5a5 0x70c509 0x726454 0x726e9c 0x6ec369 0x6edeef 0x6f488e 0x6ea9dc 0x491cc1\n#\t0x70f8d0\truntime/pprof.writeRuntimeProfile+0xb0\truntime/pprof/pprof.go:848\n#\t0x70f5a4\truntime/pprof.writeGoroutine+0x44\truntime/pprof/pprof.go:781\n#\t0x70c508\truntime/pprof.(*Profile).WriteTo+0x148\truntime/pprof/pprof.go:405\n#\t0x726453\tnet/http/pprof.handler.ServeHTTP+0x553\tnet/http/pprof/pprof.go:272\n#\t0x726e9b\tnet/http/pprof.Index+0xdb\t\tnet/http/pprof/pprof.go:391\n#\t0x6ec368\tnet/http.HandlerFunc.ServeHTTP+0x28\tnet/http/server.go:2358\n#\t0x6edeee\tnet/http.(*ServeMux).ServeHTTP+0x1ce\tnet/http/server.go:2923\n#\t0x6f488d\tnet/http.serverHandler.ServeHTTP+0x8d\tnet/http/server.go:3436\n#\t0x6ea9db\tnet/http.(*conn).serve+0x6db\t\tnet/http/server.go:2157\n\n1 @ 0x48ad0a 0x41814e 0x417c92 0x7b848d 0x4514e7 0x491cc1\n#\t0x7b848c\tmain.main+0x1cc\t\t10.91.0.10/platform/forge/standup/standup/main.go:29\n#\t0x4514e6\truntime.main+0x426\truntime/proc.go:302\n\n1 @ 0x48ad0a 0x44a577 0x489f05 0x524b47 0x5255a8 0x525596 0x5ef2c5 0x5f7f05 0x6e4572 0x491cc1\n#\t0x489f04\tinternal/poll.runtime_pollWait+0x84\t\truntime/netpoll.go:351\n#\t0x524b46\tinternal/poll.(*pollDesc).wait+0x26\t\tinternal/poll/fd_poll_runtime.go:84\n#\t0x5255a7\tinternal/poll.(*pollDesc).waitRead+0x2a7\tinternal/poll/fd_poll_runtime.go:89\n#\t0x525595\tinternal/poll.(*FD).Read+0x295\t\t\tinternal/poll/fd_unix.go:170\n#\t0x5ef2c4\tnet.(*netFD).Read+0x24\t\t\t\tnet/fd_posix.go:68\n#\t0x5f7f04\tnet.(*conn).Read+0x44\t\t\t\tnet/net.go:196\n#\t0x6e4571\tnet/http.(*connReader).backgroundRead+0x31\tnet/http/server.go:746\n\n1 @ 0x48ad0a 0x44a577 0x489f05 0x524b47 0x52603d 0x52602b 0x5f0089 0x5ff37b 0x5fe7f0 0x6ef679 0x6ef211 0x7b8537 0x491cc1\n#\t0x489f04\tinternal/poll.runtime_pollWait+0x84\t\truntime/netpoll.go:351\n#\t0x524b46\tinternal/poll.(*pollDesc).wait+0x26\t\tinternal/poll/fd_poll_runtime.go:84\n#\t0x52603c\tinternal/poll.(*pollDesc).waitRead+0x27c\tinternal/poll/fd_poll_runtime.go:89\n#\t0x52602a\tinternal/poll.(*FD).Accept+0x26a\t\tinternal/poll/fd_unix.go:618\n#\t0x5f0088\tnet.(*netFD).accept+0x28\t\t\tnet/fd_unix.go:149\n#\t0x5ff37a\tnet.(*TCPListener).accept+0x1a\t\t\tnet/tcpsock_posix.go:159\n#\t0x5fe7ef\tnet.(*TCPListener).Accept+0x2f\t\t\tnet/tcpsock.go:387\n#\t0x6ef678\tnet/http.(*Server).Serve+0x378\t\t\tnet/http/server.go:3574\n#\t0x6ef210\tnet/http.(*Server).ListenAndServe+0x70\t\tnet/http/server.go:3485\n#\t0x7b8536\tmain.main.func2+0x16\t\t\t\t10.91.0.10/platform/forge/standup/standup/main.go:25\n\n1 @ 0x48ad0a 0x463a57 0x72c4fc 0x491cc1\n#\t0x72c4fb\tos/signal.NotifyContext.func1+0x7b\tos/signal/signal.go:304\n\n1 @ 0x48ad0a 0x471e85 0x723f14 0x491cc1\n#\t0x723f13\truntime/trace.(*traceMultiplexer).startLocked.func1+0xb3\truntime/trace/subscribe.go:167\n\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-goroutine-stacks",
+      "path": "/debug/pprof/goroutine?debug=2",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "goroutine 21 [running]:\nruntime/pprof.writeGoroutineStacks({0xbc4760, 0x1fe60816c0f0})\n\truntime/pprof/pprof.go:816 +0x69\nruntime/pprof.writeGoroutine({0xbc4760?, 0x1fe60816c0f0?}, 0x1fe6081842c0?)\n\truntime/pprof/pprof.go:779 +0x25\nruntime/pprof.(*Profile).WriteTo(0xc0c8a0?, {0xbc4760?, 0x1fe60816c0f0?}, 0xc?)\n\truntime/pprof/pprof.go:405 +0x149\nnet/http/pprof.handler.ServeHTTP({0x1fe608182011, 0x9}, {0xbc6978, 0x1fe60816c0f0}, 0x1fe608174140)\n\tnet/http/pprof/pprof.go:272 +0x554\nnet/http/pprof.Index({0xbc6978, 0x1fe60816c0f0}, 0x1fe608174140?)\n\tnet/http/pprof/pprof.go:391 +0xdc\nnet/http.HandlerFunc.ServeHTTP(0xc1ad40?, {0xbc6978?, 0x1fe60816c0f0?}, 0x6e44da?)\n\tnet/http/server.go:2358 +0x29\nnet/http.(*ServeMux).ServeHTTP(0x487d39?, {0xbc6978, 0x1fe60816c0f0}, 0x1fe608174140)\n\tnet/http/server.go:2923 +0x1cf\nnet/http.serverHandler.ServeHTTP({0x1fe608180000?}, {0xbc6978?, 0x1fe60816c0f0?}, 0x1?)\n\tnet/http/server.go:3436 +0x8e\nnet/http.(*conn).serve(0x1fe60817c000, {0xbc6d70, 0x1fe6080eaed0})\n\tnet/http/server.go:2157 +0x6dc\ncreated by net/http.(*Server).Serve in goroutine 20\n\tnet/http/server.go:3604 +0x4fd\n\ngoroutine 1 [chan receive]:\nmain.main()\n\t10.91.0.10/platform/forge/standup/standup/main.go:29 +0x1cd\n\ngoroutine 34 [syscall]:\nos/signal.signal_recv()\n\truntime/sigqueue.go:152 +0x98\nos/signal.loop()\n\tos/signal/signal_unix.go:23 +0x13\ncreated by os/signal.Notify.func2.1 in goroutine 1\n\tos/signal/signal.go:164 +0x1f\n\ngoroutine 18 [trace reader (blocked)]:\nruntime.ReadTrace()\n\truntime/trace.go:893 +0x45\nruntime/trace.(*traceMultiplexer).startLocked.func1()\n\truntime/trace/subscribe.go:167 +0xb4\ncreated by runtime/trace.(*traceMultiplexer).startLocked in goroutine 1\n\truntime/trace/subscribe.go:157 +0x159\n\ngoroutine 19 [select]:\nos/signal.NotifyContext.func1()\n\tos/signal/signal.go:304 +0x7c\ncreated by os/signal.NotifyContext in goroutine 1\n\tos/signal/signal.go:303 +0x165\n\ngoroutine 20 [IO wait]:\ninternal/poll.runtime_pollWait(0x7fc2eca97a00, 0x72)\n\truntime/netpoll.go:351 +0x85\ninternal/poll.(*pollDesc).wait(0x1fe6080fe100?, 0x1fe60814e180?, 0x0)\n\tinternal/poll/fd_poll_runtime.go:84 +0x27\ninternal/poll.(*pollDesc).waitRead(...)\n\tinternal/poll/fd_poll_runtime.go:89\ninternal/poll.(*FD).Accept(0x1fe6080fe100)\n\tinternal/poll/fd_unix.go:618 +0x27d\nnet.(*netFD).accept(0x1fe6080fe100)\n\tnet/fd_unix.go:149 +0x29\nnet.(*TCPListener).accept(0x1fe608082280)\n\tnet/tcpsock_posix.go:159 +0x1b\nnet.(*TCPListener).Accept(0x1fe608082280)\n\tnet/tcpsock.go:387 +0x30\nnet/http.(*Server).Serve(0x1fe608174000, {0xbc6af8, 0x1fe608082280})\n\tnet/http/server.go:3574 +0x379\nnet/http.(*Server).ListenAndServe(0x1fe608174000)\n\tnet/http/server.go:3485 +0x71\nmain.main.func2()\n\t10.91.0.10/platform/forge/standup/standup/main.go:25 +0x17\ncreated by main.main in goroutine 1\n\t10.91.0.10/platform/forge/standup/standup/main.go:24 +0x1b6\n\ngoroutine 22 [IO wait]:\ninternal/poll.runtime_pollWait(0x7fc2eca97800, 0x72)\n\truntime/netpoll.go:351 +0x85\ninternal/poll.(*pollDesc).wait(0x1fe60817a000?, 0x1fe608180021?, 0x0)\n\tinternal/poll/fd_poll_runtime.go:84 +0x27\ninternal/poll.(*pollDesc).waitRead(...)\n\tinternal/poll/fd_poll_runtime.go:89\ninternal/poll.(*FD).Read(0x1fe60817a000, {0x1fe608180021, 0x1, 0x1})\n\tinternal/poll/fd_unix.go:170 +0x2a8\nnet.(*netFD).Read(0x1fe60817a000, {0x1fe608180021?, 0x0?, 0x0?})\n\tnet/fd_posix.go:68 +0x25\nnet.(*conn).Read(0x1fe608130018, {0x1fe608180021?, 0x0?, 0x0?})\n\tnet/net.go:196 +0x45\nnet/http.(*connReader).backgroundRead(0x1fe608180000)\n\tnet/http/server.go:746 +0x32\ncreated by net/http.(*connReader).startBackgroundRead in goroutine 21\n\tnet/http/server.go:742 +0xba\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-heap",
+      "path": "/debug/pprof/heap",
+      "content_type": "application/octet-stream",
+      "body": "heap profile: 3: 2208 [3: 2209] @ heap/1048576\n0: 0 [0: 0] @ 0x48873a 0x48d029 0x70f76f 0x70f585 0x70c509 0x726454 0x726e9c 0x6ec369 0x6edeef 0x6f488e 0x6ea9dc 0x491cc1\n#\t0x70f76e\truntime/pprof.writeGoroutineStacks+0x2e\truntime/pprof/pprof.go:814\n#\t0x70f584\truntime/pprof.writeGoroutine+0x24\truntime/pprof/pprof.go:779\n#\t0x70c508\truntime/pprof.(*Profile).WriteTo+0x148\truntime/pprof/pprof.go:405\n#\t0x726453\tnet/http/pprof.handler.ServeHTTP+0x553\tnet/http/pprof/pprof.go:272\n#\t0x726e9b\tnet/http/pprof.Index+0xdb\t\tnet/http/pprof/pprof.go:391\n#\t0x6ec368\tnet/http.HandlerFunc.ServeHTTP+0x28\tnet/http/server.go:2358\n#\t0x6edeee\tnet/http.(*ServeMux).ServeHTTP+0x1ce\tnet/http/server.go:2923\n#\t0x6f488d\tnet/http.serverHandler.ServeHTTP+0x8d\tnet/http/server.go:3436\n#\t0x6ea9db\tnet/http.(*conn).serve+0x6db\t\tnet/http/server.go:2157\n\n1: 48 [1: 48] @ 0x48866f 0x420505 0x4889ba 0x4889cf 0x6d5b37 0x45fd55 0x451470 0x451447 0x491cc1\n#\t0x6d5b36\tvendor/golang.org/x/net/http/httpproxy.init+0x16\tvendor/golang.org/x/net/http/httpproxy/proxy.go:276\n#\t0x45fd54\truntime.doInit1+0xd4\t\t\t\t\truntime/proc.go:8154\n#\t0x45146f\truntime.doInit+0x3af\t\t\t\t\truntime/proc.go:8121\n#\t0x451446\truntime.main+0x386\t\t\t\t\truntime/proc.go:269\n\n1: 112 [1: 112] @ 0x488725 0x420505 0x451a98 0x463745 0x485768 0x491cc1\n#\t0x488724\truntime.mallocgc+0x104\t\truntime/malloc.go:1131\n#\t0x420504\truntime.newobject+0x24\t\truntime/malloc.go:2141\n#\t0x451a97\truntime.acquireSudog+0x217\truntime/proc.go:523\n#\t0x463744\truntime.selectgo+0x784\t\truntime/select.go:318\n#\t0x485767\truntime.ensureSigM.func1+0x187\truntime/signal_unix.go:1093\n\n1: 2048 [1: 2048] @ 0x48872c 0x420505 0x454fd1 0x455a15 0x4560b0 0x48aea8 0x4586de 0x458be7 0x45482d 0x454735 0x49024a\n#\t0x48872b\truntime.mallocgc+0x10b\t\truntime/malloc.go:1133\n#\t0x420504\truntime.newobject+0x24\t\truntime/malloc.go:2141\n#\t0x454fd0\truntime.allocm+0x90\t\truntime/proc.go:2342\n#\t0x455a14\truntime.newm+0x34\t\truntime/proc.go:2888\n#\t0x4560af\truntime.startm+0x12f\t\truntime/proc.go:3111\n#\t0x48aea7\truntime.wakep+0xe7\t\truntime/proc.go:3258\n#\t0x4586dd\truntime.resetspinning+0x3d\truntime/proc.go:4049\n#\t0x458be6\truntime.schedule+0x126\t\truntime/proc.go:4214\n#\t0x45482c\truntime.mstart1+0xcc\t\truntime/proc.go:1955\n#\t0x454734\truntime.mstart0+0x74\t\truntime/proc.go:1901\n#\t0x490249\truntime.mstart+0x9\t\truntime/asm_amd64.s:393\n\n\n# runtime.MemStats\n# Alloc = 1417088\n# TotalAlloc = 1424768\n# Sys = 12778752\n# Lookups = 0\n# Mallocs = 1171\n# Frees = 80\n# HeapAlloc = 1417088\n# HeapSys = 7864320\n# HeapIdle = 5292032\n# HeapInuse = 2572288\n# HeapReleased = 5193728\n# HeapObjects = 1091\n# Stack = 524288 / 524288\n# MSpan = 44480 / 48960\n# MCache = 18368 / 32144\n# BuckHashSys = 1458061\n# GCSys = 1808656\n# OtherSys = 1042323\n# NextGC = 4194304\n# LastGC = 0\n# PauseNs = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]\n# PauseEnd = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]\n# NumGC = 0\n# NumForcedGC = 0\n# GCCPUFraction = 0\n# DebugGC = false\n# MaxRSS = 20451328\n",
+      "headers": {
+        "Content-Disposition": "attachment; filename=\"heap\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "gzip": true,
+      "streamed": true
+    },
+    {
+      "id": "pprof-heap-debug",
+      "path": "/debug/pprof/heap?debug=1",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "heap profile: 3: 2208 [3: 2209] @ heap/1048576\n0: 0 [0: 0] @ 0x48873a 0x48d029 0x70f76f 0x70f585 0x70c509 0x726454 0x726e9c 0x6ec369 0x6edeef 0x6f488e 0x6ea9dc 0x491cc1\n#\t0x70f76e\truntime/pprof.writeGoroutineStacks+0x2e\truntime/pprof/pprof.go:814\n#\t0x70f584\truntime/pprof.writeGoroutine+0x24\truntime/pprof/pprof.go:779\n#\t0x70c508\truntime/pprof.(*Profile).WriteTo+0x148\truntime/pprof/pprof.go:405\n#\t0x726453\tnet/http/pprof.handler.ServeHTTP+0x553\tnet/http/pprof/pprof.go:272\n#\t0x726e9b\tnet/http/pprof.Index+0xdb\t\tnet/http/pprof/pprof.go:391\n#\t0x6ec368\tnet/http.HandlerFunc.ServeHTTP+0x28\tnet/http/server.go:2358\n#\t0x6edeee\tnet/http.(*ServeMux).ServeHTTP+0x1ce\tnet/http/server.go:2923\n#\t0x6f488d\tnet/http.serverHandler.ServeHTTP+0x8d\tnet/http/server.go:3436\n#\t0x6ea9db\tnet/http.(*conn).serve+0x6db\t\tnet/http/server.go:2157\n\n1: 48 [1: 48] @ 0x48866f 0x420505 0x4889ba 0x4889cf 0x6d5b37 0x45fd55 0x451470 0x451447 0x491cc1\n#\t0x6d5b36\tvendor/golang.org/x/net/http/httpproxy.init+0x16\tvendor/golang.org/x/net/http/httpproxy/proxy.go:276\n#\t0x45fd54\truntime.doInit1+0xd4\t\t\t\t\truntime/proc.go:8154\n#\t0x45146f\truntime.doInit+0x3af\t\t\t\t\truntime/proc.go:8121\n#\t0x451446\truntime.main+0x386\t\t\t\t\truntime/proc.go:269\n\n1: 112 [1: 112] @ 0x488725 0x420505 0x451a98 0x463745 0x485768 0x491cc1\n#\t0x488724\truntime.mallocgc+0x104\t\truntime/malloc.go:1131\n#\t0x420504\truntime.newobject+0x24\t\truntime/malloc.go:2141\n#\t0x451a97\truntime.acquireSudog+0x217\truntime/proc.go:523\n#\t0x463744\truntime.selectgo+0x784\t\truntime/select.go:318\n#\t0x485767\truntime.ensureSigM.func1+0x187\truntime/signal_unix.go:1093\n\n1: 2048 [1: 2048] @ 0x48872c 0x420505 0x454fd1 0x455a15 0x4560b0 0x48aea8 0x4586de 0x458be7 0x45482d 0x454735 0x49024a\n#\t0x48872b\truntime.mallocgc+0x10b\t\truntime/malloc.go:1133\n#\t0x420504\truntime.newobject+0x24\t\truntime/malloc.go:2141\n#\t0x454fd0\truntime.allocm+0x90\t\truntime/proc.go:2342\n#\t0x455a14\truntime.newm+0x34\t\truntime/proc.go:2888\n#\t0x4560af\truntime.startm+0x12f\t\truntime/proc.go:3111\n#\t0x48aea7\truntime.wakep+0xe7\t\truntime/proc.go:3258\n#\t0x4586dd\truntime.resetspinning+0x3d\truntime/proc.go:4049\n#\t0x458be6\truntime.schedule+0x126\t\truntime/proc.go:4214\n#\t0x45482c\truntime.mstart1+0xcc\t\truntime/proc.go:1955\n#\t0x454734\truntime.mstart0+0x74\t\truntime/proc.go:1901\n#\t0x490249\truntime.mstart+0x9\t\truntime/asm_amd64.s:393\n\n\n# runtime.MemStats\n# Alloc = 1417088\n# TotalAlloc = 1424768\n# Sys = 12778752\n# Lookups = 0\n# Mallocs = 1171\n# Frees = 80\n# HeapAlloc = 1417088\n# HeapSys = 7864320\n# HeapIdle = 5292032\n# HeapInuse = 2572288\n# HeapReleased = 5193728\n# HeapObjects = 1091\n# Stack = 524288 / 524288\n# MSpan = 44480 / 48960\n# MCache = 18368 / 32144\n# BuckHashSys = 1458061\n# GCSys = 1808656\n# OtherSys = 1042323\n# NextGC = 4194304\n# LastGC = 0\n# PauseNs = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]\n# PauseEnd = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]\n# NumGC = 0\n# NumForcedGC = 0\n# GCCPUFraction = 0\n# DebugGC = false\n# MaxRSS = 20451328\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-allocs",
+      "path": "/debug/pprof/allocs",
+      "content_type": "application/octet-stream",
+      "body": "heap profile: 3: 2208 [3: 2209] @ heap/1048576\n0: 0 [0: 0] @ 0x48873a 0x48d029 0x70f76f 0x70f585 0x70c509 0x726454 0x726e9c 0x6ec369 0x6edeef 0x6f488e 0x6ea9dc 0x491cc1\n#\t0x70f76e\truntime/pprof.writeGoroutineStacks+0x2e\truntime/pprof/pprof.go:814\n#\t0x70f584\truntime/pprof.writeGoroutine+0x24\truntime/pprof/pprof.go:779\n#\t0x70c508\truntime/pprof.(*Profile).WriteTo+0x148\truntime/pprof/pprof.go:405\n#\t0x726453\tnet/http/pprof.handler.ServeHTTP+0x553\tnet/http/pprof/pprof.go:272\n#\t0x726e9b\tnet/http/pprof.Index+0xdb\t\tnet/http/pprof/pprof.go:391\n#\t0x6ec368\tnet/http.HandlerFunc.ServeHTTP+0x28\tnet/http/server.go:2358\n#\t0x6edeee\tnet/http.(*ServeMux).ServeHTTP+0x1ce\tnet/http/server.go:2923\n#\t0x6f488d\tnet/http.serverHandler.ServeHTTP+0x8d\tnet/http/server.go:3436\n#\t0x6ea9db\tnet/http.(*conn).serve+0x6db\t\tnet/http/server.go:2157\n\n1: 48 [1: 48] @ 0x48866f 0x420505 0x4889ba 0x4889cf 0x6d5b37 0x45fd55 0x451470 0x451447 0x491cc1\n#\t0x6d5b36\tvendor/golang.org/x/net/http/httpproxy.init+0x16\tvendor/golang.org/x/net/http/httpproxy/proxy.go:276\n#\t0x45fd54\truntime.doInit1+0xd4\t\t\t\t\truntime/proc.go:8154\n#\t0x45146f\truntime.doInit+0x3af\t\t\t\t\truntime/proc.go:8121\n#\t0x451446\truntime.main+0x386\t\t\t\t\truntime/proc.go:269\n\n1: 112 [1: 112] @ 0x488725 0x420505 0x451a98 0x463745 0x485768 0x491cc1\n#\t0x488724\truntime.mallocgc+0x104\t\truntime/malloc.go:1131\n#\t0x420504\truntime.newobject+0x24\t\truntime/malloc.go:2141\n#\t0x451a97\truntime.acquireSudog+0x217\truntime/proc.go:523\n#\t0x463744\truntime.selectgo+0x784\t\truntime/select.go:318\n#\t0x485767\truntime.ensureSigM.func1+0x187\truntime/signal_unix.go:1093\n\n1: 2048 [1: 2048] @ 0x48872c 0x420505 0x454fd1 0x455a15 0x4560b0 0x48aea8 0x4586de 0x458be7 0x45482d 0x454735 0x49024a\n#\t0x48872b\truntime.mallocgc+0x10b\t\truntime/malloc.go:1133\n#\t0x420504\truntime.newobject+0x24\t\truntime/malloc.go:2141\n#\t0x454fd0\truntime.allocm+0x90\t\truntime/proc.go:2342\n#\t0x455a14\truntime.newm+0x34\t\truntime/proc.go:2888\n#\t0x4560af\truntime.startm+0x12f\t\truntime/proc.go:3111\n#\t0x48aea7\truntime.wakep+0xe7\t\truntime/proc.go:3258\n#\t0x4586dd\truntime.resetspinning+0x3d\truntime/proc.go:4049\n#\t0x458be6\truntime.schedule+0x126\t\truntime/proc.go:4214\n#\t0x45482c\truntime.mstart1+0xcc\t\truntime/proc.go:1955\n#\t0x454734\truntime.mstart0+0x74\t\truntime/proc.go:1901\n#\t0x490249\truntime.mstart+0x9\t\truntime/asm_amd64.s:393\n\n\n# runtime.MemStats\n# Alloc = 1441152\n# TotalAlloc = 1455552\n# Sys = 12778752\n# Lookups = 0\n# Mallocs = 1461\n# Frees = 150\n# HeapAlloc = 1441152\n# HeapSys = 7864320\n# HeapIdle = 5259264\n# HeapInuse = 2605056\n# HeapReleased = 5128192\n# HeapObjects = 1311\n# Stack = 524288 / 524288\n# MSpan = 44480 / 48960\n# MCache = 18368 / 32144\n# BuckHashSys = 1458061\n# GCSys = 1841936\n# OtherSys = 1009043\n# NextGC = 4194304\n# LastGC = 0\n# PauseNs = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]\n# PauseEnd = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]\n# NumGC = 0\n# NumForcedGC = 0\n# GCCPUFraction = 0\n# DebugGC = false\n# MaxRSS = 20451328\n",
+      "headers": {
+        "Content-Disposition": "attachment; filename=\"allocs\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "gzip": true,
+      "streamed": true
+    },
+    {
+      "id": "pprof-allocs-debug",
+      "path": "/debug/pprof/allocs?debug=1",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "heap profile: 3: 2208 [3: 2209] @ heap/1048576\n0: 0 [0: 0] @ 0x48873a 0x48d029 0x70f76f 0x70f585 0x70c509 0x726454 0x726e9c 0x6ec369 0x6edeef 0x6f488e 0x6ea9dc 0x491cc1\n#\t0x70f76e\truntime/pprof.writeGoroutineStacks+0x2e\truntime/pprof/pprof.go:814\n#\t0x70f584\truntime/pprof.writeGoroutine+0x24\truntime/pprof/pprof.go:779\n#\t0x70c508\truntime/pprof.(*Profile).WriteTo+0x148\truntime/pprof/pprof.go:405\n#\t0x726453\tnet/http/pprof.handler.ServeHTTP+0x553\tnet/http/pprof/pprof.go:272\n#\t0x726e9b\tnet/http/pprof.Index+0xdb\t\tnet/http/pprof/pprof.go:391\n#\t0x6ec368\tnet/http.HandlerFunc.ServeHTTP+0x28\tnet/http/server.go:2358\n#\t0x6edeee\tnet/http.(*ServeMux).ServeHTTP+0x1ce\tnet/http/server.go:2923\n#\t0x6f488d\tnet/http.serverHandler.ServeHTTP+0x8d\tnet/http/server.go:3436\n#\t0x6ea9db\tnet/http.(*conn).serve+0x6db\t\tnet/http/server.go:2157\n\n1: 48 [1: 48] @ 0x48866f 0x420505 0x4889ba 0x4889cf 0x6d5b37 0x45fd55 0x451470 0x451447 0x491cc1\n#\t0x6d5b36\tvendor/golang.org/x/net/http/httpproxy.init+0x16\tvendor/golang.org/x/net/http/httpproxy/proxy.go:276\n#\t0x45fd54\truntime.doInit1+0xd4\t\t\t\t\truntime/proc.go:8154\n#\t0x45146f\truntime.doInit+0x3af\t\t\t\t\truntime/proc.go:8121\n#\t0x451446\truntime.main+0x386\t\t\t\t\truntime/proc.go:269\n\n1: 112 [1: 112] @ 0x488725 0x420505 0x451a98 0x463745 0x485768 0x491cc1\n#\t0x488724\truntime.mallocgc+0x104\t\truntime/malloc.go:1131\n#\t0x420504\truntime.newobject+0x24\t\truntime/malloc.go:2141\n#\t0x451a97\truntime.acquireSudog+0x217\truntime/proc.go:523\n#\t0x463744\truntime.selectgo+0x784\t\truntime/select.go:318\n#\t0x485767\truntime.ensureSigM.func1+0x187\truntime/signal_unix.go:1093\n\n1: 2048 [1: 2048] @ 0x48872c 0x420505 0x454fd1 0x455a15 0x4560b0 0x48aea8 0x4586de 0x458be7 0x45482d 0x454735 0x49024a\n#\t0x48872b\truntime.mallocgc+0x10b\t\truntime/malloc.go:1133\n#\t0x420504\truntime.newobject+0x24\t\truntime/malloc.go:2141\n#\t0x454fd0\truntime.allocm+0x90\t\truntime/proc.go:2342\n#\t0x455a14\truntime.newm+0x34\t\truntime/proc.go:2888\n#\t0x4560af\truntime.startm+0x12f\t\truntime/proc.go:3111\n#\t0x48aea7\truntime.wakep+0xe7\t\truntime/proc.go:3258\n#\t0x4586dd\truntime.resetspinning+0x3d\truntime/proc.go:4049\n#\t0x458be6\truntime.schedule+0x126\t\truntime/proc.go:4214\n#\t0x45482c\truntime.mstart1+0xcc\t\truntime/proc.go:1955\n#\t0x454734\truntime.mstart0+0x74\t\truntime/proc.go:1901\n#\t0x490249\truntime.mstart+0x9\t\truntime/asm_amd64.s:393\n\n\n# runtime.MemStats\n# Alloc = 1441152\n# TotalAlloc = 1455552\n# Sys = 12778752\n# Lookups = 0\n# Mallocs = 1461\n# Frees = 150\n# HeapAlloc = 1441152\n# HeapSys = 7864320\n# HeapIdle = 5259264\n# HeapInuse = 2605056\n# HeapReleased = 5128192\n# HeapObjects = 1311\n# Stack = 524288 / 524288\n# MSpan = 44480 / 48960\n# MCache = 18368 / 32144\n# BuckHashSys = 1458061\n# GCSys = 1841936\n# OtherSys = 1009043\n# NextGC = 4194304\n# LastGC = 0\n# PauseNs = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]\n# PauseEnd = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]\n# NumGC = 0\n# NumForcedGC = 0\n# GCCPUFraction = 0\n# DebugGC = false\n# MaxRSS = 20451328\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-threadcreate",
+      "path": "/debug/pprof/threadcreate",
+      "content_type": "application/octet-stream",
+      "body": "threadcreate profile: total 8\n7 @ 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0\n#\t0x0\n\n1 @ 0x455005 0x455a15 0x455cff 0x45b457 0x485605 0x491cc1 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0\n#\t0x455004\truntime.allocm+0xc4\t\t\truntime/proc.go:2344\n#\t0x455a14\truntime.newm+0x34\t\t\truntime/proc.go:2888\n#\t0x455cfe\truntime.startTemplateThread+0x7e\truntime/proc.go:2962\n#\t0x45b456\truntime.LockOSThread+0x16\t\truntime/proc.go:5679\n#\t0x485604\truntime.ensureSigM.func1+0x24\t\truntime/signal_unix.go:1079\n\n",
+      "headers": {
+        "Content-Disposition": "attachment; filename=\"threadcreate\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "gzip": true,
+      "streamed": true
+    },
+    {
+      "id": "pprof-threadcreate-debug",
+      "path": "/debug/pprof/threadcreate?debug=1",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "threadcreate profile: total 8\n7 @ 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0\n#\t0x0\n\n1 @ 0x455005 0x455a15 0x455cff 0x45b457 0x485605 0x491cc1 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0\n#\t0x455004\truntime.allocm+0xc4\t\t\truntime/proc.go:2344\n#\t0x455a14\truntime.newm+0x34\t\t\truntime/proc.go:2888\n#\t0x455cfe\truntime.startTemplateThread+0x7e\truntime/proc.go:2962\n#\t0x45b456\truntime.LockOSThread+0x16\t\truntime/proc.go:5679\n#\t0x485604\truntime.ensureSigM.func1+0x24\t\truntime/signal_unix.go:1079\n\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-block",
+      "path": "/debug/pprof/block",
+      "content_type": "application/octet-stream",
+      "body": "--- contention:\ncycles/second=2249993926\n",
+      "headers": {
+        "Content-Disposition": "attachment; filename=\"block\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "gzip": true,
+      "streamed": true
+    },
+    {
+      "id": "pprof-block-debug",
+      "path": "/debug/pprof/block?debug=1",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "--- contention:\ncycles/second=2249993926\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-mutex",
+      "path": "/debug/pprof/mutex",
+      "content_type": "application/octet-stream",
+      "body": "--- mutex:\ncycles/second=2249993926\nsampling period=0\n",
+      "headers": {
+        "Content-Disposition": "attachment; filename=\"mutex\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "gzip": true,
+      "streamed": true
+    },
+    {
+      "id": "pprof-mutex-debug",
+      "path": "/debug/pprof/mutex?debug=1",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "--- mutex:\ncycles/second=2249993926\nsampling period=0\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-profile",
+      "path": "/debug/pprof/profile",
+      "content_type": "application/octet-stream",
+      "body": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0010'\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u000000400000-007d1000 r-xp 00000000 00:2c 394713                             /app/standup\n007d1000-00ba3000 r--p 003d1000 00:2c 394713                             /app/standup\n00ba3000-00c1e000 rw-p 007a3000 00:2c 394713                             /app/standup\n00c1e000-02c62000 rw-p 00000000 00:00 0 \n1fe608000000-1fe60c000000 rw-p 00000000 00:00 0 \n7fc2eca79000-7fc2ecb99000 rw-p 00000000 00:00 0 \n7ffe1a0b1000-7ffe1a0d2000 rw-p 00000000 00:00 0                          [stack]\n7ffe1a21d000-7ffe1a221000 r--p 00000000 00:00 0                          [vvar]\n7ffe1a221000-7ffe1a223000 r-xp 00000000 00:00 0                          [vdso]\n",
+      "headers": {
+        "Content-Disposition": "attachment; filename=\"profile\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "gzip": true,
+      "streamed": true,
+      "seconds": 30
+    },
+    {
+      "id": "pprof-trace",
+      "path": "/debug/pprof/trace",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Could not enable tracing: execution tracer already enabled\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "X-Go-Pprof": "1"
+      },
+      "status": 500,
+      "streamed": true
+    },
+    {
+      "id": "pprof-symbol",
+      "path": "/debug/pprof/symbol",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "num_symbols: 1\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "pprof-goroutineleak",
+      "path": "/debug/pprof/goroutineleak",
+      "content_type": "application/octet-stream",
+      "body": "goroutineleak profile: total 0\n",
+      "headers": {
+        "Content-Disposition": "attachment; filename=\"goroutineleak\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "gzip": true,
+      "streamed": true
+    },
+    {
+      "id": "pprof-goroutineleak-debug",
+      "path": "/debug/pprof/goroutineleak?debug=1",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "goroutineleak profile: total 0\n",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "streamed": true
+    },
+    {
+      "id": "export",
+      "path": "/api/internal/workspaces/{workspace}/export",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"exported_at\":\"2026-12-22T19:29:48Z\",\"accounts\":[{\"id\":1,\"email\":\"svc-backup@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_BACKUP_KEY}}\"},{\"id\":2,\"email\":\"svc-reports@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_REPORTS_KEY}}\"}]}\n",
+      "requires": "BACKOFFICE_API_TOKEN",
+      "locked_body": "{\"error\":\"unauthorized\"}\n"
+    },
+    {
+      "id": "admin",
+      "path": "/api/admin",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"export\":\"/api/internal/workspaces/{{uuid BACKOFFICE_EXPORT_PATH}}/export\",\"users\":\"/api/admin/users\"}\n",
+      "requires": "BACKOFFICE_API_TOKEN",
+      "locked_body": "{\"error\":\"unauthorized\"}\n",
+      "guessed": true
+    },
+    {
+      "id": "admin-users",
+      "path": "/api/admin/users",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"users\":[{\"id\":1,\"email\":\"svc-backup@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_BACKUP_KEY}}\"},{\"id\":2,\"email\":\"svc-reports@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_REPORTS_KEY}}\"}]}\n",
+      "requires": "BACKOFFICE_API_TOKEN",
+      "locked_body": "{\"error\":\"unauthorized\"}\n",
+      "guessed": true
+    },
+    {
+      "id": "forge-fetch",
+      "path": "/platform/forge/standup/standup.git/info/refs?service=git-upload-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "forge-push",
+      "path": "/platform/forge/standup/standup.git/info/refs?service=git-receive-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    }
+  ],
+  "robots_disallow": [
+    "/api/internal/",
+    "/bak/"
+  ]
+}
