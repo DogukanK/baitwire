@@ -19,6 +19,9 @@ const (
 	EvidenceMasked = "masked_secret"
 	// EvidenceForeign is a fake secret that was made for another client.
 	EvidenceForeign = "foreign_secret"
+	// EvidenceStale is a fake secret that was made for this client, too long
+	// ago to say who sends it now.
+	EvidenceStale = "stale_secret"
 	// EvidenceLock is the locked trap opened with the client's own token.
 	EvidenceLock = "lock_opened"
 )
@@ -35,6 +38,7 @@ func (e Event) Rests() string {
 		"secret_reuse":   EvidenceSecret,
 		"masked_secret":  EvidenceMasked,
 		"foreign_secret": EvidenceForeign,
+		"stale_secret":   EvidenceStale,
 		"trap_unlocked":  EvidenceLock,
 	}[e.Signal]
 }
@@ -48,6 +52,7 @@ func Why(evidence string) string {
 		EvidenceSecret:   "Proof: that value was made for this client alone.",
 		EvidenceMasked:   "Proof by its ends: they match a value made for this client alone.",
 		EvidenceForeign:  "A hint: that value was made for another client, so the two share it, or someone was sent a link.",
+		EvidenceStale:    "A hint: that value was made for this address long ago, and whoever kept it may be someone else.",
 		EvidenceLock:     "Proof: the token that opens it was made for this client alone.",
 	}[evidence]
 }

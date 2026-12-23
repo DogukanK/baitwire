@@ -879,6 +879,8 @@ func did(e guard.Event) (what, on string) {
 		return "sent back a fake secret made for it alone, its middle masked" + as, "on " + e.Method + " " + e.Path
 	case "foreign_secret":
 		return "sent a fake secret that another client was given", "on " + e.Method + " " + e.Path
+	case "stale_secret":
+		return "sent back a fake secret that has expired, made for this address long ago", "on " + e.Method + " " + e.Path
 	case "released":
 		return "was released through the admin listener", ""
 	}
@@ -984,6 +986,7 @@ func (r *report) detail(in *incident, logged bool) {
 			{"masked_secret", "more request with a fake secret of its own, masked", "more requests with a fake secret of its own, masked"},
 			{"trap_unlocked", "more time through the lock", "more times through the lock"},
 			{"foreign_secret", "more request with another client's fake secret", "more requests with another client's fake secret"},
+			{"stale_secret", "more request with a fake secret of its own that has expired", "more requests with a fake secret of its own that has expired"},
 		} {
 			if n := counts[k[0]]; n == 1 {
 				parts = append(parts, "1 "+k[1])

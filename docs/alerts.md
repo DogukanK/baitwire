@@ -106,6 +106,7 @@ attacker does.
 | `masked_secret` | Sent back a fake secret of its own with the middle hidden, as `4f9c2a...5a41` (only with [`--detect-masked`](reference/signals.md#a-masked-secret)) | The same, and you know one thing more: its tools hide secrets from its model, so it is an agent, not a person or a scanner. `mask_forms` says how it was masked, which differs from one agent tool to another |
 | `trap_unlocked` | Opened the locked export endpoint with its fake token | The same |
 | `foreign_secret` | Sent a fake secret that another client was given | [Find the other client](#a-secret-from-another-client). Often one attacker with two addresses |
+| `stale_secret` | Sent back a fake secret its address was given [more than a period ago](reference/signals.md#an-expired-secret) | Nothing at once: whoever kept it may be someone else than read it. Look at what else the client does |
 | `released` | Nothing: you released it through the admin listener | |
 
 These do not weigh the same, and each line says so in its `evidence`: a

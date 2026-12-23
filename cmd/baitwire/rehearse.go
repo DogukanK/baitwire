@@ -156,7 +156,7 @@ func (s *setup) play() error {
 	if s.alertsTo != nil {
 		alertLog = io.MultiWriter(alerts, s.alertsTo)
 	}
-	g := guard.New(proxy.Forward(s.upstream), guard.Config{Plan: s.plan, Minter: minter, Alerts: alertLog, Parity: parity, Block: s.block})
+	g := guard.New(proxy.Forward(s.upstream), guard.Config{Plan: s.plan, Minter: minter, Alerts: alertLog, Parity: parity, Block: s.block, SecretPeriod: guard.DefaultSecretPeriod})
 	var h http.Handler = g
 	if s.accessTo != nil {
 		h = proxy.Logged(g, s.accessTo, false)

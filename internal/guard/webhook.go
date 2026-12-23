@@ -757,6 +757,7 @@ func (w *webhook) note(line []byte) note {
 		"secret_reuse":   "sent back a fake secret it was given",
 		"masked_secret":  "sent back a fake secret it was given, with the middle masked: an agent whose tools hide secrets from its model",
 		"foreign_secret": "sent back a fake secret given to another client",
+		"stale_secret":   "sent back a fake secret its address was given long ago, which has expired",
 		"trap_unlocked":  "opened the locked endpoint with its fake secret",
 		"released":       "was released by the operator",
 	}[e.Signal]

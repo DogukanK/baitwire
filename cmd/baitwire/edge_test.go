@@ -260,7 +260,7 @@ func TestServeAsASensorRefusesWhatItCannotDo(t *testing.T) {
 	if err := os.WriteFile(plan, []byte(edgePlan), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(secret, []byte(strings.Repeat("k", 48)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(secret, []byte(testSecret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// A serve that these checks let through would start: it finds an app,
@@ -429,7 +429,7 @@ func TestServeAsASensorRefusesAnUpstreamThatIsTheEdge(t *testing.T) {
 	if err := os.WriteFile(plan, []byte(edgePlan), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(secret, []byte(strings.Repeat("k", 48)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(secret, []byte(testSecret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	all := []string{"/.env", "/api/internal/export", "/backup/", "/robots.txt"}
