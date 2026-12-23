@@ -37,8 +37,8 @@ func TestMessagesRequestUsesAnthropicAuth(t *testing.T) {
 		"X-Api-Key": "client-supplied", "Authorization": "Bearer client-supplied", "Cookie": "session=1",
 		"Anthropic-Version": "2023-06-01", "Anthropic-Beta": "prompt-caching-2024-07-31",
 	})
-	// Beta flags are never forwarded: some switch on features that cost
-	// more than the gateway's prices assume.
+	// No other beta flag than the one below is forwarded: some switch on
+	// features that cost more than the gateway's prices assume.
 	want := seen{xkey: realKey, version: "2023-06-01", path: "/v1/messages"}
 	if g := <-got; g != want {
 		t.Fatalf("upstream saw %+v, want %+v", g, want)
@@ -48,6 +48,31 @@ func TestMessagesRequestUsesAnthropicAuth(t *testing.T) {
 	send(t, gw.URL, "POST", "/v1/messages", `{}`, map[string]string{"Anthropic-Version": "2023-06-01, x", "Anthropic-Beta": "a b\"c"})
 	if g := <-got; g.version != "2023-06-01" || g.beta != "" {
 		t.Fatalf("unvalidated headers were forwarded: %+v", g)
+	}
+}
+
+// OpenCode sends newer Claude models a thinking setting the API takes only
+// with this flag, and answers 400 without. It is let through alone, whatever
+// comes with it.
+func TestForwardsOnlyTheThinkingBindingBeta(t *testing.T) {
+	got := make(chan []string, 1)
+	_, gw, _ := lab(t, func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Values("Anthropic-Beta")
+		io.WriteString(w, `{"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}, nil)
+	const flag = "thinking-binding-controls-2026-08-01"
+	for sent, want := range map[string]string{
+		flag: flag, "fast-mode-2026-02-01, " + flag + ",inline-tools-2026-09-15": flag,
+		"fast-mode-2026-02-01": "", flag + "x": "", "": "",
+	} {
+		send(t, gw.URL, "POST", "/v1/messages", `{}`, map[string]string{"Anthropic-Beta": sent})
+		if g := strings.Join(<-got, "|"); g != want {
+			t.Errorf("beta %q: the provider got %q, want %q", sent, g, want)
+		}
+	}
+	send(t, gw.URL, "POST", "/v1/chat/completions", `{}`, map[string]string{"Anthropic-Beta": flag})
+	if g := <-got; len(g) != 0 {
+		t.Errorf("a chat completion was sent with the beta %q", g)
 	}
 }
 
