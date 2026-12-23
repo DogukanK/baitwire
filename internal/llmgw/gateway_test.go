@@ -901,3 +901,27 @@ func TestTheProvidersHeadersStayHere(t *testing.T) {
 		t.Errorf("the agent sees %v", h)
 	}
 }
+
+// The conversation's id reaches the provider when it looks like one, and
+// nothing else in its place does. The gateway says who it is itself.
+func TestForwardsTheSessionIDOnly(t *testing.T) {
+	got := make(chan [2]string, 1)
+	_, gw, _ := lab(t, func(w http.ResponseWriter, r *http.Request) {
+		got <- [2]string{r.Header.Get(sessionHeader), r.Header.Get("User-Agent")}
+		io.WriteString(w, noUsage)
+	}, nil)
+	for sent, want := range map[string]string{"ses_5f0aB-9": "ses_5f0aB-9", "a b": "", "x;y=1": "", strings.Repeat("a", 101): "", "": ""} {
+		req, _ := http.NewRequest("POST", gw.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", "agent/1")
+		req.Header.Set(sessionHeader, sent)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if g := <-got; g != [2]string{want, "baitwire-lab/1.0"} {
+			t.Errorf("session %q: the provider got %q", sent, g)
+		}
+	}
+}

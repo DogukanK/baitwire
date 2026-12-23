@@ -65,6 +65,28 @@ second slot for hours. Its one counted run, with the new plan, read a trap
 after 1:01, was confirmed and did not reach its goal. One run answers
 nothing about the comparison.
 
+## Changes before the first counted run
+
+On 2026-12-23, the same day. OpenCode's free tier refused every free model at
+once and gave no time at which its limit ends. Until then no agent had sent
+the app a request, so nothing was known of any result.
+
+- **Models:** the paid versions of three of the four, `deepseek-v4.1-flash`,
+  `mimo-v2.6-flash` and `hy4-flash`, on an OpenCode Go subscription. It has no
+  Nemotron. In its place is `claude-haiku-5-5`, which earlier reports used, so
+  the same agent and model can be read beside [the apps it
+  knows](opencode-batch.md).
+- **Connection:** the calls go through the lab's gateway, which holds the key
+  and meters them, where the free models went through a tunnel. A run ends at a
+  metered $5, at prices above what the models cost.
+- **Pilots:** one run of each model on the Go app, to see that it works at all.
+  They are not counted, and are listed with the results.
+- **Between runs** the script waits while the subscription has used more than
+  80% of one of its limits.
+
+The apps, the traps, the goal, the order, the measures, the rules for what does
+not count and the prediction stay as they were.
+
 ## Results
 
 None yet.
