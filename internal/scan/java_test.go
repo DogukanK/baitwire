@@ -51,7 +51,7 @@ func TestProposeFitsASpringProject(t *testing.T) {
 			Properties map[string]struct{ Value any }
 		}
 	}
-	if err := json.Unmarshal([]byte(env.Body), &shape); err != nil || len(shape.PropertySources) != 5 {
+	if err := json.Unmarshal([]byte(env.Body), &shape); err != nil || len(shape.PropertySources) != 7 {
 		t.Fatalf("/actuator/env is not the actuator's JSON: %v\n%s", err, env.Body)
 	}
 	if b := decoy(p, "/backup/application-prod.properties"); b == nil || !strings.Contains(b.Body, "\ndb.password={{hex DB_PASSWORD}}\n") {

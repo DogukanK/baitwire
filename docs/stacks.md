@@ -301,9 +301,23 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   no env beside it. They all go under the
   context path, as Spring serves its actuator there, and are left out
   when the context path holds a word that would give them away.
+- **Spring Boot 3 or 4:** the actuator's answers are those of the major
+  version in the build: the class names, the links and filters, the order of
+  the JSON's keys, and which answers go out chunked. Each was compared with a
+  real app, on 3.5.16 and 4.2.1. Scan reads the version from
+  `spring-boot-starter-parent` or a dependency of `org.springframework.boot`
+  in a `pom.xml`, or from the plugin or a coordinate in `build.gradle(.kts)`,
+  `settings.gradle(.kts)` or a version catalog, also where that names a
+  property. Where no file says it, as below a company's own parent, the
+  answers are those of version 3.
+- **The app's own actuator index:** when the build lists the actuator,
+  `/actuator` and `/actuator/health` stay the app's, as monitors ask for them.
+  A default Spring Boot lists `health` alone at `/actuator`, and the traps
+  at `env` and `mappings` answer all the same: a [known
+  tell](limits.md#what-can-give-a-trap-away).
 - **Mappings:** `/actuator/mappings` lists the locked traps and what
-  every Spring Boot app has, never a route of the app's own. It is left out
-  as `/actuator/env` is, where the settings expose `mappings`, or expose the actuator without it.
+  every Spring Boot app with the actuator has, never a route of the app's
+  own. It is left out as `/actuator/env` is, where the settings expose `mappings`, or expose the actuator without it.
 - **API document:** `/v3/api-docs` answers as springdoc does by default
   and lists the locked endpoint and the admin users, under the context path.
   `/openapi.json` gives the same. It is left out

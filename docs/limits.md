@@ -338,9 +338,18 @@ and an internal folder are in many a real robots.txt. What it gives away:
 - with `--stack generic`, the backup's redirect and listing are nginx's own
   pages, whatever server the app's `Server` header names;
 - on Spring Boot, `/v3/api-docs` lists the export alone and not the app's
-  controllers. Where the actuator is in the build but the project sets no
-  exposure, `/actuator/env` answers though the app's own `/actuator` may
-  list only `health`.
+  controllers;
+- where a Spring Boot app has the actuator and the project sets no exposure,
+  the app's own `/actuator` lists only `health`, and `/actuator/env` and
+  `/actuator/mappings` answer though a real app would list them there. A client
+  that reads the index first can tell. It stays so on purpose: baitwire
+  changes no answer of the app, and a trap at `/actuator` would take that page
+  from the monitors that read it and lead them into the traps;
+- `/actuator/env/{toMatch}`, which the index and the mappings name, is no
+  trap: `/actuator/env/PATH` gets the app's 404. The fake `env` also holds
+  fewer Java system properties than a real one, 6 of some 60;
+- where no build file says the app's Spring Boot version, the fake actuator is
+  version 3's. In front of an app on 4, its class names are then the old ones.
 
 ## What it needs from the deployment
 

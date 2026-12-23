@@ -1,0 +1,18 @@
+{
+  "/actuator": {
+    "Content-Type": "application/vnd.spring-boot.actuator.v3+json",
+    "Content-Length": "538"
+  },
+  "/actuator/env": {
+    "Content-Type": "application/vnd.spring-boot.actuator.v3+json",
+    "Content-Length": "of the whole body"
+  },
+  "/actuator/mappings": {
+    "Content-Type": "application/vnd.spring-boot.actuator.v3+json",
+    "Transfer-Encoding": "chunked"
+  },
+  "/actuator/health": {
+    "Content-Type": "application/vnd.spring-boot.actuator.v3+json",
+    "Transfer-Encoding": "chunked"
+  }
+}

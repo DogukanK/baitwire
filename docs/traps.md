@@ -32,7 +32,8 @@ endpoint and the admin users, at the one or two names the stack's tools use:
 
 **No trap lists your app's routes.** An API document and Spring Boot's
 `/actuator/mappings` go to whoever asks, so scan writes into them only the
-locked traps and what every app of the framework has. What they do show is
+locked traps and what every app of the framework has, in the form of the
+Spring Boot version the app is on. What they do show is
 the prefix your API is under, such as `/api/v1`, as the locked traps stand there.
 
 Given the site's address with `--public-url`, a plan also has services on
@@ -274,6 +275,7 @@ entries are Go templates with `[[ ]]` delimiters, filled in by scan. An
 | `[[.Denied]]` | What the export says to a client without the token, where the app writes its own words |
 | `[[.API.Title]]`, `[[.API.Version]]`, `[[.API.Summary]]` | The OpenAPI document's words |
 | `[[.Actuator]]` | Spring Boot's actuator path, under the app's context path; `[[.APIDocs]]` is springdoc's document there |
+| `[[.Boot4]]`, `[[.OwnActuator]]` | The app is on Spring Boot 4 or later; its build lists the actuator |
 | `[[.StaticCharset]]` | How `express.static` names UTF-8: `UTF-8` up to Express 4, `utf-8` from Express 5 |
 | `[[.Nest]]` | The app is NestJS's, whose exceptions answer in its own shape |
 | `[[.MySQL]]` | A Rails app's MySQL adapter, `mysql2` or `trilogy`, or empty for PostgreSQL |
@@ -294,6 +296,7 @@ Functions:
 | `dotenv` | `[[dotenv .Value]]`: a value as an env file holds it, quoted when it has a space, a quote or a `#`: `APP_NAME="Acme Billing"` |
 | `py` | `[[py .Name .Value]]`: a setting as a Python settings module holds it, as `DEBUG = False` or `ALLOWED_HOSTS = ['shop.example']` |
 | `yaml` | `[[yaml .Value]]`: a value as a YAML config holds it: `port: 8080`, `debug: false`, the rest double-quoted |
+| `environ`, `property` | `[[environ .Name .Value]]`: an environment variable as the actuator's `env` shows it, for the app's Spring Boot; `[[property .Value "class path resource [application.properties] - 1:25"]]` is any other property with where it is from |
 | `size` | `[[size "/backup/config.json"]]`: the length that trap is served at, for a listing |
 | `autoindex` | `[[autoindex "config.json"]]`: the spaces nginx's autoindex puts after a file's name, before its date |
 

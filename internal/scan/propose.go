@@ -426,6 +426,9 @@ func (w *proposal) traps() (*guard.Plan, error) {
 				w.gone[dc.Path] = true
 				continue
 			}
+			if !x.added && !w.d.Boot4 && (dc.ID == "actuator-index" || dc.ID == "actuator-env") {
+				dc.Chunked = true // Spring Boot 4 sends these two with a length, 3 none of its actuator's
+			}
 			plan.Decoys = append(plan.Decoys, dc)
 			if x.added {
 				added[dc.Path] = true

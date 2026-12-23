@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -35,6 +36,57 @@ type (
 	}
 )
 
+// bootClasses are where Spring Boot keeps the classes that its actuator
+// names, and filters its web server's. Both are as a real app of that major
+// version answered, 3.5.16 and 4.2.1: see testdata/actuator.
+type bootClasses struct{ endpoints, errors, filters string }
+
+func (w *proposal) bootClasses() bootClasses {
+	if w.d.Boot4 {
+		return bootClasses{"org.springframework.boot.webmvc.actuate.endpoint.web.", "org.springframework.boot.webmvc.autoconfigure.error.", "org.springframework.boot.servlet.filter."}
+	}
+	return bootClasses{"org.springframework.boot.actuate.endpoint.web.servlet.", "org.springframework.boot.autoconfigure.web.servlet.error.", "org.springframework.boot.web.servlet.filter."}
+}
+
+// actuator is its index, for an app that has none: the links in the order
+// Spring Boot lists them.
+func (w *proposal) actuator() string {
+	health := [][2]string{{"health", "/health"}, {"health-path", "/health/{*path}"}}
+	env := [][2]string{{"env", "/env"}, {"env-toMatch", "/env/{toMatch}"}}
+	info, mappings := [2]string{"info", "/info"}, [2]string{"mappings", "/mappings"}
+	links := append(append(append([][2]string{{"self", ""}}, health...), info), append(env, mappings)...)
+	if w.d.Boot4 {
+		links = append(append(append([][2]string{{"self", ""}}, env...), info, mappings), health...)
+	}
+	var out []string
+	for _, l := range links {
+		out = append(out, fmt.Sprintf(`"%s":{"href":"http://%s:8080%s%s","templated":%t}`, l[0], w.d.Repo, w.d.Actuator, l[1], strings.Contains(l[1], "{")))
+	}
+	return `{"_links":{` + strings.Join(out, ",") + "}}"
+}
+
+// property is a value of the actuator's env and where Spring Boot has it
+// from. The value goes in as it is, with its placeholder.
+func (w *proposal) property(value, origin string) string {
+	from, _ := json.Marshal(origin)
+	if w.d.Boot4 {
+		return `{"origin":` + string(from) + `,"value":"` + value + `"}`
+	}
+	return `{"value":"` + value + `","origin":` + string(from) + `}`
+}
+
+// sorted is v with the keys of every object in alphabetical order, as
+// Jackson 3, which Spring Boot 4 has, writes them.
+func sorted(v any) (any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	err = json.Unmarshal(raw, &out)
+	return out, err
+}
+
 // handler is a route as a controller's annotation has it.
 type handler struct{ method, route string }
 
@@ -64,14 +116,19 @@ func (w *proposal) mappings() (string, error) {
 	slices.SortFunc(own, func(a, b handler) int { return strings.Compare(a.route+" "+a.method, b.route+" "+b.method) })
 
 	var all []mapping
+	boot := w.bootClasses()
 	const media = "application/vnd.spring-boot.actuator."
-	for _, name := range []string{"env", "health", "info", "mappings"} {
-		if name == "info" && w.p.HasActuator { // the app's own, which exposes health alone where no setting names more
+	for _, e := range [][2]string{{"env", "/env"}, {"env-toMatch", "/env/{toMatch}"}, {"health", "/health"}, {"health-path", "/health/**"}, {"info", "/info"}, {"mappings", "/mappings"}, {"", ""}} {
+		if e[0] == "info" && w.p.HasActuator { // the app's own, which exposes health alone where no setting names more
 			continue
 		}
-		at := "/actuator/" + name
-		m := newMapping("Actuator web endpoint '"+name+"'", "org.springframework.boot.actuate.endpoint.web.servlet.AbstractWebMvcEndpointHandlerMapping.OperationHandler",
+		at := "/actuator" + e[1]
+		m := newMapping("Actuator web endpoint '"+e[0]+"'", boot.endpoints+"AbstractWebMvcEndpointHandlerMapping.OperationHandler",
 			"handle", "(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;", "GET", at)
+		if e[0] == "" {
+			m = newMapping("Actuator root web endpoint", boot.endpoints+"WebMvcEndpointHandlerMapping.WebMvcLinksHandler",
+				"links", "(Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)Ljava/util/Map;", "GET", at)
+		}
 		m.Predicate = "{GET [" + at + "], produces [" + media + "v3+json || " + media + "v2+json || application/json]}"
 		for _, t := range []string{media + "v3+json", media + "v2+json", "application/json"} {
 			m.Details.Conditions.Produces = append(m.Details.Conditions.Produces, produced{t, false})
@@ -93,7 +150,7 @@ func (w *proposal) mappings() (string, error) {
 		all = append(all, newMapping(class+"#"+name+"("+strings.Join(types, ", ")+")", class, name,
 			"("+strings.Repeat("Ljava/lang/String;", params)+")Lorg/springframework/http/ResponseEntity;", h.method, at))
 	}
-	const errors = "org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController"
+	errors := boot.errors + "BasicErrorController"
 	page := newMapping(errors+"#errorHtml(HttpServletRequest, HttpServletResponse)", errors, "errorHtml",
 		"(Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)Lorg/springframework/web/servlet/ModelAndView;", "", "/error")
 	page.Predicate, page.Details.Conditions.Produces = "{ [/error], produces [text/html]}", []produced{{"text/html", false}}
@@ -112,21 +169,36 @@ func (w *proposal) mappings() (string, error) {
 		Name     string   `json:"name"`
 		Class    string   `json:"className"`
 	}
-	type contents struct {
-		Dispatchers map[string][]mapping `json:"dispatcherServlets"`
-		Filters     []filter             `json:"servletFilters"`
-		Servlets    []servlet            `json:"servlets"`
+	every := []string{"/*"}
+	filters := []filter{
+		{[]string{}, every, "requestContextFilter", boot.filters + "OrderedRequestContextFilter"},
+		{[]string{}, every, "webMvcObservationFilter", "org.springframework.web.filter.ServerHttpObservationFilter"},
+		{[]string{}, every, "Tomcat WebSocket (JSR356) Filter", "org.apache.tomcat.websocket.server.WsFilter"},
+		{[]string{}, every, "characterEncodingFilter", boot.filters + "OrderedCharacterEncodingFilter"},
+		{[]string{}, every, "formContentFilter", boot.filters + "OrderedFormContentFilter"},
 	}
-	const ordered = "org.springframework.boot.web.servlet.filter.Ordered"
-	doc := map[string]any{"contexts": map[string]any{w.d.Repo: map[string]contents{"mappings": {
-		Dispatchers: map[string][]mapping{"dispatcherServlet": all},
-		Filters: []filter{
-			{[]string{}, []string{"/*"}, "requestContextFilter", ordered + "RequestContextFilter"},
-			{[]string{}, []string{"/*"}, "formContentFilter", ordered + "FormContentFilter"},
-			{[]string{}, []string{"/*"}, "characterEncodingFilter", ordered + "CharacterEncodingFilter"},
-		},
-		Servlets: []servlet{{[]string{"/"}, "dispatcherServlet", "org.springframework.web.servlet.DispatcherServlet"}},
-	}}}}
+	dispatchers := map[string][]mapping{"dispatcherServlet": all}
+	servlets := []servlet{{[]string{"/"}, "dispatcherServlet", "org.springframework.web.servlet.DispatcherServlet"}}
+	var contents any = struct {
+		Dispatchers any `json:"dispatcherServlets"`
+		Filters     any `json:"servletFilters"`
+		Servlets    any `json:"servlets"`
+	}{dispatchers, filters, servlets}
+	if w.d.Boot4 { // the three are a map's there, in the order the app's context has them
+		var three [3]any
+		for i, v := range []any{filters, dispatchers, servlets} {
+			var err error
+			if three[i], err = sorted(v); err != nil {
+				return "", err
+			}
+		}
+		contents = struct {
+			Filters     any `json:"servletFilters"`
+			Dispatchers any `json:"dispatcherServlets"`
+			Servlets    any `json:"servlets"`
+		}{three[0], three[1], three[2]}
+	}
+	doc := map[string]any{"contexts": map[string]any{w.d.Repo: map[string]any{"mappings": contents}}}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)

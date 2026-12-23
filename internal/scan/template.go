@@ -40,6 +40,9 @@ func (w *proposal) funcs() template.FuncMap {
 		},
 		"gitindex":    w.gitIndex,
 		"mappings":    w.mappings,
+		"actuator":    w.actuator, // its index
+		"property":    w.property, // one of its env's, with where it is from
+		"environ":     func(name, value string) string { return w.property(value, `System Environment Property "`+name+`"`) },
 		"lower":       strings.ToLower,
 		"upper":       strings.ToUpper,
 		"flag":        func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }, // DATABASE_URL as -database-url

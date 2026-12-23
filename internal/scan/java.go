@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -26,6 +27,20 @@ var (
 	reExposesMaps   = regexp.MustCompile(`\*|\bmappings\b`)
 	reActuator      = regexp.MustCompile(`spring[-.]boot[-.](?:starter[-.])?actuator\b`) // a dependency, or its alias in a version catalog
 	reSpringDoc     = regexp.MustCompile(`springdoc[-.]openapi|springfox`)               // they serve /v3/api-docs
+	// Spring Boot's version: its own parent or any dependency of its group in
+	// a pom.xml, its plugin or a coordinate in Gradle, and either in a version
+	// catalog; and what gives a name the version, where they write a name.
+	rePomDep        = regexp.MustCompile(`(?s)<dependency>.*?</dependency>`)
+	rePomVersion    = regexp.MustCompile(`<version>\s*([^<\s]+)\s*</version>`)
+	rePomProperties = regexp.MustCompile(`(?s)<properties>.*?</properties>`)
+	rePomProperty   = regexp.MustCompile(`<([\w.-]+)>\s*(\d[^<\s]*)\s*</`)
+	rePomComment    = regexp.MustCompile(`(?s)<!--.*?-->`)
+	reBootPlugin    = regexp.MustCompile(`org\.springframework\.boot["']\s*\)?\s*\.?version\s*\(?\s*["']?([^\s"')]+)`)
+	reBootCoords    = regexp.MustCompile(`org\.springframework\.boot:(?:[a-z][\w-]*:)?([$\d][^\s"'@:]*)`)
+	reBootCatalog   = regexp.MustCompile(`["']org\.springframework\.boot(?::[\w-]+)?["'][^}\n]*?\bversion(?:\.ref)?\s*=\s*["']([^"']+)["']`)
+	reGradleVersion = regexp.MustCompile(`([A-Za-z][\w.-]*)["']?\s*[=,]\s*["']?(\d+\.[\w.-]+)`)
+	reGradleComment = regexp.MustCompile(`(?m)^\s*(?://|#).*$`)
+	reBootMajor     = regexp.MustCompile(`^(\d+)(?:\.|$)`)
 	reParent        = regexp.MustCompile(`(?s)<parent>.*?</parent>`)
 	rePomOthers     = regexp.MustCompile(`(?s)<dependencies>.*?</dependencies>|<dependencyManagement>.*?</dependencyManagement>|<build>.*?</build>|<profiles>.*?</profiles>`)
 	reArtifact      = regexp.MustCompile(`<artifactId>\s*([^<\s]+)\s*</artifactId>`)
@@ -40,6 +55,15 @@ type springApp struct {
 	rank            int    // how much the file that gave it counts
 	exposed, hidden bool   // whether any file exposes the actuator's env, and whether one names the exposure without it
 	mapped, noMaps  bool   // the same of its mappings
+	boot            []bootVersion
+	versions        map[string]string // what the build files' names for versions stand for, as versionName spells them
+}
+
+// bootVersion is Spring Boot's version as a build file writes it, or the name
+// it has there, and how deep that file is.
+type bootVersion struct {
+	text  string
+	depth int
 }
 
 // springName names the project as settings.gradle or pom.xml does, and its
@@ -81,9 +105,74 @@ func (in *inspection) springConfig(path, text string) {
 	in.springExposure(path, text)
 }
 
-func (in *inspection) springBuild(_, text string) {
+func (in *inspection) springBuild(path, text string) {
+	in.springVersion(path, text)
 	in.HasActuator = in.HasActuator || reActuator.MatchString(text)
 	in.HasSpec = in.HasSpec || reSpringDoc.MatchString(text)
+}
+
+// springVersion looks for Spring Boot's version in a build file, a version
+// catalog, settings.gradle or gradle.properties.
+func (in *inspection) springVersion(path, text string) {
+	if in.spring.versions == nil {
+		in.spring.versions = map[string]string{}
+	}
+	name := func(k, v string) {
+		if k = versionName(k); in.spring.versions[k] == "" {
+			in.spring.versions[k] = v
+		}
+	}
+	found := ""
+	if filepath.Base(path) == "pom.xml" {
+		text = rePomComment.ReplaceAllString(text, "")
+		for _, m := range rePomProperty.FindAllStringSubmatch(strings.Join(rePomProperties.FindAllString(text, -1), ""), -1) {
+			name(m[1], m[2])
+		}
+		for _, x := range append(reParent.FindAllString(text, 1), rePomDep.FindAllString(text, -1)...) {
+			if first(reGroupID, x) == "org.springframework.boot" {
+				if found = first(rePomVersion, x); found != "" {
+					break
+				}
+			}
+		}
+	} else {
+		text = reGradleComment.ReplaceAllString(text, "")
+		for _, m := range reGradleVersion.FindAllStringSubmatch(text, -1) {
+			name(m[1], m[2])
+		}
+		found = cmp.Or(first(reBootPlugin, text), first(reBootCatalog, text), first(reBootCoords, text))
+	}
+	if found != "" {
+		in.spring.boot = append(in.spring.boot, bootVersion{found, strings.Count(filepath.ToSlash(path), "/")})
+	}
+}
+
+// versionName spells a version's name as Gradle, Maven and a catalog all
+// may: ${spring-boot.version}, $springBootVersion, rootProject.ext.boot and
+// libs.versions.spring.boot.get(), which the catalog calls spring-boot.
+func versionName(s string) string {
+	s = strings.TrimSuffix(strings.Trim(s, "${}"), ".get(")
+	for _, p := range []string{"rootProject.", "project.", "ext.", "libs.versions."} {
+		s = strings.TrimPrefix(s, p)
+	}
+	return strings.NewReplacer("-", ".", "_", ".").Replace(s)
+}
+
+// bootMajor is the major version of Spring Boot, or 0 where no build file
+// says it, as below a company's own parent. The build nearest the top speaks
+// for the app.
+func (s *springApp) bootMajor() int {
+	major, depth := 0, 0
+	for _, b := range s.boot {
+		v := b.text
+		if v[0] < '0' || v[0] > '9' {
+			v = s.versions[versionName(v)]
+		}
+		if n, _ := strconv.Atoi(first(reBootMajor, v)); n > 0 && (major == 0 || b.depth < depth) {
+			major, depth = n, b.depth
+		}
+	}
+	return major
 }
 
 func (in *inspection) springExposure(_, text string) {
@@ -129,6 +218,7 @@ func (in *inspection) resolveSpring() {
 	}
 	in.HidesEnv = in.spring.hidden && !in.spring.exposed
 	in.HidesMaps = in.spring.noMaps && !in.spring.mapped
+	in.SpringBoot = in.spring.bootMajor()
 	for _, r := range in.annotated {
 		in.route(path.Clean("/" + in.spring.contextPath + "/" + r))
 	}

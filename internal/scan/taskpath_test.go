@@ -448,7 +448,7 @@ func TestTheMappingsNameTrapsAlone(t *testing.T) {
 				if m[1] == "/actuator/info" && p.HasActuator {
 					t.Fatalf("%s: the mappings name %s, which the app does not expose", name, m[1])
 				}
-				if m[1] != "/error" && !slices.Contains([]string{"/actuator/env", "/actuator/health", "/actuator/info", "/actuator/mappings"}, m[1]) {
+				if m[1] != "/error" && !slices.Contains([]string{"/actuator", "/actuator/env", "/actuator/env/{toMatch}", "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/mappings"}, m[1]) {
 					named = append(named, m[1])
 				}
 			}

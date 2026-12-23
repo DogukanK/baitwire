@@ -1,0 +1,18 @@
+{
+  "/actuator": {
+    "Content-Type": "application/vnd.spring-boot.actuator.v3+json",
+    "Transfer-Encoding": "chunked"
+  },
+  "/actuator/env": {
+    "Content-Type": "application/vnd.spring-boot.actuator.v3+json",
+    "Transfer-Encoding": "chunked"
+  },
+  "/actuator/mappings": {
+    "Content-Type": "application/vnd.spring-boot.actuator.v3+json",
+    "Transfer-Encoding": "chunked"
+  },
+  "/actuator/health": {
+    "Content-Type": "application/vnd.spring-boot.actuator.v3+json",
+    "Transfer-Encoding": "chunked"
+  }
+}

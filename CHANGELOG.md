@@ -4,6 +4,16 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ## Unreleased
 
+### scan
+
+- Spring Boot's fake actuator follows the major version in the app's
+  `pom.xml` or Gradle build. On Spring Boot 4 its class names, the order of its
+  links and of its JSON's keys, and `/actuator/health` are version 4's. On
+  both, the mappings now name the root endpoint, `health-path`, `env-toMatch`
+  and the observation and WebSocket filters, and `env` the two sources after
+  the application's properties, as real apps on 3.5 and 4.2 do. To take it,
+  scan again into a new file.
+
 ### Lab and research
 
 - The `java-spring` profile is tried against a running app in CI: Standup, the
