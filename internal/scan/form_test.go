@@ -17,7 +17,7 @@ func TestTheRunFormListsEveryStack(t *testing.T) {
 	}
 	said := map[string]string{
 		"dotnet-aspnet": "ASP.NET Core", "go-http": "Go", "java-spring": "Spring Boot",
-		"node-express": "Express", "node-fastify": "Fastify", "php-laravel": "Laravel",
+		"node-express": "Express", "node-fastify": "Fastify", "node-nextjs": "Next.js", "php-laravel": "Laravel",
 		"python-django": "Django", "python-fastapi": "FastAPI", "python-flask": "Flask",
 		"ruby-rails": "Rails", "generic": "Something else",
 	}

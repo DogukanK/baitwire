@@ -1,0 +1,14 @@
+{
+  "name": "@acme/parcel-shop",
+  "private": true,
+  "scripts": {"build": "next build", "start": "next start"},
+  "dependencies": {
+    "@clerk/nextjs": "^7.1.0",
+    "@prisma/client": "^7.2.0",
+    "next": "^16.5.0",
+    "next-auth": "5.0.0-beta.30",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "resend": "^6.1.0"
+  }
+}

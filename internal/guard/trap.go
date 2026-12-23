@@ -278,6 +278,9 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 		defer sent()
 	}
 	g.ownHeaders(w, d.Requires != "" || d.Streamed, shape, near, live)
+	if d.Requires != "" {
+		g.Parity.nextRoute(w.Header())
+	}
 	if near != nil && near.hashETag && shape != nil && body != "" { // Express's res.redirect sends no ETag
 		w.Header().Set("Etag", hashETag([]byte(body)))
 	}
@@ -645,6 +648,9 @@ func (g *Guard) ownHeaders(w http.ResponseWriter, endpoint bool, body []byte, ne
 	}
 	if live != nil {
 		g.Parity.refresh(w.Header(), near, live.header)
+	}
+	if g.Parity != nil && nextPage(g.Parity.rootHeader) {
+		g.Parity.nextTrap(w.Header())
 	}
 	for k, v := range g.Plan.Headers {
 		w.Header().Set(k, v)

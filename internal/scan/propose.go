@@ -158,6 +158,9 @@ func (w *proposal) placeEndpoint() error {
 			routes[i] = strings.TrimPrefix(r, ctx)
 		}
 	}
+	if w.p.Stack == "node-nextjs" { // a page, such as /docs/start, is none of its API
+		routes = slices.DeleteFunc(routes, func(r string) bool { return !strings.HasPrefix(r, "/api/") })
+	}
 	prefix := apiPrefix(routes)
 	if len(w.p.Mounts) > 0 { // routes written on a mounted router do not carry its prefix
 		var m []string

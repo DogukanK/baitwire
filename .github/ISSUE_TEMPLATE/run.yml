@@ -50,6 +50,7 @@ body:
       options:
         - Express
         - Fastify
+        - Next.js
         - Node, another framework or none
         - Flask
         - FastAPI

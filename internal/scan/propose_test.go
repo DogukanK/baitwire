@@ -255,7 +255,7 @@ func TestGenericFitsAnyApp(t *testing.T) {
 // the trace in Go's pprof index are left to the app on purpose.
 func TestEveryLinkInATrapLeadsToATrap(t *testing.T) {
 	reLink := regexp.MustCompile(`href=["']([^"'#?]*)|"href"\s*:\s*"https?://[^/"]+([^"?]*)"`)
-	for _, dir := range []string{"node-app", "flask-app", "fastapi-app", "django-app", "laravel-app", "go-app", "spring-app", "rails-app", "dotnet-app"} {
+	for _, dir := range []string{"node-app", "flask-app", "fastapi-app", "django-app", "laravel-app", "go-app", "spring-app", "rails-app", "dotnet-app", "nextjs-app"} {
 		p, _ := propose(t, dir)
 		for _, d := range p.Decoys {
 			var links []string
@@ -290,7 +290,7 @@ func TestEveryLinkInATrapLeadsToATrap(t *testing.T) {
 // the date; it must be the size the file is then served at.
 func TestAListingGivesTheSizeAFileIsServedAt(t *testing.T) {
 	reRow := regexp.MustCompile(`<a href="([^"]+)">[^<]*</a> +\d\d-\w{3}-\d{4} \d\d:\d\d ( {0,18}\d+)\r\n`)
-	for _, c := range [][2]string{{"laravel-app", ""}, {"spring-app", ""}, {"rails-app", ""}, {"dotnet-app", ""}, {"node-app", "generic"}} {
+	for _, c := range [][2]string{{"laravel-app", ""}, {"spring-app", ""}, {"rails-app", ""}, {"dotnet-app", ""}, {"nextjs-app", ""}, {"node-app", "generic"}} {
 		p, err := Inspect(filepath.Join("testdata", c[0]), c[1])
 		if err != nil {
 			t.Fatal(err)

@@ -25,7 +25,7 @@ type Var struct {
 
 // Project is what a scan learned.
 type Project struct {
-	Stack       string // a profile name: node-express, node-fastify, python-flask, python-fastapi, python-django, php-laravel, go-http, java-spring, ruby-rails or dotnet-aspnet
+	Stack       string // a profile name: node-express, node-fastify, node-nextjs, python-flask, python-fastapi, python-django, php-laravel, go-http, java-spring, ruby-rails or dotnet-aspnet
 	Org, Repo   string
 	Env         []Var           // in the order found, example files first
 	Routes      []string        // path patterns the app answers, params as {name}, rest-of-path as *
@@ -34,7 +34,7 @@ type Project struct {
 	HasPprof    bool            // the app imports net/http/pprof, so it serves /debug/pprof/ itself
 	HasActuator bool            // the build lists Spring Boot's actuator, so the app serves /actuator and /actuator/health itself
 	HidesEnv    bool            // the settings name the actuator endpoints exposed, and env is not among them
-	ContextPath string          // Spring's server.servlet.context-path: the app's routes, and its actuator, are under it
+	ContextPath string          // Spring's server.servlet.context-path, or Next.js's basePath: the app's routes, and Spring's actuator, are under it
 	KeyPair     bool            // the source names an algorithm that signs tokens with a key pair, as RS256
 	bare        map[string]bool // settings only the code names, and without a default
 	Express     int             // the major version of Express package.json asks for: 4, 5, or 0 when it names none
@@ -102,6 +102,7 @@ type inspection struct {
 
 	fastifyAutoload bool
 	nest            nestApp
+	next            nextApp
 	django          djangoApp
 	laravel         laravelApp
 	python          []pyPrefix
@@ -153,6 +154,9 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		in.progress = progress[0]
 	}
 	in.name(filepath.Base(abs))
+	if stack == "node-nextjs" {
+		in.nextApp()
+	}
 	in.HasSpec = strings.HasPrefix(stack, "python-") && reSpecDeps.MatchString(builds(dir).python) // APIFlask serves /openapi.json itself
 	if err := filepath.WalkDir(dir, in.visit); err != nil {
 		return nil, err
@@ -210,13 +214,16 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 	if d.IsDir() {
 		// RSpec's spec/ is a Rails app's tests; elsewhere spec/ may hold the app's OpenAPI file.
 		rspec := name == "spec" && in.Stack == "ruby-rails"
-		if path != in.dir && (passedOver(name) || rspec) {
+		if path != in.dir && (passedOver(name) || rspec) && !(name != "node_modules" && name[0] != '.' && in.inNextRoutes(path)) {
 			return filepath.SkipDir
 		}
 		return nil
 	}
 	ext := filepath.Ext(name)
-	spring := in.Stack == "java-spring"
+	spring, next := in.Stack == "java-spring", in.Stack == "node-nextjs"
+	if next && !reTestFile.MatchString(name) {
+		in.nextFile(path)
+	}
 	var read func(path, text string)
 	switch {
 	case reExampleEnv.MatchString(name): // never .env itself: it may hold the real secrets
@@ -233,7 +240,7 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 		read = in.appSettings
 	case reTestFile.MatchString(name): // a test's routes and settings are not the app's
 		return nil
-	case sourceExt[ext], in.Stack == "ruby-rails" && ext == ".yml": // config/database.yml reads ENV in ERB
+	case sourceExt[ext], next && (ext == ".tsx" || ext == ".jsx"), in.Stack == "ruby-rails" && ext == ".yml": // config/database.yml reads ENV in ERB
 		read = in.source
 	default:
 		return nil
@@ -314,6 +321,7 @@ func (in *inspection) resolve() {
 	in.resolveAsp()
 	in.resolveSpring()
 	in.resolveNest()
+	in.resolveNext()
 	for _, n := range in.fromSource {
 		if _, ok := in.seen[n]; !ok {
 			in.addVar(n, "")
@@ -336,6 +344,8 @@ func (in *inspection) addVar(name, example string) {
 		if in.Env[i].Example == "" { // a deployed file named it first, a default file gives its example
 			in.Env[i].Example = strings.TrimSpace(example)
 		}
+	} else if in.Stack == "node-nextjs" && nextPublic(name) {
+		return
 	} else if !guard.HasTell(name) && reVarName.MatchString(name) && !shellVars[name] && !strings.HasPrefix(name, "TEST_") { // stripe-secret is no environment variable, nor a placeholder name; TEST_DB_PATH configures test runs
 		in.seen[name] = len(in.Env)
 		in.Env = append(in.Env, Var{name, strings.TrimSpace(example)})
