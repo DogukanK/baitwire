@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -192,39 +191,128 @@ func TestTheTapTellsWhatItSawOfAClient(t *testing.T) {
 }
 
 // The edge has its answer once what is searched was read, with the rest of
-// the body still to come, and its connection takes the next copy.
+// the body still to come.
 func TestTheTapAnswersBeforeTheEndOfALongBody(t *testing.T) {
-	g, _, alerts, _, m := tapped(t, nil)
-	srv := httptest.NewServer(proxy.Paced(proxy.RealIP(g.Tap(func(h http.Handler) http.Handler { return proxy.Logged(h, io.Discard, false) }),
-		[]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}), time.Minute, time.Minute))
-	defer srv.Close()
-	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	_, addr, _, _ := tapServer(t)
+	conn := dialTap(t, addr)
+	io.WriteString(conn, "POST /upload HTTP/1.1\r\nHost: shop.example\r\nX-Forwarded-For: 203.0.113.9\r\nContent-Length: 2097152\r\n\r\n")
+	conn.Write(bytes.Repeat([]byte("x"), scanMax))
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || res.StatusCode != http.StatusNoContent {
+		t.Fatalf("half of the body sent: %v %v", res, err)
+	}
+	if _, err := conn.Write(bytes.Repeat([]byte("x"), 1<<20)); err != nil {
+		t.Errorf("the rest of the body: %v", err)
+	}
+	if n, err := conn.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Errorf("after the copy: %d %v, want the connection closed", n, err)
+	}
+}
+
+// tapServer is a tap that listens, as serve runs it.
+func tapServer(t *testing.T) (g *Guard, addr string, alerts *syncBuf, m *canary.Minter) {
+	t.Helper()
+	g, _, alerts, _, m = tapped(t, nil)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	copies := g.Tap(func(h http.Handler) http.Handler { return proxy.Logged(h, io.Discard, false) })
+	srv := &http.Server{Handler: proxy.Paced(proxy.RealIP(copies, []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}), time.Minute, time.Minute)}
+	go srv.Serve(g.TapListener(srv, l))
+	t.Cleanup(func() { srv.Close() })
+	return g, l.Addr().String(), alerts, m
+}
+
+func dialTap(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
 	conn.SetDeadline(time.Now().Add(20 * time.Second))
-	in := bufio.NewReader(conn)
-	answered := func(what string) {
+	return conn
+}
+
+// A header that Go's server refuses, and that an edge passes on to the app,
+// does not hide the copy it is on, however the bytes are cut up on the way.
+// The body is searched as it was sent, and what Go refuses still is counted.
+func TestAHeaderGoRefusesDoesNotHideACopy(t *testing.T) {
+	g, addr, alerts, m := tapServer(t)
+	secret, _ := m.Mint(canary.Hex, "203.0.113.9", "", "ADMIN_API_TOKEN")
+	send := func(raw string, each int) int {
 		t.Helper()
-		res, err := http.ReadResponse(in, nil)
-		if err != nil || res.StatusCode != http.StatusNoContent {
-			t.Fatalf("%s: %v %v", what, res, err)
+		conn := dialTap(t, addr)
+		for len(raw) > 0 {
+			n := min(each, len(raw))
+			io.WriteString(conn, raw[:n])
+			raw = raw[n:]
+		}
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, conn) // to its end: the alert is written by then
+		return res.StatusCode
+	}
+	const from = "X-Forwarded-For: 203.0.113.9\r\n"
+	want := 0
+	for name, head := range map[string]string{
+		"a control character": "Host: a\r\nX-Junk: \x01\x0b\x7f\r\n",
+		"a folded line":       "Host: a\r\nX-Junk: a\r\n \x02\r\n",
+		"a name":              "Host: a\r\nX(Junk: a\r\nX : b\r\n",
+	} {
+		for _, each := range []int{1 << 20, 1} {
+			if code := send("GET /orders HTTP/1.1\r\n"+head+from+"Authorization: Bearer "+secret+"\r\n\r\n", each); code != http.StatusNoContent {
+				t.Errorf("%s, %d bytes at a time: answered %d", name, each, code)
+			}
+			if want++; len(alerts.events(t)) != want {
+				t.Fatalf("%s, %d bytes at a time: %d alerts, want %d", name, each, len(alerts.events(t)), want)
+			}
 		}
 	}
-	const rest = 1 << 20
-	io.WriteString(conn, "POST /upload HTTP/1.1\r\nHost: shop.example\r\nX-Forwarded-For: 203.0.113.9\r\nContent-Length: "+"2097152"+"\r\n\r\n")
-	conn.Write(bytes.Repeat([]byte("x"), scanMax))
-	answered("half of the body sent")
-	conn.Write(bytes.Repeat([]byte("x"), rest))
-	secret, _ := m.Mint(canary.Hex, "203.0.113.9", "", "ADMIN_API_TOKEN")
-	io.WriteString(conn, "GET /orders HTTP/1.1\r\nHost: shop.example\r\nX-Forwarded-For: 203.0.113.9\r\nX-Key: "+secret+"\r\n\r\n")
-	answered("the next copy on the connection")
-	for range 500 { // the search goes on after the answer
-		if len(alerts.events(t)) == 1 {
-			return
+	if n := g.n.copiesUnread.Load(); n != 0 {
+		t.Errorf("%d copies counted as unreadable", n)
+	}
+	if code := send("GET /orders HTTP/1.1\r\nHost: a\r\nno colon\r\n\r\n", 1<<20); code != http.StatusBadRequest {
+		t.Errorf("a line that is no header: answered %d", code)
+	}
+	for range 500 {
+		if g.n.copiesUnread.Load() == 1 {
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Error("the second copy raised no alert")
+	var b strings.Builder
+	g.WriteMetrics(&b)
+	if !strings.Contains(b.String(), `baitwire_tap_copies_total{result="unreadable"} 1`+"\n") {
+		t.Errorf("a copy that could not be read is not counted:\n%s", b.String())
+	}
+}
+
+// Only the bytes Go refuses change, in the headers alone.
+func TestTheHeadCleanerLeavesTheRestAlone(t *testing.T) {
+	in := "POST /a\x01 HTTP/1.1\r\nHost: shop.example:80\r\nHostile: \"a\"\tb\x80\r\nX: a:\x01b\r\n\r\nHost: \"\x01\r\n\r\nX: \x01"
+	want := "POST /a\x01 HTTP/1.1\r\nHost: shop.example:80\r\nHostile: \"a\"\tb\x80\r\nX: a: b\r\n\r\nHost: \"\x01\r\n\r\nX: \x01"
+	p := []byte(in)
+	new(headCleaner).clean(p)
+	if string(p) != want {
+		t.Errorf("got %q", p)
+	}
+}
+
+// Envoy names the host of a copy with -shadow after it.
+func TestTheTapTakesTheShadowOffTheHost(t *testing.T) {
+	for in, want := range map[string]string{"shop.example-shadow": "shop.example", "shop.example-shadow:8080": "shop.example:8080", "shop.example": "shop.example", "a-shadow.example": "a-shadow.example"} {
+		if got := unshadowed(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+	_, tap, alerts, _, m := tapped(t, nil)
+	secret, _ := m.Mint(canary.Hex, "203.0.113.9", "", "ADMIN_API_TOKEN")
+	do(tap, tapEdge, "GET", "http://shop.example-shadow/orders", "", "X-Forwarded-For", "203.0.113.9", "X-Key", secret)
+	if ev := alerts.events(t); len(ev) != 1 || ev[0].Host != "shop.example" {
+		t.Errorf("alerts %+v", ev)
+	}
 }

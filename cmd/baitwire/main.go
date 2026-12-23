@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -21,6 +22,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -593,10 +595,9 @@ func serve(args []string) error {
 		tapSrv = &http.Server{
 			Handler:           proxy.Paced(proxy.RealIP(copies, trusted), *bodyTimeout, *sendTimeout),
 			ReadHeaderTimeout: *headerTimeout,
-			IdleTimeout:       *idleTimeout,
 		}
 		defer tapSrv.Close()
-		go tapSrv.Serve(tap)
+		go tapSrv.Serve(g.TapListener(tapSrv, tap))
 		log.Printf("tap: taking copies of the requests for the app on %s, from %s alone", tap.Addr(), *trustedProxies)
 	}
 	if *sensor {
@@ -737,25 +738,28 @@ const (
 // requests in flight. A stream that is still open then is cut, and that is
 // no failure: serve was asked to stop and did, so it ends with status 0,
 // and a service manager does not mark it failed.
+//
+// All stop at once: one that a request holds open, as a copy stuck on its
+// way to the tap, must not leave another taking new ones.
 func drain(d time.Duration, servers ...*http.Server) error {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
-	var first error
-	for i := len(servers) - 1; i >= 0; i-- { // the admin listener first, as before
-		srv := servers[i]
+	errs := make([]error, len(servers))
+	var all sync.WaitGroup
+	for i, srv := range servers {
 		if srv == nil {
 			continue
 		}
-		err := srv.Shutdown(ctx)
-		if errors.Is(err, context.DeadlineExceeded) {
-			log.Printf("still open after %s, and closed: a stream or a long request", d)
-			err = srv.Close()
-		}
-		if first == nil {
-			first = err
-		}
+		all.Go(func() {
+			errs[i] = srv.Shutdown(ctx)
+			if errors.Is(errs[i], context.DeadlineExceeded) {
+				log.Printf("still open after %s, and closed: a stream or a long request", d)
+				errs[i] = srv.Close()
+			}
+		})
 	}
-	return first
+	all.Wait()
+	return cmp.Or(errs...)
 }
 
 var listen = net.Listen // a test sends localhost elsewhere

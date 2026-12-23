@@ -892,9 +892,24 @@ trap from outside, send its fake key to a page of the app, and look for the
 alert.
 
 - `--tap` takes an address, not a name: nginx would need a `resolver`.
-- A `location` with a `mirror` of its own needs `mirror baitwire-tap;` too.
+- A `location` with a `mirror` of its own needs `mirror baitwire.tap;` too.
 - A request nginx answers with `return`, or refuses by a login or an address
   rule, is not copied.
+- The piece turns `proxy_cache` off for the copies and the trap paths: a
+  cached trap answer would hand one client's fake secrets to the next.
+
+> [!WARNING]
+> A `rewrite` in the `server` block, outside any `location`, also runs on
+> the copy, whose path is `baitwire.tap`, with no slash before it. One that
+> takes every path sends the copy to the app as a second request, body and
+> all, and the tap sees nothing:
+>
+> ```nginx
+> if (!-e $request_filename) { rewrite ^(.*)$ /index.php?q=$1 last; }   # takes the copy too
+> if (!-e $request_filename) { rewrite ^(/.*)$ /index.php?q=$1 last; }  # paths alone
+> ```
+>
+> Write the pattern with the slash, `^(/.*)$` or `^/`.
 
 **What it costs in nginx:**
 
@@ -924,7 +939,7 @@ further request on a connection waited 1 s.
 
 | Edge | `edge --tap` |
 |---|---|
-| HTTPRoute | Writes a `RequestMirror` filter in the piece's head, to add to each rule of the app's own route. The controller must support it |
+| HTTPRoute | Writes a `RequestMirror` filter in the piece's head, to add to each rule of the app's own route. The controller must support it. `--trusted-proxies` must hold the Gateway pods' own addresses: Envoy adds its own to `X-Forwarded-For` of a copy, and else passes for the client |
 | Caddy | Refused: no mirror directive without a plugin |
 | Worker, Ingress, Helm chart | Refused: not supported yet |
 
@@ -932,6 +947,15 @@ A mirror you set up yourself, as with ingress-nginx or Traefik, must keep
 the method, path, query, headers and body, put the client's address in
 `X-Forwarded-For`, and send from a trusted address. A copy of a trap path is
 passed over. Neither controller was tried.
+
+**What the tap may still miss.** Go's server refuses some requests that an
+edge passes on. The tap replaces control characters in header values, and
+characters no header name may have, before Go reads them. Still refused is a
+request whose target has a broken escape after a `#`, as `/a#%zz`, which
+nginx sends to the app, and one with an `Expect` other than `100-continue`,
+which nginx drops. These count in
+`baitwire_tap_copies_total{result="unreadable"}`: look at the edge's log when
+it rises.
 
 Tried with nginx 1.30, and with Envoy Gateway 1.10 outside a cluster, with
 its `Backend` objects in place of Services.

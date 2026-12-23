@@ -94,6 +94,7 @@ func TestEdgeWritesAnExactLocationForEachPathInNginx(t *testing.T) {
 		"proxy_set_header X-Forwarded-Host $host;",
 		"proxy_set_header X-Forwarded-Proto $scheme;",
 		"proxy_buffering off;",
+		"proxy_cache off;", // a cache of the server's would give one client's fake secrets to the next
 	} {
 		if n := strings.Count(out, line); n != len(paths) {
 			t.Errorf("%q is in %d of %d locations", line, n, len(paths))

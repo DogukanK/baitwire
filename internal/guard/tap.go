@@ -21,8 +21,8 @@ import (
 // the answer.
 
 // discardMax and discardFor are how much of a copy's body past what is
-// searched is read, and for how long, so that the edge can send its next
-// copy on the same connection. Past either the connection is closed.
+// searched is read, and for how long, so that an edge that is still sending
+// it gets the answer and no reset. Past either the connection is closed.
 const (
 	discardMax = 16 << 20
 	discardFor = 10 * time.Second
@@ -43,6 +43,8 @@ func (g *Guard) Tap(logged func(http.Handler) http.Handler) http.Handler {
 	var mu sync.Mutex
 	var said time.Time
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		readable(r)
+		r.Host = unshadowed(r.Host)
 		switch {
 		case !proxy.FromTrusted(r):
 			g.n.copiesRefused.Add(1)
@@ -64,6 +66,16 @@ func (g *Guard) Tap(logged func(http.Handler) http.Handler) http.Handler {
 			search.ServeHTTP(w, r)
 		}
 	})
+}
+
+// unshadowed is a host without the -shadow that Envoy puts after the name
+// in a copy.
+func unshadowed(host string) string {
+	name, port := host, ""
+	if i := strings.IndexByte(host, ':'); i >= 0 {
+		name, port = host[:i], host[i:]
+	}
+	return strings.TrimSuffix(name, "-shadow") + port
 }
 
 // searchCopy looks for a fake secret in a copy as ServeHTTP does in a

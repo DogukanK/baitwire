@@ -221,9 +221,9 @@ func TestEdgeCopiesTheOtherRequestsInNginx(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := `
-mirror baitwire-tap;
+mirror baitwire.tap;
 mirror_request_body on;
-location = baitwire-tap {
+location = baitwire.tap {
     internal;
     # One copy of a request, also where nginx takes it to a second location.
     uninitialized_variable_warn off;
@@ -239,13 +239,24 @@ location = baitwire-tap {
     proxy_connect_timeout 250ms;
     proxy_send_timeout 1s;
     proxy_read_timeout 1s;
+    # Whatever the server block has for these stays out of it: a cache would
+    # keep the tap's empty answer for the page, and an error page is a request.
+    proxy_cache off;
+    proxy_intercept_errors off;
+    error_page 500 502 503 504 = @baitwire_tap_gone;
+}
+location @baitwire_tap_gone {
+    return 204;
 }
 `; !strings.Contains(out, want) {
 		t.Errorf("no copies in\n%s", out)
 	}
 	// Each location for a trap's path, and the way to the app from there.
-	if traps, off := strings.Count(out, "\nlocation ")-1, strings.Count(out, " {\n    mirror off;\n"); traps != 6 || off != traps {
+	if traps, off := strings.Count(out, "\nlocation ")-2, strings.Count(out, " {\n    mirror off;\n"); traps != 6 || off != traps {
 		t.Errorf("%d of %d locations make no copy:\n%s", off, traps, out)
+	}
+	if !strings.Contains(out, "# take only a path with a slash: ^(/.*)$ in place of ^(.*)$") {
+		t.Errorf("the head does not warn of rewrites:\n%s", out)
 	}
 	if !strings.Contains(out, " --app 127.0.0.1:3000 --tap 127.0.0.1:8091\n") {
 		t.Errorf("the head does not name the command:\n%s", out)

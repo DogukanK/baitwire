@@ -387,7 +387,15 @@ func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
 			"answered. A location of the site's with a mirror of its own does not",
 			"take this one: write the line \"mirror "+tapLocation+";\" there too. No",
 			"copy is made of a request that nginx answers itself with return, or",
-			"refuses by its own rules.")
+			"refuses by its own rules.",
+			"",
+			"WARNING: a rewrite of the server block's, outside any location, runs on",
+			"the copy too, whose path is "+tapLocation+", with no slash before it. One",
+			"that takes every path, as",
+			"    if (!-e $request_filename) { rewrite ^(.*)$ /index.php?q=$1 last; }",
+			"sends the copy to the app as a second request, body and all. Have it",
+			"take only a path with a slash: ^(/.*)$ in place of ^(.*)$, and ^/ in",
+			"place of ^ or a lone dot.")
 	}
 	edgeHead(w, "#", made, lines...)
 	if tap != "" {
@@ -414,6 +422,14 @@ func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
 		fmt.Fprintln(w, "    proxy_connect_timeout 250ms;")
 		fmt.Fprintln(w, "    proxy_send_timeout 1s;")
 		fmt.Fprintln(w, "    proxy_read_timeout 1s;")
+		fmt.Fprintln(w, "    # Whatever the server block has for these stays out of it: a cache would")
+		fmt.Fprintln(w, "    # keep the tap's empty answer for the page, and an error page is a request.")
+		fmt.Fprintln(w, "    proxy_cache off;")
+		fmt.Fprintln(w, "    proxy_intercept_errors off;")
+		fmt.Fprintln(w, "    error_page 500 502 503 504 = @baitwire_tap_gone;")
+		fmt.Fprintln(w, "}")
+		fmt.Fprintln(w, "location @baitwire_tap_gone {")
+		fmt.Fprintln(w, "    return 204;")
 		fmt.Fprintln(w, "}")
 	}
 	// nginx answers the path without the slash at the end of an exact
@@ -443,6 +459,7 @@ func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
 		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Host $host;")
 		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Proto $scheme;")
 		fmt.Fprintln(w, "    proxy_buffering off;")
+		fmt.Fprintln(w, "    proxy_cache off;") // a trap's answer is made for one client
 		if app != "" {
 			fmt.Fprintln(w, "    proxy_connect_timeout 250ms;")
 			fmt.Fprintln(w, "    error_page 502 504 = @baitwire_away;")
@@ -474,8 +491,10 @@ func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
 	}
 }
 
-// tapLocation is the name of the location that sends the copies.
-const tapLocation = "baitwire-tap"
+// tapLocation is the name of the location that sends the copies. The
+// server's own rewrite rules see it as a path: the dot has it pass for a
+// file with those that add a slash to every other path.
+const tapLocation = "baitwire.tap"
 
 func caddyEdge(w io.Writer, made, to, app string, paths []string) {
 	lines := []string{

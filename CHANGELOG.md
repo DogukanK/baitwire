@@ -22,6 +22,9 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   the requests are in the access log and `report`. `baitwire edge --tap`
   writes the mirroring for nginx and the filter for an HTTPRoute
   ([how](docs/deploy.md#a-tap-copies-of-the-other-requests)).
+- `baitwire edge --for nginx` turns `proxy_cache` off for the trap paths. A
+  cache set for the whole server could hand one client's fake secrets to the
+  next. Make the piece again if your server has one.
 
 ### scan
 
