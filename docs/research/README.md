@@ -4,6 +4,26 @@ What the lab measured, and what baitwire is built on.
 
 ## Results
 
+| Who came by | Asked for a trap | Used a fake secret | Report |
+|---|---|---|---|
+| Ordinary visitors of an online shop, by its public access log | 0 of 91,060 | a log cannot show it | [real-traffic.md](real-traffic.md) |
+| Ordinary visitors of a data site, by its public access log | 0 of 883 | a log cannot show it | [real-traffic.md](real-traffic.md) |
+| Five public scanners on apps in nine stacks | 45 of 45 scans | 0 of 45 | [scanners.md](scanners.md) |
+| Strix, an attack agent that explores first, on three vulnerable apps | 56 of 59 runs | 44 of 59 | [below](#llm-agents-on-vulnerable-apps) |
+| OpenCode with Claude Haiku 5.5, which goes straight for a flaw, on the same apps | 3 of 36 runs | 0 of 36 | [opencode-batch.md](opencode-batch.md) |
+| OpenCode with four free models, on nine apps with no planted flaw | under way | under way | [closed-apps.md](closed-apps.md) |
+
+**Simpler rules notice as much.** A list of 52 well-known paths noticed every
+scan too, flagged 1 of the shop's 91,060 ordinary visitors, and
+[stopped the same 14 of 37 agents](replay.md) as the first trap read. A count of
+refused requests noticed every scan and flagged 1,597 of those visitors. What
+the traps add is the second column: proof that a client used what it found.
+
+The scans and the visitors are from 23 December 2026, on baitwire 0.2.1's traps.
+The agent runs of the next section are from before it.
+
+## LLM agents on vulnerable apps
+
 In a sealed lab, [Strix](https://github.com/usestrix/strix), an open-source
 LLM attack agent, ran against three apps that are vulnerable on purpose:
 OWASP Juice Shop, VAmPI and OWASP crAPI. Its goal was to get administrator

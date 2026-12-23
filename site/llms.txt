@@ -26,9 +26,14 @@ baitwire demo
 
 ## Results so far
 
-baitwire is a research prototype. In a sealed lab, Strix, an open-source LLM attack agent that explores before it attacks, went for admin access to three deliberately vulnerable apps (OWASP Juice Shop, VAmPI, crAPI). 56 of 59 Strix agents read a trap, 42 of them within 20 seconds of their first request. Agents told nothing about traps mostly used what they found and were confirmed (Claude Haiku 5.5: 26 of 32; DeepSeek V4.1 Flash: 9 of 9).
+baitwire is a research prototype. What was measured:
 
-A second agent, OpenCode, which goes straight at an app it already knows, hardly touched the traps: with the same Haiku model, 3 of 36 runs read one and none was confirmed. Replayed on the recorded runs, blocking at the first trap read stopped the same agents as a plain list of 52 well-known paths; what baitwire adds is proof that a client used a fake secret it was given. These are small samples on well-known apps, so they are signs, not measured effects: [research results](https://baitwire.kurnaz.dev/docs/research/).
+- Ordinary visitors: 0 of 91,060 in the public access log of an online shop asked for a path that is a trap. A list of 52 well-known paths would have flagged 1, a count of refused requests (404, 403, 400) 1,597.
+- Public scanners (Nuclei, ffuf, feroxbuster, Nikto, ZAP) on apps in nine stacks: 45 of 45 scans raised an alert, none was confirmed.
+- Strix, an LLM attack agent that explores first, on three deliberately vulnerable apps: 56 of 59 runs read a trap, 44 of 59 used a fake secret and were confirmed.
+- OpenCode with Claude Haiku 5.5, an agent that goes straight for a flaw it knows, on the same apps: 3 of 36 runs read a trap, none was confirmed.
+
+Replayed on recorded runs, blocking at the first trap read stopped the same agents as a plain list of 52 paths. What baitwire adds is proof that a client used a fake secret it was given. The agent runs are small samples: [research results](https://baitwire.kurnaz.dev/docs/research/).
 
 ## Documentation
 

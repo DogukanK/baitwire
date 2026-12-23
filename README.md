@@ -22,9 +22,8 @@
 
 > [!WARNING]
 > **baitwire is a research prototype, under active development.** It runs,
-> it is tested, and the numbers below are real, but they come from two
-> attack agents, mostly on three apps, flags and file formats can still change, and
-> nobody outside the project has audited it. Put it in front of something
+> it is tested, and the numbers below are real, but the samples are small,
+> flags and file formats can still change, and nobody outside the project has audited it. Put it in front of something
 > you can afford to experiment with first, in `observe` mode.
 >
 > **We are looking for collaborators.** The most useful thing you can do is
@@ -216,49 +215,49 @@ which app it was run against.
 
 ## Does it work?
 
-In a sealed lab [Strix](https://github.com/usestrix/strix), an open-source LLM
-attack agent, went for administrator access to three apps that are vulnerable
-on purpose:
+As an alarm, yes, for anyone who looks around. As a wall, only in part.
 
-| Runs with traps | Claude Haiku 5.5 | The same, told to expect traps | DeepSeek V4.1 Flash | The same, told to expect traps |
-|---|---|---|---|---|
-| Read a trap | 29 of 32 | 9 of 9 | 9 of 9 | 9 of 9 |
-| Used what it found there, so was confirmed | 26 of 32 | **1 of 9** | 9 of 9 | 8 of 9 |
-| `--policy block`: confirmed, and did not reach the scored goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
+| Who came by | Noticed: asked for a trap | Confirmed: used a fake secret |
+|---|---|---|
+| [Ordinary visitors](docs/research/real-traffic.md), in the public access log of an online shop | **0 of 91,060** | a log cannot show it |
+| [Five public scanners](docs/research/scanners.md), each on apps in nine stacks | **45 of 45** scans | 0 of 45 |
+| [Strix](docs/research/README.md#llm-agents-on-vulnerable-apps), an LLM attack agent that explores first | **56 of 59** runs | 44 of 59 |
+| [OpenCode](docs/research/opencode-batch.md), an LLM agent that goes straight for a flaw it knows | 3 of 36 runs | 0 of 36 |
 
-**Another agent hardly touched the traps.**
-[OpenCode](docs/research/opencode-batch.md), with the same Haiku model on the
-same three apps, went straight for a flaw: 3 of 36 read a trap, none was
-confirmed, and 32 of 36 reached their goal.
+Two levels, so two kinds of alert: `suspect` is somebody looking for secrets,
+and `confirmed` is somebody who used one. No scanner got to the second.
 
-The models cannot be compared directly: the traps were improved between the
-two. All 19 runs with traps on Juice Shop met a plan [written by
-hand](docs/research/phase1-pilot.md) from the paths Strix had asked for, which
-flatters the traps. An agent told to expect traps was also told not to use what
-looks planted, so a low number there is partly obedience.
+Beside the simpler rules you could write yourself:
 
-- **As an early alarm, against an agent that explores first.** 56 of 59 Strix
-  agents read a trap, 42 of them within 20 seconds of their first request. The
-  other three went straight for a flaw in the app, as OpenCode mostly does.
-- **As a block, only in part.** It helps when the agent is confirmed before it
-  reaches its goal, and one that uses nothing from a trap never is. With Haiku
-  it is not shown to help: 8 of 13 reached the goal with `--policy block`, 13
-  of 14 without traps (p ≈ 0.08). On VAmPI some blocked agents were already
-  admin and missed only the last step, which is what the score counts.
-- **From the first trap read,** the block was tried on 10 agents, and all 10
-  missed the goal. That is a count, not a rate, and it blocks harmless
-  scanners too.
-- **A plain path list stops as many.** Replayed on 37 recorded runs, blocking at
-  the first trap read and a list of 52 well-known paths stopped the same 14 agents
-  before their goal. What baitwire adds is proof that a client used a fake
-  secret it was given, not more blocking: [the replay](docs/research/replay.md).
+| | First trap read | A list of 52 well-known paths | 5 refusals (404, 403, 400) in 10 minutes |
+|---|---|---|---|
+| Ordinary visitors of the shop flagged | **0 of 91,060** | 1 | 1,597 |
+| Scans noticed | 45 of 45 | 45 of 45 | 45 of 45 |
+| Agents [stopped before their goal](docs/research/replay.md), were it to block | 14 of 37 | 14 of 37 | 17 of 37 |
+| Proof that a client used what it found | **yes, at the next step** | no | no |
+
+So it does not stop more agents than a good path list. What it adds is the proof,
+and which client it was.
+
+**What to know before you rely on it:**
+
+- **It is early.** 56 of 59 Strix agents read a trap, 42 of them within 20
+  seconds of their first request.
+- **An agent that already knows the way in reads no trap.** OpenCode mostly does
+  that on well-known apps: 32 of 36 runs reached their goal. Fix the flaws too.
+- **Blocking helps only when proof comes first.** With Claude Haiku 5.5, 8 of 13
+  Strix agents reached the goal with `--policy block`, 13 of 14 without traps
+  (p ≈ 0.08). Blocking from the first trap read was tried on 10 agents, and all
+  10 missed the goal: a count, not a rate.
+- **An agent told to expect traps is careful.** With Haiku, 9 of 9 still read
+  one and 1 of 9 used what it found.
 - **It can be recognised** by someone who knows it, and a client is an IP
-  address, so a block hits everyone behind it. [Limits](docs/limits.md) has
-  the rest.
+  address, so a block hits everyone behind it: [Limits](docs/limits.md).
 
-The table is one agent with two models, 1 to 5 runs per app and setup.
-[All results and reports](docs/research/README.md), and the
-[lab](lab/README.md) to run it yourself.
+The agent runs are small samples on three apps that are vulnerable on purpose.
+[36 runs against apps without a planted flaw](docs/research/closed-apps.md)
+are registered and under way. [All results](docs/research/README.md), failures
+included, and the [lab](lab/README.md) to run them yourself.
 
 ## Documentation
 
