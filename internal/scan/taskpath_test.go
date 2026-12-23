@@ -84,14 +84,15 @@ func TestAPackageThatServesADocumentCounts(t *testing.T) {
 	}
 }
 
-// The admin routes stand beside the API the app has, also below a service's
-// name, and never where a route of the app answers.
+// The admin routes stand beside the API the app has, never where a route of
+// the app answers, and never below a service's name: the API document names
+// them to whoever asks, and the app may keep that name to itself.
 func TestTheAdminRoutesAreBesideTheAPI(t *testing.T) {
 	for _, c := range []struct {
 		routes, mounts []string
 		admin, users   string
 	}{
-		{[]string{"/identity/api/v2/user/login", "/identity/api/v2/user/dashboard", "/identity/api/auth/signup"}, nil, "/identity/api/v2/admin", "/identity/api/v2/admin/users"},
+		{[]string{"/identity/api/v2/user/login", "/identity/api/v2/user/dashboard", "/identity/api/auth/signup"}, nil, "/api/admin", "/api/admin/users"},
 		{[]string{"/api/v1/orders", "/api/v1/orders/{id}"}, nil, "/api/v1/admin", "/api/v1/admin/users"},
 		{nil, []string{"/api/v2"}, "/api/v2/admin", "/api/v2/admin/users"},
 		{[]string{"/api/v1/orders", "/api/v1/admin"}, nil, "", "/api/v1/admin/users"},
