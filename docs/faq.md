@@ -49,7 +49,8 @@ No. It reads files and writes two, and makes no network connection. It never
 opens a real `.env`: it takes the setting names from example files and code.
 
 **Can I use it without the source, or with a stack it does not know?**
-Yes: `--stack generic`. The traps are then less like your app's own files.
+Yes: `baitwire init --no-source` for the first, `--stack generic` for the
+second. The traps are then less like your app's own files.
 
 **Will it hurt search ranking?**
 Nothing links to the traps, and `robots.txt` asks crawlers to stay out of

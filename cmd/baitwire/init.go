@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -43,6 +44,8 @@ type setup struct {
 	hookFile   string // the file that holds the address alerts are sent to, if one was given
 	hookFormat string // its format, where the address does not say
 	hookAll    bool   // every alert goes there, not only confirmations and a daily count
+	proxy      string // what passes requests to baitwire on this machine: no, nginx, caddy or other
+	given      answers
 
 	// For play alone. The demo sets them: its app is the built-in one, and
 	// its copy of the proxy writes the two logs that report then reads.
@@ -50,6 +53,16 @@ type setup struct {
 	alertsTo io.Writer // the copy's alert log, besides the lines play keeps in memory
 	accessTo io.Writer // the copy's access log
 }
+
+// answers are what init's flags said: a question whose answer is here is
+// not asked. "" is no answer.
+type answers struct {
+	dir, stack, public, upstream, endpoint, proxy string
+	noSource                                      bool
+}
+
+// proxies are the answers to what passes requests to baitwire.
+var proxies = []string{"no", "nginx", "caddy", "other"}
 
 // adminAddr is where init has serve's admin listener, as the docs do.
 const adminAddr = "127.0.0.1:9091"
@@ -63,16 +76,63 @@ const adminAddr = "127.0.0.1:9091"
 // its default, and nothing is started.
 func initCmd(args []string, in io.Reader, stdout io.Writer) error {
 	fs := flags("init")
+	var a answers
+	fs.StringVar(&a.dir, "dir", "", "your app's source directory")
+	fs.BoolVar(&a.noSource, "no-source", false, "you have only the app's URL and not its source: the generic profile's traps, with no setting names of your app in them")
+	fs.StringVar(&a.stack, "stack", "", "the profile, as scan's --stack: "+strings.Join(scan.Stacks(), ", "))
+	fs.StringVar(&a.public, "public-url", "", "URL clients reach the app at, such as https://shop.example")
+	fs.StringVar(&a.upstream, "upstream", "", "where the app is running now, such as http://127.0.0.1:3000")
+	fs.StringVar(&a.endpoint, "endpoint", "", "the path of the locked endpoint, as scan's --endpoint")
+	fs.StringVar(&a.proxy, "behind-proxy", "", "what passes requests to baitwire on this machine: no, nginx, caddy or other. For all but no, serve runs with --trusted-proxies, so that each visitor is a client of its own")
+	yes := fs.Bool("yes", false, "ask nothing: every question without a flag takes its default, as with no keyboard. Nothing is started")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	return guide(newTerm(in, stdout))
+	if err := a.check(); err != nil {
+		return err
+	}
+	t := newTerm(in, stdout)
+	if *yes {
+		t.eof, t.live = true, false
+	}
+	return guide(t, a)
+}
+
+// check refuses an answer that a question would have refused, before
+// anything is read or written.
+func (a *answers) check() (err error) {
+	if a.noSource && a.dir != "" {
+		return errors.New("--dir names the app's source and --no-source says there is none: give one of them")
+	}
+	if a.noSource && a.stack != "" && a.stack != "generic" {
+		return errors.New("--no-source takes the generic profile: a stack's own traps are made from its source")
+	}
+	if a.stack != "" && !slices.Contains(scan.Stacks(), a.stack) {
+		return fmt.Errorf("--stack: no profile %q, there are %s", a.stack, strings.Join(scan.Stacks(), ", "))
+	}
+	if a.public, err = siteURL(a.public); err != nil {
+		return fmt.Errorf("--public-url: %w", err)
+	}
+	if a.upstream != "" {
+		if _, err := upstreamURL(a.upstream); err != nil {
+			return err
+		}
+	}
+	if a.endpoint != "" {
+		if err := scan.ValidEndpoint(a.endpoint); err != nil {
+			return fmt.Errorf("--endpoint: %w", err)
+		}
+	}
+	if a.proxy != "" && !slices.Contains(proxies, a.proxy) {
+		return fmt.Errorf("--behind-proxy is one of %s, got %q", strings.Join(proxies, ", "), a.proxy)
+	}
+	return nil
 }
 
 // guide takes the steps in turn. Someone at a keyboard who ends the input
 // (Ctrl-D) means to stop, so init stops there and writes nothing more; a
 // pipe that runs dry means to take the defaults.
-func guide(t *term) (err error) {
+func guide(t *term, given answers) (err error) {
 	defer func() {
 		if r := recover(); r == (stopped{}) {
 			err = errors.New("init stopped where the input ended; run it again to go on")
@@ -80,7 +140,7 @@ func guide(t *term) (err error) {
 			panic(r)
 		}
 	}()
-	s := &setup{t: t}
+	s := &setup{t: t, given: given}
 	t.banner()
 	for _, step := range []func() error{s.app, s.traps, s.check, s.mode, s.rehearse, s.finish} {
 		if err := step(); err != nil {
@@ -97,73 +157,150 @@ func (s *setup) app() error {
 	t.why("I read the app's source for its stack, its routes and the names of its settings.",
 		"I run none of its code, open no .env and send nothing anywhere.")
 
-	def, hinted := ".", map[string]bool{}
-	if stacks, apps := scan.Detect("."); len(stacks) == 0 && len(apps) > 0 {
-		def, hinted["."] = filepath.FromSlash(apps[0].Dir), true
-		t.say("  No app at the top of this directory, but below it: %s.", held(apps))
-	}
-	var stack string
-	for {
-		s.dir = t.ask("Your app's source directory", def)
-		if fi, err := os.Stat(s.dir); err != nil || !fi.IsDir() {
-			t.warn("%s is not a directory.", s.dir)
-			if t.eof {
-				return fmt.Errorf("%s is not a directory", s.dir)
-			}
-			continue
-		}
-		stacks, apps := scan.Detect(s.dir)
-		if len(stacks) == 0 && len(apps) > 0 && !hinted[s.dir] { // say it once; a second answer of the same directory stands
-			def, hinted[s.dir] = filepath.Join(s.dir, filepath.FromSlash(apps[0].Dir)), true
-			t.say("  %s holds no app at its top, but below it: %s.", s.dir, held(apps))
-			continue
-		}
-		switch len(stacks) {
-		case 1:
-		case 0:
-			t.warn("I could not read the project's stack: no package.json, go.mod, requirements.txt,")
-			t.say("    pyproject.toml, pom.xml, Gemfile, composer.json or .csproj here names a framework I know.")
-			stack = s.stack("generic")
-		default:
-			t.warn("%s all show in the dependencies here.", strings.Join(stacks, " and "))
-			stack = s.stack(stacks[0])
-		}
-		break
-	}
-	p, err := scan.Inspect(s.dir, stack)
+	stack, err := s.source()
 	if err != nil {
 		return err
 	}
-	s.p = p
-	found := fmt.Sprintf("%d setting names, %d routes", len(p.Env), len(p.Routes))
-	if p.HasSpec {
-		found += ", an OpenAPI file"
-	}
-	t.done("Read it as a %s app: %s.", p.Stack, found)
-	if p.Partial {
-		t.note("the walk stopped at its file limit, so some routes and settings were not read; name the app's own folder.")
-	}
-	if len(p.Unread) > 0 {
-		t.note("scan could not open %s, so routes and settings there were not read.", strings.Join(p.Unread, ", "))
-	}
-	if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 {
-		t.note("the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app.", p.Routes[i])
+	if stack != "" {
+		var p *scan.Project
+		if err := t.wait("reading "+s.dir, func() (err error) {
+			p, err = scan.Inspect(s.dir, stack)
+			return err
+		}); err != nil {
+			return err
+		}
+		if p.Partial {
+			return fmt.Errorf("%s has more files than I read, so a trap could sit on a route I did not see. Run init again with --dir and the app's own folder in it, or make the plan with baitwire scan --allow-partial", s.dir)
+		}
+		s.p = p
+		found := fmt.Sprintf("%d setting names, %d routes", len(p.Env), len(p.Routes))
+		if p.HasSpec {
+			found += ", an OpenAPI file"
+		}
+		t.done("Read it as a %s app: %s.", p.Stack, found)
+		if len(p.Unread) > 0 {
+			t.note("scan could not open %s, so routes and settings there were not read.", strings.Join(p.Unread, ", "))
+		}
+		if noRoutes(p) {
+			t.note("I found none of the app's routes, so only the check in step 3 can tell whether a trap sits on one.")
+		}
+		if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 {
+			t.note("the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app.", p.Routes[i])
+		}
+	} else {
+		t.done("Going by the app's address alone, with the generic profile, which fits any app.")
+		t.note("the traps name no setting of your app's, and I know none of its routes: the check in step 3 tells whether a trap sits on one.")
 	}
 
-	t.say("")
-	t.say("  With the address your users type, the fake files name your real site, not localhost.")
-	for {
+	site := s.given.public
+	if site == "" {
+		t.say("")
+		t.say("  With the address your users type, the fake files name your real site, not localhost.")
+	}
+	for site == "" {
 		a := t.ask("Public URL of the app, such as https://shop.example (Enter skips)", "")
 		if a == "" {
 			break
 		}
-		if u, err := upstreamURL(a); err == nil {
-			s.public, p.PublicURL = u, a
-			break
+		if site, err = siteURL(a); err != nil {
+			t.warn("%v.", err)
 		}
-		t.warn("%q is not a URL such as https://shop.example.", a)
 	}
+	if site != "" {
+		if s.public, err = upstreamURL(site); err != nil {
+			return err
+		}
+	}
+	if s.p == nil {
+		host := ""
+		if s.public != nil {
+			host = s.public.Hostname()
+		}
+		s.p = scan.NoSource(host)
+	}
+	s.p.PublicURL, s.p.Endpoint = site, s.given.endpoint
 	return nil
+}
+
+// source finds the app's source directory, s.dir, and the profile to read
+// it with. That is "" for an app known by its URL alone.
+func (s *setup) source() (stack string, err error) {
+	t := s.t
+	if s.given.noSource {
+		return "", nil
+	}
+	const noSource = "init was run where there is no source. Give it your app's folder with --dir, or run it with --no-source if you have only the app's URL"
+	def, hinted := ".", map[string]bool{}
+	if s.given.dir == "" {
+		stacks, framework, apps := scan.Detect(".")
+		if len(stacks) == 0 && framework == "" && len(apps) > 0 {
+			def, hinted["."] = filepath.FromSlash(apps[0].Dir), true
+			t.say("  No app at the top of this directory, but below it: %s.", held(apps))
+		} else if len(stacks) == 0 && framework == "" && !scan.HasSource(".") {
+			def = "" // an empty folder, made for init's own files as the docs say
+			t.say("  This folder holds no source, which is right for the files I write. Name your app's.")
+		}
+	}
+	if s.given.dir == "" {
+		t.say("  If you have only the app's URL and not its source, answer url.")
+	}
+	for {
+		if s.dir = s.given.dir; s.dir == "" {
+			s.dir = t.ask("Your app's source directory", def)
+		}
+		if s.dir == "" {
+			if t.eof {
+				return "", errors.New(noSource)
+			}
+			t.warn("There is no source here to read. Give the folder your app is in, such as ~/src/myapp, or url.")
+			continue
+		}
+		if s.given.dir == "" && strings.EqualFold(s.dir, "url") { // a folder of that name is ./url
+			return "", nil
+		}
+		if rest, ok := strings.CutPrefix(s.dir, "~/"); ok { // no shell read the answer
+			if home, err := os.UserHomeDir(); err == nil {
+				s.dir = filepath.Join(home, rest)
+			}
+		}
+		if fi, err := os.Stat(s.dir); err != nil || !fi.IsDir() {
+			t.warn("%s is not a directory.", s.dir)
+			if t.eof || s.given.dir != "" {
+				return "", fmt.Errorf("%s is not a directory", s.dir)
+			}
+			continue
+		}
+		if s.given.stack != "" {
+			return s.given.stack, nil
+		}
+		stacks, framework, apps := scan.Detect(s.dir)
+		if len(stacks) == 0 && len(apps) > 0 && !hinted[s.dir] { // say it once; a second answer of the same directory stands
+			hinted[s.dir] = true
+			if s.given.dir == "" {
+				t.say("  %s holds no app I have a profile for at its top, but below it: %s.", s.dir, held(apps))
+				if def = filepath.Join(s.dir, filepath.FromSlash(apps[0].Dir)); framework != "" {
+					def = s.dir
+				}
+				continue
+			} else if framework == "" {
+				return "", fmt.Errorf("%s holds no app at its top, but below it: %s. Name the one baitwire stands in front of with --dir, or give --stack generic", s.dir, held(apps))
+			}
+		}
+		switch {
+		case len(stacks) == 1:
+			return stacks[0], nil
+		case len(stacks) > 1:
+			t.warn("%s all show in the dependencies here.", strings.Join(stacks, " and "))
+			return s.stack(stacks[0]), nil
+		case framework != "":
+			t.say("  This looks like %s, which has no profile of its own yet: I take generic, which fits any app.", framework)
+			return "generic", nil
+		}
+		t.warn("I could not read the project's stack: no package.json, go.mod, requirements.txt,")
+		t.say("    pyproject.toml, setup.py, pom.xml, Gemfile, composer.json or .csproj here names a")
+		t.say("    framework I know.")
+		return s.stack("generic"), nil
+	}
 }
 
 // stack asks for a profile by name.
@@ -181,10 +318,16 @@ func (s *setup) stack(def string) string {
 	}
 }
 
+// held lists the apps below a folder in a line, some of them where there
+// are many.
 func held(apps []scan.App) string {
+	const most = 12
 	var out []string
-	for _, a := range apps {
-		out = append(out, a.Dir+" ("+a.Stack+")")
+	for _, a := range apps[:min(len(apps), most)] {
+		out = append(out, a.Dir+" ("+cmp.Or(a.Framework, a.Stack)+")")
+	}
+	if more := len(apps) - most; more > 0 {
+		out = append(out, fmt.Sprintf("and %d more", more))
 	}
 	return strings.Join(out, ", ")
 }
@@ -199,6 +342,11 @@ func (s *setup) traps() error {
 	raw, err := scan.Propose(s.p)
 	if err != nil {
 		return err
+	}
+	if s.p.Clash != "" {
+		if raw, err = s.moveEndpoint(raw); err != nil {
+			return err
+		}
 	}
 	reuse := false
 	s.planFile = t.ask("Write the trap plan to", "baitwire-plan.json")
@@ -240,11 +388,14 @@ func (s *setup) traps() error {
 	}
 	for {
 		s.secretFile = t.ask("Write the deployment secret to", "baitwire-secret")
-		_, err := guard.LoadSecret(s.secretFile)
-		if err == nil || errors.Is(err, os.ErrNotExist) {
+		err := outputs(s.planFile, s.secretFile)
+		if err != nil {
+			t.warn("%v.", err)
+		} else if _, err = guard.LoadSecret(s.secretFile); err == nil || errors.Is(err, os.ErrNotExist) {
 			break
+		} else {
+			t.warn("%s is there and serve would not take it: %v", s.secretFile, err)
 		}
-		t.warn("%s is there and serve would not take it: %v", s.secretFile, err)
 		if t.eof {
 			return err
 		}
@@ -302,6 +453,30 @@ func (s *setup) traps() error {
 		t.note("it is inside the git work tree at %s; make sure .gitignore covers %s.", tree, s.secretFile)
 	}
 	return nil
+}
+
+// moveEndpoint asks where the locked endpoint should go when the app may
+// answer at each place scan tried, or at the one --endpoint named.
+func (s *setup) moveEndpoint(raw []byte) ([]byte, error) {
+	t := s.t
+	t.warn("The locked endpoint, a made-up internal API, may stand where your app answers: %s.", s.p.Clash)
+	t.say("    The check in step 3 tells. If you know a free path beside your API, give it here.")
+	for {
+		a := t.ask("Its path, such as /api/ops/export (Enter leaves it)", "")
+		if a == "" {
+			return raw, nil
+		}
+		if err := scan.ValidEndpoint(a); err != nil {
+			t.warn("%v.", err)
+			continue
+		}
+		s.p.Endpoint = a
+		var err error
+		if raw, err = scan.Propose(s.p); err != nil || s.p.Clash == "" {
+			return raw, err
+		}
+		t.warn("The app may answer there too: %s.", s.p.Clash)
+	}
 }
 
 // unused is name, or name with the first number that makes it a file that
@@ -380,7 +555,14 @@ func (s *setup) check() error {
 	t.step(3, "Check against the running app")
 	t.why("A trap must not sit on a path your app serves itself. I ask the app for each trap",
 		"path and for a made-up path beside it, and compare the two answers.")
-	for def := "http://127.0.0.1:" + port(s.p); ; {
+	if s.given.upstream != "" {
+		u, err := upstreamURL(s.given.upstream)
+		if err != nil {
+			return err
+		}
+		s.upstream = u
+	}
+	for def := "http://127.0.0.1:" + port(s.p); s.upstream == nil; {
 		a := t.ask("Where the app is running now, as a URL", def)
 		u, err := upstreamURL(a)
 		if err == nil {
@@ -441,6 +623,10 @@ func (s *setup) check() error {
 
 	// A finding names its path after "trap" or "robots entry", before a colon.
 	clashes, judged := 0, map[int]bool{}
+	unseen := map[string]bool{} // where a page of the app's would not show
+	for _, h := range hidden {
+		unseen[h] = true
+	}
 	verdict := func(gate, path string) string {
 		for i, f := range found {
 			if _, detail, ok := strings.Cut(f.Detail, " "+path+": "); ok && f.Gate == gate {
@@ -448,6 +634,9 @@ func (s *setup) check() error {
 				clashes++
 				return t.paint(red, "CLASH") + ": " + detail
 			}
+		}
+		if unseen[path] {
+			return t.paint(yellow, "could not judge")
 		}
 		return t.paint(green, "free")
 	}
@@ -471,6 +660,10 @@ func (s *setup) check() error {
 	if v := check.Unnamed(s.plan); s.public != nil && v != "" {
 		t.note("a trap file says %s, though you gave a public URL; it was written before you did. Replace the plan to have it name the site.", v)
 	}
+	if clashes == 0 && len(hidden) > 0 {
+		t.warn("I could not judge %d of the %d paths, so they are not known to be free.", len(hidden), paths)
+		return nil
+	}
 	if clashes == 0 {
 		t.done("All %d paths are free: the app serves none of them itself.", paths)
 		return nil
@@ -484,14 +677,25 @@ func (s *setup) check() error {
 	return nil
 }
 
-// port is the port the app's own settings name, or the usual 3000.
+// port is the port the app's own settings name, or the one its stack
+// listens on where nobody says.
 func port(p *scan.Project) string {
-	for _, v := range p.Env {
-		if n, err := strconv.Atoi(v.Example); v.Name == "PORT" && err == nil && n > 0 && n < 65536 {
-			return v.Example
+	for _, name := range []string{"PORT", "APP_PORT", "API_PORT", "SERVER_PORT", "HTTP_PORT", "WEB_PORT"} { // PORT first: hosts set that one
+		for _, v := range p.Env {
+			if n, err := strconv.Atoi(v.Example); v.Name == name && err == nil && n > 0 && n < 65536 {
+				return v.Example
+			}
 		}
 	}
-	return "3000"
+	switch p.Stack {
+	case "python-django", "python-fastapi", "php-laravel":
+		return "8000"
+	case "python-flask":
+		return "5000"
+	case "java-spring", "dotnet-aspnet", "go-http":
+		return "8080"
+	}
+	return "3000" // Express, Fastify, Next.js, Rails
 }
 
 // reach tells whether anything takes a connection at u, and if not, why
@@ -543,6 +747,17 @@ func (s *setup) mode() error {
 			t.say("    your web server: %s", docsPage("deploy"))
 		}
 		break
+	}
+
+	if s.proxy = s.given.proxy; s.proxy == "" {
+		t.say("")
+		t.say("  Behind a web server on this machine, every request comes from that server. baitwire")
+		t.say("  must know it, to tell one visitor from another.")
+		s.proxy = t.pick("Does nginx, Caddy or another proxy on this machine pass requests to baitwire?", "no", proxies...)
+	}
+	if s.proxy == "no" {
+		t.say("    If you put one in front later, run serve with --trusted-proxies: without it all")
+		t.say("    visitors are one client, and block would cut them all off.")
 	}
 
 	// Asked, not assumed: it has no password. The other way to clear a
@@ -688,7 +903,53 @@ func (s *setup) serveArgs() []string {
 	if s.public != nil {
 		args = append(args, "--public-url", s.public.String())
 	}
+	if s.proxy != "" && s.proxy != "no" {
+		args = append(args, "--trusted-proxies", s.proxyAddr())
+	}
 	return args
+}
+
+// proxyAddr is the address a proxy on this machine connects from: the
+// loopback one of the kind baitwire listens on.
+func (s *setup) proxyAddr() string {
+	host, _, _ := net.SplitHostPort(s.listen)
+	if a, err := netip.ParseAddr(host); err == nil && a.Is6() && a.IsLoopback() {
+		return "::1"
+	}
+	return "127.0.0.1"
+}
+
+// front prints what the proxy in front needs in its own configuration.
+func (s *setup) front() {
+	t := s.t
+	host, port, _ := net.SplitHostPort(s.listen)
+	if a, err := netip.ParseAddr(host); host == "" || err == nil && a.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	to, site := net.JoinHostPort(host, port), "shop.example"
+	if s.public != nil {
+		site = s.public.Host
+	}
+	var lines []string
+	switch s.proxy {
+	case "nginx":
+		t.say("  In nginx, the location that passed requests to your app now passes them to baitwire:")
+		lines = []string{"location / {", "    proxy_pass http://" + to + ";", "    proxy_set_header Host $host;", "    proxy_set_header X-Forwarded-For $remote_addr;",
+			"    proxy_set_header X-Forwarded-Host $host;", "    proxy_set_header X-Forwarded-Proto $scheme;", "    proxy_buffering off;", "}"}
+	case "caddy":
+		t.say("  In your Caddyfile, the site now passes requests to baitwire:")
+		lines = []string{site + " {", "    reverse_proxy " + to, "}"}
+	case "other":
+		t.say("  Have your proxy pass requests to http://%s, and set these headers itself on each:", to)
+		lines = []string{"X-Forwarded-For    the visitor's address", "X-Forwarded-Host   the host the visitor asked for", "X-Forwarded-Proto  http or https, as the visitor came"}
+	default:
+		return
+	}
+	for _, l := range lines {
+		t.say("    %s", l)
+	}
+	t.say("  More on it, as with a CDN in front: %s", docsPage("deploy"))
+	t.say("")
 }
 
 // finish writes the script that starts the proxy, says what there is now
@@ -738,6 +999,7 @@ func (s *setup) finish() error {
 	}
 
 	t.say("")
+	s.front()
 	t.say("  %s", t.paint(bold, "What you have"))
 	have := [][2]string{
 		{s.planFile, "the traps: readable, reviewable, no secret in it"},

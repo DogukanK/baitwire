@@ -63,6 +63,9 @@ func (in *inspection) npm() {
 
 // nodeDefaults reads the settings process.env gives a default.
 func (in *inspection) nodeDefaults(text string) {
+	if !has(text, "process.env") {
+		return
+	}
 	for _, m := range reNodeSwitch.FindAllStringSubmatch(text, -1) {
 		in.settings = append(in.settings, Var{m[1], map[string]string{"true": "false", "false": "true"}[m[2]]}) // as the app takes it unset, which equals neither: MAIL_IGNORE_TLS and MAIL_REQUIRE_TLS are not both on
 	}
@@ -92,18 +95,26 @@ func (in *inspection) expressSource(path, text string) {
 	if in.fastifyAutoload { // routes are under the folders their files are in
 		under = autoloaded(in.dir, path)
 	}
-	for _, m := range reExpress.FindAllStringSubmatch(text, -1) {
-		in.route(under + m[1])
+	paths := opensPath(text)
+	if paths {
+		for _, m := range reExpress.FindAllStringSubmatch(text, -1) {
+			in.route(under + m[1])
+		}
 	}
 	if strings.Contains(text, "@fastify/env") {
 		for _, m := range reFastifyEnv.FindAllStringSubmatch(text, -1) {
 			in.settings = append(in.settings, Var{m[1], first(reDefault, m[2])})
 		}
 	}
-	for _, m := range reMount.FindAllStringSubmatch(text, -1) {
-		if !strings.Contains(strings.ToLower(m[2]), "static") { // a static directory is not where the API lives
-			in.mount(m[1])
+	if paths && has(text, ".use(") {
+		for _, m := range reMount.FindAllStringSubmatch(text, -1) {
+			if !strings.Contains(strings.ToLower(m[2]), "static") { // a static directory is not where the API lives
+				in.mount(m[1])
+			}
 		}
+	}
+	if !has(text, ".register(") {
+		return
 	}
 	for _, m := range reRegister.FindAllStringSubmatch(text, -1) {
 		if !strings.Contains(strings.ToLower(m[1]), "static") {
@@ -143,7 +154,7 @@ type nestApp struct {
 type nestRoute struct{ version, path string }
 
 func (in *inspection) nestSource(text string) {
-	for _, c := range classes(text) {
+	for _, c := range classesWith(text, "@Controller") {
 		if m := reNestCtrl.FindStringSubmatch(c.above); m != nil {
 			version := first(reNestVersion, m[0])
 			for _, r := range reNestRoute.FindAllStringSubmatch(c.body, -1) {
@@ -152,6 +163,9 @@ func (in *inspection) nestSource(text string) {
 		}
 	}
 	in.nest.uri = in.nest.uri || strings.Contains(text, "VersioningType.URI")
+	if !has(text, ".setGlobalPrefix(") {
+		return
+	}
 	if m := reNestPrefix.FindStringSubmatch(text); m != nil {
 		in.nest.prefix = m[1]
 	} else if lit, expr, ok := nestPrefixArg(text); ok {

@@ -1092,7 +1092,8 @@ place. Two commands notice, and `deploy/ci` runs both:
   [What it tells and what it cannot](reference/commands.md#when-the-app-moves).
 - `baitwire check --plan PLAN --upstream URL --strict` asks a running copy
   of the app, such as a preview deploy, and finds what the source does not
-  show.
+  show. Without `--strict` too it ends with status 3 when it could judge no
+  path at all.
 
 ```sh
 sh deploy/ci/plan-check.sh baitwire-plan.json                              # the source alone

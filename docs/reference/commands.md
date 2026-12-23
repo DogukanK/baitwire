@@ -11,10 +11,11 @@ baitwire serve --upstream URL [--listen ADDR] [--access-log PATH [--log-query-va
                 [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
                 [--allow CIDRS] [--allow-file FILE]
                 [--ipv6-prefix BITS] [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
-baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict]
+baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict | --allow-unjudged]
 baitwire scan --dir PROJECT [--plan-out FILE] [--secret-out FILE] [--stack PROFILE] [--add FILE]...
-              [--public-url URL] [--against PLAN]
-baitwire init
+              [--public-url URL] [--endpoint PATH] [--allow-partial] [--against PLAN]
+baitwire init [--dir PROJECT | --no-source] [--stack PROFILE] [--public-url URL] [--upstream URL] [--endpoint PATH]
+              [--behind-proxy no|nginx|caddy|other] [--yes]
 baitwire report [--alert-log PATH] [--access-log PATH] [--plan FILE] [--ipv6-prefix BITS] [--allow-file FILE]
                 [--client ADDR [--export md|json [--show-address]]]
 baitwire watch [--alert-log PATH] [--last N]
@@ -138,6 +139,7 @@ Measured on 12 December 2026 while the machine had other work, so an idle one do
 | `--served` | none | A running `serve` with this plan: adds the fingerprint tests below |
 | `--public-url` | none | The URL clients reach the app at, if its host is not the upstream's, as for `serve`: the app is asked with that `Host` and scheme |
 | `--strict` | off | End with status 3, not 0, when some traps could not be judged: for a script that must not go on then |
+| `--allow-unjudged` | off | End with status 0 also when none of the traps could be judged. For when you have compared their paths with your routes yourself |
 
 Its last line is its verdict, and its exit status says the same:
 
@@ -145,7 +147,7 @@ Its last line is its verdict, and its exit status says the same:
 |---|---|---|
 | `passed: ...` | 0 | Every gate passed for every trap |
 | `conflict: ...` | 1 | The lines above name what was found: a trap on a page the app serves, or something that sets the traps apart |
-| `could not judge: ...` | 0, or 3 with `--strict` | Nothing was found, but beside some of the plan's paths, or all, the app answers every unknown path alike, as behind a login, so a page of yours there would not show. The note above names them |
+| `could not judge: ...` | 0 for some of the paths, or 3 with `--strict`; 3 for all of them, or 0 with `--allow-unjudged` | Nothing was found, but beside some of the plan's paths, or all, the app answers every unknown path alike, as behind a login, so a page of yours there would not show. The note above names them |
 
 Status 2 means it could not run: a flag was wrong, or the app did not answer.
 
@@ -173,7 +175,7 @@ Fingerprint tests, run with `--served URL`, against a running `serve` with this 
 
 The fingerprint tests read the traps, so the address they run from is logged as a suspect, and with `--block-suspects` blocked until `--ttl` passes or the admin listener's `POST /clients/{client}/release` frees it. An address in `--allow` gets no traps, so the tests cannot run from one; run them before going live, or expect the alerts.
 
-G2 and G3 cannot see a route where the app answers every unknown path with the same refusal, error or redirect, as it does behind a login. `check` then prints a note that names the paths in question and ends in `could not judge`; its exit code stays 0 unless `--strict` was given: compare them with your routes. It cannot tell a login page sent with status 200 from an app whose one page answers everything, so for such an app compare them yourself.
+G2 and G3 cannot see a route where the app answers every unknown path with the same refusal, error or redirect, as it does behind a login. `check` then prints a note that names the paths in question and ends in `could not judge`; compare them with your routes. If it could judge other paths, its exit code stays 0 unless `--strict` was given. If it could judge none, it has checked nothing and ends with 3, unless `--allow-unjudged` was given. It cannot tell a login page sent with status 200 from an app whose one page answers everything, so for such an app compare them yourself.
 
 ## scan
 
@@ -182,12 +184,18 @@ Reads a project and writes a plan and a secret, each file mode 0600. It never re
 | Flag | Default | Meaning |
 |---|---|---|
 | `--dir` | `.` | The project's source tree. Its `.env` is never opened |
-| `--plan-out` | `baitwire-plan.json` | Where to write the plan |
-| `--secret-out` | `baitwire-secret` | Where to write the deployment secret. Inside a git work tree, `scan` says so: whoever reads the secret can tell the fake secrets apart and mint one for another client |
+| `--plan-out` | `baitwire-plan.json` | Where to write the plan. `-` is standard output: the plan alone goes there, and what `scan` has to say goes to standard error |
+| `--secret-out` | `baitwire-secret` | Where to write the deployment secret: a file of its own, not the plan's and not `-`. Inside a git work tree, `scan` says so: whoever reads the secret can tell the fake secrets apart and mint one for another client |
 | `--stack` | from the dependencies | The profile, when the dependencies point to none or to more than one |
+| `--endpoint` | beside the app's API | The path of the locked endpoint, such as `/api/ops/export`, for when the one `scan` picks does not suit your app. It needs a folder, which `robots.txt` names. See below |
+| `--allow-partial` | off | Go on when the source has more files than `scan` reads, with what it read. Without it `scan` writes nothing then and ends with status 2. See below |
 | `--add` | none | A file of your own traps, in the profile format, added to the stack's. May be repeated |
 | `--against` | none | A plan made earlier: write nothing, and tell how it stands to the source now. Status 1 when the app answers where a trap or a `robots.txt` entry of the plan is. See [When the app moves](#when-the-app-moves) |
-| `--public-url` | none | The URL clients reach the app at, such as `https://shop.example`. The trap files name it where the app's settings hold its own address: `APP_URL`, `NEXTAUTH_URL` and `*_BASE_URL` get the URL, `ALLOWED_HOSTS`, `APP_DOMAIN`, `BACKEND_DOMAIN` and Flask's `SERVER_NAME` its host, or the URL where the app's example is one. Without it they keep the profile's default (`http://localhost`, `*`) or stay empty. Its domain also holds the git remote and the mail addresses the traps make up (`code.shop.example`, `@shop.example`); without it, or given an IP address or `localhost`, those are under `.internal` or `.local` |
+| `--public-url` | none | The URL clients reach the app at, such as `https://shop.example`: the address alone, since the traps stand at the top of the site, so one with a path is refused. The trap files name it where the app's settings hold its own address: `APP_URL`, `NEXTAUTH_URL` and `*_BASE_URL` get the URL, `ALLOWED_HOSTS`, `APP_DOMAIN`, `BACKEND_DOMAIN` and Flask's `SERVER_NAME` its host, or the URL where the app's example is one. Without it they keep the profile's default (`http://localhost`, `*`) or stay empty. Its domain also holds the git remote and the mail addresses the traps make up (`code.shop.example`, `@shop.example`); without it, or given an IP address or `localhost`, those are under `.internal` or `.local` |
+
+**Where the locked endpoint goes.** `scan` puts it under the app's API, in a folder no route of the app names. A route that starts with a parameter, such as `/{owner}/{name}`, does not count: it answers any path. In a large app every place may be taken by some pattern. `scan` then takes the place the app is least likely to use, and a note names what may answer there. Run `check` before you serve that plan, or name a free path with `--endpoint`.
+
+**Large sources.** `scan` reads up to 20,000 files. Only the ones it reads count, such as source, example settings and OpenAPI files, not images. On a terminal a long walk shows how far it is. Past the limit it stops, since a trap could then sit on a route it did not see: give `--dir` the app's own folder, or `--allow-partial`.
 
 What each profile reads and serves is in [stacks.md](../stacks.md). The traps, the plan's format, its placeholders and the rules it is held to are in [traps.md](../traps.md).
 
@@ -238,22 +246,37 @@ It takes `--dir`, `--stack` and `--add` as the scan that made the plan did, and 
 
 ## init
 
-The guided way in: six steps, one question at a time, each with a default in brackets that Enter takes. It takes no flags and drives only the three commands above; anything it sets, you can set yourself with them.
+The guided way in: six steps, one question at a time, each with a default in brackets that Enter takes. It drives only the three commands above; anything it sets, you can set yourself with them.
+
+It needs no flag. Each one answers a question, which is then not asked:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--dir` | asked | The app's source directory |
+| `--no-source` | off | You have only the app's URL, not its source: the `generic` profile, with no setting names of your app in the traps |
+| `--stack` | from the dependencies | The profile, as `scan --stack` |
+| `--public-url` | asked | The URL clients reach the app at, as `scan --public-url` |
+| `--upstream` | asked | Where the app is running now |
+| `--endpoint` | beside the app's API | The path of the locked endpoint, as `scan --endpoint` |
+| `--behind-proxy` | asked | What passes requests to baitwire on this machine: `no`, `nginx`, `caddy` or `other` |
+| `--yes` | off | Ask nothing: every question without a flag takes its default. Nothing is started |
 
 | Step | What it does | What it asks |
 |---|---|---|
-| 1. Your app | Reads the source as `scan` does. Run from a folder that holds the app one or two levels down, it finds the app and offers that folder. Where no profile fits, it says so in a line and asks for one (`generic` fits any app, `list` shows them all) | The source directory; the stack, if it cannot tell; the public URL, as `scan --public-url` |
-| 2. The trap plan | Writes the plan and the secret as `scan` does, lists each trap with what it passes for and the lines `robots.txt` gets, and says what to do with each file | Where to write them. A plan that is already there is not replaced unasked: `use` takes it as it is, `name` writes the new one beside it, `replace` writes it there and keeps the old one as `NAME.old`. A secret that is there is kept |
-| 3. Check | Looks for the app first. If nothing answers, Enter tries again, another URL is taken, and `skip` goes on without the check. Then runs `check`'s gates and gives each trap and `robots.txt` entry a line: `free`, or `CLASH` with what the app answered | Where the app runs (the default port is the `PORT` its example settings name, else 3000); whether to check; with a clash, whether to go on. Without a yes, `init` stops there and ends with status 1, as `check` does |
-| 4. How it runs | Explains `observe` and `block`, what the [admin listener](admin.md) is for and that it has no password, and where alerts can be sent | The policy (`observe`); the address to listen on (`127.0.0.1:8080`: this machine only. For `:8080` it says what every interface means); whether `serve` runs with `--admin 127.0.0.1:9091` (no); an address to send alerts to (none), see below |
+| 1. Your app | Reads the source as `scan` does. Run from a folder that holds the app up to four levels down, it finds the app and offers that folder. In a folder with no source it has no default and asks for the app's. Answer `url` if you have only the app's address: it then uses `generic`. For Next.js, Nuxt and Remix it takes `generic` by itself. Where no profile fits, it says so in a line and asks for one (`generic` fits any app, `list` shows them all) | The source directory; the stack, if it cannot tell; the public URL, as `scan --public-url` |
+| 2. The trap plan | Writes the plan and the secret as `scan` does, lists each trap with what it passes for and the lines `robots.txt` gets, and says what to do with each file | A path for the locked endpoint, only if the app may answer where it would stand. Where to write them. A plan that is already there is not replaced unasked: `use` takes it as it is, `name` writes the new one beside it, `replace` writes it there and keeps the old one as `NAME.old`. A secret that is there is kept |
+| 3. Check | Looks for the app first. If nothing answers, Enter tries again, another URL is taken, and `skip` goes on without the check. Then runs `check`'s gates and gives each trap and `robots.txt` entry a line: `free`, `could not judge`, or `CLASH` with what the app answered | Where the app runs (the default port is the `PORT`, `APP_PORT`, `API_PORT`, `SERVER_PORT`, `HTTP_PORT` or `WEB_PORT` its settings name, else the stack's own: 8000 for Django, FastAPI and Laravel, 5000 for Flask, 8080 for Spring Boot, ASP.NET Core and Go, 3000 for the rest); whether to check; with a clash, whether to go on. Without a yes, `init` stops there and ends with status 1, as `check` does |
+| 4. How it runs | Explains `observe` and `block`, what the [admin listener](admin.md) is for and that it has no password, and where alerts can be sent | The policy (`observe`); the address to listen on (`127.0.0.1:8080`: this machine only. For `:8080` it says what every interface means); whether nginx, Caddy or another proxy on this machine passes requests to baitwire (`no`), see below; whether `serve` runs with `--admin 127.0.0.1:9091` (no); an address to send alerts to (none), see below |
 | 5. Watch a trap fire | If you say yes, starts a second proxy with your plan on a loopback port of its own and sends it what an attacker sends: `/`, `/robots.txt`, a trap, then a fake secret from that trap as a bearer token. After each it shows the answer, the alert and the client's level: `normal`, `suspect`, `confirmed`. That proxy keeps its alerts in memory and ends with the step, so no alert log is written and no client is left marked. Your app sees what it would see from `serve`: the two ordinary requests, and the made-up paths `serve` asks for to learn its not-found answer. Not offered while the app is down: a trap answers with the app's error then | Whether to watch. Yes is the default only at a keyboard, with the app on this machine |
 | 6. Start | Writes `baitwire-serve.sh` beside the plan, sums up what there is now and what the levels mean, and can run `serve` in the foreground with the choices made. A script that is there and differs, as one you added a webhook to, is kept as `baitwire-serve.sh.old` | Whether to start now (no) |
 
 **Where alerts go.** In step 4 `init` lists what an address looks like for Slack, Discord, Telegram, ntfy and email, and takes one, or none. Where the address does not say what it takes, it asks (`json`). It can send a first message there, "baitwire is set up", so you see it arrive before an alert depends on it; if that fails it says why, without the address, and asks again. The address goes into `baitwire-webhook` beside the plan, mode 0600, and the script gets `--webhook @baitwire-webhook`: the address is a secret, and a script is read by more people than it should be. Then it asks what to send: `confirmed`, the default, adds `--webhook-level confirmed --webhook-digest 24h`, a message when a client is confirmed and one a day that counts the rest; `all` sends every alert. Run again, Enter keeps the address that is there.
 
+**Behind a proxy.** Requests that nginx or Caddy passes on all come from that proxy's address. If `serve` does not know it, every visitor is one client, and with `block` one attacker cuts them all off. So with `nginx`, `caddy` or `other`, the script gets `--trusted-proxies 127.0.0.1` (`::1` where baitwire listens on `[::1]`), and step 6 prints the block to put in nginx's or Caddy's configuration, or the headers another proxy must set.
+
 **Terminals.** On a terminal `init` draws a banner, colours and a spinner. It writes plain text, with the same words and nothing drawn, when standard output is not a terminal (a pipe, a file) and when `NO_COLOR` or `CI` is set or `TERM` is `dumb` or unset. No fact is in the colour alone.
 
-**Without a keyboard.** Answers can be piped in, one a line. When they run out, every question that is left takes its default, and the defaults start nothing: no rehearsal, no proxy. `baitwire init </dev/null` in a project's folder writes the plan, the secret and the script and ends. On the way it looks for the app at the default address (the `PORT` its example settings name, else `127.0.0.1:3000`), and if something answers there it runs the check, which asks it for every trap path; a piped `skip` at that question leaves the check out. At a keyboard, Ctrl-D stops `init` where it is, and it writes nothing more.
+**Without a keyboard.** Answers can be piped in, one a line. When they run out, every question that is left takes its default, and the defaults start nothing: no rehearsal, no proxy. `baitwire init </dev/null`, or `baitwire init --yes`, in a project's folder writes the plan, the secret and the script and ends. In a folder with no source it writes nothing and ends with status 2: name the app's with `--dir`, or give `--no-source`. On the way it looks for the app at the default address (`127.0.0.1` and the port of step 3), and if something answers there it runs the check, which asks it for every trap path; a piped `skip` at that question leaves the check out. At a keyboard, Ctrl-D stops `init` where it is, and it writes nothing more.
 
 ## report
 

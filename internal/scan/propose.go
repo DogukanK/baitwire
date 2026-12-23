@@ -45,9 +45,11 @@ type proposal struct {
 	d        data    // what the profile's templates are filled from
 	defaults map[string]string
 	examples map[string]string // each setting's example, "" where it has none
+	clash    string            // what of the app may answer at the locked endpoint all the same
 	prefix   string            // where the app's API is, as the locked endpoint is put under it
 	routes   []string          // the app's, also as written under each mount, and what the profile omits
 	mounts   []string          // the app's, also as written under each other mount
+	loose    map[string]bool   // those of routes and mounts that a part starting with a parameter makes: /{base}/* on its own, or under a mount
 	omitted  []string          // as routes: the path of an omit with a query, and a folder with everything in it
 	bodies   map[string]string // the traps' bodies after a first pass, for size
 	gone     map[string]bool   // traps left out where the app answers, and those that lead to them
@@ -60,10 +62,11 @@ type proposal struct {
 // traps join the stack's, replacing one at the same path or with the same
 // id, and its settings, defaults and robots entries join the stack's too.
 func Propose(p *Project, added ...[]byte) ([]byte, error) {
-	_, plan, err := draft(p, added)
+	w, plan, err := draft(p, added)
 	if err != nil {
 		return nil, err
 	}
+	p.Clash = w.clash
 	out, err := json.MarshalIndent(plan, "", "  ")
 	if err != nil {
 		return nil, err
@@ -169,15 +172,37 @@ func (w *proposal) placeEndpoint() error {
 	// A route written on a mounted router may be relative to any mount, and
 	// so may a router mounted on a router: router.use('/internal', x) under app.use('/api', router).
 	w.routes, w.mounts = slices.Clone(w.p.Routes), slices.Clone(w.p.Mounts)
+	// Many a route is the same under two mounts, and a large app has tens
+	// of thousands of these pairs: each is kept once.
+	w.loose = map[string]bool{}
+	joiner := func(to *[]string) func(m, r string) {
+		seen := map[string]bool{}
+		for _, x := range *to {
+			seen[x], w.loose[x] = true, param(x)
+		}
+		return func(m, r string) {
+			x, firm := path.Join(m, r), !param(m) && !param(r)
+			if !seen[x] {
+				seen[x], w.loose[x] = true, !firm
+				*to = append(*to, x)
+			} else if firm {
+				w.loose[x] = false
+			}
+		}
+	}
+	addRoute, addMount := joiner(&w.routes), joiner(&w.mounts)
 	for _, m := range w.p.Mounts {
+		if m == "/" {
+			continue
+		}
 		for _, r := range w.p.Routes {
-			if m != "/" && r != "/*" {
-				w.routes = append(w.routes, path.Join(m, r))
+			if r != "/*" {
+				addRoute(m, r)
 			}
 		}
 		for _, n := range w.p.Mounts {
-			if m != "/" && n != "/" && m != n {
-				w.mounts = append(w.mounts, path.Join(m, n))
+			if n != "/" && m != n {
+				addMount(m, n)
 			}
 		}
 	}
@@ -189,40 +214,111 @@ func (w *proposal) placeEndpoint() error {
 	}
 	w.routes = append(w.routes, w.omitted...)
 	w.prefix = prefix
-	// Under the API's prefix, or at the root where a catch-all there, such as app.all('/api/*'), may be a proxy.
-	for _, pre := range []string{prefix, ""} {
-		// The folder names picks from first, then others an app's own back office uses less often.
-		for _, c := range []string{"/" + w.d.Internal + "/export", "/" + w.d.Internal + "/accounts/export", "/internal/export", "/internal/accounts/export", "/_internal/export",
-			"/ops/export", "/backoffice/export", "/admin/export", "/private/export", "/staff/export", "/svc/export"} {
-			if w.d.Endpoint == "" && w.endpointTaken(pre, pre+c) == "" {
-				w.d.Endpoint = pre + c
-			}
+	if at := w.p.Endpoint; at != "" {
+		if err := ValidEndpoint(at); err != nil {
+			return err
 		}
-	}
-	if w.d.Endpoint == "" {
-		return fmt.Errorf("every endpoint name tried under %s and at the root is a route of the app", prefix)
+		w.d.Endpoint = at
+		w.clash = strings.Join(w.clashes(endpointPrefix(at), at, true), " and ")
+	} else {
+		w.pickEndpoint(prefix)
 	}
 	w.d.EndpointDir = path.Dir(w.d.Endpoint)
 	w.d.ExportURL = w.d.Endpoint + "?" + w.d.Tenant + "={{hex " + w.d.Export + "}}"
 	return nil
 }
 
-// endpointTaken is what of the app answers at, where the locked endpoint
-// would stand under the prefix pre: a route, or a router mounted below the
-// prefix, as the path of everything in it. "" where the path is free.
-func (w *proposal) endpointTaken(pre, at string) string {
+// pickEndpoint takes the first place where nothing of the app may answer.
+// Where there is none, a route that starts with a parameter, such as
+// /{owner}/{name}, is left out of account: it answers every path of its
+// length, as a catch-all does. And where each place is still taken, as
+// under a mount such as /api/{tenant}, it takes the one the app is least
+// likely to use, and keeps what may answer there for the operator to read.
+func (w *proposal) pickEndpoint(prefix string) {
+	var places [][2]string // each with the prefix it is under
+	// Under the API's prefix, or at the root where a catch-all there, such as app.all('/api/*'), may be a proxy.
+	for _, pre := range []string{prefix, ""} {
+		// The folder names picks from first, then others an app's own back office uses less often.
+		for _, c := range []string{"/" + w.d.Internal + "/export", "/" + w.d.Internal + "/accounts/export", "/internal/export", "/internal/accounts/export", "/_internal/export",
+			"/ops/export", "/backoffice/export", "/admin/export", "/private/export", "/staff/export", "/svc/export"} {
+			places = append(places, [2]string{pre, pre + c})
+		}
+	}
+	for _, firm := range []bool{false, true} {
+		for _, x := range places {
+			if len(w.clashes(x[0], x[1], firm)) == 0 {
+				w.d.Endpoint = x[1]
+				return
+			}
+		}
+	}
+	least := 0
+	for _, x := range places {
+		found, weight := w.clashes(x[0], x[1], true), 0
+		for _, r := range found {
+			if weight++; !strings.ContainsAny(r, "{*") {
+				weight += len(w.routes) + len(w.mounts) // the very path: any other place is better
+			}
+		}
+		if w.d.Endpoint == "" || weight < least {
+			w.d.Endpoint, least = x[1], weight
+			w.clash = strings.Join(found[:min(len(found), 3)], " and ")
+		}
+	}
+}
+
+// reEndpoint is a path the locked endpoint may be put at by hand: it needs
+// a folder of its own, which robots.txt names, and no character that is
+// sent another way than it is written.
+var reEndpoint = regexp.MustCompile(`^(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*){2,}$`)
+
+// ValidEndpoint says what is wrong with a path given for the locked
+// endpoint.
+func ValidEndpoint(at string) error {
+	switch {
+	case !reEndpoint.MatchString(at):
+		return fmt.Errorf("the locked endpoint needs a path with a folder, of letters, digits, and . _ ~ or -, such as /api/ops/export: got %q", at)
+	case guard.HasTell(at):
+		return fmt.Errorf("the locked endpoint %s has a word that gives the trap away", at)
+	}
+	return nil
+}
+
+// endpointPrefix is the prefix a locked endpoint was put under: its path
+// less the folder and the name a scan gives it.
+func endpointPrefix(at string) string {
+	pre := path.Dir(strings.TrimSuffix(strings.TrimSuffix(at, "/export"), "/accounts"))
+	if pre == "/" || pre == "." {
+		return ""
+	}
+	return pre
+}
+
+// param tells a route or a mount that starts with a parameter or a
+// wildcard. It answers every path of its length, as a catch-all does.
+func param(r string) bool { return strings.HasPrefix(r, "/{") || strings.HasPrefix(r, "/*") }
+
+// clashes is what of the app answers at, where the locked endpoint would
+// stand under the prefix pre: a route, or a router mounted below the
+// prefix, as the path of everything in it. None where the path is free.
+// With firm, what a parameter at a route's own start matches is left out.
+func (w *proposal) clashes(pre, at string, firm bool) []string {
+	var found []string
 	for _, r := range w.routes {
 		// A catch-all answers every unknown path: a trap shadows only that, as every trap does.
-		if r != "/*" && matches(at, r) {
-			return r
+		if r != "/*" && matches(at, r) && !(firm && w.loose[r]) {
+			found = append(found, r)
 		}
 	}
 	for _, m := range w.mounts { // nor is it inside one of the app's own routers, whose routes scan may not have read
+		if firm && w.loose[m] {
+			continue
+		}
 		if m = strings.Trim(m, "/"); m != "" && !strings.HasPrefix(m, "{") && strings.Count("/"+m, "/") > strings.Count(pre, "/") && matches(at, "/"+m+"/*") {
-			return "/" + m + "/*"
+			found = append(found, "/"+m+"/*")
 		}
 	}
-	return ""
+	return found
 }
 
 // traps fills in the profile's traps, less those at a path the app answers
@@ -344,17 +440,28 @@ func apiPrefix(routes []string) string {
 	return best
 }
 
+// matches tells whether a route's pattern answers the path p. A large app
+// has tens of thousands of patterns, so it splits neither into a slice.
 func matches(p, pattern string) bool {
-	ps, qs := strings.Split(strings.Trim(p, "/"), "/"), strings.Split(strings.Trim(pattern, "/"), "/")
-	for i, q := range qs {
+	p, pattern = strings.Trim(p, "/"), strings.Trim(pattern, "/")
+	for left := true; ; {
+		q, rest, more := strings.Cut(pattern, "/")
 		if q == "*" {
 			return true
 		}
-		if i >= len(ps) || (!strings.EqualFold(q, ps[i]) && !strings.HasPrefix(q, "{")) { // ASP.NET and Express match in any case
+		if !left {
 			return false
 		}
+		var seg string
+		seg, p, left = strings.Cut(p, "/")
+		if !strings.EqualFold(q, seg) && !strings.HasPrefix(q, "{") { // ASP.NET and Express match in any case
+			return false
+		}
+		if !more {
+			return !left
+		}
+		pattern = rest
 	}
-	return len(ps) == len(qs)
 }
 
 var (
@@ -395,7 +502,7 @@ func served(trap string, routes, mounts []string) bool {
 func servedBy(trap string, routes, mounts []string) string {
 	trap, _, _ = strings.Cut(trap, "?") // a trap for one query stands in front of the path's route too
 	for _, r := range routes {
-		if first := strings.Split(strings.TrimPrefix(r, "/"), "/")[0]; first != "" && first != "*" && !strings.HasPrefix(first, "{") && matches(trap, r) {
+		if first, _, _ := strings.Cut(strings.TrimPrefix(r, "/"), "/"); first != "" && first != "*" && !strings.HasPrefix(first, "{") && matches(trap, r) {
 			return r
 		}
 	}

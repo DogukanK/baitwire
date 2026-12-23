@@ -291,7 +291,7 @@ func TestInitRehearsalFiresATrapAndLeavesNoAlert(t *testing.T) {
 	app, _ := filepath.Abs(nodeApp)
 	for _, policy := range []string{"observe", "block"} {
 		t.Chdir(t.TempDir()) // where a serve script's alerts.jsonl would be
-		out, err := initWith(t, app, "", "plan.json", "secret", appThat(t), "n", policy, "", "", "", "y", "n")
+		out, err := initWith(t, app, "", "plan.json", "secret", appThat(t), "n", policy, "", "", "", "", "y", "n")
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", policy, err, out)
 		}
@@ -321,7 +321,7 @@ func TestInitRehearsalFiresATrapAndLeavesNoAlert(t *testing.T) {
 // it, so the rehearsal is not offered, and init says why.
 func TestInitOffersNoRehearsalWithoutTheApp(t *testing.T) {
 	dir := t.TempDir()
-	out, err := initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "", "n")
+	out, err := initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "", "", "n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -417,7 +417,7 @@ func TestInitStartsServeWithTheChoicesMade(t *testing.T) {
 	app, _ := filepath.Abs(nodeApp)
 	dir := t.TempDir()
 	t.Chdir(dir) // serve opens its logs, named as the script names them, before it listens
-	out, err := initWith(t, app, "", filepath.Join(dir, "plan.json"), filepath.Join(dir, "secret"), appThat(t), "n", "observe", taken.Addr().String(), "y", "", "n", "y")
+	out, err := initWith(t, app, "", filepath.Join(dir, "plan.json"), filepath.Join(dir, "secret"), appThat(t), "n", "observe", taken.Addr().String(), "", "y", "", "n", "y")
 	if err == nil || !strings.Contains(err.Error(), "address already in use") {
 		t.Fatalf("serve was not started on the address given: %v\n%s", err, out)
 	}
@@ -438,7 +438,7 @@ func TestInitStopsWhenAKeyboardsInputEnds(t *testing.T) {
 	app, _ := filepath.Abs(nodeApp)
 	t.Chdir(t.TempDir())
 	var out strings.Builder
-	err := guide(&term{w: &out, in: bufio.NewScanner(strings.NewReader(app + "\n\n")), live: true})
+	err := guide(&term{w: &out, in: bufio.NewScanner(strings.NewReader(app + "\n\n")), live: true}, answers{})
 	if err == nil || !strings.Contains(err.Error(), "stopped") {
 		t.Fatalf("init went on past the end of a keyboard's input: %v\n%s", err, out.String())
 	}
@@ -661,7 +661,7 @@ func TestInitAsksWhereAlertsGo(t *testing.T) {
 	defer hook.Close()
 	dir := t.TempDir()
 	addr := hook.URL + "/services/SECRETTOKEN"
-	out, err := initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "", "n",
+	out, err := initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "", "", "n",
 		"hooks.example/no-scheme", addr, "slack", "y", "")
 	if err != nil {
 		t.Fatal(err, out)
@@ -692,7 +692,7 @@ func TestInitAsksWhereAlertsGo(t *testing.T) {
 	}
 
 	// Run again: Enter keeps the address that is there, and "all" sends every alert.
-	out, err = initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), "use", filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "", "n",
+	out, err = initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), "use", filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "", "", "n",
 		"", "slack", "n", "all")
 	if err != nil {
 		t.Fatal(err, out)
@@ -721,7 +721,7 @@ func TestInitAsksWhereAlertsGo(t *testing.T) {
 	if err := os.WriteFile(file, []byte(closedPort(t)+"/hook\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err = initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), "use", filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "", "n",
+	out, err = initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), "use", filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "", "", "n",
 		"", "slack", "y")
 	if err != nil || !strings.Contains(out, "It did not arrive") {
 		t.Fatalf("an address that does not answer: %v\n%s", err, out)
@@ -729,7 +729,7 @@ func TestInitAsksWhereAlertsGo(t *testing.T) {
 
 	// And none means none: the script names no webhook.
 	other := t.TempDir()
-	out, err = initWith(t, nodeApp, "", filepath.Join(other, "plan.json"), filepath.Join(other, "secret"), closedPort(t), "skip", "observe", "", "n", "none")
+	out, err = initWith(t, nodeApp, "", filepath.Join(other, "plan.json"), filepath.Join(other, "secret"), closedPort(t), "skip", "observe", "", "", "n", "none")
 	if err != nil {
 		t.Fatal(err, out)
 	}
