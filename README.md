@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/DogukanK/baitwire/actions/workflows/ci.yml"><img src="https://github.com/DogukanK/baitwire/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/DogukanK/baitwire"><img src="https://api.scorecard.dev/projects/github.com/DogukanK/baitwire/badge" alt="OpenSSF Scorecard"></a>
   <a href="#status"><img src="https://img.shields.io/badge/status-research%20prototype-F2B632" alt="Status: research prototype"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/go-1.27.5%2B-00ADD8" alt="Go 1.27.5+"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/dependencies-none-0E4A4F" alt="Dependencies: none"></a>

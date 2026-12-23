@@ -1,9 +1,10 @@
 name: release
 
-# A tag v* builds the binaries and opens a draft release with them and their
-# checksums. Once a maintainer has read and published it, the image
-# ghcr.io/<owner>/baitwire:<tag> is pushed for linux/amd64 and linux/arm64. No
-# image is tagged latest: a deployment names a version or a digest.
+# A tag v* builds the binaries and opens a draft release with them, their
+# checksums and their signed build provenance. Once a maintainer has read and
+# published it, the image ghcr.io/<owner>/baitwire:<tag> is pushed for
+# linux/amd64 and linux/arm64, and run once on each. No image is tagged
+# latest: a deployment names a version or a digest.
 on:
   push:
     tags: ["v*"]
@@ -15,7 +16,7 @@ permissions: {}
 jobs:
   release:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest # never our own runner: CI jobs share its tool cache, and this job signs
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write # to sign the build provenance
@@ -31,6 +32,8 @@ jobs:
           check-latest: true
           cache: false # what is signed here is built from nothing another job left
       - run: go test -race -count=1 ./...
+      # docs/reference/verify.md gives this command to whoever rebuilds a
+      # release: a change to its flags changes that page too.
       - name: build
         run: |
           mkdir dist
@@ -41,28 +44,39 @@ jobs:
           done
           # Go marks a build from a changed checkout "+dirty"; dist/ itself is in .gitignore.
           if go version -m dist/* | grep 'vcs.modified=true'; then exit 1; fi
-          (cd dist && sha256sum * > SHA256SUMS)
+          (cd dist && sha256sum -- * > SHA256SUMS)
       # A signed record that these binaries were built here from this tag:
       # gh attestation verify FILE --repo DogukanK/baitwire. GitHub signs
       # one only for a public repository on this plan.
-      - if: github.event.repository.visibility == 'public'
+      - id: attest
+        if: github.event.repository.visibility == 'public'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/baitwire_*
+      # The record goes in the release too, one for all the binaries, for
+      # whoever checks one without asking GitHub for it (--bundle).
       - name: draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          if [ -n "$BUNDLE" ]; then
+            cp "$BUNDLE" "dist/baitwire_${GITHUB_REF_NAME}.intoto.jsonl"
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes
 
   image:
     if: github.event_name == 'release' # its draft was opened only once the tests had passed
-    runs-on: ubuntu-latest # it builds with Docker, which our own runner has not
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
       artifact-metadata: write
+    outputs:
+      name: ${{ steps.push.outputs.name }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +97,11 @@ jobs:
           for kv in "${oci[@]}"; do
             meta+=(--label "org.opencontainers.image.$kv" --annotation "index,manifest:org.opencontainers.image.$kv")
           done
+          # A list of what is in the image, and how it was built, go beside it
+          # in the registry. The tool that makes the list is named by digest.
           docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$GITHUB_REF_NAME" \
+            --sbom=generator=docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430 \
+            --provenance=mode=max \
             "${meta[@]}" --tag "$image:$GITHUB_REF_NAME" --metadata-file meta.json --push .
           echo "name=$image" >> "$GITHUB_OUTPUT"
           echo "digest=$(jq -r '."containerimage.digest"' meta.json)" >> "$GITHUB_OUTPUT"
@@ -94,3 +112,31 @@ jobs:
           subject-name: ${{ steps.push.outputs.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+
+  # The image as it was pushed, by its digest, on both platforms and with no
+  # network: it says its version, and demo runs a trap, an alert and a report.
+  smoke:
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      packages: read
+    steps:
+      - name: run the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.image.outputs.name }}@${{ needs.image.outputs.digest }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE"
+          run=(docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges "$IMAGE")
+          said=$("${run[@]}" version)
+          echo "$said"
+          test "$said" = "baitwire $GITHUB_REF_NAME"
+          "${run[@]}" demo >demo.out || { cat demo.out; exit 1; }
+          cat demo.out
+          grep -q confirmed demo.out
