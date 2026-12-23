@@ -328,10 +328,16 @@ func serve(args []string) error {
 		defer admin.Close()
 	}
 
-	// Caught from the start, allow file or not: a service manager's reload
-	// hook sends it, and left alone it ends the process.
+	// SIGHUP says one of two things. To a serve that runs in a terminal it
+	// says that the terminal was closed, and serve stops. Else it is a service
+	// manager's reload hook, caught from the start, allow file or not: left
+	// alone it ends the process. One started with SIGHUP ignored, as nohup
+	// does, was asked to outlive its terminal.
+	closes := onTerminal() && !signal.Ignored(syscall.SIGHUP)
 	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
+	if !closes { // else it ends serve at once until there are requests to let finish, as SIGTERM does
+		signal.Notify(hup, syscall.SIGHUP)
+	}
 	defer func() {
 		signal.Stop(hup)
 		close(hup)
@@ -457,16 +463,6 @@ func serve(args []string) error {
 		}
 	}
 
-	go func() {
-		for range hup {
-			if g == nil || *allowFrom == "" {
-				log.Print("SIGHUP: nothing to reload, since serve runs without --allow-file. A changed plan or flag takes a restart")
-				continue
-			}
-			reloaded(g.ReloadAllow())
-		}
-	}()
-
 	out, err := appendTo(*accessLog)
 	if err != nil {
 		return err
@@ -493,7 +489,26 @@ func serve(args []string) error {
 	// On SIGINT or SIGTERM, stop taking connections and let requests in
 	// flight finish, for up to 30 s; a held trap ends at once. From then on
 	// a second signal ends the process as it would any other.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// SIGHUP stays caught: a closed terminal may send it twice, by the shell
+	// and by the system.
+	open, closed := context.WithCancel(context.Background())
+	defer closed()
+	if closes {
+		signal.Notify(hup, syscall.SIGHUP)
+	}
+	go func() {
+		for range hup {
+			switch {
+			case closes:
+				closed()
+			case g == nil || *allowFrom == "":
+				log.Print("SIGHUP: nothing to reload, since serve runs without --allow-file. A changed plan or flag takes a restart")
+			default:
+				reloaded(g.ReloadAllow())
+			}
+		}
+	}()
+	ctx, stop := signal.NotifyContext(open, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
 	go func() {
@@ -535,6 +550,10 @@ func serve(args []string) error {
 	}
 	return err
 }
+
+// onTerminal says whether serve's standard input is a terminal; a test says
+// so itself.
+var onTerminal = func() bool { return terminal(os.Stdin) }
 
 // reloaded logs what reading the allow file again came to.
 func reloaded(s guard.AllowState, err error) {

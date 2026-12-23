@@ -148,6 +148,7 @@ func TestSIGHUPWithoutAnAllowFileEndsNothing(t *testing.T) {
 	caught := make(chan os.Signal, 1)
 	signal.Notify(caught, syscall.SIGHUP)
 	defer signal.Stop(caught)
+	withTerminal(t, false)
 	up := httptest.NewServer(http.NotFoundHandler())
 	defer up.Close()
 	addr, said := serving(t, "--upstream", up.URL)
@@ -161,6 +162,72 @@ func TestSIGHUPWithoutAnAllowFileEndsNothing(t *testing.T) {
 	eventually(t, func() bool { return strings.Contains(said.String(), "SIGHUP: nothing to reload") })
 	if code, _ := from(t, "203.0.113.10", "http://"+addr+"/"); code != 404 {
 		t.Errorf("after SIGHUP serve answered %d", code)
+	}
+}
+
+// withTerminal has serve find a terminal on its standard input, or none.
+func withTerminal(t *testing.T, is bool) {
+	was := onTerminal
+	onTerminal = func() bool { return is }
+	t.Cleanup(func() { onTerminal = was })
+}
+
+// Closing the terminal serve runs in sends SIGHUP, maybe twice: serve stops,
+// and the request in flight still gets its answer.
+func TestSIGHUPFromAClosedTerminalStopsServe(t *testing.T) {
+	caught := make(chan os.Signal, 1)
+	signal.Notify(caught, syscall.SIGHUP)
+	defer signal.Stop(caught)
+	withTerminal(t, true)
+	asked, answer := make(chan bool, 1), make(chan bool)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- true
+		<-answer
+		io.WriteString(w, "the app")
+	}))
+	defer up.Close()
+	said := &shared{}
+	log.SetOutput(said)
+	defer log.SetOutput(os.Stderr)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	done := make(chan error, 1)
+	go func() {
+		done <- run([]string{"serve", "--listen", addr, "--upstream", up.URL, "--access-log", filepath.Join(t.TempDir(), "access.jsonl")}, io.Discard)
+	}()
+	eventually(t, func() bool { return strings.Contains(said.String(), "listening on ") })
+	got := make(chan string, 1)
+	go func() {
+		res, err := http.Get("http://" + addr + "/")
+		if err != nil {
+			got <- err.Error()
+			return
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		got <- string(body)
+	}()
+	<-asked
+	self, _ := os.FindProcess(os.Getpid())
+	if err := self.Signal(syscall.SIGHUP); err != nil {
+		close(answer)
+		t.Skipf("cannot signal this process: %v", err)
+	}
+	eventually(t, func() bool { return strings.Contains(said.String(), "stopping: requests in flight have ") })
+	self.Signal(syscall.SIGHUP)
+	close(answer)
+	if body := <-got; body != "the app" {
+		t.Errorf("the request in flight got %q", body)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("serve: %v", err)
+	}
+	if strings.Contains(said.String(), "nothing to reload") {
+		t.Errorf("it took the signal for a reload:\n%s", said)
 	}
 }
 
