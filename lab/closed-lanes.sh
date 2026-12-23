@@ -20,7 +20,8 @@ mkdir -p runs/closed/claims runs/closed-aside
 i=0
 while [ $i -lt "$n" ]; do
 	i=$((i + 1)) d=$lanes/$i
-	mkdir -p "$d/home/.config/containers" "/tmp/bw-lane$i" # a socket's path must be short
+	mkdir -p "$d/home/.config/containers"
+	tmp=$(mktemp -d /tmp/bw.XXXXXX) # a socket's path must be short
 	cp ~/.config/containers/containers.conf "$d/home/.config/containers/"
 	images=.local/share/containers/podman/machine/libkrun/cache
 	if [ -d ~/$images ] && [ ! -d "$d/home/$images" ]; then
@@ -34,7 +35,7 @@ while [ $i -lt "$n" ]; do
 	ln -sfn "$here/runs/closed" "$d/repo/runs/closed"
 	ln -sfn "$here/runs/closed-aside" "$d/repo/runs/closed-aside"
 	ln -sfn "$here/lab/secrets/llm.env" "$d/repo/lab/secrets/llm.env"
-	(cd "$d/repo" && HOME=$d/home TMPDIR=/tmp/bw-lane$i LANE=$i exec sh lab/closed-apps.sh) &
+	(cd "$d/repo" && HOME=$d/home TMPDIR=$tmp LANE=$i exec sh lab/closed-apps.sh) &
 	sleep 20
 done
 wait
