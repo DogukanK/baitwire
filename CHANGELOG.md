@@ -129,6 +129,10 @@ users the list does: [the replay](docs/research/replay.md).
   which names the locked traps and what every Spring Boot app has. No trap
   lists a route of your app.
 - Some plans name one folder in robots.txt, not two.
+- Controllers whose annotations stand on the class's own line are read, in
+  Java, Kotlin, NestJS and ASP.NET Core, and so are Java's record controllers
+  and annotations written with their full Spring name. A mapping in a comment
+  above a class is no longer taken for the class's.
 
 ### init
 

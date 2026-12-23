@@ -13,7 +13,7 @@ var (
 	// @RequestMapping, ${NAME} placeholders in application.properties and
 	// application.yml and in @Value, System.getenv, and the project's name
 	// from settings.gradle or pom.xml (not its parent's).
-	reSpringMapping = regexp.MustCompile(`@(?:Get|Post|Put|Patch|Delete|Request)Mapping\b(?:\(([^)]*)\))?`)
+	reSpringMapping = regexp.MustCompile(`@(?:org\.springframework\.web\.bind\.annotation\.)?(?:Get|Post|Put|Patch|Delete|Request)Mapping\b(?:\(([^)]*)\))?`)
 	reSpringKey     = regexp.MustCompile(`\b(?:value|path)\s*=\s*`)
 	reSpringList    = regexp.MustCompile(`^\s*(?:[\[{](?:"[^"]*"|[^"\]}])*[\]}]|"[^"]*"(?:\s*,\s*"[^"]*")*)`) // {"/a", "/b"} in Java, ["/a", "/b"] or "/a", "/b" in Kotlin
 	reQuoted        = regexp.MustCompile(`"([^"]*)"`)
