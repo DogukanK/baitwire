@@ -128,7 +128,7 @@ func waitFor(t *testing.T, ok func() bool) {
 }
 
 // sample is a line of the metrics: a name, labels of a fixed set, a number.
-var sample = regexp.MustCompile(`^(baitwire_[a-z_]+)(\{(?:handled|code|signal|level|result|le|version)="[^"]*"\})? (\d+|\d+\.\d+|\d(?:\.\d+)?e-\d+)$`)
+var sample = regexp.MustCompile(`^(baitwire_[a-z_]+)(\{(?:handled|code|signal|level|result|log|le|version)="[^"]*"\})? (\d+|\d+\.\d+|\d(?:\.\d+)?e-\d+)$`)
 
 func TestMetricsCountWhatHappened(t *testing.T) {
 	g, _, _, m := setupWith(t, func(c *Config) {

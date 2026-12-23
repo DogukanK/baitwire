@@ -122,6 +122,9 @@ type Config struct {
 	// connection; without it Health says nothing of the app.
 	Upstream *url.URL
 	Version  string // of this build, as Health and the metrics tell it
+	// AccessLog is the access log around the guard, for Health and the
+	// metrics to tell how its writing goes; set it before the first request.
+	AccessLog *proxy.AccessLog
 }
 
 const (
@@ -138,10 +141,11 @@ type Guard struct {
 	byPath map[string]*Decoy
 	state  *tracker
 	hook   *webhook
-	tally  tally      // for the webhook's digest
-	n      counts     // for Health and the metrics
-	probe  probe      // Health's question to the app
-	mu     sync.Mutex // serialises alert lines
+	tally  tally          // for the webhook's digest
+	n      counts         // for Health and the metrics
+	probe  probe          // Health's question to the app
+	mu     sync.Mutex     // serialises alert lines
+	log    *proxy.Counted // Alerts, a whole line at a time
 
 	allowFile atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
 	reload    sync.Mutex                // one reading of it at a time
@@ -168,6 +172,7 @@ type Guard struct {
 	lostSkipped int
 	lostLast    Undelivered // the last message that got no line of its own
 	lostTimer   *time.Timer // writes the line for those, if no other does
+	lostOver    bool        // Close has written the last count: each lost now gets its line at once
 
 	latMu sync.Mutex
 	lat   [256]time.Duration // the app's recent answer times
@@ -192,6 +197,7 @@ func New(next http.Handler, c Config) *Guard {
 		c.Sleep = sleep
 	}
 	g := &Guard{Config: c, next: next, byPath: map[string]*Decoy{}, state: newTracker(c.TTL, maxClients, c.Now), names: map[canary.Kind][]string{}}
+	g.log = proxy.NewCounted(c.Alerts)
 	g.ending, g.end = context.WithCancel(context.Background())
 	g.n.started = c.Now()
 	g.room.give(maxHeld)
@@ -329,7 +335,13 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case robots:
 		g.robots(fw, r, blocked)
 	case upgrading(r.Header):
-		g.next.ServeHTTP(&tunnel{ResponseWriter: fw, g: g, client: client, r: r}, r)
+		t := &tunnel{ResponseWriter: fw, g: g, client: client, r: r}
+		g.next.ServeHTTP(t, r)
+		// The headers are the client's word: an app that upgrades nothing
+		// answers such a request as any other, and it counts as any other.
+		if !t.taken && !t.refused && !fw.at.IsZero() {
+			g.state.answered(client, Wrote(r.Method, fw.code))
+		}
 	default:
 		// An ordinary client's answer also shows how the app compresses.
 		to, learned := http.ResponseWriter(fw), func() string { return "" }
@@ -409,6 +421,7 @@ type tunnel struct {
 	client  string
 	r       *http.Request
 	refused bool // answered as blocked: what the proxy writes after goes nowhere
+	taken   bool // the proxy has the connection: the app upgraded it
 }
 
 func (t *tunnel) WriteHeader(code int) {
@@ -436,6 +449,7 @@ func (t *tunnel) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if err != nil {
 		return conn, brw, err
 	}
+	t.taken = true
 	g, held := t.g, &heldConn{Conn: conn}
 	held.drop = func() {
 		g.tunnelMu.Lock()
@@ -503,6 +517,37 @@ func (g *Guard) blocked(client string) bool {
 // waiting. http.Server.RegisterOnShutdown takes it.
 func (g *Guard) Shutdown() { g.end() }
 
+// Close ends the guard once the server has: the webhook is sent what waits
+// for it, the confirmations first, for at most the time given, and each
+// message that is left gets its line in the alert log, as any other that was
+// not delivered. An alert log that takes no line keeps Close no longer than
+// a second more.
+func (g *Guard) Close(within time.Duration) {
+	g.end()
+	if g.hook == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		left := g.hook.stop(within)
+		g.lostMu.Lock()
+		g.lostOver = true
+		if g.lostTimer != nil { // the process does not live to see it
+			g.lostTimer.Stop()
+		}
+		g.lostMu.Unlock()
+		g.flushLost()
+		if left > 0 {
+			log.Printf("alert webhook: stopped with %s not sent; the alert log has them, and a line for those lost", plural(left, "message"))
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(within + time.Second):
+	}
+}
+
 // emit raises the client to at least to and writes the alert line.
 func (g *Guard) emit(e Event, to Level) {
 	// The line's own id and time, before the level is raised: the level
@@ -549,7 +594,7 @@ func (g *Guard) write(e Event) {
 	line, _ := json.Marshal(e)
 	line = append(line, '\n')
 	g.mu.Lock()
-	_, err := g.Alerts.Write(line)
+	_, err := g.log.Write(line)
 	g.mu.Unlock()
 	if err != nil { // the line still reaches the operator through the process log
 		log.Printf("alert log: %v; the alert was %s", err, bytes.TrimSpace(line))
@@ -600,7 +645,7 @@ func (g *Guard) undelivered(line []byte, why string) {
 	json.Unmarshal(line, &e)
 	g.lostMu.Lock()
 	now := g.Now().UTC()
-	if since := now.Sub(g.lostAt); !confirms(line) && since < g.lostEvery {
+	if since := now.Sub(g.lostAt); !confirms(line) && !g.lostOver && since < g.lostEvery {
 		g.lostSkipped++
 		g.lostLast = Undelivered{Alert: e.ID, Reason: why}
 		if g.lostTimer == nil {
@@ -639,7 +684,7 @@ func (g *Guard) writeUndelivered(u Undelivered) {
 	out, _ := json.Marshal(u)
 	out = append(out, '\n')
 	g.mu.Lock()
-	_, err := g.Alerts.Write(out)
+	_, err := g.log.Write(out)
 	g.mu.Unlock()
 	if err != nil {
 		log.Printf("alert log: %v; the line was %s", err, bytes.TrimSpace(out))

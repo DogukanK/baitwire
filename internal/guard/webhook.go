@@ -2,6 +2,7 @@ package guard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,7 +115,21 @@ type webhook struct {
 	lost      func(line []byte, why string) // told of each alert that was not delivered, if set
 	lostSince atomic.Int64                  // messages not delivered since the last digest
 	held      []heldLine                    // the alerts not delivered, for Resend; under mu
+
+	// For stop: see there.
+	stopping chan struct{}      // closed when serve ends
+	ctx      context.Context    // done when the time for the last messages is over
+	cancel   context.CancelFunc // ends ctx
+	ran      chan struct{}      // closed when run has ended
+	gate     sync.RWMutex       // held for writing while closed is set, for reading while a line is queued
+	closed   bool               // nobody reads the queues any more
 }
+
+// Why a message did not go, where it is not the endpoint that says.
+const (
+	whyFull    = "256 messages were waiting for it already"
+	whyStopped = "serve stopped before it took the message"
+)
 
 // heldLine is an alert that was not delivered, kept to be sent again.
 type heldLine struct {
@@ -184,10 +199,9 @@ func (w *webhook) resend() (queued, held int) {
 			if urgent {
 				to = w.urgent
 			}
-			select {
-			case to <- l.line:
+			if w.put(to, l.line) {
 				queued++
-			default:
+			} else {
 				kept = append(kept, l)
 			}
 		}
@@ -262,7 +276,9 @@ const (
 )
 
 func webhookTo(addr, format string) *webhook {
-	w := &webhook{url: addr, format: format, queue: make(chan []byte, 256), urgent: make(chan []byte, 64), client: webhookClient(), retry: 2 * time.Second}
+	w := &webhook{url: addr, format: format, queue: make(chan []byte, 256), urgent: make(chan []byte, 64), client: webhookClient(), retry: 2 * time.Second,
+		stopping: make(chan struct{}), ran: make(chan struct{})}
+	w.ctx, w.cancel = context.WithCancel(context.Background())
 	if w.chats() {
 		w.pace = chatPace
 	}
@@ -300,32 +316,50 @@ func (w *webhook) send(line []byte) {
 	if w.chats() && !w.news(line) {
 		return
 	}
-	if confirms(line) {
-		select {
-		case w.urgent <- line:
-			return
-		default: // after the others, then
-		}
-	}
-	select {
-	case w.queue <- line:
-	default:
+	if confirms(line) && w.put(w.urgent, line) {
+		return
+	} // with no room there, after the others
+	if !w.put(w.queue, line) {
 		w.forget(line)
 		if n := w.dropped.Add(1); n == 1 || n%1000 == 0 {
 			log.Printf("alert webhook is not keeping up: %d alerts not delivered to it so far (all are in the alert log)", n)
 		}
-		w.miss(line, "256 messages were waiting for it already")
+		w.miss(line, w.noRoom())
 	}
+}
+
+// put queues a line, and says false where the queue has no room, or is no
+// longer read.
+func (w *webhook) put(queue chan []byte, line []byte) bool {
+	w.gate.RLock()
+	defer w.gate.RUnlock()
+	if w.closed {
+		return false
+	}
+	select {
+	case queue <- line:
+		return true
+	default:
+		return false
+	}
+}
+
+// noRoom is why put said false.
+func (w *webhook) noRoom() string {
+	w.gate.RLock()
+	defer w.gate.RUnlock()
+	if w.closed {
+		return whyStopped
+	}
+	return whyFull
 }
 
 // tell queues a line that is no alert of a client's, a digest, so nothing
 // of what holds alerts back applies to it.
 func (w *webhook) tell(line []byte) {
-	select {
-	case w.queue <- line:
-	default:
+	if !w.put(w.queue, line) {
 		w.dropped.Add(1)
-		w.miss(line, "256 messages were waiting for it already")
+		w.miss(line, w.noRoom())
 	}
 }
 
@@ -395,8 +429,9 @@ func (w *webhook) forget(line []byte) {
 }
 
 func (w *webhook) run() {
+	defer close(w.ran)
 	var next time.Time // when a line that is not urgent may go
-	for {
+	for w.ctx.Err() == nil {
 		select { // an urgent line first, even when both wait
 		case line := <-w.urgent:
 			w.deliver(line, 3)
@@ -408,6 +443,18 @@ func (w *webhook) run() {
 			queue, wait = nil, time.After(d)
 		}
 		select {
+		case <-w.stopping: // the pace keeps room for confirmations to come: none will
+			select {
+			case line := <-w.queue:
+				w.deliver(line, 1)
+			default:
+				return
+			}
+			continue
+		default:
+		}
+		select {
+		case <-w.stopping:
 		case line := <-w.urgent:
 			w.deliver(line, 3)
 		case line := <-queue:
@@ -418,6 +465,35 @@ func (w *webhook) run() {
 	}
 }
 
+// stop sends what waits, for at most the time given, and then tells miss of
+// each message that is left; it says how many those were. The lines that
+// confirm a client go first, and from here too, so that an answer run waits
+// for does not hold them up. Nothing is queued after it.
+func (w *webhook) stop(within time.Duration) (left int) {
+	defer time.AfterFunc(within, w.cancel).Stop()
+	close(w.stopping)
+	for w.ctx.Err() == nil {
+		select {
+		case line := <-w.urgent:
+			w.deliver(line, 3)
+			continue
+		default:
+		}
+		break
+	}
+	<-w.ran // done with ctx at the latest
+	w.gate.Lock()
+	w.closed = true
+	w.gate.Unlock()
+	for _, queue := range []chan []byte{w.urgent, w.queue} {
+		for len(queue) > 0 {
+			w.miss(<-queue, whyStopped)
+			left++
+		}
+	}
+	return left
+}
+
 // deliver posts a line, up to tries times while the endpoint is busy, and
 // says how long the endpoint asked to wait before the next, if it did.
 func (w *webhook) deliver(line []byte, tries int) (after time.Duration) {
@@ -426,7 +502,9 @@ func (w *webhook) deliver(line []byte, tries int) (after time.Duration) {
 		status, wait, err := w.post(line)
 		busy, failed, why := err != nil, err != nil, ""
 		if err != nil {
-			why = reason(err)
+			if why = reason(err); w.ctx.Err() != nil {
+				why, tries = whyStopped, 1
+			}
 			log.Printf("alert webhook: %s", why)
 		} else {
 			if busy = status == http.StatusTooManyRequests || status >= 500; busy {
@@ -445,7 +523,10 @@ func (w *webhook) deliver(line []byte, tries int) (after time.Duration) {
 			w.done(why)
 			return after
 		}
-		time.Sleep(max(after, w.retry))
+		select {
+		case <-time.After(max(after, w.retry)):
+		case <-w.ctx.Done(): // the next try fails at once, and says why
+		}
 	}
 }
 
@@ -457,7 +538,14 @@ func (w *webhook) post(line []byte) (status int, wait string, err error) {
 		if w.mail == nil {
 			return 0, "", errors.New("no mail server to send through")
 		}
-		return http.StatusOK, "", w.mail.send(n.title, n.plain())
+		sent := make(chan error, 1)
+		go func() { sent <- w.mail.send(n.title, n.plain()) }()
+		select {
+		case err := <-sent:
+			return http.StatusOK, "", err
+		case <-w.ctx.Done(): // serve ends, and a mail may take longer than it has
+			return 0, "", w.ctx.Err()
+		}
 	}
 	target, kind, head, body := w.url, "application/json", map[string]string{}, line
 	switch w.format {
@@ -491,7 +579,7 @@ func (w *webhook) post(line []byte) (status int, wait string, err error) {
 			head["Priority"] = "low"
 		}
 	}
-	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(w.ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return 0, "", errors.New("the webhook's address does not parse")
 	}
