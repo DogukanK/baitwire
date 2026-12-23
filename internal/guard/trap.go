@@ -154,7 +154,11 @@ func (g *Guard) beside(r *http.Request, d *Decoy) (res *buffered, whole bool) {
 			vs[i] = strings.ReplaceAll(vs[i], made, r.URL.EscapedPath())
 		}
 	}
-	res.body = *bytes.NewBuffer(bytes.ReplaceAll(res.body.Bytes(), []byte(made), []byte(r.URL.EscapedPath())))
+	at := r.URL.EscapedPath() // which leaves ' and & as they are, and in a trap's folder is the client's to choose
+	if ct := strings.ToLower(res.header.Get("Content-Type")); ct == "" || strings.Contains(ct, "html") || strings.Contains(ct, "xml") {
+		at = escapeHTML.Replace(at)
+	}
+	res.body = *bytes.NewBuffer(bytes.ReplaceAll(res.body.Bytes(), []byte(made), []byte(at)))
 	plain := res.header.Get("Content-Encoding") == "" || d.Closed && r.Method == http.MethodHead // whose answer has no body to change
 	return res, !res.overflow && plain && !bytes.Contains(res.body.Bytes(), []byte(name))
 }

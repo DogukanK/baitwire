@@ -4,6 +4,13 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ## Unreleased
 
+### serve
+
+- Where a trap answers a whole folder (`--public-url` plans) and the app
+  refuses what is beside it with a page that names the path, as a rate
+  limit's may, the path the client asked for is escaped in that page. A `'`
+  or `&` in it went out as sent. Only 0.2.0 has this.
+
 ### scan
 
 - Spring Boot's fake actuator follows the major version in the app's
