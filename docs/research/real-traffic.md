@@ -78,6 +78,10 @@ The data site:
 each flagged 1 or 2 on the shop and 181 to 575 on the data site. The plans that
 flag most there name their folder `/backup`, not `/bak` or `/backups`.
 
+**Added afterwards:** the lab has since got nine more plans, `standup-*-shut.json`.
+With them, 22 plans and 126 paths, it is still 0 of 91,060 and 0 of 883. A run of
+the command below reads all 22; every other figure on this page is from the 13.
+
 ## Who was flagged
 
 These counts were made after the result was known, to explain it.
