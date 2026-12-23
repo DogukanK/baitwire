@@ -298,7 +298,7 @@ func (r *report) exported(in *incident, show, logged bool, now time.Time) export
 		return x
 	}
 	q := &exportedRequests{Total: in.requests, ForTraps: in.traps, First: in.first.TS, Last: in.last, UserAgents: in.agents, Stretches: []exportedStretch{}}
-	for i, name := range []string{"before any signal", "as a suspect", "once confirmed"} {
+	for i, name := range stretches {
 		p := in.phases[i]
 		if p.n == 0 {
 			continue

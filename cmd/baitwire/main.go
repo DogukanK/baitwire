@@ -43,6 +43,7 @@ const usage = `usage:
   baitwire init
   baitwire report [--alert-log PATH] [--access-log PATH] [--plan FILE] [--ipv6-prefix BITS] [--allow-file FILE]
                   [--client ADDR [--export md|json [--show-address]]]
+                  [--html FILE [--redact [--show-address]]]
   baitwire watch [--alert-log PATH] [--last N]
   baitwire rehearse --upstream URL [--plan FILE] [--secret-file FILE] [--public-url URL] [--policy observe|block]
   baitwire demo [--policy observe|block]
