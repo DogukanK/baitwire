@@ -75,19 +75,29 @@ func (w *proposal) actuator() string {
 	}
 	var out []string
 	for _, l := range links {
-		out = append(out, fmt.Sprintf(`"%s":{"href":"http://%s:8080%s%s","templated":%t}`, l[0], w.d.Repo, w.d.Actuator, l[1], strings.Contains(l[1], "{")))
+		out = append(out, fmt.Sprintf(`"%s":{"href":%s,"templated":%t}`, l[0], quoted("http://"+w.d.Repo+":8080"+w.d.Actuator+l[1]), strings.Contains(l[1], "{")))
 	}
 	return `{"_links":{` + strings.Join(out, ",") + "}}"
 }
 
 // property is a value of the actuator's env and where Spring Boot has it
-// from. The value goes in as it is, with its placeholder.
+// from. A placeholder in the value stays as it is.
 func (w *proposal) property(value, origin string) string {
-	from, _ := json.Marshal(origin)
+	value, origin = quoted(value), quoted(origin)
 	if w.d.Boot == 4 {
-		return `{"origin":` + string(from) + `,"value":"` + value + `"}`
+		return `{"origin":` + origin + `,"value":` + value + `}`
 	}
-	return `{"value":"` + value + `","origin":` + string(from) + `}`
+	return `{"value":` + value + `,"origin":` + origin + `}`
+}
+
+// quoted is s as a JSON string, with <, > and & as they are, as Jackson
+// writes them.
+func quoted(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.Encode(s) // a string always encodes
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // sorted is v with the keys of every object in alphabetical order, as
