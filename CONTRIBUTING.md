@@ -42,7 +42,10 @@ git config core.hooksPath .githooks
 ```
 
 The `ci` workflow runs the same checks on every pull request and every push
-to `main`, and fuzzes every target nightly.
+to `main`, with `go vet` and the tests on Linux arm64 and macOS too, and
+fuzzes every target nightly. A change to the docs or the site is built and
+tested by `site`, and `security` looks weekly for known vulnerabilities in
+`main` and in the latest release.
 
 ## Changing detection
 
@@ -96,7 +99,13 @@ Maintainers move the `Unreleased` notes in [CHANGELOG.md](CHANGELOG.md)
 under the new version, then tag `vX.Y.Z` on `main` and push the tag. The release workflow
 tests, builds the binaries with their `SHA256SUMS` and a signed build
 provenance (`gh attestation verify` checks it), and opens a draft
-release; read it, then publish it. `baitwire version` names the build.
+release; read it, then publish it. The workflow then pushes the image and
+runs it once on amd64 and arm64: see that this passed too. `baitwire
+version` names the build.
+
+The binaries are reproducible, and
+[Verifying a release](docs/reference/verify.md) says how to rebuild one. A
+change to the `go build` line in `release.yml` changes that page too.
 
 ## Security problems
 

@@ -20,6 +20,7 @@ export default [
 			'docs/reference/admin',
 			{ slug: 'docs/reference/clients', label: 'Clients and the secret' },
 			{ slug: 'docs/deploy/shipping', label: 'Logs to a SIEM' },
+			'docs/reference/verify',
 		],
 	},
 	{

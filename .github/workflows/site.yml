@@ -1,0 +1,53 @@
+name: site
+
+# The docs site, tested and built as Vercel builds it, when what it is made of
+# changes. The build stops on a link to a page or heading that does not
+# exist, and the tests on a page the sidebar does not name.
+on:
+  pull_request:
+    paths: # those of ignoreCommand in site/vercel.json, and this file
+      - site/**
+      - docs/**
+      - lab/README.md
+      - deploy/compose/README.md
+      - deploy/shipping/README.md
+      - CONTRIBUTING.md
+      - SECURITY.md
+      - .github/workflows/site.yml
+  push:
+    branches: [main]
+    paths: # the same
+      - site/**
+      - docs/**
+      - lab/README.md
+      - deploy/compose/README.md
+      - deploy/shipping/README.md
+      - CONTRIBUTING.md
+      - SECURITY.md
+      - .github/workflows/site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: npm ci
+        working-directory: site/docs-site
+      - run: npm test
+        working-directory: site/docs-site
+      - run: npm run build
+        working-directory: site/docs-site

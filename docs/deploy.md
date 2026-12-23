@@ -35,6 +35,8 @@ baitwire runs on Linux and macOS, on amd64 and arm64.
 A release binary or image can be checked to come from the release
 workflow and its tag: `gh attestation verify FILE --repo DogukanK/baitwire`,
 or `gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.1.2 --repo DogukanK/baitwire`.
+You can also build the same bytes yourself: see
+[Verifying a release](reference/verify.md).
 
 ## Where it sits
 

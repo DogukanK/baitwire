@@ -1,6 +1,6 @@
 #!/bin/sh
-# Runs the checks of CONTRIBUTING.md before a push, since GitHub does not run
-# them on a push. Turn it on once per clone:
+# Runs the checks of CONTRIBUTING.md before a push. GitHub runs them too, on a
+# pull request and on main. Turn it on once per clone:
 #   git config core.hooksPath .githooks
 # Skip it for one push with: git push --no-verify
 set -eu

@@ -1,0 +1,6 @@
+# For osv-scanner and the OpenSSF Scorecard, which read this file beside the
+# list of packages it is about.
+[[PackageOverrides]]
+ecosystem = "Go"
+ignore = true
+reason = "A sample project scan's tests read as text. It is never built or run, and names an older chi as real projects do."

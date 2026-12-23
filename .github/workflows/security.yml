@@ -1,0 +1,77 @@
+name: security
+
+# Known vulnerabilities, looked for weekly: an advisory comes out when it
+# likes, not when somebody pushes. ci.yml looks on every pull request and on
+# main; this looks in a quiet week too, and at the release people run. It
+# opens nothing: a finding fails the job.
+on:
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false # nothing here pushes
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x" # the newest patch and its security fixes; go.mod holds the least
+          check-latest: true
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: staticcheck
+        if: ${{ !cancelled() }} # a vulnerability does not hide what this finds
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+
+  # The latest release, with the standard library it was built with: today's Go
+  # has the fix, and would find nothing wrong with a binary that has not. The
+  # source is read rather than the binary, which has no symbol table, so
+  # govulncheck could not tell what it calls from what it only holds.
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: the latest release
+        id: latest
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.latest.outputs.tag }}
+          persist-credentials: false # nothing here pushes
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x" # builds govulncheck; the release's own Go is taken below
+          check-latest: true
+      - name: govulncheck, with the Go the release was built with
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
+        run: |
+          GOBIN=$RUNNER_TEMP go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_linux_amd64' --output "$RUNNER_TEMP/baitwire"
+          # The image is built with the Go its Dockerfile names, which may be another.
+          binary=$(go version "$RUNNER_TEMP/baitwire" | awk '{print $NF}')
+          image=go$(sed -n 's/^FROM .*golang:\([0-9.]*\)-.*/\1/p' Dockerfile)
+          rc=0
+          for go in $(printf '%s\n' "$binary" "$image" | sort -u); do
+            for os in linux darwin; do
+              echo "== $TAG for $os, built with $go"
+              GOTOOLCHAIN=$go GOOS=$os "$RUNNER_TEMP/govulncheck" ./cmd/baitwire || rc=1
+            done
+          done
+          exit "$rc"

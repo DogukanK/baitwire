@@ -1,8 +1,7 @@
 name: ci
 
-# A private repository pays for the minutes and runs the checks before a push
-# (.githooks/pre-push), so there they run here only when started by hand. A
-# public one runs them on every pull request and on main. Both fuzz nightly.
+# The checks run on every pull request and on main, and every target is fuzzed
+# nightly. .githooks/pre-push runs the same checks before a push.
 on:
   push:
     branches: [main]
@@ -22,12 +21,21 @@ concurrency:
 
 jobs:
   test:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name != 'schedule' && !github.event.repository.private)
-    # CI_RUNNER names a runner of our own, used only while the repository is
-    # private. Remove that runner before it goes public all the same: a pull
-    # request can edit this file and pick it.
-    runs-on: ${{ github.event.repository.visibility != 'public' && vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    if: github.event_name != 'schedule'
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false # each system says its own
+      matrix:
+        # A release has a binary for Linux and macOS, on amd64 and arm64. vet
+        # and the tests run on each kind. The steps marked ubuntu-latest read
+        # the source or the chart, and would say the same thing three times.
+        # GitHub's macOS runners are often full: a pull request waits for the
+        # two Linux ones only, and a push to main tries macOS too, without
+        # failing the run when no macOS runner takes the job.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm"]' || '["ubuntu-latest","ubuntu-24.04-arm","macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,14 +45,20 @@ jobs:
           go-version: "1.27.x" # the newest patch and its security fixes; go.mod holds the least
           check-latest: true
       - name: gofmt
+        if: matrix.os == 'ubuntu-latest'
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: the page names the script it was written for
+        if: matrix.os == 'ubuntu-latest'
         run: sh .githooks/check-site
       - run: go vet ./...
+      # No test needs Docker. One that needs a tool the runner lacks, as Helm
+      # or Node, skips itself and says which: ubuntu-latest has both.
       - run: go test -race -count=1 ./...
       # The test above runs serve with the arguments in deploy/kubernetes/from-chart.
-      # This holds those files to what the chart makes now.
+      # This holds those files to what the chart makes now. The Helm named here
+      # is the one for Linux, and what a chart makes is the same on every system.
       - name: the chart makes the files that are checked in
+        if: matrix.os == 'ubuntu-latest'
         run: |
           case "$(uname -m)" in
             x86_64) arch=amd64 sum=fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179 ;;
@@ -56,14 +70,16 @@ jobs:
           tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" "linux-$arch/helm"
           PATH="$RUNNER_TEMP/linux-$arch:$PATH" sh deploy/helm/render.sh --check
       - name: staticcheck
+        if: matrix.os == 'ubuntu-latest'
         run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
       - name: govulncheck
+        if: matrix.os == 'ubuntu-latest'
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   # Fuzzing runs nightly and on demand, not on every push.
   fuzz:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ github.event.repository.visibility != 'public' && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +89,15 @@ jobs:
         with:
           go-version: "1.27.x" # the newest patch and its security fixes; go.mod holds the least
           check-latest: true
+      # What earlier nights found, so each night starts where the last one
+      # stopped. Go keeps a folder for each target in here. A cache is never
+      # written over: each run saves its own, and takes the newest there is.
+      - name: the corpus so far
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-
       # Go shortens every new input it finds for up to a minute, which left
       # most of the 20 s to that and as few as 1,100 tries to a target.
       - name: fuzz every target for 20 s
@@ -82,3 +107,9 @@ jobs:
               go test "$pkg" -run '^$' -fuzz "^$f\$" -fuzztime 20s -fuzzminimizetime 100x
             done
           done
+      - name: keep the corpus
+        if: ${{ !cancelled() }} # also when a target failed: the others' finds count
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
