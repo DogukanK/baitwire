@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"encoding/json"
+	mrand "math/rand/v2"
 	"path"
 	"slices"
 	"strings"
@@ -35,22 +36,49 @@ type (
 	}
 )
 
-// mappings is what the actuator lists of the dispatcher servlet: the app's
-// own routes under its public API, the locked traps among them, and what
-// every Spring Boot app has. A route that is not under the API, or that has
-// a word such as admin in it, is one the app may keep to itself, and is
-// left out. The controllers' names are made up from the routes.
+// handler is a route as a controller's annotation has it.
+type handler struct{ method, route string }
+
+// besides are what the made-up routes of the mappings are for.
+var besides = []string{"activity", "attachments", "bookmarks", "comments", "contacts", "documents", "feedback", "messages", "notes",
+	"notifications", "preferences", "reminders", "reports", "subscriptions", "surveys", "tags", "tickets", "uploads"}
+
+// beside makes up the routes of a few resources under the API, drawn once
+// per plan. None has a word that a route or a mount of the app has: the
+// listing goes to whoever asks, and tells nothing of the app's own routes.
+func (w *proposal) beside(api string) []handler {
+	taken := map[string]bool{}
+	for _, r := range slices.Concat(w.routes, w.mounts) {
+		for s := range strings.SplitSeq(strings.ToLower(r), "/") {
+			taken[s] = true
+		}
+	}
+	free := slices.DeleteFunc(slices.Clone(besides), func(s string) bool { return taken[s] })
+	draw := mrand.New(mrand.NewPCG(w.d.Beside, 0))
+	draw.Shuffle(len(free), func(i, j int) { free[i], free[j] = free[j], free[i] })
+	var out []handler
+	for _, name := range free[:min(len(free), 3+draw.IntN(3))] {
+		all, one := api+"/"+name, api+"/"+name+"/{id}"
+		out = append(out, handler{"GET", all})
+		for _, h := range []handler{{"GET", one}, {"POST", all}, {"PUT", one}, {"DELETE", one}} {
+			if draw.IntN(3) > 0 {
+				out = append(out, h)
+			}
+		}
+	}
+	return out
+}
+
+// mappings is what the actuator lists of the dispatcher servlet: the locked
+// traps, made-up routes beside them, and what every Spring Boot app has. No
+// route of the app's own is in it: an attacker would have the app's real
+// map from it. The controllers' names are made up from the routes.
 func (w *proposal) mappings() (string, error) {
 	below := func(p string) string { return strings.TrimPrefix(p, w.d.Context) } // a pattern has no context path
 	api := below(w.mount)
+	own := w.beside(api)
 	if dir := path.Dir(api); reVersion.MatchString(path.Base(api)) && dir != "/" {
-		api = dir // /api/auth beside /api/v2
-	}
-	var own []handler
-	for _, h := range w.p.handlers {
-		if strings.HasPrefix(h.route, api+"/") && !reUnlisted.MatchString(h.route) && !slices.Contains(own, h) {
-			own = append(own, h)
-		}
+		api = dir // the export may be under /api beside /api/v2
 	}
 	for _, at := range []string{w.d.Endpoint, w.d.AdminRoute, w.d.AdminUsers} {
 		if at != "" {
@@ -74,9 +102,6 @@ func (w *proposal) mappings() (string, error) {
 	pkg := "com." + strings.ReplaceAll(w.d.Org+"."+w.d.Repo, "-", "") + "."
 	for _, h := range own {
 		at := h.route
-		if strings.HasSuffix(at, "/*") {
-			at += "*"
-		}
 		var words []string
 		params := strings.Count(at, "{")
 		for _, s := range strings.Split(strings.TrimPrefix(at, api), "/") {
@@ -84,14 +109,7 @@ func (w *proposal) mappings() (string, error) {
 				words = append(words, joined(s))
 			}
 		}
-		if len(words) == 0 {
-			words = []string{"Root"}
-		}
-		class, verb := pkg+words[0]+"Controller", strings.ToLower(h.method)
-		if verb == "" {
-			verb = "handle"
-		}
-		name := verb + strings.Join(words, "")
+		class, name := pkg+words[0]+"Controller", strings.ToLower(h.method)+strings.Join(words, "")
 		types := slices.Repeat([]string{"String"}, params)
 		all = append(all, newMapping(class+"#"+name+"("+strings.Join(types, ", ")+")", class, name,
 			"("+strings.Repeat("Ljava/lang/String;", params)+")Lorg/springframework/http/ResponseEntity;", h.method, at))
