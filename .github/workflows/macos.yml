@@ -1,0 +1,36 @@
+name: macos
+
+# go vet and the tests on macOS, where a release has binaries too. Apart
+# from ci because GitHub's macOS runners are often full: a job that no
+# runner takes is cancelled, and here that marks this workflow alone, not
+# the checks a pull request and the README's badge wait for. On every push
+# to main, weekly, and on demand.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x" # the newest patch and its security fixes; go.mod holds the least
+          check-latest: true
+      - run: go vet ./...
+      - run: go test -race -count=1 -timeout 20m ./...
