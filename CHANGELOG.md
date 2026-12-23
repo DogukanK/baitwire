@@ -22,6 +22,9 @@ users the list does: [the replay](docs/research/replay.md).
 - `check` ends with status 3 when it could judge no path, and `scan` with
   status 2 past its file limit. A folder that lists both `next` and another
   stack's framework now asks which one to use.
+- A Spring Boot plan made with a build of `main` before this release may name
+  made-up routes that no trap answers. `scan --against` lists them as `missing`: scan
+  again into a new file.
 - If you copied the CrowdSec or Fail2Ban files, copy them again.
 
 ### serve
@@ -80,7 +83,9 @@ users the list does: [the replay](docs/research/replay.md).
 
 - Plan fields: `closed`, for a trap that answers every method with a
   refusal and takes no key, whose path may end in `/*` for a whole folder
-  (`check` asks inside it and `edge` routes it); `guessed`, for a locked
+  (`check` asks inside it and `edge` routes it), and which never passes the
+  client's request to the app, also when the app's answer beside it is a
+  failure; `guessed`, for a locked
   endpoint an attacker may guess, whose read is no step on the trail; and
   `base64`, for a body that is not text. `{{hex40 NAME}}` is a fake secret
   in the form of Gitea's access token.
@@ -123,7 +128,8 @@ users the list does: [the replay](docs/research/replay.md).
   trap lists a route of your app.
 - The routes that `/actuator/mappings` makes up are traps too: each answers
   the locked endpoint's 401, where it gave your app's 404 and gave the
-  listing away. The plan field `route` marks them.
+  listing away. The plan field `route` marks them. Where scan cannot read all
+  of the app's routes it makes up none.
 - Some plans name one folder in robots.txt, not two.
 
 ### init

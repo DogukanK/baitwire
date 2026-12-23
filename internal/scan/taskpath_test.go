@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
@@ -431,7 +432,7 @@ func TestEveryRouteOfTheMappingsAnswers(t *testing.T) {
 	patterns := regexp.MustCompile(`"methods":\["(\w+)"\],"params":\[\],"patterns":\["([^"]+)"\]`)
 	for name, project := range map[string]func() *Project{
 		"the sample app":               sample,
-		"no routes":                    spring(func(p *Project) { p.Routes = nil }),
+		"no route of an API":           spring(func(p *Project) { p.Routes = []string{"/ping"} }),
 		"an API of a version":          spring(func(*Project) {}),
 		"a context path":               spring(func(p *Project) { p.ContextPath, p.Routes = "/shop", []string{"/shop/api/v1/orders"} }),
 		"a service's name":             spring(func(p *Project) { p.Routes = []string{"/identity/api/v2/user/login", "/identity/api/v2/tags"} }),
@@ -546,5 +547,87 @@ func TestMadeUpRoutesGiveWay(t *testing.T) {
 	at := strings.TrimSuffix(made(plan)[0], "/*")
 	if d, err := Compare(project(at+"/{id}"), plan); err != nil || len(d.Taken) != 1 || d.Taken[0].Path != at+"/*" {
 		t.Errorf("an app that has %s now: %v, %+v", at, err, d)
+	}
+}
+
+// A made-up route takes a folder whole, so there is none where the app may
+// have routes that scan does not read, and the mappings name none.
+func TestNothingIsMadeUpWhereRoutesAreUnread(t *testing.T) {
+	const orders = "@RestController\n@RequestMapping(\"/api\")\nclass Orders {\n@GetMapping(\"/orders/{id}\")\nString x() { return null; }\n}\n"
+	class := func(above, method string) string {
+		return "@RestController\n" + above + "\nclass Comments {\n" + method + "\nString x() { return null; }\n}\n"
+	}
+	get := `@GetMapping("/{id}")`
+	for name, c := range map[string]struct {
+		pom, file, src string
+		made           bool
+	}{
+		"plain":                      {made: true},
+		"more plain mappings":        {src: class(`@RequestMapping(path = {"/api/a/{id}", }, produces = MediaType.APPLICATION_JSON_VALUE)`, `@RequestMapping(method = RequestMethod.GET) void a() {} @GetMapping() void b() {} @PostMapping(value = {"/{id}", "/x"}, consumes = X.Y) void c() {} @PutMapping`), made: true},
+		"plain in Kotlin":            {file: "A.kt", src: class(`@RequestMapping("/api/a")`, `@GetMapping("/b", "/c", produces = [X.Y]) fun a() = 1; @PostMapping(value = ["/d"])`), made: true},
+		"a class's constant":         {src: class(`@RequestMapping(Paths.COMMENTS)`, get)},
+		"a named constant":           {src: class(`@RequestMapping(value = Paths.COMMENTS, produces = "application/json")`, get)},
+		"a method's constant":        {src: class("", `@GetMapping(Paths.COMMENTS)`)},
+		"a constant among strings":   {src: class("", `@GetMapping({"/api/a", Paths.COMMENTS})`)},
+		"an expression":              {src: class(`@RequestMapping("/api/" + NAME)`, get)},
+		"an expression at the end":   {src: class(`@RequestMapping(Paths.API + "/comments")`, get)},
+		"a setting":                  {src: class(`@RequestMapping("${app.comments}")`, get)},
+		"a second path of the class": {src: class(`@RequestMapping({"/api/a", "/api/comments"})`, get)},
+		"methods mapped elsewhere":   {src: class(`@RequestMapping("/{kind}")`, "")},
+		"Data REST":                  {pom: "<dependency><artifactId>spring-boot-starter-data-rest</artifactId></dependency>"},
+		"functional routes":          {src: "class R {\n@Bean RouterFunction<ServerResponse> r(H h) { return RouterFunctions.route().GET(\"/api/comments\", h::all).build(); }\n}\n"},
+		"a static import":            {src: "class R {\n@Bean Object r(H h) { return route(GET(\"/api/comments\"), h::all); }\n}\n"},
+		"Kotlin's router":            {file: "R.kt", src: "class R {\n@Bean fun r(h: H) = coRouter { GET(\"/api/comments\", h::all) }\n}\n"},
+	} {
+		files := map[string]string{"pom.xml": strings.Replace(springPom, "<dependencies>", "<dependencies>"+c.pom, 1), "src/main/java/Orders.java": orders}
+		if c.src != "" {
+			files["src/main/java/"+cmp.Or(c.file, "Comments.java")] = c.src
+		}
+		plan := must(t, inspectDir(t, app(t, files)))
+		made := slices.ContainsFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Route })
+		body := decoy(plan, "/actuator/mappings").Body
+		named := slices.ContainsFunc(besides, func(b string) bool { return strings.Contains(body, "/"+b) })
+		if made != c.made || named != c.made || !strings.Contains(body, "/api/internal/export") {
+			t.Errorf("%s: made up %v, named %v, want %v", name, made, named, c.made)
+		}
+	}
+	for name, p := range map[string]*Project{"no route": {}, "a folder unread": {Routes: []string{"/api/a"}, Unread: []string{"x"}}, "a walk cut short": {Routes: []string{"/api/a"}, Partial: true}} {
+		p.Stack, p.Org, p.Repo = "java-spring", "acme", "shop"
+		if slices.ContainsFunc(must(t, p).Decoys, func(d guard.Decoy) bool { return d.Route }) {
+			t.Errorf("%s: made up all the same", name)
+		}
+	}
+}
+
+// Every path of a list is read, also after one with a parameter.
+func TestSpringPathsAfterAParameter(t *testing.T) {
+	if got := springPaths(`{"/{id}", "/comments"}`); !slices.Equal(got, []string{"/{id}", "/comments"}) {
+		t.Errorf("%v", got)
+	}
+}
+
+// A plan whose mappings name routes with no trap, as an earlier build's, is
+// told apart from one that has them.
+func TestCompareNamesTheRoutesNoTrapAnswers(t *testing.T) {
+	p := &Project{Stack: "java-spring", Org: "acme", Repo: "shop", ContextPath: "/shop", Routes: []string{"/shop/api/v1/orders"}}
+	plan := must(t, p)
+	if d, err := Compare(p, plan); err != nil || len(d.Missing) != 0 {
+		t.Errorf("a new plan: %v, %+v", err, d)
+	}
+	var want []string
+	plan.Decoys = slices.DeleteFunc(plan.Decoys, func(d guard.Decoy) bool {
+		if d.Route {
+			want = append(want, d.Folder())
+		}
+		return d.Route
+	})
+	d, err := Compare(p, plan)
+	if err != nil || len(want) == 0 {
+		t.Fatal(err, want)
+	}
+	slices.Sort(want)
+	slices.Sort(d.Missing)
+	if !slices.Equal(d.Missing, want) {
+		t.Errorf("missing %v, want %v", d.Missing, want)
 	}
 }

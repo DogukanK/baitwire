@@ -262,10 +262,12 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 				g.n.app.Add(1)
 				g.n.class(live.status)
 				live.send(w)
-			} else {
-				g.toApp(w, r)
+				return
 			}
-			return
+			if !d.Closed { // which keeps to itself what it is sent, a key or a DELETE, and refuses in its own words
+				g.toApp(w, r)
+				return
+			}
 		}
 	}
 	g.n.trap.Add(1)

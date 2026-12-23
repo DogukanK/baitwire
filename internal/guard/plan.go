@@ -246,7 +246,7 @@ func ParsePlan(raw []byte) (*Plan, error) {
 			bad("%s: a query must be written as it is sent, after the path", where)
 		}
 		paths[d.At("{}")] = true
-		if d.Body == "" && d.Status/100 != 3 && !(d.Route && len(d.LockedHeaders) != 0) || d.Body != "" && d.ContentType == "" {
+		if d.Body == "" && d.Status/100 != 3 && !(d.Route && len(d.LockedHeaders) != 0) || d.Body != "" && d.ContentType == "" || d.Route && d.LockedBody != "" && d.ContentType == "" {
 			bad("%s: content_type and body are required, but for a redirect's empty body", where)
 		}
 		if strings.ContainsFunc(d.ContentType, control) || strings.Contains(d.ContentType, "{{") {

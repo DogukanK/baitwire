@@ -15,8 +15,12 @@ var (
 	// from settings.gradle or pom.xml (not its parent's).
 	reSpringMapping = regexp.MustCompile(`@(?:Get|Post|Put|Patch|Delete|Request)Mapping\b(?:\(([^)]*)\))?`)
 	reSpringKey     = regexp.MustCompile(`\b(?:value|path)\s*=\s*`)
-	reSpringList    = regexp.MustCompile(`^\s*(?:[\[{][^\]}]*[\]}]|"[^"]*"(?:\s*,\s*"[^"]*")*)`) // {"/a", "/b"} in Java, ["/a", "/b"] or "/a", "/b" in Kotlin
+	reSpringList    = regexp.MustCompile(`^\s*(?:[\[{](?:"[^"]*"|[^"\]}])*[\]}]|"[^"]*"(?:\s*,\s*"[^"]*")*)`) // {"/a", "/b"} in Java, ["/a", "/b"] or "/a", "/b" in Kotlin
 	reQuoted        = regexp.MustCompile(`"([^"]*)"`)
+	reSpringNoPath  = regexp.MustCompile(`^\s*(?:$|\w+\s*=)`)                                                                                                         // a mapping's arguments that give no path
+	reSpringPlain   = regexp.MustCompile(`^\s*(?:[\[{]\s*""(?:\s*,\s*"")*\s*,?\s*[\]}]|""(?:\s*,\s*"")*)\s*,?\s*(?:$|\w+\s*=)`)                                       // and those, with each string written "", whose paths are all strings
+	reSpringRouter  = regexp.MustCompile(`\bRouterFunctions?\b|\bRouteLocator|\broute\(|\b(?:coR|r)outer\s*\{|@(?:Repository|Base)PathAware|@RepositoryRest|@Path\(`) // routes that are no mapping: functional ones, a gateway's, Data REST's, JAX-RS's
+	reSpringServes  = regexp.MustCompile(`\bdata[-.]rest\b|starter[-.]jersey|cloud[-.](?:starter[-.])?gateway`)                                                       // in a build: what serves routes that no mapping names
 	reJavaEnv       = regexp.MustCompile(`\bSystem\.getenv\(\s*"([A-Z_][A-Z0-9_]*)"|\$\{([A-Z_][A-Z0-9_]*)[:}]`)
 	reSpringEnv     = regexp.MustCompile(`\$\{([A-Z_][A-Z0-9_]*)(?::([^}]*))?\}`)
 	reURLScheme     = regexp.MustCompile(`^(jdbc:)?[a-z][a-z0-9+.-]*://`)
@@ -84,6 +88,7 @@ func (in *inspection) springConfig(path, text string) {
 func (in *inspection) springBuild(_, text string) {
 	in.HasActuator = in.HasActuator || reActuator.MatchString(text)
 	in.HasSpec = in.HasSpec || reSpringDoc.MatchString(text)
+	in.Unseen = in.Unseen || reSpringServes.MatchString(text)
 }
 
 func (in *inspection) springExposure(_, text string) {
@@ -107,12 +112,17 @@ func (in *inspection) javaSource(text string) {
 			in.fromSource = append(in.fromSource, m[1]+m[2])
 		}
 	}
+	in.Unseen = in.Unseen || springUnseen(text)
 	for _, c := range classesWith(text, "Mapping") {
 		base := ""
 		for _, m := range reSpringMapping.FindAllStringSubmatch(c.above, -1) {
-			base = springPaths(m[1])[0] // the class's own @RequestMapping
+			all := springPaths(m[1])
+			base = all[0] // the class's own @RequestMapping
+			in.Unseen = in.Unseen || len(all) > 1
 		}
-		for _, m := range reSpringMapping.FindAllStringSubmatch(c.body, -1) {
+		methods := reSpringMapping.FindAllStringSubmatch(c.body, -1)
+		in.Unseen = in.Unseen || base != "" && len(methods) == 0 // they are an interface's or another class's
+		for _, m := range methods {
 			for _, x := range springPaths(m[1]) {
 				in.annotated = append(in.annotated, base+"/"+x)
 			}
@@ -133,6 +143,27 @@ func (in *inspection) resolveSpring() {
 		in.route(path.Clean("/" + in.spring.contextPath + "/" + r))
 	}
 	in.ContextPath = strings.TrimSuffix(in.spring.contextPath, "/")
+}
+
+// springUnseen says whether a source file has routes that scan does not
+// read: a mapping whose path is a constant, an expression or a setting's, or
+// routes made without one.
+func springUnseen(text string) bool {
+	if reSpringRouter.MatchString(text) {
+		return true
+	}
+	for _, m := range reSpringMapping.FindAllStringSubmatch(text, -1) {
+		args := m[1]
+		if loc := reSpringKey.FindStringIndex(args); loc != nil {
+			args = args[loc[1]:]
+		} else if reSpringNoPath.MatchString(args) {
+			continue
+		}
+		if strings.ContainsAny(args, "$#") || !reSpringPlain.MatchString(reQuoted.ReplaceAllString(args, `""`)) {
+			return true
+		}
+	}
+	return false
 }
 
 // springPaths are the paths a mapping's arguments name, by position or as

@@ -227,7 +227,10 @@ client that compares closely can still tell:
   that knows some of them can tell. That is on purpose: with them, the trap
   would hand every attacker the app's real map. The API document names the
   locked traps alone. The few routes the mappings make up answer 401, also
-  to a client signed in to your app, which no route of yours may do.
+  to a client signed in to your app, which no route of yours may do. Where
+  your app refuses made-up paths itself, they give its answer to a GET, also
+  to a POST, PUT or DELETE, which your app may refuse in other words, as with
+  Spring's 403 for a missing CSRF token.
 - **Two names for one API document:** on some stacks `/openapi.json` and
   `/swagger.json` give the same file, as an app may set up, but not every
   app does.

@@ -1062,3 +1062,38 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 		}
 	}
 }
+
+// scan --against names the routes that an earlier plan's mappings list and
+// no trap answers, and calls the plan behind.
+func TestAgainstNamesTheRoutesNoTrapAnswers(t *testing.T) {
+	p, err := scan.Inspect(filepath.Join("..", "..", "internal", "scan", "testdata", "spring-app"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := scan.Propose(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := guard.ParsePlan(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var at string
+	plan.Decoys = slices.DeleteFunc(plan.Decoys, func(d guard.Decoy) bool {
+		if d.Route {
+			at = d.Folder()
+		}
+		return d.Route
+	})
+	if raw, err = json.Marshal(plan); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := compare(&out, p, file, nil); err != nil || at == "" || !strings.Contains(out.String(), "\nmissing  "+at+": ") || !strings.Contains(out.String(), "\nbehind: ") {
+		t.Errorf("%v, for %q:\n%s", err, at, &out)
+	}
+}

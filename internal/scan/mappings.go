@@ -64,9 +64,12 @@ func (w *proposal) apiFolder() string {
 // per plan. None has a word that a route or a mount of the app has: the
 // listing goes to whoever asks, and tells nothing of the app's own routes.
 // Each resource's folder is one where nothing of the app may answer and no
-// other trap is, for closeMade puts a trap there.
+// other trap is, for closeMade puts a trap there. So there are none where
+// scan has not read all of the app's routes: such a trap would take one from
+// the app's users.
 func (w *proposal) placeMade() {
-	if !slices.ContainsFunc(w.prof.Decoys, func(x trap) bool { return strings.Contains(x.Body, "[[mappings]]") }) {
+	if w.p.Unseen || w.p.Partial || len(w.p.Unread) > 0 || len(w.p.Routes) == 0 ||
+		!slices.ContainsFunc(w.prof.Decoys, func(x trap) bool { return strings.Contains(x.Body, "[[mappings]]") }) {
 		return
 	}
 	api := w.apiFolder()

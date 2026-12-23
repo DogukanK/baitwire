@@ -2,6 +2,7 @@ package guard
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -304,6 +305,7 @@ func TestClosedPlanRules(t *testing.T) {
 		"no status":                             {`"status":401,`, ``},
 		"no body":                               {`"content_type":"application/json","headers":{"X-Id":"{{new_upper16}}"},"body":"{\"k\":\"{{sent_key}}\"}"`, `"content_type":"","body":"","locked_headers":{"X":"y"}`},
 		"a route with neither body nor headers": {`"content_type":"application/json","headers":{"X-Id":"{{new_upper16}}"},"body":"{\"k\":\"{{sent_key}}\"}"`, `"content_type":"","body":"","route":true`},
+		"a refusal with no type":                {`"content_type":"application/json","headers":{"X-Id":"{{new_upper16}}"},"body":"{\"k\":\"{{sent_key}}\"}"`, `"content_type":"","body":"","route":true,"locked_body":"no","locked_headers":{"X":"y"}`},
 		"a route that opens":                    {`"closed":true,"status":401`, `"route":true,"requires":"T","locked_body":"x"`},
 		"a status of success":                   {`401`, `200`},
 		"opens":                                 {`"closed":true`, `"closed":true,"requires":"T"`},
@@ -387,6 +389,73 @@ func TestAMadeUpRouteRefusesAsTheLock(t *testing.T) {
 		seen = nil
 		if w := do(g, "10.0.0.3", "POST", "/api/notes/42", "{}"); w.Code != app || w.Body.String() != "the app's own" || len(seen) != 1 || strings.HasSuffix(seen[0], "/42") {
 			t.Errorf("an app that answers %d: %d %q, asked for %v", app, w.Code, w.Body, seen)
+		}
+	}
+}
+
+// What a closed trap is sent never reaches the app, also where the app's own
+// answer beside it is one that cannot be passed on: compressed, or too long
+// to keep. Then the trap answers in its own words.
+func TestAClosedTrapKeepsWhatItIsSent(t *testing.T) {
+	p, err := ParsePlan([]byte(`{"decoys":[
+	  {"id":"mapped-notes","path":"/api/notes/*","closed":true,"route":true,"status":401,"content_type":"","body":"","locked_headers":{"WWW-Authenticate":"Bearer"}},
+	  {"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	io.WriteString(zw, `{"error":"the app's own"}`)
+	zw.Close()
+	for name, c := range map[string]struct {
+		path, body, coding string
+		status             int
+	}{
+		"a gzipped 401 beside a route":     {"/api/notes/42", zipped.String(), "gzip", 401},
+		"a gzipped 403 beside a route":     {"/api/notes", zipped.String(), "gzip", 403},
+		"a 503 too long beside a route":    {"/api/notes/42", strings.Repeat("x", maxRobots+1), "", 503},
+		"a 503 too long beside a service":  {"/svc/llm/v1/models", strings.Repeat("x", maxRobots+1), "", 503},
+		"a gzipped 429 beside the service": {"/svc/llm", zipped.String(), "gzip", 429},
+	} {
+		var seen []string
+		g, _, _, _ := setupWith(t, func(cfg *Config) { cfg.Plan = p })
+		g.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sent, _ := io.ReadAll(r.Body)
+			seen = append(seen, r.Method+" "+r.URL.Path+" "+string(sent))
+			if c.coding != "" {
+				w.Header().Set("Content-Encoding", c.coding)
+			}
+			w.WriteHeader(c.status)
+			io.WriteString(w, c.body)
+		})
+		w := do(g, "10.0.0.1", "DELETE", c.path, `{"all":true}`, "Cookie", "session=1", "Accept-Encoding", "gzip")
+		if want := map[bool]string{true: "{}"}[strings.HasPrefix(c.path, "/svc")]; w.Code != 401 || w.Body.String() != want || w.Header().Get("Content-Encoding") != "" {
+			t.Errorf("%s: %d %v %.40q", name, w.Code, w.Header(), w.Body)
+		}
+		if len(seen) != 1 || !strings.HasPrefix(seen[0], "GET ") || strings.Contains(seen[0], "all") || strings.HasPrefix(seen[0], "GET "+c.path+" ") {
+			t.Errorf("%s: the app was asked for %q", name, seen)
+		}
+	}
+}
+
+// A lock puts what it says to a wrong token over what it says to none, and
+// so does a route: without rejected_headers both say the same.
+func TestARouteKeepsTheLocksHeaders(t *testing.T) {
+	for _, rejected := range []string{"", `,"rejected_headers":{"WWW-Authenticate":"Bearer error=\"invalid_token\""}`} {
+		refusal := `"locked_headers":{"WWW-Authenticate":"Bearer","Cache-Control":"no-store"}` + rejected
+		p, err := ParsePlan([]byte(`{"decoys":[{"id":"export","path":"/api/internal/export","content_type":"application/json","body":"{}","requires":"T",` + refusal + `},
+		  {"id":"mapped-notes","path":"/api/notes/*","closed":true,"route":true,"status":401,"content_type":"","body":"",` + refusal + `}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, _, _, _ := setupWith(t, func(c *Config) { c.Plan = p })
+		ask := func(path string) http.Header {
+			h := do(g, "10.0.0.1", "GET", path, "", "Authorization", "Bearer x").Header()
+			h.Del("Date")
+			return h
+		}
+		if got, want := ask("/api/notes"), ask("/api/internal/export"); !reflect.DeepEqual(got, want) || got.Get("Cache-Control") != "no-store" || got.Get("Www-Authenticate") == "" {
+			t.Errorf("the route sends %v, the lock %v", got, want)
 		}
 	}
 }

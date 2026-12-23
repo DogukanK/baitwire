@@ -305,7 +305,11 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   scan makes up, and what every Spring Boot app has, never a route of the
   app's own. Each made-up resource, such as `/api/v1/notes`, is a trap that
   answers 401 as the locked endpoint does, at every path in it. None is made
-  up where a route of the app, such as `/api/v1/{kind}`, may answer it. It is left out as `/actuator/env` is, where the settings
+  up where a route of the app, such as `/api/v1/{kind}`, may answer it, nor
+  where scan cannot read all the routes: it found none, a mapping's path is a
+  constant, an expression or a setting, a controller's methods are mapped
+  elsewhere, or the app uses functional routes, Spring Data REST, Jersey or
+  Spring Cloud Gateway. It is left out as `/actuator/env` is, where the settings
   expose `mappings`, or expose the actuator without it.
 - **API document:** `/v3/api-docs` answers as springdoc does by default
   and lists the locked endpoint and the admin users, under the context path.

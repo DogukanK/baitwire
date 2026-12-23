@@ -102,7 +102,11 @@ func (f *refusal) headers(h http.Header) {
 	if f.keyed {
 		more = f.d.RejectedHeaders
 	}
-	for _, m := range []map[string]string{f.d.Headers, more} {
+	all := []map[string]string{f.d.Headers, more}
+	if f.d.Route { // as a lock: the rejection's over the refusal's
+		all = []map[string]string{f.d.Headers, f.d.LockedHeaders, more}
+	}
+	for _, m := range all {
 		for k, v := range m {
 			h.Set(k, f.fill(v))
 		}
