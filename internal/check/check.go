@@ -84,6 +84,40 @@ func ask(ctx context.Context, c *http.Client, base *url.URL, method, path, accep
 // happens in ParsePlan.
 func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client) ([]Finding, error) {
 	var out []Finding
+	// against asks the app for p and for sib, a made-up path like it, and
+	// says how it answered p if it answers that itself.
+	against := func(method, p, query, sib string) (own *answer, err error) {
+		a, err := ask(ctx, c, upstream, method, p+query, "identity")
+		if err != nil {
+			return nil, err
+		}
+		b, err := ask(ctx, c, upstream, method, sib+query, "identity")
+		if err != nil {
+			return nil, err
+		}
+		without := func(body []byte, p string) []byte { // the path, with or without the query or the slashes at its ends or with its slashes written &#47; as Tomcat's, as the answer repeats it, and the digits of a timestamp in it, as Spring's
+			for _, s := range []string{p + query, p, strings.Trim(p, "/"), strings.ReplaceAll(p, "/", "&#47;")} {
+				body = bytes.ReplaceAll(body, []byte(s), nil)
+			}
+			return reDigits.ReplaceAll(body, []byte("0"))
+		}
+		differs := a.status != b.status || !bytes.Equal(without(a.body, p), without(b.body, sib))
+		if differs && a.status == b.status {
+			// A not-found page with a nonce or a request id differs from
+			// itself: when a second made-up path differs from the first as
+			// well, only the status can tell the app's own path apart.
+			sib2 := strings.Replace(sib, "xxxxxx", "xxxxxz", 1)
+			c2, err := ask(ctx, c, upstream, method, sib2+query, "identity")
+			if err != nil {
+				return nil, err
+			}
+			differs = c2.status != b.status || bytes.Equal(without(c2.body, sib2), without(b.body, sib))
+		}
+		if !differs {
+			return nil, nil
+		}
+		return &a, nil
+	}
 	probe := func(gate, what, method, name, p string) error { // name is p as the plan writes it
 		p, query, _ := strings.Cut(p, "?") // a trap for one query: its sibling is asked the same query
 		dir, slash := path.Dir(strings.TrimSuffix(p, "/")), ""
@@ -101,33 +135,11 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 		if query != "" {
 			query = "?" + query
 		}
-		a, err := ask(ctx, c, upstream, method, p+query, "identity")
+		a, err := against(method, p, query, sib)
 		if err != nil {
 			return err
 		}
-		b, err := ask(ctx, c, upstream, method, sib+query, "identity")
-		if err != nil {
-			return err
-		}
-		without := func(body []byte, p string) []byte { // the path, with or without the query or the slashes at its ends or with its slashes written &#47; as Tomcat's, as the answer repeats it, and the digits of a timestamp in it, as Spring's
-			for _, s := range []string{p + query, p, strings.Trim(p, "/"), strings.ReplaceAll(p, "/", "&#47;")} {
-				body = bytes.ReplaceAll(body, []byte(s), nil)
-			}
-			return reDigits.ReplaceAll(body, []byte("0"))
-		}
-		differs := a.status != b.status || !bytes.Equal(without(a.body, p), without(b.body, sib))
-		if differs && a.status == b.status {
-			// A not-found page with a nonce or a request id differs from
-			// itself: when a second made-up path differs from the first as
-			// well, only the status can tell the app's own path apart.
-			sib2 := strings.Replace(sib, "xxxxxx", "xxxxxz", 1)
-			c2, err := ask(ctx, c, upstream, method, sib2+query, "identity")
-			if err != nil {
-				return err
-			}
-			differs = c2.status != b.status || bytes.Equal(without(c2.body, sib2), without(b.body, sib))
-		}
-		if differs {
+		if a != nil {
 			if method != http.MethodGet {
 				what = method + " to " + what
 			}
@@ -135,7 +147,31 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 		}
 		return nil
 	}
-	for _, d := range p.Decoys {
+	// alone looks for what the app has at the folder that a value in a trap's
+	// path stands in, and below it: an Ingress sends baitwire that folder
+	// whole, past the rules the site has for it. It is held against a made-up
+	// folder, since a route for any name in it answers every name alike.
+	alone := func(d guard.Decoy, at string) error {
+		before, _, ok := strings.Cut(d.Path, "/{")
+		if !ok {
+			return nil
+		}
+		value, _, _ := strings.Cut(strings.TrimPrefix(at, before+"/"), "/")
+		sib := path.Join(path.Dir(before), "xxxxxx"+fmt.Sprint(time.Now().UnixNano()%1e6))
+		for _, rest := range []string{"", "/", "/" + value, "/" + value + "/", "/" + value + "/wwwwww"} {
+			a, err := against(http.MethodGet, before+rest, "", sib+rest)
+			if err != nil {
+				return err
+			}
+			if a != nil {
+				out = append(out, Finding{"G2", fmt.Sprintf("trap %s: the app answers %s itself (%d, %d bytes), and the folder %s must be the trap's alone", d.Path, before+rest, a.status, len(a.body), before)})
+				return nil
+			}
+		}
+		return nil
+	}
+	for i := range p.Decoys {
+		d := p.Decoys[i]
 		at := d.Sample()
 		if err := probe("G2", "trap", http.MethodGet, d.Path, at); err != nil {
 			return nil, err
@@ -144,6 +180,11 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 		// gin and Rails answer GET on a POST-only route with their plain 404.
 		if d.Requires != "" && !named(out, "G2", d.Path) {
 			if err := probe("G2", "trap", http.MethodPost, d.Path, at); err != nil {
+				return nil, err
+			}
+		}
+		if !named(out, "G2", d.Path) {
+			if err := alone(d, at); err != nil {
 				return nil, err
 			}
 		}

@@ -261,6 +261,11 @@ func (w *proposal) pickEndpoint(prefix string) {
 				return
 			}
 		}
+		if w.d.InPath { // no folder would be the trap's alone: the value goes in the query
+			w.d.InPath = false
+			w.pickEndpoint(prefix)
+			return
+		}
 	}
 	least := 0
 	for _, x := range places {
@@ -317,11 +322,16 @@ func param(r string) bool { return strings.HasPrefix(r, "/{") || strings.HasPref
 // stand under the prefix pre: a route, or a router mounted below the
 // prefix, as the path of everything in it. None where the path is free.
 // With firm, what a parameter at a route's own start matches is left out.
+//
+// Where at has a value in it, the folder the value stands in must be the
+// trap's alone: an Ingress routes it whole. There a route or a router at
+// that folder or below it is one too.
 func (w *proposal) clashes(pre, at string, firm bool) []string {
 	var found []string
+	folder, _, valued := strings.Cut(at, "/{")
 	for _, r := range w.routes {
 		// A catch-all answers every unknown path: a trap shadows only that, as every trap does.
-		if r != "/*" && matches(at, r) && !(firm && w.loose[r]) {
+		if r != "/*" && (matches(at, r) || valued && within(r, folder)) && !(firm && w.loose[r]) {
 			found = append(found, r)
 		}
 	}
@@ -329,11 +339,34 @@ func (w *proposal) clashes(pre, at string, firm bool) []string {
 		if firm && w.loose[m] {
 			continue
 		}
+		if valued && within(m, folder) {
+			found = append(found, "/"+strings.Trim(m, "/")+"/*")
+			continue
+		}
 		if m = strings.Trim(m, "/"); m != "" && !strings.HasPrefix(m, "{") && strings.Count("/"+m, "/") > strings.Count(pre, "/") && matches(at, "/"+m+"/*") {
 			found = append(found, "/"+m+"/*")
 		}
 	}
 	return found
+}
+
+// within tells whether a route's pattern, or a mount, may answer at folder
+// or below it.
+func within(pattern, folder string) bool {
+	pattern, folder = strings.Trim(pattern, "/"), strings.Trim(folder, "/")
+	for more := true; more; {
+		var seg, q string
+		seg, folder, more = strings.Cut(folder, "/")
+		var left bool
+		q, pattern, left = strings.Cut(pattern, "/")
+		if q == "*" {
+			return true
+		}
+		if !strings.EqualFold(q, seg) && !strings.HasPrefix(q, "{") || more && !left {
+			return false
+		}
+	}
+	return true
 }
 
 // traps fills in the profile's traps, less those at a path the app answers

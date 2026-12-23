@@ -448,3 +448,46 @@ func TestTheTrailOutlastsItsOwnLine(t *testing.T) {
 		t.Error("a kind the plan lacks counts as a step")
 	}
 }
+
+// In sensor mode an edge may send the whole folder of a trap with a value
+// in its path. A path there that the app may read as one outside it is not
+// passed on: the edge's rules for that other page were not asked.
+func TestASensorPassesNoPathOnThatLeadsOutOfTheTrapsFolder(t *testing.T) {
+	const f = "/api/internal/tenants/"
+	strays := []string{f + "../../admin", f + "..", f + "./x", f + "42/../../../admin/export", f + "%2e%2e/%2E%2E/admin", f + "42%2f..%2f..%2fadmin/export", f + "%2fadmin",
+		f + "..%5c..%5cadmin", f + "%252e%252e%252fadmin", f + "..;/..;/admin", f + ".%2e/admin", f + "v1%2e2/export",
+		"/api/x/../internal/tenants/42%2f..%2f..%2fadmin", "/api/%69nternal/tenants/../admin"}
+	pass := []string{f + "42", f + "42/users", f + "v1.2/x", f + "a..b/x", f + "a%20b/x", "/api/internal/tenants", "/a/../b", "/x%2fy", "/api/internal/tenantsx/../y"}
+	for _, sensor := range []bool{true, false} {
+		g, up, alerts, m := setupWith(t, func(c *Config) {
+			trailPlan(c, true)
+			c.Sensor, c.Allow = sensor, []netip.Prefix{netip.MustParsePrefix("10.9.9.9/32")}
+		})
+		for _, path := range strays {
+			for _, client := range []string{"10.0.0.1", "10.9.9.9"} { // on the allow list too: it goes to the app as well
+				up.seen, up.beside = nil, nil
+				w := do(g, client, "GET", path+"?a=1", "")
+				if refused := w.Code == 400; refused != sensor || sensor && (up.seen != nil || up.beside != nil) {
+					t.Errorf("sensor %v: %s from %s answers %d, and the app saw %v %v", sensor, path, client, w.Code, up.seen, up.beside)
+				}
+			}
+		}
+		for _, path := range pass {
+			up.seen = nil
+			if w := do(g, "10.0.0.2", "GET", path, ""); w.Code != 200 || len(up.seen) != 1 {
+				t.Errorf("sensor %v: %s answers %d, and the app saw %v", sensor, path, w.Code, up.seen)
+			}
+		}
+		// What it carries is still looked at.
+		key, _ := m.Mint(canary.Hex, "10.0.0.3", "", "ADMIN_API_TOKEN")
+		do(g, "10.0.0.3", "GET", f+"../x", "", "X-Api-Key", key)
+		if ev := alerts.events(t); ev[len(ev)-1].Signal != "secret_reuse" || g.state.level("10.0.0.3") != Confirmed {
+			t.Errorf("sensor %v: a fake secret on such a request went unseen", sensor)
+		}
+	}
+	// With no such trap in the plan no edge routes a folder, and nothing changes.
+	g, up, _, _ := setupWith(t, func(c *Config) { c.Sensor = true })
+	if w := do(g, "10.0.0.1", "GET", f+"../../admin", ""); w.Code != 200 || len(up.seen) != 1 {
+		t.Errorf("a plan of exact paths: %d", w.Code)
+	}
+}

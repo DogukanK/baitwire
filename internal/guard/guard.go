@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -294,6 +295,13 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d := g.trapAt(r)
 	if d != nil && d.valued() {
 		proxy.HidePath(r, d.At("*"))
+	}
+	if g.strays(r) {
+		if client := keyOf(addr, g.IPv6Prefix); !g.allowed(addr) {
+			g.reuse(client, r, g.find(client, headText(r)))
+		}
+		http.Error(w, "400 Bad Request", http.StatusBadRequest)
+		return
 	}
 	if g.allowed(addr) { // by the address itself: an --allow entry may name one host
 		g.n.allowed.Add(1)
@@ -605,6 +613,36 @@ func (g *Guard) trapAt(r *http.Request) *Decoy {
 		}
 	}
 	return nil
+}
+
+// reStray is a path that a server may read as another one: with a folder
+// named . or .., also with a parameter as Tomcat takes it, or with a dot, a
+// slash or a backslash encoded, once or more, or a backslash as it is.
+var reStray = regexp.MustCompile(`(?i)(?:^|/)\.\.?(?:[/;]|$)|%(?:25)*(?:2e|2f|5c)|\\`)
+
+// strays says whether a request, in sensor mode, is for a path in the
+// folder of a trap with a value in its path that the app may read as a path
+// outside it. Some edges send that folder whole, and what is no trap there
+// goes on to the app: with such a path, a request for a page the edge has
+// rules for would get around them.
+func (g *Guard) strays(r *http.Request) bool {
+	if !g.Sensor || len(g.byForm) == 0 {
+		return false
+	}
+	sent := r.URL.EscapedPath()
+	if !reStray.MatchString(sent) && !strings.Contains(r.URL.Path, `\`) {
+		return false
+	}
+	for _, d := range g.byForm {
+		folder, _, _ := strings.Cut(d.Path, "{")
+		plain, _ := url.PathUnescape(folder)
+		for _, at := range []string{sent, path.Clean(sent), r.URL.Path, path.Clean(r.URL.Path)} { // as sent, or as an edge resolved it
+			if strings.HasPrefix(at+"/", folder) || strings.HasPrefix(at+"/", plain) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hidePath leaves the fake secrets that came back in a request's path out

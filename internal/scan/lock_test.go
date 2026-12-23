@@ -658,3 +658,48 @@ func TestAnEndpointWithAValueKeepsClearOfTheApp(t *testing.T) {
 		t.Errorf("the lock is at %s, over a route of the app's", at)
 	}
 }
+
+// The folder a value in the export's path stands in is the trap's alone:
+// what the app has at it or below it moves the trap, and where no folder is
+// free the value goes in the query.
+func TestTheFolderOfAValueIsTheTrapsAlone(t *testing.T) {
+	drawNames = func(org, repo string) names {
+		n := fixedNames(org, repo)
+		n.InPath = true
+		return n
+	}
+	t.Cleanup(func() { drawNames = fixedNames })
+	const first = "/api/internal/tenants/{tenant}/export"
+	for name, c := range map[string]struct {
+		routes, mounts []string
+		at             string // "" for any other path with a value
+	}{
+		"nothing there":           {[]string{"/api/users"}, nil, first},
+		"beside it":               {[]string{"/api/users", "/api/internal/ping", "/api/internal/tenantsx/a"}, nil, first},
+		"a catch-all":             {[]string{"/api/users", "/*"}, nil, first},
+		"a page at the folder":    {[]string{"/api/users", "/api/internal/tenants"}, nil, ""},
+		"in another case":         {[]string{"/api/users", "/api/Internal/Tenants/list"}, nil, ""},
+		"a page below it":         {[]string{"/api/users", "/api/internal/tenants/{id}"}, nil, ""},
+		"one far below it":        {[]string{"/api/users", "/api/internal/tenants/{id}/users/{user}"}, nil, ""},
+		"a parameter for it":      {[]string{"/api/users", "/api/internal/{kind}/list"}, nil, ""},
+		"a router below it":       {nil, []string{"/api", "/api/internal/tenants/admin"}, ""},
+		"no folder free anywhere": {[]string{"/api/users", "/{a}/{b}/{c}/{d}", "/{a}/{b}/{c}"}, nil, "/api/internal/export"},
+	} {
+		p := &Project{Stack: "generic", Org: "acme", Repo: "shop", Routes: c.routes, Mounts: c.mounts}
+		plan := must(t, p)
+		at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Path
+		if c.at != "" && at != c.at && !(name == "no folder free anywhere" && !strings.Contains(at, "{")) || c.at == "" && (strings.HasPrefix(at, "/api/internal/tenants") || !strings.Contains(at, "{tenant}")) {
+			t.Errorf("%s: the lock is at %s", name, at)
+		}
+		if env := decoy(plan, "/.env"); strings.Contains(env.Body, "{{uuid") != strings.Contains(at, "{") {
+			t.Errorf("%s: the settings and the lock at %s are of two forms", name, at)
+		}
+	}
+	// A plan in use is told of a route that comes to stand below it.
+	p := &Project{Stack: "generic", Org: "acme", Repo: "shop", Routes: []string{"/api/users"}}
+	plan := must(t, p)
+	p.Routes = append(p.Routes, "/api/internal/tenants/{id}/users")
+	if d, err := Compare(p, plan); err != nil || len(d.Taken) != 1 || d.Taken[0].Path != first || !strings.Contains(d.Taken[0].Why, "/api/internal/tenants/{id}/users") {
+		t.Errorf("the drift is %+v, %v", d, err)
+	}
+}

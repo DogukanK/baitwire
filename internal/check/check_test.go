@@ -750,3 +750,36 @@ func TestGatesAskForAPathWithAValue(t *testing.T) {
 		up.Close()
 	}
 }
+
+// An Ingress sends baitwire the whole folder that a value in a trap's path
+// stands in, so a page of the app's at it or below it is a finding, also one
+// that answers any name there alike.
+func TestGatesWantTheFolderOfAValueForTheTrapAlone(t *testing.T) {
+	lock := `{"id":"export","path":"/api/internal/tenants/{tenant}/export","content_type":"application/json","body":"{}","requires":"KEY","locked_body":"{}"}`
+	const folder = "/api/internal/tenants"
+	for name, c := range map[string]struct {
+		has   func(path string) bool
+		clash bool
+	}{
+		"nothing there":           {func(string) bool { return false }, false},
+		"a page beside it":        {func(p string) bool { return p == "/api/internal/users" }, false},
+		"a page at it":            {func(p string) bool { return p == folder }, true},
+		"with a slash":            {func(p string) bool { return p == folder+"/" }, true},
+		"a page for any name":     {func(p string) bool { return strings.HasPrefix(p, folder+"/") && strings.Count(p, "/") == 4 }, true},
+		"a router that takes all": {func(p string) bool { return strings.HasPrefix(p, folder+"/") }, true},
+		"the API's own router":    {func(p string) bool { return strings.HasPrefix(p, "/api/") }, false}, // it answers made-up folders so too
+	} {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c.has(r.URL.Path) {
+				io.WriteString(w, "a page of the app's")
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		found := gates(t, plan(t, lock, ""), up)
+		if (len(found) > 0) != c.clash || c.clash && (len(found) != 1 || found[0].Gate != "G2" || !strings.Contains(found[0].Detail, "must be the trap's alone")) {
+			t.Errorf("%s: %+v", name, found)
+		}
+		up.Close()
+	}
+}
