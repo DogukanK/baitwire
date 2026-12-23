@@ -50,7 +50,7 @@ scan() {
 	nuclei) in_net bw/scanners nuclei -u "$U" -t /opt/templates -duc -ni -nc ;;
 	ffuf) in_net bw/scanners ffuf -u "$U/FUZZ" -w /opt/common.txt -ac -s ;;
 	feroxbuster) in_net bw/scanners feroxbuster -u "$U" -w /opt/directories.txt --no-state -q ;;
-	nikto) in_net "$nikto" -h "$U" -nocheck -ask no ;;
+	nikto) in_net "$nikto" -h "$U" -ask no ;;
 	zap) in_net "$zap" zap-full-scan.py -t "$U/" -I -z "-silent" ;;
 	*) echo "no scanner named $1" >&2; return 2 ;;
 	esac
