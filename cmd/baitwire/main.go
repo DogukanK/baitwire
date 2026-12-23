@@ -36,7 +36,7 @@ const usage = `usage:
                   [--secret-period DURATION] [--previous-secret FILE]
                   [--webhook URL|@FILE [--webhook-format FORMAT] [--webhook-level LEVEL] [--webhook-digest DURATION]]
                   [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
-                  [--allow CIDRS] [--allow-file FILE] [--ipv6-prefix BITS]
+                  [--allow CIDRS] [--allow-file FILE] [--observe-only FILE] [--ipv6-prefix BITS] [--instance NAME]
                   [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
   baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict | --allow-unjudged]
   baitwire scan --dir PROJECT [--plan-out FILE] [--secret-out FILE] [--stack PROFILE] [--add FILE]... [--public-url URL]
@@ -263,6 +263,8 @@ func serve(args []string) error {
 	detectMasked := fs.Bool("detect-masked", false, "also confirm a client that read a trap and sends back a fake secret of its own with the middle hidden, as abcdef...wxyz: what an agent sends whose tools mask secrets before its model sees them (with --plan)")
 	allow := fs.String("allow", "", "comma-separated addresses or CIDR ranges that go straight to the app, such as your own scanners (with --plan)")
 	allowFrom := fs.String("allow-file", "", "a file of more such clients, a line each with a note, which baitwire allow adds to: read at start, when serve is sent SIGHUP and when baitwire allow asks (with --plan)")
+	observeOnly := fs.String("observe-only", "", "a file of ranges, a line each with a note, whose clients are alerted on and never blocked: shared addresses you know, as an office's. Read at start and when serve is sent SIGHUP (with --plan)")
+	instance := fs.String("instance", "", "the name of this serve, which each of its alerts carries; this machine's host name by default (with --plan)")
 	ipv6Prefix := fs.Int("ipv6-prefix", 64, "how many leading bits of an IPv6 address name its client, 48 to 128; 128 makes each address a client (with --plan)")
 	sensor := fs.Bool("sensor", false, "sensor mode: the edge in front sends only the trap paths here, as baitwire edge has it do, and the rest straight to the app. A fake secret sent to the app is then not seen and nothing can be blocked, so --policy block is refused (with --plan)")
 	adminAddr := fs.String("admin", "", "where the admin listener is: a loopback address, as 127.0.0.1:9091, or unix:PATH for a socket file that only serve's user and group can open. It has the clients above normal and their release, the proxy's health and counts, the webhook's deliveries (with --plan)")
@@ -319,13 +321,19 @@ func serve(args []string) error {
 		var orphans []string
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-suspects", "detect-masked", "allow", "allow-file", "ipv6-prefix", "admin", "public-url", "sensor":
+			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-suspects", "detect-masked", "allow", "allow-file", "observe-only", "instance", "ipv6-prefix", "admin", "public-url", "sensor":
 				orphans = append(orphans, "--"+f.Name)
 			}
 		})
 		if len(orphans) > 0 {
 			return fmt.Errorf("without --plan serve only forwards, so %s would do nothing", strings.Join(orphans, ", "))
 		}
+	}
+	if len(*instance) > maxInstance {
+		return fmt.Errorf("--instance is a name of at most %d bytes", maxInstance)
+	}
+	if !given(fs, "instance") {
+		*instance, _ = os.Hostname() // without one the alerts name no serve
 	}
 	if *keepLevels && (*alertLog == "" || *alertLog == "-") {
 		return errors.New("--keep-levels reads the levels from the alert log, so it needs --alert-log FILE")
@@ -447,7 +455,7 @@ func serve(args []string) error {
 			}
 		}
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: learn(u, as, plan),
-			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0 && !noProxy, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
+			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0 && !noProxy, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, ObserveFile: *observeOnly, Instance: *instance, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, Version: version()})
 		h = g
 		serving = fmt.Sprintf("%d traps, policy %s", len(plan.Decoys), *policy)
@@ -473,6 +481,13 @@ func serve(args []string) error {
 			if newer > 0 { // after a step back to an older baitwire: the levels those lines hold are not kept
 				serving += fmt.Sprintf(" (%s of it left out: a newer baitwire wrote them, and this one reads the alert log up to v%d)", count(newer, "line"), guard.AlertSchema)
 			}
+		}
+		if *observeOnly != "" {
+			n, err := g.ReloadObserve()
+			if err != nil {
+				return fmt.Errorf("--observe-only: %w", err)
+			}
+			serving += fmt.Sprintf(", %s of %s never blocked", count(n, "range"), *observeOnly)
 		}
 		if *allowFrom != "" {
 			// After the levels: a client the file covers is released from one.
@@ -543,10 +558,19 @@ func serve(args []string) error {
 			switch {
 			case closes:
 				closed()
-			case g == nil || *allowFrom == "":
-				log.Print("SIGHUP: nothing to reload, since serve runs without --allow-file. A changed plan or flag takes a restart")
+			case g == nil || *allowFrom == "" && *observeOnly == "":
+				log.Print("SIGHUP: nothing to reload, since serve runs without --allow-file and --observe-only. A changed plan or flag takes a restart")
 			default:
-				reloaded(g.ReloadAllow())
+				if *allowFrom != "" {
+					reloaded(g.ReloadAllow())
+				}
+				if *observeOnly != "" {
+					if n, err := g.ReloadObserve(); err != nil {
+						log.Printf("observe-only file: %v; the list is as before, %s", err, count(n, "range"))
+					} else {
+						log.Printf("observe-only file: read again, %s of %s never blocked", count(n, "range"), *observeOnly)
+					}
+				}
 			}
 		}
 	}()
@@ -612,6 +636,9 @@ func reloaded(s guard.AllowState, err error) {
 		log.Printf("allow file: released %s, which it now covers", strings.Join(s.Released, ", "))
 	}
 }
+
+// maxInstance is how long --instance may be; a host name has 64 at most.
+const maxInstance = 128
 
 // grace is how long requests in flight get once serve is told to stop.
 const grace = 30 * time.Second

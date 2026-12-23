@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -79,6 +80,23 @@ type logged struct {
 	Reason string `json:"reason"`
 }
 
+// readable is an alert with what stands in it made legible, as every
+// command that tells of one shows it.
+func readable(e guard.Event) guard.Event {
+	for _, s := range []*string{&e.Client, &e.Signal, &e.From, &e.Level, &e.Decoy, &e.Method, &e.Path, &e.Addr, &e.UA, &e.Host, &e.Instance} {
+		*s = legible(*s)
+	}
+	e.MadeFor, e.MaskForms = slices.Clone(e.MadeFor), slices.Clone(e.MaskForms)
+	for i := range e.MadeFor {
+		r := &e.MadeFor[i]
+		r.Client, r.Decoy, r.Path = legible(r.Client), legible(r.Decoy), legible(r.Path)
+	}
+	for i := range e.MaskForms {
+		e.MaskForms[i] = legible(e.MaskForms[i])
+	}
+	return e
+}
+
 // show writes one alert. What a client sent is shown as text, never run by
 // the terminal.
 func (a *alertLines) show(l logged) {
@@ -94,8 +112,7 @@ func (a *alertLines) show(l logged) {
 		t.say("%s  %-*s  %s  %s", e.TS.UTC().Format("15:04:05"), max(a.wide, 15), "", strings.Repeat(" ", levelWide), t.paint(dim, what))
 		return
 	}
-	e.Client, e.Signal, e.From, e.Level = legible(e.Client), legible(e.Signal), legible(e.From), legible(e.Level)
-	e.Method, e.Path = legible(e.Method), legible(e.Path)
+	e = readable(e)
 	a.wide = max(a.wide, len(e.Client), 15)
 	plain, level := e.Level, t.shade(e.Level)
 	if e.From != e.Level { // a rise, or a release
@@ -112,6 +129,9 @@ func (a *alertLines) show(l logged) {
 	t.say("%s  %-*s  %s  %s", e.TS.UTC().Format("15:04:05"), a.wide, e.Client, level, what)
 	if e.Rises() { // what the evidence is worth, where it changed the client's level
 		t.say("%s  %s", strings.Repeat(" ", 8), guard.Why(e.Rests()))
+	}
+	if whose := e.Whose(); whose != "" {
+		t.say("%s  the value was %s", strings.Repeat(" ", 8), whose)
 	}
 	if e.NotBlocked != "" && e.From != e.Level {
 		t.say("%s  %s", strings.Repeat(" ", 8), guard.WhyNotBlocked(e.NotBlocked))

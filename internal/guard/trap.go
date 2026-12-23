@@ -243,6 +243,9 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 		}
 	}
 	g.n.trap.Add(1)
+	if r.Method != http.MethodHead { // which shows the client no secret
+		g.handed.note(issued, client, d, g.Now())
+	}
 	if d.Requires != "" && status == http.StatusOK {
 		g.emit(r, Event{Client: client, Signal: "trap_unlocked", Evidence: EvidenceLock, Decoy: d.ID, Method: r.Method, Path: r.URL.Path}, Confirmed)
 	}
