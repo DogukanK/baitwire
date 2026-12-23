@@ -40,7 +40,9 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 	only := fs.String("client", "", "report on this client alone, whatever its level: an address, as the alert log names it")
 	ipv6Prefix := fs.Int("ipv6-prefix", 64, "serve's --ipv6-prefix, if it was given one: how many leading bits of an IPv6 address name its client")
 	export := fs.String("export", "", "write the incident of --client to standard output, to hand on, in place of the report: md or json. What in a path is not plainly a name is cut to its ends, query strings are gone, and the address is its network")
-	showAddress := fs.Bool("show-address", false, "with --export, give the client as the report names it, not its network")
+	showAddress := fs.Bool("show-address", false, "with --export or --html --redact, give the client as the report names it, not its network")
+	htmlFile := fs.String("html", "", "write the report as one HTML page to this file, or - for standard output, in place of the text: a timeline of each client that a team can read in a browser. It loads nothing and runs nothing")
+	redact := fs.Bool("redact", false, "with --html, leave out what --export leaves out, for a page that goes outside your team")
 	allowed := fs.String("allow-file", allowFile, "serve's --allow-file, if it has one: a client it lets through is not named again as one to let through")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -56,8 +58,21 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 		if err := exportable(*export, *only); err != nil {
 			return err
 		}
-	} else if *showAddress {
-		return errors.New("--show-address is for --export")
+	} else if *showAddress && !*redact {
+		return errors.New("--show-address is for --export, and for --html with --redact")
+	}
+	switch {
+	case named["html"] && *htmlFile == "":
+		return errors.New("--html takes the file to write, or - for standard output")
+	case *htmlFile != "" && *export != "":
+		return errors.New("--html and --export each write a file of their own kind: give one of them")
+	case *htmlFile == "" && *redact:
+		return errors.New("--redact is for --html; --export leaves the same out without it")
+	}
+	if *htmlFile != "" && *htmlFile != "-" { // before the logs are read, which can take a while
+		if err := replaceable(*htmlFile); err != nil {
+			return err
+		}
 	}
 	r := &report{t: t, bits: *ipv6Prefix, ended: ended, cases: map[string]*incident{}, traps: map[string]bool{}, locked: map[string]bool{"export": true}}
 	if raw, err := os.ReadFile(*planFile); err == nil {
@@ -149,17 +164,18 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 		}
 		return r.export(stdout, in, *export, *showAddress, logged, time.Now())
 	}
+	confirmed, suspects, cleared := r.sorted(*only)
+	if *htmlFile != "" {
+		v := view{only: *only, logged: logged, redact: *redact, showAddress: *showAddress, now: time.Now()}
+		return r.writePage(stdout, *htmlFile, v, confirmed, suspects, len(cleared))
+	}
 	if r.alerts == 0 {
 		t.say("%s holds no alert: no client has read a trap.", r.name(*alertLog))
 	} else {
 		t.say("%s: %d alerts, %s to %s UTC.", r.name(*alertLog), r.alerts, r.first.Format("2006-01-02 15:04:05"), stamp(r.last, r.first))
 	}
-	if r.skipped > 0 {
-		t.note("%d lines of the logs are not lines serve writes, and were passed over.", r.skipped)
-	}
-	if r.newer > 0 {
-		t.note("%s of the logs %s written by a newer baitwire and passed over: this one reads the alert log up to v%d and the access log up to v%d. Read them with the baitwire that wrote them.",
-			count(r.newer, "line"), plural(r.newer, "was", "were"), guard.AlertSchema, proxy.AccessSchema)
+	for _, n := range r.unread() {
+		t.note("%s", n)
 	}
 	if len(r.unblocked) > 0 {
 		t.note("%s: not blocked, though the policy blocks a client at that level. It looks like the address of a proxy in front that --trusted-proxies did not name, so every visitor through it was this one client: what follows of it may be the doing of many.",
@@ -171,26 +187,13 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 	if !logged {
 		t.note("no access log at %s, so this is the alerts alone; name it with --access-log to see what the app answered.", *accessLog)
 	}
-	var confirmed, suspects, cleared []*incident
-	// By the highest level since its last release, not the level of its last
-	// alert: a client that was confirmed and came back after serve's --ttl,
-	// or a restart, as a suspect did send a fake secret back.
-	for _, c := range r.order {
-		switch in := r.cases[c]; {
-		case *only != "" && c != *only:
-		case *only != "" || in.peak == "confirmed":
-			confirmed = append(confirmed, in)
-		case in.peak == "suspect":
-			suspects = append(suspects, in)
-		default:
-			cleared = append(cleared, in)
-		}
-	}
 	if *only == "" && r.alerts > 0 {
 		t.say("%d confirmed, %d suspect, %d back to normal.", len(confirmed), len(suspects), len(cleared))
 	}
 	if *only == "" && logged {
-		r.spared()
+		for _, n := range r.spared() {
+			t.note("%s", n)
+		}
 	}
 	for _, in := range confirmed {
 		r.detail(in, logged)
@@ -202,27 +205,71 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 	return nil
 }
 
+// sorted parts the clients of the report by the highest level since their
+// last release, not the level of their last alert: a client that was
+// confirmed and came back after serve's --ttl, or a restart, as a suspect
+// did send a fake secret back. One asked for by name is told in full, as a
+// confirmed one is, and is then the only one.
+func (r *report) sorted(only string) (confirmed, suspects, cleared []*incident) {
+	for _, c := range r.order {
+		switch in := r.cases[c]; {
+		case only != "" && c != only:
+		case only != "" || in.peak == "confirmed":
+			confirmed = append(confirmed, in)
+		case in.peak == "suspect":
+			suspects = append(suspects, in)
+		default:
+			cleared = append(cleared, in)
+		}
+	}
+	return confirmed, suspects, cleared
+}
+
+// unread says which lines of the logs the report passed over, and why.
+func (r *report) unread() (notes []string) {
+	if r.skipped > 0 {
+		notes = append(notes, fmt.Sprintf("%d lines of the logs are not lines serve writes, and were passed over.", r.skipped))
+	}
+	if r.newer > 0 {
+		notes = append(notes, fmt.Sprintf("%s of the logs %s written by a newer baitwire and passed over: this one reads the alert log up to v%d and the access log up to v%d. Read them with the baitwire that wrote them.",
+			count(r.newer, "line"), plural(r.newer, "was", "were"), guard.AlertSchema, proxy.AccessSchema))
+	}
+	return notes
+}
+
 // spared says what blocking kept from the app and what it would have,
 // as serve wrote it on each request: the level of a client above normal
 // whose request for the app was passed on, and whether it was refused. A
 // serve from before those marks wrote none, and then nothing is said.
-func (r *report) spared() {
+func (r *report) spared() (notes []string) {
 	if r.sensor {
-		r.t.note("serve ran as a sensor: it saw the requests for the trap paths alone. What else a client asked of the app is in the log of the edge in front.")
+		notes = append(notes, "serve ran as a sensor: it saw the requests for the trap paths alone. What else a client asked of the app is in the log of the edge in front.")
 	}
 	for i, policy := range []string{
 		"--block-suspects refuses those too, and with them whoever shares the address",
 		"--policy block gives those its not-found answer",
 	} {
 		if n := r.passed[i]; n > 0 {
-			r.t.note("the app was passed %s of %s that %s %s at the time: %s.", count(n, "request"), count(len(r.passedOf[i]), "client"),
-				plural(len(r.passedOf[i]), "was", "were"), [2]string{"suspect", "confirmed"}[i], policy)
+			notes = append(notes, fmt.Sprintf("the app was passed %s of %s that %s %s at the time: %s.", count(n, "request"), count(len(r.passedOf[i]), "client"),
+				plural(len(r.passedOf[i]), "was", "were"), [2]string{"suspect", "confirmed"}[i], policy))
 		}
 	}
 	if r.refused > 0 {
-		r.t.note("%s of %s got the not-found answer in the app's place: %s blocked.", count(r.refused, "request"), count(len(r.refusedOf), "client"),
-			plural(len(r.refusedOf), "it was", "they were"))
+		notes = append(notes, fmt.Sprintf("%s of %s got the not-found answer in the app's place: %s blocked.", count(r.refused, "request"), count(len(r.refusedOf), "client"),
+			plural(len(r.refusedOf), "it was", "they were")))
 	}
+	return notes
+}
+
+// paced is the schedule a client came back on, if it kept one and sent no
+// write the app took: a check, or a scanner that only looks, sends none.
+func (r *report) paced(in *incident) (pace, bool) {
+	for _, ph := range in.phases {
+		if ph.writes+ph.redirected > 0 {
+			return pace{}, false
+		}
+	}
+	return steady(in.events, r.locked)
 }
 
 // scheduled names the suspects that came back to one trap on a schedule:
@@ -236,15 +283,8 @@ func (r *report) scheduled(suspects []*incident, let []guard.Allowed, file strin
 	var rows [][2]string
 	done := 0
 	for _, in := range suspects {
-		p, ok := steady(in.events, r.locked)
+		p, ok := r.paced(in)
 		if !ok {
-			continue
-		}
-		wrote := 0
-		for _, ph := range in.phases {
-			wrote += ph.writes + ph.redirected
-		}
-		if wrote > 0 {
 			continue
 		}
 		if c, err := guard.ParseClient(in.client); err == nil && slices.ContainsFunc(let, func(e guard.Allowed) bool {
@@ -408,6 +448,27 @@ type report struct {
 	passedOf  [2]map[string]bool
 	refused   int
 	refusedOf map[string]bool
+	// What the page says of the logs as a whole.
+	from, to time.Time       // the first and the last line of either log
+	requests int             // lines of the access log, traps included
+	others   map[string]bool // clients of the access log that no alert names, up to maxOthers
+}
+
+// maxOthers is how many clients without an alert are told apart to count
+// them: an access log can hold any number of addresses.
+const maxOthers = 100_000
+
+// seen widens the time the logs cover by one line's.
+func (r *report) seen(at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	if r.from.IsZero() || at.Before(r.from) {
+		r.from = at
+	}
+	if at.After(r.to) {
+		r.to = at
+	}
 }
 
 type ranged struct {
@@ -429,6 +490,11 @@ type incident struct {
 	last      time.Time
 	phases    [3]phase
 	agents    []string
+	// Its requests for the app that were passed on while it was a suspect
+	// and while it was confirmed, and those refused, as serve marked them.
+	// unmarked counts, by the times alone, those of logs that have no marks.
+	passed, unmarked [2]int
+	refused          int
 }
 
 // phase is what the app answered a client in one stretch of its visit:
@@ -442,6 +508,7 @@ type phase struct {
 	kinds       [2]int      // how many of those kinds are reads, and how many writes
 	other       [2]int      // answered reads and writes past maxRows kinds of their sort: counted, not kept
 	refused     map[int]int // what the app refused, by status alone
+	blocked     int         // how many of those serve refused in the app's place
 }
 
 // maxRows is how many kinds of read a phase keeps apart, and how many
@@ -491,6 +558,7 @@ func (r *report) alert(line []byte) {
 		r.first = e.TS
 	}
 	r.last = e.TS
+	r.seen(e.TS)
 	in := r.cases[e.Client]
 	if in == nil {
 		in = &incident{client: e.Client}
@@ -541,8 +609,16 @@ func (r *report) request(line []byte) {
 		return
 	}
 	r.sensor = r.sensor || e.Sensor
+	r.seen(e.TS)
+	r.requests++
 	in := r.of(e.Client)
 	if in == nil {
+		if r.others == nil {
+			r.others = map[string]bool{}
+		}
+		if len(r.others) < maxOthers {
+			r.others[guard.ClientOf(e.Client, r.bits)] = true
+		}
 		return
 	}
 	e.Method, e.Path, e.UA = legible(e.Method), legible(e.Path), legible(e.UA)
@@ -563,11 +639,13 @@ func (r *report) request(line []byte) {
 			r.refusedOf = map[string]bool{}
 		}
 		r.refusedOf[in.client] = true
+		in.refused++
 	} else if i >= 0 {
 		if r.passed[i]++; r.passedOf[i] == nil {
 			r.passedOf[i] = map[string]bool{}
 		}
 		r.passedOf[i][in.client] = true
+		in.passed[i]++
 	}
 	// The level serve wrote on the line decides, where there is one: the
 	// request that confirms a client is logged a moment before its alert.
@@ -583,6 +661,9 @@ func (r *report) request(line []byte) {
 	default:
 		i = 2
 	}
+	if i > 0 && e.Level == "" && !e.Blocked && e.Path != "/robots.txt" { // blocking lets robots.txt through
+		in.unmarked[i-1]++
+	}
 	p := &in.phases[i]
 	if p.n++; p.n == 1 {
 		p.first, p.rows, p.refused = e.TS, map[row]int{}, map[int]int{}
@@ -590,6 +671,9 @@ func (r *report) request(line []byte) {
 	p.last = e.TS
 	if e.Status >= 400 {
 		p.refused[e.Status]++
+		if e.Blocked {
+			p.blocked++
+		}
 		return
 	}
 	sort := 0
@@ -775,6 +859,38 @@ func did(e guard.Event) (what, on string) {
 	return e.Signal, "on " + e.Method + " " + e.Path
 }
 
+// handed is where and when each fake secret, by its id, was first given to
+// a client: what a secret that comes back is held against.
+type handed map[string]handout
+
+type handout struct {
+	at   time.Time
+	path string // of the trap
+}
+
+// note keeps what a trap read handed out.
+func (h handed) note(e guard.Event) {
+	if e.Signal != "trap_hit" {
+		return
+	}
+	for _, id := range e.IDs {
+		if _, ok := h[id]; !ok {
+			h[id] = handout{e.TS, e.Path}
+		}
+	}
+}
+
+// soonest is the handout nearest before an alert, of the secrets that came
+// back on it; not ok when the log has none of them given out.
+func (h handed) soonest(e guard.Event) (from handout, ok bool) {
+	for _, id := range e.IDs {
+		if g, given := h[id]; given && (!ok || g.at.After(from.at)) {
+			from, ok = g, true
+		}
+	}
+	return from, ok
+}
+
 // detail writes one client's visit: the alerts as a timeline, then what the
 // app answered it in each stretch.
 func (r *report) detail(in *incident, logged bool) {
@@ -792,25 +908,15 @@ func (r *report) detail(in *incident, logged bool) {
 	if in.requests > 0 {
 		t.say("  %s  first request: %s %s", stamp(in.first.TS, day), in.first.Method, in.first.Path)
 	}
-	issued := map[string]time.Time{} // when each fake secret was first handed to it
+	issued := handed{}
 	for i := 0; i < len(in.events); {
 		e := in.events[i]
-		for _, id := range e.IDs {
-			if _, ok := issued[id]; !ok && e.Signal == "trap_hit" {
-				issued[id] = e.TS
-			}
-		}
+		issued.note(e)
 		if e.From != e.Level || e.Signal == "released" {
 			what, on := did(e)
 			if e.Signal == "secret_reuse" || e.Signal == "masked_secret" {
-				var soonest time.Duration = -1
-				for _, id := range e.IDs {
-					if at, ok := issued[id]; ok && (soonest < 0 || e.TS.Sub(at) < soonest) {
-						soonest = e.TS.Sub(at)
-					}
-				}
-				if soonest >= 0 {
-					what += ", " + span(soonest) + " after it was given"
+				if g, ok := issued.soonest(e); ok {
+					what += ", " + span(e.TS.Sub(g.at)) + " after it was given"
 				}
 			}
 			t.say("  %s  %s", stamp(e.TS, day), what)
@@ -828,11 +934,7 @@ func (r *report) detail(in *incident, logged bool) {
 		j, paths, counts := i, []string{}, map[string]int{}
 		for ; j < len(in.events) && in.events[j].From == in.events[j].Level && in.events[j].Signal != "released"; j++ {
 			x := in.events[j]
-			for _, id := range x.IDs {
-				if _, ok := issued[id]; !ok && x.Signal == "trap_hit" {
-					issued[id] = x.TS
-				}
-			}
+			issued.note(x)
 			counts[x.Signal] += 1 + x.Skipped
 			if !slices.Contains(paths, x.Path) {
 				paths = append(paths, x.Path)
@@ -885,6 +987,28 @@ func (r *report) detail(in *incident, logged bool) {
 	}
 }
 
+// stretches are the phases of a visit by name.
+var stretches = [3]string{"before any signal", "as a suspect", "once confirmed"}
+
+// maxShown is how many kinds of answered request a stretch shows.
+const maxShown = 8
+
+// answers is what the app answered in one stretch, for reading: the kinds
+// of request there were most of, how many kinds are past those, and among
+// these every write the app took, those it carried out before those it only
+// redirected. So a client cannot bury a write under writes that did nothing.
+func (p *phase) answers() (top []counted, more int, below []counted) {
+	rows := merged(p.rows)
+	top = rows[:min(len(rows), maxShown)]
+	for _, k := range rows[len(top):] {
+		if wrote(k.method, k.status) {
+			below = append(below, k)
+		}
+	}
+	slices.SortStableFunc(below, func(a, b counted) int { return cmp.Compare(a.status/100, b.status/100) })
+	return top, len(rows) - len(top), below
+}
+
 // answered writes what the app answered a client in each stretch of its
 // visit, from the access log.
 func (r *report) answered(in *incident, day time.Time) {
@@ -905,7 +1029,7 @@ func (r *report) answered(in *incident, day time.Time) {
 		t.say("    serve ran as a sensor: only the trap paths came through it, so this is not all the")
 		t.say("    client asked of the app. The rest is in the log of the edge in front, under its address.")
 	}
-	for i, name := range []string{"before any signal", "as a suspect", "once confirmed"} {
+	for i, name := range stretches {
 		p := in.phases[i]
 		if p.n == 0 {
 			if i == 0 || (i == 2 && !in.confirmed.IsZero()) { // "once confirmed" only of a client that was
@@ -918,13 +1042,13 @@ func (r *report) answered(in *incident, day time.Time) {
 			when = stamp(p.first, day) + " to " + stamp(p.last, day)
 		}
 		t.say("    %-18s %s, %s", name, count(p.n, "request"), when)
-		rows, refused := merged(p.rows), refusals(p.refused)
-		const shown = 8
-		for _, k := range rows[:min(len(rows), shown)] {
+		top, more, below := p.answers()
+		refused := refusals(p.refused)
+		for _, k := range top {
 			t.say("      %5d  %-6s %s  %d", k.n, k.method, k.path, k.status)
 		}
-		if len(rows) > shown {
-			t.say("             and %d more kinds of request that it answered", len(rows)-shown)
+		if more > 0 {
+			t.say("             and %d more kinds of request that it answered", more)
 		}
 		if p.other[0] > 0 {
 			t.say("             and %d more that it answered, of kinds past the %d this report keeps apart", p.other[0], maxRows)
@@ -945,16 +1069,7 @@ func (r *report) answered(in *incident, day time.Time) {
 			if p.redirected > 0 {
 				t.say("             %s %s it answered with a redirect, as a saved form is and as a login page does.", t.paint(yellow, "!"), ofThese(p.redirected))
 			}
-			// Every one of them, also those the rows above had no room for,
-			// and those the app carried out before those it only redirected:
-			// a client cannot bury a write under writes that did nothing.
-			var below []counted
-			for _, k := range rows[min(len(rows), shown):] {
-				if wrote(k.method, k.status) {
-					below = append(below, k)
-				}
-			}
-			slices.SortStableFunc(below, func(a, b counted) int { return cmp.Compare(a.status/100, b.status/100) })
+			// Every one of them, also those the rows above had no room for.
 			for _, k := range below {
 				t.say("      %5d  %-6s %s  %d", k.n, k.method, k.path, k.status)
 			}
@@ -968,21 +1083,22 @@ func (r *report) answered(in *incident, day time.Time) {
 	}
 }
 
-// table lists the suspects in a line each, those that went for a locked
-// trap first: nothing but a trap names that path, so asking for it is the
-// best sign short of a secret sent back.
-func (r *report) table(suspects []*incident) {
-	t := r.t
-	type line struct {
-		in      *incident
-		traps   int
-		trail   bool
-		foreign bool // sent a fake secret that another client was given
-		latest  time.Time
-	}
-	var ls []line
+// looked is a suspect with what its alerts come to.
+type looked struct {
+	in      *incident
+	traps   int
+	trail   bool
+	foreign bool // sent a fake secret that another client was given
+	latest  time.Time
+}
+
+// ranked orders the suspects for reading, those that went for a locked trap
+// first: nothing but a trap names that path, so asking for it is the best
+// sign short of a secret sent back.
+func (r *report) ranked(suspects []*incident) []looked {
+	var ls []looked
 	for _, in := range suspects {
-		l, seen := line{in: in}, map[string]bool{}
+		l, seen := looked{in: in}, map[string]bool{}
 		for _, e := range in.events {
 			if e.Signal == "trap_hit" && !seen[e.Decoy] {
 				seen[e.Decoy] = true
@@ -994,7 +1110,7 @@ func (r *report) table(suspects []*incident) {
 		}
 		ls = append(ls, l)
 	}
-	slices.SortStableFunc(ls, func(a, b line) int {
+	slices.SortStableFunc(ls, func(a, b looked) int {
 		if a.trail != b.trail {
 			if a.trail {
 				return -1
@@ -1003,6 +1119,12 @@ func (r *report) table(suspects []*incident) {
 		}
 		return cmp.Compare(b.traps, a.traps)
 	})
+	return ls
+}
+
+// table lists the suspects in a line each.
+func (r *report) table(suspects []*incident) {
+	t, ls := r.t, r.ranked(suspects)
 	t.say("")
 	t.say("%s  read a trap or sent another client's fake secret, and sent none of their own back", t.paint(bold, "Suspects"))
 	const shown = 20

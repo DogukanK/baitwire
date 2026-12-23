@@ -17,6 +17,7 @@ baitwire scan --dir PROJECT [--plan-out FILE] [--secret-out FILE] [--stack PROFI
 baitwire init
 baitwire report [--alert-log PATH] [--access-log PATH] [--plan FILE] [--ipv6-prefix BITS] [--allow-file FILE]
                 [--client ADDR [--export md|json [--show-address]]]
+                [--html FILE [--redact [--show-address]]]
 baitwire watch [--alert-log PATH] [--last N]
 baitwire rehearse --upstream URL [--plan FILE] [--secret-file FILE] [--public-url URL]
                   [--policy observe|block]
@@ -113,7 +114,7 @@ Any other trap answer with an `ETag` answers a matching `If-None-Match` with a 3
 
 ### Stopping and timeouts
 
-On SIGINT or SIGTERM, `serve` stops taking connections and lets requests in flight finish, for up to 30 s. A stream that is still open then is cut, and `serve` ends with status 0 all the same: it stopped as asked. A second signal ends it at once. A held trap (`seconds`) drops its connection at once, as the app's exit would. Idle keep-alive connections are closed after 2 minutes. There is no read or write timeout on what is passed to the app, so streams and uploads pass through, also an upload that goes on after the app has started to answer. The one read deadline is on a `POST` to the locked export endpoint: its body must arrive within 10 s.
+On SIGINT or SIGTERM, `serve` stops taking connections and lets requests in flight finish, for up to 30 s. A stream that is still open then is cut, and `serve` ends with status 0 all the same: it stopped as asked. After that the webhook gets up to 5 s to take what still waits for it, the messages that confirm a client first, and the access log up to 2 s to be written; what the webhook did not take is noted in the [alert log](logs.md#alert-log). A second signal ends it at once. A held trap (`seconds`) drops its connection at once, as the app's exit would. Idle keep-alive connections are closed after 2 minutes. There is no read or write timeout on what is passed to the app, so streams and uploads pass through, also an upload that goes on after the app has started to answer. The one read deadline is on a `POST` to the locked export endpoint: its body must arrive within 10 s.
 
 What `SIGHUP` does depends on `serve`'s standard input:
 
@@ -279,7 +280,9 @@ journalctl -u baitwire -o cat | baitwire report --alert-log - --access-log -
 | `--client` | none | Report on this client alone, whatever its level: an address, or an IPv6 prefix as the alert log names it. Also for a client no alert names, to see what the app answered it |
 | `--ipv6-prefix` | `64` | `serve`'s `--ipv6-prefix`, if you gave it one: the access log has addresses, and this is how many leading bits of an IPv6 one name its client |
 | `--export` | none | With `--client`: write that client's incident to standard output, to hand on, in place of the report: `md` or `json`. See [Handing an incident on](#handing-an-incident-on) |
-| `--show-address` | off | With `--export`: give the client as the report names it, not its network |
+| `--show-address` | off | With `--export`, or `--html` with `--redact`: give the client as the report names it, not its network |
+| `--html` | none | Write the report as one HTML page to this file, or `-` for standard output, in place of the text. See [A page to share](#a-page-to-share) |
+| `--redact` | off | With `--html`: leave out what `--export` leaves out, for a page that goes outside your team |
 | `--allow-file` | `baitwire-allow.txt` | `serve`'s `--allow-file`, if it has one: a client it lets through is not named again as one to let through. If the default is not there, the report goes on without it |
 
 For each **confirmed** client it gives the alerts as a timeline (the first request, the trap that made it a suspect, the fake secret that came back and how long after it was handed out, and the alerts after that counted together), then what the app answered it in three stretches: before any signal, as a suspect, and once confirmed. Traps are left out of those counts. Requests the app answered are listed by method, path and status, most first, with the parts of a path that name one thing (an id, a date, a token) written `*`, and paths that differ in one part alone merged; refusals are one count per status. A `POST`, `PUT`, `PATCH` or `DELETE` the app accepted is called out. Every kind of those is listed, below the eight rows if it has no place among them, with those the app carried out (2xx) before those it only redirected.
@@ -311,6 +314,28 @@ A client is told by the highest level it reached since it was last released, not
 The access log has addresses and the alert log [clients](clients.md#client-identity); `report` names the client of an address as `serve` does, so an IPv6 /64, an IPv4 client reached over NAT64 and an IPv4-mapped address are each joined to their alerts. Times are UTC.
 
 What a client sent is shown as text: a path, method or User-Agent with a control character, an escape sequence or bytes that are no UTF-8 has those written as their codes (`\u001b`), so a request cannot redraw your terminal or forge a line of the report. Nor can it bury what it did under what it asked for in vain: a refusal is counted by its status and keeps no path, a stretch keeps 2000 kinds of read and 2000 kinds of write apart and says how many requests were past that, and every kind of write the app accepted is listed, also below the eight rows shown. A line of a log that is longer than a mebibyte is no line `serve` wrote: it is passed over and counted, not held.
+
+### A page to share
+
+```sh
+baitwire report --html incident.html
+baitwire report --client 203.0.113.24 --html incident.html --redact
+```
+
+`--html` writes the same account as one page to open in a browser, to attach to a ticket or to print. At the top it has the line that matters most (`203.0.113.24 used the fake secret from /.env 40 s after reading it.`), the time the logs cover, and how many clients are confirmed, suspect and normal. Then each client above normal has:
+
+- **a line to look at**: a mark for each trap it read and for each fake secret that came back, over a band for each stretch: before any signal, as a suspect, once confirmed. Each band has a scale of its own, so ten seconds of attack after a quiet day can still be read;
+- **a timeline**: the first request, each trap with the ids of the fake secrets it gave, each fake secret that came back with the trap it is from, how long after it was given and on which request, and each change of level. The same signal at the same path is counted on one line until the level changes;
+- **what the app answered** in each stretch, as in the text;
+- **what blocking changes**: the requests blocking refused, and those `--policy block` and `--block-suspects` would have refused. Logs from before `serve` marked requests are counted by the times of the alerts, and the page says so.
+
+The alert log does not keep in which header or field a fake secret was sent, so the page tells the request, and that it was in the path where it was.
+
+With no `--client`, the page shows at most 50 confirmed clients and 20 suspects, says how many it left out, and only counts the clients no alert names. A client's timeline has at most 60 lines that change no level, and a text from the logs is cut at 240 characters.
+
+Nearly all the text in the logs was sent by an attacker. On the page it is text only: never a link, a style or a script. The page has no script, loads nothing from anywhere, and carries a `Content-Security-Policy` that forbids both. The file can be read by you alone until you change that, and `--html` does not write over a file that is no HTML page.
+
+**Outside your team, add `--redact`.** Without it the page has addresses and paths as the report prints them. With it, it leaves out what [`--export`](#handing-an-incident-on) does, by the same rules: each client is its network, and what in a path is not plainly a name is cut to its ends. The page ends with that list. Query strings are on neither.
 
 ### Handing an incident on
 

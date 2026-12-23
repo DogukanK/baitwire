@@ -3,6 +3,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -161,21 +162,21 @@ type buffers struct{ sync.Pool }
 func (b *buffers) Get() []byte  { return *b.Pool.Get().(*[]byte) }
 func (b *buffers) Put(p []byte) { b.Pool.Put(&p) }
 
-// failures logs why the app gave no answer, at most once in ten seconds.
+// failures logs what goes wrong again and again, at most once in ten seconds.
 type failures struct {
 	mu   sync.Mutex
 	last time.Time
 	more int
 }
 
-func (f *failures) log(err error) {
+func (f *failures) log(what string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if time.Since(f.last) < 10*time.Second {
 		f.more++
 		return
 	}
-	log.Printf("answered 502: %v (%d more since the last such line)", err, f.more)
+	log.Printf("%s: %v (%d more since the last such line)", what, err, f.more)
 	f.last, f.more = time.Now(), 0
 }
 
@@ -243,7 +244,7 @@ func Forward(upstream *url.URL) http.Handler {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() == nil { // the client is still there
-				failed.log(err)
+				failed.log("answered 502", err)
 			}
 			if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
 				rec.noAnswer = true
@@ -296,12 +297,12 @@ func names(query string) string {
 	return b.String()
 }
 
-// Logged wraps h and writes one JSON Entry per request to accessLog. A
-// query's values are left out of it, see names, unless queryValues is set.
+// Logged wraps h and writes one JSON Entry per request to accessLog, a line
+// at each Write. A query's values are left out of it, see names, unless
+// queryValues is set. The request waits for the write: give it an AccessLog
+// where whoever reads the log may stop.
 func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler {
 	var mu sync.Mutex
-	enc := json.NewEncoder(accessLog)
-	enc.SetEscapeHTML(false) // < as itself: escaped, a line of < is six times the request
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		query := names
@@ -333,8 +334,14 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 				Blocked: rec.blocked,
 				Sensor:  rec.sensor,
 			}
-			mu.Lock()
+			// An encoder for each line: one that has met a write error gives
+			// it again for every line after, and writes none of them.
+			var line bytes.Buffer
+			enc := json.NewEncoder(&line)
+			enc.SetEscapeHTML(false) // < as itself: escaped, a line of < is six times the request
 			enc.Encode(e)
+			mu.Lock()
+			accessLog.Write(line.Bytes())
 			mu.Unlock()
 		}()
 		h.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), recorderKey{}, rec)))

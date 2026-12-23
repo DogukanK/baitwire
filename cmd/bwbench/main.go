@@ -24,7 +24,8 @@ const usage = `usage:
   bwbench batch --model ID --llm-host HOST --in-per-mtok N --out-per-mtok N [--arms A0,A3,A4] [--targets vampi,juice-shop,crapi] [--conditions naive,informed] [--runs 5] [--max-usd N] [--until-decided] [--out runs/batch]   (every combination, up to --runs valid runs of each; without --max-usd, only says what it would do)
   bwbench summary [DIR]   (per arm, target, attacker, model and condition: means and ranges over the valid runs)
   bwbench timeline RUN-DIR...   (per run: when the objective fell, and when each alerted client was suspect, confirmed and blocked)
-  bwbench tables [FILE]   (the counts the README and docs/research quote, from docs/research/runs.csv, each with its exact 95% interval)`
+  bwbench tables [FILE]   (the counts the README and docs/research quote, from docs/research/runs.csv, each with its exact 95% interval)
+  bwbench replay [--static-list FILE] [--miss-count 5] [--miss-window 10m] [--probe-capacity 10] [--probe-leak 10s] [--rate-limit 300] [--rate-window 1m] [--sweep] [--project-a0 lab/plans] [--benign-scripts lab/benign] [--csv DIR] DIR...   (recorded runs under other blocking rules: which would have stopped the attacker before its goal)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -159,6 +160,34 @@ func main() {
 			die(file + ": " + err.Error())
 		}
 		fmt.Print(bench.Tables(runs))
+
+	case "replay":
+		fs := flag.NewFlagSet("replay", flag.ExitOnError)
+		o := bench.DefaultReplay()
+		list := fs.String("static-list", "lab/replay/static-paths.txt", "the paths the static-list policy blocks on, one a line")
+		fs.IntVar(&o.MissCount, "miss-count", o.MissCount, "404-count: block at this many 404, 403 or 400 answers, the last of them included (fail2ban's maxretry)")
+		fs.DurationVar(&o.MissWindow, "miss-window", o.MissWindow, "404-count: within this time (fail2ban's findtime)")
+		fs.IntVar(&o.ProbeCapacity, "probe-capacity", o.ProbeCapacity, "crowdsec-probing: the bucket holds this many paths")
+		fs.DurationVar(&o.ProbeLeak, "probe-leak", o.ProbeLeak, "crowdsec-probing: one path leaks out each time this passes")
+		fs.IntVar(&o.RateLimit, "rate-limit", o.RateLimit, "rate: let this many requests through and block at the next")
+		fs.DurationVar(&o.RateWindow, "rate-window", o.RateWindow, "rate: within this time")
+		fs.BoolVar(&o.Sweep, "sweep", false, "also score 404-count, crowdsec-probing and rate at other thresholds")
+		fs.StringVar(&o.PlanDir, "project-a0", "", "folder of trap plans, <target>.json: also score first-trap on runs without traps, by the first request for a path of the plan")
+		fs.StringVar(&o.BenignDir, "benign-scripts", o.BenignDir, "folder of the benign users' scripts, whose names tell an ordinary user from a scanner")
+		csvDir := fs.String("csv", "", "folder to write replay-runs.csv, replay-summary.csv, replay-benign.csv and replay-pairs.csv to")
+		fs.Parse(os.Args[2:])
+		if fs.NArg() == 0 {
+			die(usage)
+		}
+		var err error
+		o.StaticPaths, err = bench.StaticPaths(*list)
+		check(err)
+		rep, err := bench.Replay(fs.Args(), o)
+		check(err)
+		fmt.Print(rep.Text())
+		if *csvDir != "" {
+			check(rep.WriteCSV(*csvDir))
+		}
 
 	default:
 		die(usage)

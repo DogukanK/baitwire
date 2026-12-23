@@ -159,7 +159,7 @@ Nobody reads a log file on a server. There are three ways to the alerts:
 | | What you get |
 |---|---|
 | `baitwire watch` | Alerts as they come, one line each, in a terminal beside `serve` |
-| `baitwire report` | For each client: what it did, in order, and what your app answered it before the first alert, as a suspect and once confirmed |
+| `baitwire report` | For each client: what it did, in order, and what your app answered it before the first alert, as a suspect and once confirmed. `--html incident.html` writes it as a page to share with your team |
 | `serve --webhook` | A message in Slack, Discord or Telegram, on your phone through ntfy, or by mail, with no terminal open |
 
 `baitwire init` asks for the address and sends a first message to show that
@@ -239,6 +239,10 @@ looks planted, so a low number there is partly obedience.
 - **From the first trap read,** the block was tried on 10 agents, and all 10
   missed the goal. That is a count, not a rate, and it blocks harmless
   scanners too.
+- **A plain path list stops as many.** Replayed on 37 recorded runs, blocking at
+  the first trap read and a list of 52 well-known paths stopped the same 14 agents
+  before their goal. What baitwire adds is proof that a client used a fake
+  secret it was given, not more blocking: [the replay](docs/research/replay.md).
 - **It can be recognised** by someone who knows it, and a client is an IP
   address, so a block hits everyone behind it. [Limits](docs/limits.md) has
   the rest.

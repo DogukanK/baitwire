@@ -34,6 +34,7 @@ export default [
 			{ slug: 'docs/research/second-model', label: 'A second model' },
 			{ slug: 'docs/research/opencode-attacker', label: 'A second agent' },
 			{ slug: 'docs/research/opencode-batch', label: 'OpenCode on three apps' },
+			{ slug: 'docs/research/replay', label: 'Against a plain blocklist' },
 			{ slug: 'docs/research/wanted', label: 'Runs we want' },
 			{ slug: 'docs/research/field-reports', label: 'Field reports' },
 			{ slug: 'docs/research/background', label: 'Background' },

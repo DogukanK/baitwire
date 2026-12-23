@@ -43,6 +43,7 @@ const usage = `usage:
   baitwire init
   baitwire report [--alert-log PATH] [--access-log PATH] [--plan FILE] [--ipv6-prefix BITS] [--allow-file FILE]
                   [--client ADDR [--export md|json [--show-address]]]
+                  [--html FILE [--redact [--show-address]]]
   baitwire watch [--alert-log PATH] [--last N]
   baitwire rehearse --upstream URL [--plan FILE] [--secret-file FILE] [--public-url URL] [--policy observe|block]
   baitwire demo [--policy observe|block]
@@ -352,6 +353,7 @@ func serve(args []string) error {
 	}
 	serving := "no plan, so no traps"
 	var g *guard.Guard
+	var alerts io.Writer
 	if *planFile != "" {
 		if *secretFile == "" || *alertLog == "" {
 			return errors.New("--plan needs --secret-file and --alert-log")
@@ -408,10 +410,11 @@ func serve(args []string) error {
 		if err != nil {
 			return err
 		}
-		alerts, err := appendTo(*alertLog)
+		f, err := appendTo(*alertLog)
 		if err != nil {
 			return err
 		}
+		alerts = proxy.Whole(f)
 		if *alertLog != "-" {
 			if err := endLastLine(*alertLog, alerts); err != nil {
 				return fmt.Errorf("alert log: %w", err)
@@ -457,15 +460,27 @@ func serve(args []string) error {
 				serving += fmt.Sprintf(", %s of %s let through", count(len(s.Entries), "line"), *allowFrom)
 			}
 		}
+	}
+
+	out := alerts // one log for both: a piece of a line of the one is kept from the other's
+	if alerts == nil || filepath.Clean(*accessLog) != filepath.Clean(*alertLog) {
+		if out, err = openAccessLog(*accessLog); err != nil {
+			return err
+		}
+	}
+	access := proxy.NewAccessLog(out)
+	defer func() {
+		if left := access.Close(flushFor); left > 0 {
+			log.Printf("access log: stopped with %s not written", count(left, "line"))
+		}
+	}()
+	if g != nil {
+		g.AccessLog = access
+		defer g.Close(tellFor) // before the access log's end: the handlers that were cut still write their lines
 		if admin != nil {
 			adminSrv = &http.Server{Handler: g.Admin(), ReadHeaderTimeout: 10 * time.Second}
 			go adminSrv.Serve(admin)
 		}
-	}
-
-	out, err := appendTo(*accessLog)
-	if err != nil {
-		return err
 	}
 	l, err := listen("tcp", *listenAddr)
 	if err != nil {
@@ -474,7 +489,7 @@ func serve(args []string) error {
 	if *sensor {
 		h = proxy.Sensor(h)
 	}
-	handler := proxy.RealIP(proxy.Logged(h, out, *logQueryValues), trusted)
+	handler := proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted)
 	if round != nil {
 		handler = round.wrap(handler, u)
 	}
@@ -572,6 +587,13 @@ func reloaded(s guard.AllowState, err error) {
 
 // grace is how long requests in flight get once serve is told to stop.
 const grace = 30 * time.Second
+
+// Then the webhook gets tellFor to take what waits for it, and the access
+// log flushFor to be written.
+const (
+	tellFor  = 5 * time.Second
+	flushFor = 2 * time.Second
+)
 
 // drain stops the servers: no new connections, and up to d for the
 // requests in flight. A stream that is still open then is cut, and that is
@@ -875,6 +897,23 @@ func appendTo(path string) (*os.File, error) {
 		return nil, err
 	}
 	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+}
+
+// openAccessLog opens the access log, and ends a last line left torn in it.
+// Where that fails, as on a full disk, serve starts all the same: the app is
+// behind it, and the log is not worth the site.
+func openAccessLog(path string) (io.Writer, error) {
+	f, err := appendTo(path)
+	if err != nil {
+		return nil, err
+	}
+	out := proxy.Whole(f)
+	if path != "-" {
+		if err := endLastLine(path, out); err != nil {
+			log.Printf("access log: %v", err)
+		}
+	}
+	return out, nil
 }
 
 // unreadable adds what to do to a file serve may not read, as the plan and

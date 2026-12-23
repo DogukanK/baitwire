@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>What the attacker did: a baitwire report</title>
+{{.Style}}
+</head>
+<body>
+{{- define "text"}}{{range .}}{{if .Code}}<code dir="ltr">{{.T}}</code>{{else}}{{.T}}{{end}}{{end}}{{end}}
+<header class="top">
+<div class="wrap">
+<p class="mark">baitwire report</p>
+<h1>{{template "text" .Headline}}</h1>
+{{- if .Sub}}
+<p class="sub">{{range .Sub}}{{.}} {{end}}</p>
+{{- end}}
+{{- if .Stats}}
+<ul class="stats">
+{{- range .Stats}}
+<li class="{{.Class}}"><b>{{.N}}</b> {{.Label}}</li>
+{{- end}}
+</ul>
+{{- end}}
+{{- if .Window}}
+<p class="window">The logs cover {{.Window}}.</p>
+{{- end}}
+</div>
+</header>
+<main class="wrap">
+{{- if .Clients}}
+<p class="legend"><span class="key bait">read a trap</span><span class="key back">a fake secret came back</span><span class="legend-note">Each band is drawn to a scale of its own. Times are UTC.</span></p>
+{{- end}}
+{{- if gt (len .Clients) 1}}
+<nav aria-label="Clients on this page">
+<ol class="index">
+{{- range .Clients}}
+<li class="{{.Class}}"><a href="#client-{{.N}}">{{.N}}. <code dir="ltr">{{.Client}}</code></a> {{.Level}}</li>
+{{- end}}
+</ol>
+</nav>
+{{- end}}
+{{- range .Clients}}
+<article class="client" id="client-{{.N}}">
+<header>
+<h2>{{if gt (len $.Clients) 1}}{{.N}}. {{end}}<code dir="ltr">{{.Client}}</code> <span class="level {{.Class}}">{{.Level}}</span></h2>
+{{- if .Now}}
+<p>After its last alert it was {{.Now}}.</p>
+{{- end}}
+{{- if .Lead}}
+<p class="lead">{{template "text" .Lead}}</p>
+{{- end}}
+{{- if .Facts}}
+<p class="facts">{{.Facts}}{{if .Agents}} It called itself {{range $i, $a := .Agents}}{{if $i}}, {{end}}<code dir="ltr">{{$a}}</code>{{end}}.{{end}}</p>
+{{- end}}
+{{- if .Pace}}
+<p class="facts">{{.Pace}}</p>
+{{- end}}
+</header>
+{{- with .Track}}
+<svg class="track" width="100%" height="74" role="img" aria-label="The visit as a line. The list below tells the same.">
+<line class="wire" x1="0" y1="5" x2="100%" y2="5"/>
+{{- range .Bands}}
+<rect class="{{.Class}}" x="{{.X}}" y="40" width="{{.W}}" height="14"/>
+<text x="{{.X}}" y="71">{{.At}}</text>
+{{- end}}
+{{- range .Reads}}
+<line class="thread" x1="{{.}}" y1="5" x2="{{.}}" y2="20"/><circle class="bait" cx="{{.}}" cy="24" r="4"/>
+{{- end}}
+{{- range .Backs}}
+<line class="pull" x1="{{.}}" y1="5" x2="{{.}}" y2="54"/><circle class="back" cx="{{.}}" cy="7" r="5"/>
+{{- end}}
+</svg>
+{{- end}}
+{{- range .Bands}}
+<section class="band {{.Class}}">
+<h3>{{.Name}}</h3>
+<div class="cols">
+<ol class="moments">
+{{- range .Moments}}
+<li class="{{.Class}}">
+<time>{{.At}}</time>
+<div>
+<p class="what">{{template "text" .What}}</p>
+{{- if .Detail}}
+<p class="detail">{{template "text" .Detail}}</p>
+{{- end}}
+{{- if .Note}}
+<p class="detail">{{.Note}}</p>
+{{- end}}
+{{- if .Chips}}
+<p class="chips">{{if eq .Class "bait"}}It got {{end}}{{range .Chips}}<span class="chip"><code dir="ltr">{{.ID}}</code>{{if .From}} from <code dir="ltr">{{.From}}</code>{{end}}</span> {{end}}{{if .More}}and {{.More}} more{{end}}</p>
+{{- end}}
+{{- if .To}}
+<p class="change">{{.From}} <span aria-hidden="true">→</span><span class="sr"> to </span> <span class="level {{.ToCls}}">{{.To}}</span></p>
+{{- end}}
+</div>
+</li>
+{{- else}}
+<li class="none"><time></time><div><p class="detail">It touched no trap.</p></div></li>
+{{- end}}
+</ol>
+{{- if .NoApp}}
+<div class="app">
+<h4>What the app answered</h4>
+<p>{{.NoApp}}</p>
+</div>
+{{- end}}
+{{- with .App}}
+<div class="app">
+<h4>What the app answered</h4>
+<p>{{.Requests}}, {{.When}}, traps left out</p>
+{{- if .Rows}}
+<table>
+<thead class="sr"><tr><th>Times</th><th>Request</th><th>Status</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr{{if .Wrote}} class="wrote"{{end}}><td>{{.N}}</td><td><code dir="ltr"><b>{{.Method}}</b> {{.Path}}</code></td><td>{{.Status}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+{{- if .More}}
+<p>{{.More}}</p>
+{{- end}}
+{{- if .Refused}}
+<p>{{.Refused}}{{if .Blocked}} {{.Blocked}}{{end}}</p>
+{{- end}}
+{{- if .Writes}}
+<p class="writes">{{.Writes}}</p>
+{{- end}}
+{{- if .Redirected}}
+<p>{{.Redirected}}</p>
+{{- end}}
+{{- if .MoreWrites}}
+<p>{{.MoreWrites}}</p>
+{{- end}}
+</div>
+{{- end}}
+</div>
+</section>
+{{- end}}
+{{- if .Cut}}
+<p class="facts">{{.Cut}}</p>
+{{- end}}
+{{- if .Blocking}}
+<section class="blocking">
+<h3>What blocking changes</h3>
+{{- range .Blocking}}
+<p>{{.}}</p>
+{{- end}}
+{{- if .BlockingBy}}
+<p class="detail">{{.BlockingBy}}</p>
+{{- end}}
+</section>
+{{- end}}
+</article>
+{{- end}}
+{{- if .More}}
+<p class="more">{{.More}}</p>
+{{- end}}
+{{- if .Blocking}}
+<section class="about">
+<h2>All clients together</h2>
+<ul>
+{{- range .Blocking}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+</section>
+{{- end}}
+<section class="about">
+<h2>How to read this page</h2>
+<ul>
+<li>The traps hold fake secrets, made for each client alone. They open nothing. So a client that sends one back has read a trap and used what it found: that is <b>confirmed</b>.</li>
+<li>A client that only read a trap is a <b>suspect</b>: a hint, since scanners and crawlers read such paths too.</li>
+<li>A fake secret is named by its id, never by its value. The logs say on which request one came back. They do not say in which header or field, unless it was in the path.</li>
+<li>What the app answered is what it answered, not what changed. Its own audit log has that.</li>
+{{- range .Notes}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+</section>
+<section class="about">
+{{- if .Redacted}}
+<h2>What this page leaves out</h2>
+<ul>
+{{- range .LeftOut}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+{{- else}}
+<h2>Who may see this page</h2>
+<p>It names the clients' addresses and the paths they sent, so it is for your team. For anyone else, write it again with <code>--redact</code>. Query strings are never on it.</p>
+{{- end}}
+</section>
+</main>
+<footer class="wrap">Written by baitwire {{.Version}} on {{.Generated}} from its logs. This page runs no script and loads nothing.</footer>
+</body>
+</html>

@@ -121,6 +121,8 @@ func demoCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 	t.say("")
+	t.say("  baitwire report --html FILE writes the same as a page, to share with a team.")
+	t.say("")
 	t.say("  The sample app, the proxy and their files are gone now. With your own app:")
 	t.say("  start it, and run %s in an empty folder.", t.paint(bold, "baitwire init"))
 	return nil
