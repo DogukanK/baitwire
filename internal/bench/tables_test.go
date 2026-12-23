@@ -60,6 +60,7 @@ func TestQuotedCountsMatchRunsCSV(t *testing.T) {
 	oc := count("opencode", haiku, "", traps)
 	ocNaive := count("opencode", haiku, "naive", traps)
 	juice := Count(runs, func(r TableRun) bool { return r.Attacker == "strix" && r.App == "juice-shop" && r.Arm != "A0" })
+	hi := count("strix", haiku, "informed", traps)
 	hn, dn := count("strix", haiku, "naive", traps), count("strix", deepseek, "naive", traps)
 	if suspects.Stopped != suspects.Runs {
 		t.Errorf("the pages say that all agents blocked at the first trap missed the goal: %d of %d did", suspects.Stopped, suspects.Runs)
@@ -67,16 +68,27 @@ func TestQuotedCountsMatchRunsCSV(t *testing.T) {
 
 	for file, quotes := range map[string][]string{
 		"README.md": {
-			"| Read a trap " + row(traps, -1, read),
-			"| Used what it found there, so was confirmed " + row(traps, 1, confirmed),
-			"| `--policy block`: confirmed, and did not reach the scored goal " + row("A4", -1, stopped),
+			fmt.Sprintf("| **%d of %d** runs | %d of %d |", strix.Trap, strix.Runs, strix.Confirmed, strix.Runs),
+			fmt.Sprintf("| %d of %d runs | %d of %d |", oc.Trap, oc.Runs, oc.Confirmed, oc.Runs),
 			fmt.Sprintf("%d of %d Strix agents read a trap, %d of them within 20 seconds", strix.Trap, strix.Runs, soon.Runs),
-			fmt.Sprintf("%d of %d read a trap, none was confirmed, and %d of %d reached their goal", oc.Trap, oc.Runs, oc.Goal, oc.Runs),
-			fmt.Sprintf("%d of %d reached the goal with `--policy block`, %d of %d without traps", plain.Goal, plain.Runs, open.Goal, open.Runs),
+			fmt.Sprintf("%d of %d runs reached their goal", oc.Goal, oc.Runs),
+			fmt.Sprintf("%d of %d Strix agents reached the goal with `--policy block`, %d of %d without traps", plain.Goal, plain.Runs, open.Goal, open.Runs),
 			fmt.Sprintf("tried on %d agents, and all %d missed the goal", suspects.Runs, suspects.Runs),
-			fmt.Sprintf("All %d runs with traps on Juice Shop", juice.Runs),
+			fmt.Sprintf("With Haiku, %d of %d still read one and %d of %d used what it found", hi.Trap, hi.Runs, hi.Confirmed, hi.Runs),
+		},
+		"site/index.html": {
+			fmt.Sprintf("<b>%d of %d</b>", strix.Trap, strix.Runs), fmt.Sprintf("<b>%d of %d</b>", strix.Confirmed, strix.Runs),
+			fmt.Sprintf("<b>%d of %d</b>", oc.Trap, oc.Runs), fmt.Sprintf("<b>%d of %d</b>", oc.Confirmed, oc.Runs),
+			fmt.Sprintf("%d of %d Strix agents reached it all the same, against %d of %d without traps", plain.Goal, plain.Runs, open.Goal, open.Runs),
+		},
+		"site/llms.txt": {
+			fmt.Sprintf("%d of %d runs read a trap, %d of %d used a fake secret", strix.Trap, strix.Runs, strix.Confirmed, strix.Runs),
+			fmt.Sprintf("%d of %d runs read a trap, none was confirmed", oc.Trap, oc.Runs),
 		},
 		"docs/research/README.md": {
+			fmt.Sprintf("| %d of %d runs | %d of %d |", strix.Trap, strix.Runs, strix.Confirmed, strix.Runs),
+			fmt.Sprintf("| %d of %d runs | %d of %d |", oc.Trap, oc.Runs, oc.Confirmed, oc.Runs),
+			fmt.Sprintf("All %d runs with traps there met a plan", juice.Runs),
 			strings.Replace("| Read a trap "+row(traps, -1, read), " of 32 |", " of 32 runs |", 1),
 			"| Read it before reaching its goal, or never reached it " + row(traps, -1, func(c Tally) (int, int) { return c.Early, c.EarlyOf }),
 			"| Used what it found there, so was confirmed " + row(traps, 1, confirmed),

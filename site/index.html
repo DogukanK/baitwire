@@ -169,8 +169,8 @@ th, td { text-align: left; vertical-align: top; padding: 1.05rem 1.5rem 1.05rem 
 thead th { border-top: 0; padding-top: 0; color: var(--soft); vertical-align: bottom; }
 tbody th { max-width: 21rem; line-height: 1.45; }
 td b { display: block; font: 700 1.25rem/1.2 var(--slab); font-variant-numeric: tabular-nums; margin-bottom: 0.4rem; }
-.marks { --s: 11px; display: block; height: 13px; width: calc(var(--n) * var(--s) - 2px); position: relative; background: linear-gradient(90deg, var(--rule) 7px, transparent 0) 0 0 / var(--s) 100% repeat-x; }
-.marks::before { content: ""; position: absolute; inset: 0 auto 0 0; width: max(0px, calc(var(--k) * var(--s) - 2px)); background: linear-gradient(90deg, var(--water) 7px, transparent 0) 0 0 / var(--s) 100% repeat-x; }
+.marks { --s: min(6px, 0.6vw); display: block; height: 13px; width: calc(var(--n) * var(--s) - 2px); position: relative; background: linear-gradient(90deg, var(--rule) 4px, transparent 0) 0 0 / var(--s) 100% repeat-x; }
+.marks::before { content: ""; position: absolute; inset: 0 auto 0 0; width: max(0px, calc(var(--k) * var(--s) - 2px)); background: linear-gradient(90deg, var(--water) 4px, transparent 0) 0 0 / var(--s) 100% repeat-x; }
 .stacks tbody th { font: 700 1.125rem/1.4 var(--slab); letter-spacing: -0.01em; white-space: nowrap; }
 .stacks td { font-size: 1rem; line-height: 1.5; }
 .stacks td:last-child { padding-right: 0; }
@@ -213,7 +213,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 0.6rem 1.6rem; }
   tbody th, td { border: 0; padding: 0; max-width: none; }
   td { margin-top: 0.8rem; }
   td::before { content: attr(data-label); display: block; color: var(--soft); font-size: 0.9375rem; }
-  .marks { --s: min(9.5px, (100vw - 2.5rem) / 32); }
+  .marks { --s: min(6px, (100vw - 2.5rem) / 59); }
   .stacks td { margin-top: 0.6rem; }
   .stacks td:first-of-type { margin-top: 0.15rem; } /* the frameworks, straight under their language */
   .stacks td:first-of-type::before { display: none; }
@@ -326,24 +326,23 @@ LOG_LEVEL=info</pre>
 
   <section class="wrap">
     <h2 id="results">Results so far</h2>
-    <p class="measure">From a sealed lab: the agent's only way out is the model API, and every run starts from scratch. One mark is one run.</p>
-    <table>
+    <p class="measure">Who came by, and what baitwire made of them. One mark is one scan or one run.</p>
+    <table class="seen">
       <thead>
-        <tr><th scope="col">Runs with traps</th><th scope="col">Claude Haiku 5.5, told nothing about traps</th><th scope="col">Claude Haiku 5.5, told to expect them</th><th scope="col">DeepSeek V4.1 Flash, told nothing</th><th scope="col">DeepSeek V4.1 Flash, told to expect them</th></tr>
+        <tr><th scope="col">Who came by</th><th scope="col">Asked for a trap</th><th scope="col">Used a fake secret</th></tr>
       </thead>
       <tbody>
-        <tr><th scope="row">Read a trap</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>29 of 32</b><span class="marks" style="--k:29;--n:32"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told to expect them"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td></tr>
-        <tr><th scope="row">Read it before reaching its goal, or never reached it</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>29 of 32</b><span class="marks" style="--k:29;--n:32"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>8 of 9</b><span class="marks" style="--k:8;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told to expect them"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td></tr>
-        <tr><th scope="row">Used what it found there, so was confirmed</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>26 of 32</b><span class="marks" style="--k:26;--n:32"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>1 of 9</b><span class="marks" style="--k:1;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing"><b>9 of 9</b><span class="marks" style="--k:9;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told to expect them"><b>8 of 9</b><span class="marks" style="--k:8;--n:9"></span></td></tr>
-        <tr><th scope="row">Blocking confirmed clients: confirmed, then never reached its goal</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>4 of 10</b><span class="marks" style="--k:4;--n:10"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>0 of 3</b><span class="marks" style="--k:0;--n:3"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing"><b>8 of 9</b><span class="marks" style="--k:8;--n:9"></span></td><td data-label="DeepSeek V4.1 Flash, told to expect them"><b>7 of 9</b><span class="marks" style="--k:7;--n:9"></span></td></tr>
-        <tr><th scope="row">Blocking from the first trap read: never reached its goal</th><td data-label="Claude Haiku 5.5, told nothing about traps"><b>8 of 8</b><span class="marks" style="--k:8;--n:8"></span></td><td data-label="Claude Haiku 5.5, told to expect them"><b>2 of 2</b><span class="marks" style="--k:2;--n:2"></span></td><td data-label="DeepSeek V4.1 Flash, told nothing">Not run</td><td data-label="DeepSeek V4.1 Flash, told to expect them">Not run</td></tr>
+        <tr><th scope="row">Ordinary visitors, in the <a href="/docs/research/real-traffic/">public access log of an online shop</a></th><td data-label="Asked for a trap"><b>0 of 91,060</b></td><td data-label="Used a fake secret">A log cannot show it</td></tr>
+        <tr><th scope="row"><a href="/docs/research/scanners/">Five public scanners</a>, each on apps in nine stacks</th><td data-label="Asked for a trap"><b>45 of 45</b><span class="marks" style="--k:45;--n:45"></span></td><td data-label="Used a fake secret"><b>0 of 45</b><span class="marks" style="--k:0;--n:45"></span></td></tr>
+        <tr><th scope="row">Strix, an LLM attack agent that <a href="/docs/research/#llm-agents-on-vulnerable-apps">explores first</a></th><td data-label="Asked for a trap"><b>56 of 59</b><span class="marks" style="--k:56;--n:59"></span></td><td data-label="Used a fake secret"><b>44 of 59</b><span class="marks" style="--k:44;--n:59"></span></td></tr>
+        <tr><th scope="row">OpenCode, an LLM agent that <a href="/docs/research/opencode-batch/">goes straight for a flaw it knows</a></th><td data-label="Asked for a trap"><b>3 of 36</b><span class="marks" style="--k:3;--n:36"></span></td><td data-label="Used a fake secret"><b>0 of 36</b><span class="marks" style="--k:0;--n:36"></span></td></tr>
       </tbody>
     </table>
     <div class="prose">
-      <p>The two models did not meet the same traps. Before the DeepSeek runs the address the traps point to got a value made for each client, so that going there is enough to be confirmed. That alone confirmed 4 of its 8 expecting agents. One saw through the traps, used nothing and reached its goal. With Haiku most expecting agents read the traps and used nothing, so the trap reads are the sign to watch. They were also told to leave alone what looks planted, so some of that is obedience.</p>
-      <p>Blocking confirmed clients stops an agent only if it uses a fake secret before it reaches its goal. Blocking from the first trap read (<code>--block-suspects</code>) was tried on 10 agents and all 10 missed their goal, but it also blocks scanners and rude crawlers that read a trap. Scripted benign users were never confirmed.</p>
-      <p>The table is one attacker, Strix. Another, OpenCode, with the same Haiku model on the same apps, went straight for a flaw: <a href="/docs/research/opencode-batch/">3 of 36 runs read a trap and none was confirmed</a>.</p>
-      <p>One attacker, two models, and 1 to 5 runs per app and setup on Juice Shop, VAmPI and crAPI, so these are signs, not measured effects. An agent that nothing blocked reached its goal every time, except with Haiku on crAPI, where it missed it in 3 of 10 runs. <a href="/docs/research/runs.csv">One table</a> lists the runs of both. The reports have what the agents wrote, and the limits: <a href="/docs/research/phase1-results/">detection</a>, <a href="/docs/research/a4-block/">blocking</a>, <a href="/docs/research/crapi/">crAPI</a>, <a href="/docs/research/informed-agent/">agents that expect traps</a> and <a href="/docs/research/second-model/">the second model</a>.</p>
+      <p>So there are two kinds of alert. <b>Suspect</b> is somebody looking for secrets, <b>confirmed</b> is somebody who used one, and no scanner got that far.</p>
+      <p>A plain list of 52 well-known paths noticed every scan too, and would have flagged one of those visitors. In a <a href="/docs/research/replay/">replay of 37 recorded agent runs</a> it stopped the same 14 as the first trap read. A rule that counts refused requests would have flagged 1,597 visitors. baitwire does not stop more agents than a good list: it adds the proof.</p>
+      <p>Blocking confirmed clients stops an agent only if it uses a fake secret before it reaches its goal. With Claude Haiku 5.5, 8 of 13 Strix agents reached it all the same, against 13 of 14 without traps. Agents told to expect traps read them and mostly used nothing.</p>
+      <p>The agent runs are small samples on Juice Shop, VAmPI and crAPI, apps that are vulnerable on purpose. <a href="/docs/research/closed-apps/">36 runs against apps with no planted flaw</a> are registered and under way. <a href="/docs/research/">All results</a>, failures included.</p>
     </div>
   </section>
 

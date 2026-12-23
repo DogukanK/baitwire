@@ -6,6 +6,10 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ### Lab and research
 
+- The blocking rules on two public access logs, 11 million requests: no ordinary
+  visitor asked for a trap, and a count of refused requests would have flagged
+  1.8% of a shop's ([report](docs/research/real-traffic.md)). `bwbench weblog`
+  does it on a log of yours.
 - Public scanners against nine apps, in CI: 45 of 45 scans noticed, none
   confirmed ([report](docs/research/scanners.md)).
 - The nine sample apps also with their flaw closed, and a registered round of

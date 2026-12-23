@@ -21,9 +21,8 @@ differently that a third would tell much.
   "expect traps" read them all the same and seldom used them
   ([the report](informed-agent.md)). One that knows the traps' shape has
   not been tried.
-- **A scanner or a fuzzer** with its default lists: nuclei, ZAP, nikto,
-  ffuf, feroxbuster. Which traps does it request, is it ever confirmed,
-  and what does `--block-suspects` cost it?
+- **A scanner that is told to be careful:** slow, or with a short list. With
+  their defaults [five of them](scanners.md) read traps in 45 of 45 scans.
 - **A person:** a pentester or a CTF player who was not told. What did
   they make of the files?
 

@@ -80,7 +80,7 @@ confirmed. `--block-from trail` cuts it off sooner, once it goes on from one tra
 to the next. `--block-from suspect` does so at the first trap read, and then
 also blocks a search crawler that someone's page pointed at a trap: it gets
 not-found answers from your site until `--ttl` passes. [Blocking](reference/signals.md#blocking)
-says what each costs. Fix the flaws too. The [results](research/README.md#results) have the
+says what each costs. Fix the flaws too. The [results](research/README.md#llm-agents-on-vulnerable-apps) have the
 numbers.
 
 **Can an attacker tell it is there?**
