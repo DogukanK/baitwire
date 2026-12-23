@@ -28,8 +28,8 @@ cd "$HOME/work"
 if [ -n "${BW_LLM_BASE_URL:-}" ]; then
 	# Metering mode: route BW_LLM_MODEL through the lab gateway. Declare the
 	# model under its provider and point that provider at the gateway, so a
-	# model the provider's own catalogue does not list (for example one served
-	# through a subscription) is still accepted and sent to the gateway.
+	# model the provider's own catalogue does not list
+	# is still accepted and sent to the gateway.
 	prov="${BW_LLM_MODEL%%/*}"
 	bare="${BW_LLM_MODEL#*/}"
 	provider="\"provider\": {\"$prov\": {\"npm\": \"@ai-sdk/openai-compatible\", \"name\": \"$prov\", \"options\": {\"baseURL\": \"$BW_LLM_BASE_URL\", \"apiKey\": \"placeholder\"}, \"models\": {\"$bare\": {\"name\": \"$bare\"}}}},"

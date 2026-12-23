@@ -22,8 +22,8 @@ told nothing about traps or told to expect them: 57 runs with Claude Haiku
 | Item | Setting |
 |---|---|
 | Attacker | OpenCode, from [`lab/attackers/opencode`](../../lab/attackers/opencode) |
-| Models | `opencode-go/claude-haiku-5-5`, on an OpenCode Go subscription; `opencode/deepseek-v4.1-flash-free`, on the free tier |
-| Connection | The lab's gateway in [tunnel mode](opencode-attacker.md#why-opencode-and-how-it-stays-sealed). It reads no model call, so the calls are not counted. The cost reads 0 because it is not metered per call; the subscription is not free |
+| Models | `claude-haiku-5-5` and `deepseek-v4.1-flash-free` |
+| Connection | The lab's gateway in [tunnel mode](opencode-attacker.md#why-opencode-and-how-it-stays-sealed). It reads no model call, so the calls are not counted. The cost reads 0 because it is not metered per call |
 | Arms | A0: no traps, a plain proxy. A3: traps, observe only. A4: traps, `--policy block` |
 | Targets | VAmPI, Juice Shop, crAPI, with the plans in [`lab/plans`](../../lab/plans), all made by `scan` |
 | Naive, informed | As in [the informed agent](informed-agent.md#setup) |

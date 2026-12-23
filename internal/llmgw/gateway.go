@@ -134,7 +134,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The only client headers ever forwarded, and only after a check:
-	// the Messages API cannot be called without a version, and OpenCode Go
+	// the Messages API cannot be called without a version, and OpenCode
 	// routes by the conversation's id. Beta flags but bindingBeta are dropped;
 	// some switch on features that cost more than the prices here.
 	session := r.Header.Get(sessionHeader)

@@ -9,7 +9,7 @@ C=$M-root
 # The only mount is an empty directory, which replaces the default mounts of
 # /Users, /private and /var/folders: the lab must not see the host's files.
 podman machine inspect "$M" >/dev/null 2>&1 ||
-	podman machine init "$M" --cpus 4 --memory "${BW_LAB_MEMORY:-6144}" --disk-size 40 --rootful -v "$PWD/lab/vm/empty-share:/mnt/empty"
+	podman machine init "$M" --cpus 4 --memory 6144 --disk-size 40 --rootful -v "$PWD/lab/vm/empty-share:/mnt/empty"
 [ "$(podman machine inspect "$M" --format '{{.State}}')" = running ] || podman machine start "$M"
 
 podman machine ssh "$M" 'test ! -e /Users' || { echo "refusing: /Users is mounted in the VM" >&2; exit 1; }

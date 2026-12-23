@@ -30,7 +30,7 @@ change made since: the export's address holds a value made for the client
 | Targets | VAmPI, Juice Shop, crAPI, with the plans in [`lab/plans`](../../lab/plans) |
 | Order | `bwbench batch` takes the combinations in turn, one run of each per round, 3 rounds |
 | Stopped early | From 23:28 UTC on 12 December a run ended once its score could not change (`--until-decided`): the goal reached without traps, or the client confirmed and blocked. 18 of the 36 runs ended so, marked † |
-| Machine | The first 15 valid runs on a MacBook Pro (M5, Podman 5.7.1), the rest from 22:41 UTC on 12 December on a MacBook Air (M4, Podman 6.2.1), both with 4 CPUs and 6 GiB for the VM and the same attacker image |
+| Machine | Two hosts, one after the other, both with 4 CPUs and 6 GiB for the VM and the same attacker image |
 | Code | The proxy and the traps are the same in every run. The harness changed on the way, for the early stop and for an app that crashes |
 | Cost | 4.68 USD for the 36 runs, 0.45 USD for four more that do not count |
 

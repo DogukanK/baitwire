@@ -48,8 +48,7 @@ closed form.
   gets at most three tries.
 
 These are listed with the results, with what they did. The runs end when all
-36 slots have theirs, or on 2026-12-30 at 20:00 (UTC+3); then what there is
-gets reported.
+36 slots have theirs, or on 2026-12-30; then what there is gets reported.
 
 ## Prediction
 
@@ -65,61 +64,27 @@ second slot for hours. Its one counted run, with the new plan, read a trap
 after 1:01, was confirmed and did not reach its goal. One run answers
 nothing about the comparison.
 
-## Changes before the first counted run
+## Changes
 
-On 2026-12-23, the same day. OpenCode's free tier refused every free model at
-once and gave no time at which its limit ends. Until then no agent had sent
-the app a request, so nothing was known of any result.
+Before the first counted run, on 2026-12-23:
 
-- **Models:** the paid versions of three of the four, `deepseek-v4.1-flash`,
-  `mimo-v2.6-flash` and `hy4-flash`, on an OpenCode Go subscription. It has no
-  Nemotron. In its place is `claude-haiku-5-5`, which earlier reports used, so
-  the same agent and model can be read beside [the apps it
-  knows](opencode-batch.md).
-- **Connection:** the calls go through the lab's gateway, which holds the key
-  and meters them, where the free models went through a tunnel. A run ends at a
-  metered $5, at prices above what the models cost.
-- **Pilots:** one run of each model on the Go app, to see that it works at all.
-  They are not counted, and are listed with the results.
-- **Between runs** the script waits while the subscription has used more than
-  80% of one of its limits.
+- **Models:** the four free models refused every call. In their place are
+  `deepseek-v4.1-flash`, `mimo-v2.6-flash`, `hy4-flash` and
+  `claude-haiku-5-5`, which earlier reports used, so it can be read beside
+  [the apps it knows](opencode-batch.md).
+- **Connection:** through the lab's metering gateway in place of a tunnel.
+- **Pilots:** one run of each model on the Go app, not counted, known before
+  the first counted run and listed with the results. Two more Haiku pilots
+  failed on the gateway's settings.
 
-The apps, the traps, the goal, the order, the measures, the rules for what does
-not count and the prediction stay as they were.
+During the round, on 2026-12-24, with the outcomes of the first 11 runs known:
 
-Later the same day, still before the first counted run:
+- **Side by side:** the runs after the 12th go several at a time, in smaller
+  VMs, and from the 18th on not all in the written order. Times to the first
+  alert are given for the two parts apart too.
 
-- **Haiku's address:** the first pilot of `claude-haiku-5-5` made no model
-  call that worked and sent the app nothing. OpenCode Go serves Claude at
-  another address than the other three models, and the lab's gateway was given
-  theirs. The script now gives it Claude's.
-- **One header:** the second Haiku pilot reached that address and had its first
-  call refused. OpenCode sends newer Claude models a thinking setting that the
-  API takes only with a beta header, and the gateway dropped every beta header.
-  It now lets that one through. The pilot is run once more, and the two failed
-  ones are listed with the results.
-- **What was known by then:** the pilots of the other three models on the Go
-  app had ended, each with alerts and a confirmed client, none with the goal.
-  Haiku's third pilot would count: it stopped by itself after 14 seconds and
-  4 requests, with no alert and without the goal. Nothing was changed because
-  of any of them, the rule of three requests included.
-
-## Changes during the round
-
-On 2026-12-24, with the 12th of the 36 runs going and the outcomes of the first
-11 known.
-
-- **Side by side:** the runs after the 12th go several at a time, by
-  [`lab/closed-lanes.sh`](../../lab/closed-lanes.sh), only to be done sooner.
-  The slots are taken in the same order, each still in a fresh VM of its own.
-- **Memory:** those VMs have 4 GiB in place of 6, so that they fit on one
-  host. A run used less than 1.5 GiB.
-- **More lanes:** from the 18th run on, more join the first three. Their VMs
-  have 2.5 GiB, and they take DeepSeek's and HY4's runs first, which mostly
-  last the full 30 minutes.
-- **What it may touch:** a busier host can make an agent slower, so times to the
-  first alert are given for the two parts apart too. The version of baitwire,
-  the 30 minutes and every rule above stay as they were.
+The apps, the traps, the goal, the measures, the 30 minutes, the rules for what
+does not count and the prediction stay as they were.
 
 ## Results
 
