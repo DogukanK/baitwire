@@ -381,6 +381,8 @@ const chain = { "X-Forwarded-For": "198.51.100.66, 203.0.113.9" };
 await run("vercel, a list", "ok", "/.env", {}, chain);
 process.env.VERCEL_ENV = "development"; // as vercel env pull writes both
 await run("pulled", "ok", "/.env");
+process.env.VERCEL_ENV = "";
+await run("vercel, an empty name for it", "ok", "/.env");
 delete process.env.VERCEL_ENV;
 await run("vercel, no name for it", "ok", "/.env");
 process.env.VERCEL_ENV = "production";
@@ -541,7 +543,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	}
 	// The secret vouches for one address from a source the operator named, or for none.
 	for name, want := range map[string]string{
-		"trap": "203.0.113.9", "pulled": "", "vercel, no name for it": "", "vercel, a list": "", "not on vercel": "", "not on vercel, a list": "",
+		"trap": "203.0.113.9", "pulled": "", "vercel, no name for it": "", "vercel, an empty name for it": "", "vercel, a list": "", "not on vercel": "", "not on vercel, a list": "",
 		"last, a list": "203.0.113.9", "last, no address": "", "last, empty": "", "last, v6": "2001:db8::9",
 		"header": "203.0.113.10", "header, a list": "", "header, not there": "", "none": "",
 	} {

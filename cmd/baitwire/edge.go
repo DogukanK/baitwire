@@ -965,7 +965,7 @@ func nextClient(from string) (expression string, ok bool) {
 	case "vercel":
 		// vercel env pull writes both to .env.local, which next start reads
 		// too: development is what it writes unless told otherwise.
-		return `process.env.VERCEL === "1" && (process.env.VERCEL_ENV ?? "development") !== "development" ? ` + xff + " : null", true
+		return `process.env.VERCEL === "1" && (process.env.VERCEL_ENV || "development") !== "development" ? ` + xff + " : null", true
 	case "last-xff":
 		return xff + `?.split(",").at(-1)`, true
 	case "none":

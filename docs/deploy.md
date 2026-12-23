@@ -1292,7 +1292,7 @@ sent, never the header as it came, and none where the source gives none:
 - **Never `vercel` on a server of your own.** `vercel env pull` writes both
   variables to `.env.local`, and `next start` reads that file. The check of
   `VERCEL_ENV` catches what it writes for development, and not a file pulled
-  with `--environment=production`.
+  with `--environment=preview` or `--environment=production`.
 - **`next start` that clients reach directly cannot know the address.**
   Next.js hands on the header as the client wrote it. Choose `none`, or put a
   proxy in front, as [nginx above](#behind-nginx), and let clients reach the
