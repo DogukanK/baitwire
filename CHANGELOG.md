@@ -5,10 +5,11 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 ## Unreleased
 
 Proof first: alerts that say who and from where, fake secrets that expire,
-blocking that can start on the trail, and traps that fit more apps. Replayed
-on the lab's runs, blocking at the first trap read stops the same agents as
-a plain list of 52 paths and blocks none of the ordinary users the list
-does: [the replay](docs/research/replay.md).
+blocking that can start on the trail, traps that fit more apps and stand
+where agents look first, and fake keys whose first test comes back to your
+own site. Replayed on the lab's runs, blocking at the first trap read stops
+the same agents as a plain list of 52 paths and blocks none of the ordinary
+users the list does: [the replay](docs/research/replay.md).
 
 ### Upgrading
 
@@ -77,6 +78,15 @@ does: [the replay](docs/research/replay.md).
   a terminal that closes.
 - `--trusted-proxies` and `--allow` take an IPv4 address written as IPv6.
 
+- Plan fields: `closed`, for a trap that answers every method with a
+  refusal and takes no key, whose path may end in `/*` for a whole folder
+  (`check` asks inside it and `edge` routes it); `guessed`, for a locked
+  endpoint an attacker may guess, whose read is no step on the trail; and
+  `base64`, for a body that is not text. `{{hex40 NAME}}` is a fake secret
+  in the form of Gitea's access token.
+- The plan's robots.txt lines stand among your app's own rules, at a place
+  drawn per deployment, and no longer always last.
+
 ### scan
 
 - Next.js has a profile of its own, `node-nextjs`, with both routers,
@@ -94,6 +104,23 @@ does: [the replay](docs/research/replay.md).
   hand), and may hold the client's value in its path, as
   `/api/internal/tenants/<uuid>/export`. `baitwire edge` routes only that
   shape.
+
+- Given `--public-url`, the fake LLM, S3, git and MCP keys name an address
+  on your own site, where a trap turns them down as the real service would:
+  an agent that tests one is confirmed by that test. The git remote is then
+  on the site's own host, and JavaScript, TypeScript and Python plans serve
+  `/.mcp.json`. Without the URL nothing changes, and `scan` says so.
+- Traps where agents look first: the API document at the names the stack's
+  tools use (`/openapi.json`, `/swagger.json`, Laravel's `/docs`), and two
+  locked admin routes beside the app's API (`/api/v1/admin`,
+  `/api/v1/admin/users`) that open with the client's own fake token. An app
+  whose packages serve an API document gets no second one. A service's name
+  before the API, as `/identity` in `/identity/api/v2`, is not used: the
+  document goes to whoever asks.
+- `/.git/logs/HEAD`, `/.git/packed-refs` and `/.git/index`, one older copy of
+  `.env` with a retired token, and Spring Boot's `/actuator/mappings`. No
+  trap lists a route of your app.
+- Some plans name one folder in robots.txt, not two.
 
 ### init
 
