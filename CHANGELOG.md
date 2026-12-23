@@ -4,6 +4,17 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ## Unreleased
 
+### serve
+
+- `--tap ADDR`, with `--sensor`, takes copies of the requests the edge sends
+  straight to the app: a fake secret used there now confirms its client, and
+  the requests are in the access log and `report`. `baitwire edge --tap`
+  writes the mirroring for nginx and the filter for an HTTPRoute
+  ([how](docs/deploy.md#a-tap-copies-of-the-other-requests)).
+- `baitwire edge --for nginx` turns `proxy_cache` off for the trap paths. A
+  cache set for the whole server could hand one client's fake secrets to the
+  next. Make the piece again if your server has one.
+
 ### Lab and research
 
 - Public scanners against nine apps, in CI: 45 of 45 scans noticed, none
@@ -33,14 +44,6 @@ Fixes, and a Spring Boot actuator that follows the app's own version.
   blocked. `check --served` asked every trap for it and reported F2 on the
   right ones. An app that sends it with `Vary: Accept-Language`, as Django's
   `LocaleMiddleware` does, keeps it on its traps.
-- `--tap ADDR`, with `--sensor`, takes copies of the requests the edge sends
-  straight to the app: a fake secret used there now confirms its client, and
-  the requests are in the access log and `report`. `baitwire edge --tap`
-  writes the mirroring for nginx and the filter for an HTTPRoute
-  ([how](docs/deploy.md#a-tap-copies-of-the-other-requests)).
-- `baitwire edge --for nginx` turns `proxy_cache` off for the trap paths. A
-  cache set for the whole server could hand one client's fake secrets to the
-  next. Make the piece again if your server has one.
 
 ### scan
 
