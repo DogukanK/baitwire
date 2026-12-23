@@ -3,6 +3,7 @@ package guard
 import (
 	"bytes"
 	"cmp"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -36,7 +37,8 @@ var (
 )
 
 // kinds are the fake secrets a trap's body can ask for.
-const kinds = "hex|aws_secret|aws|base64|google_secret|github|npm|slack|sendgrid|resend|openai|anthropic"
+const kinds = "hex|uuid|aws_secret|aws|base64|google_secret|github|npm|slack|sendgrid|resend|openai|anthropic|" +
+	"openrouter|groq|huggingface|google_api|gitlab|telegram|hex64|alnum20|alnum24|alnum32|alnum40|alnum48|urlsafe43"
 
 // Plan is the set of traps for one deployment. It is private configuration.
 type Plan struct {
@@ -56,7 +58,10 @@ type Plan struct {
 type Decoy struct {
 	ID string `json:"id"`
 	// Path may end in ?query: that trap answers that exact query, and the
-	// path's own trap, if any, every other.
+	// path's own trap, if any, every other. That of a locked trap may have
+	// one folder written {name}, as /api/internal/tenants/{tenant}/export:
+	// the trap answers whatever stands there, and the other traps give the
+	// path with a value of the client's own, as {{uuid NAME}}, in its place.
 	Path        string `json:"path"`
 	ContentType string `json:"content_type"`
 	Body        string `json:"body"`
@@ -116,6 +121,51 @@ func (d *Decoy) Text() string {
 	return string(b)
 }
 
+// reValued is a path with one folder written {name}: what stands before it
+// and after it.
+var reValued = regexp.MustCompile(`^((?:/[^/{}]+)+/)\{\w+\}((?:/[^/{}]+)+)$`)
+
+// valued says whether the trap's path has a value in it that is the
+// client's to fill.
+func (d *Decoy) valued() bool { return strings.Contains(d.Path, "{") }
+
+// At is the trap's path with value where the plan writes {name}, if it does.
+func (d *Decoy) At(value string) string {
+	if m := reValued.FindStringSubmatch(d.Path); m != nil {
+		return m[1] + value + m[2]
+	}
+	return d.Path
+}
+
+// Sample is a path the trap answers, for asking the app what it has there:
+// the plan's own, or with a value nobody was given.
+func (d *Decoy) Sample() string {
+	if !d.valued() {
+		return d.Path
+	}
+	var b [16]byte
+	rand.Read(b[:])
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return d.At(fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]))
+}
+
+// Serves says whether the trap is what answers path, as it is sent and
+// without its query.
+func (d *Decoy) Serves(path string) bool {
+	if !d.valued() {
+		at, _, _ := strings.Cut(d.Path, "?")
+		return at == path
+	}
+	before, rest, _ := strings.Cut(d.Path, "{")
+	_, after, _ := strings.Cut(rest, "}")
+	value, ok := strings.CutPrefix(path, before)
+	if !ok {
+		return false
+	}
+	value, ok = strings.CutSuffix(value, after)
+	return ok && value != "" && value != "." && value != ".." && !strings.Contains(value, "/")
+}
+
 // ParsePlan reads and validates a plan.
 func ParsePlan(raw []byte) (*Plan, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -160,8 +210,12 @@ func ParsePlan(raw []byte) (*Plan, error) {
 			bad("%s: the id is empty or used twice", where)
 		}
 		ids[d.ID] = true
-		pt, q, hasQuery := strings.Cut(d.Path, "?")
-		if !strings.HasPrefix(pt, "/") || (pt != "/" && path.Clean(pt) != strings.TrimSuffix(pt, "/")) || paths[d.Path] {
+		if d.valued() && (d.Requires == "" || !reValued.MatchString(d.Path)) {
+			bad("%s: only a locked trap's path may have a {name}, one whole folder of it, with a folder before it and a name after it", where)
+		}
+		at := d.At("x")
+		pt, q, hasQuery := strings.Cut(at, "?")
+		if !strings.HasPrefix(pt, "/") || (pt != "/" && path.Clean(pt) != strings.TrimSuffix(pt, "/")) || paths[d.At("{}")] {
 			bad("%s: the path must be absolute, clean and used once", where)
 		}
 		if plain, err := url.PathUnescape(pt); err != nil || (&url.URL{Path: plain}).EscapedPath() != pt { // serve looks a trap up by the path as sent
@@ -170,7 +224,7 @@ func ParsePlan(raw []byte) (*Plan, error) {
 		if hasQuery && (q == "" || strings.ContainsAny(q, "# \t\r\n")) {
 			bad("%s: a query must be written as it is sent, after the path", where)
 		}
-		paths[d.Path] = true
+		paths[d.At("{}")] = true
 		if d.Body == "" && d.Status/100 != 3 || d.Body != "" && d.ContentType == "" {
 			bad("%s: content_type and body are required, but for a redirect's empty body", where)
 		}
@@ -252,7 +306,8 @@ func control(c rune) bool { return c < ' ' && c != '\t' || c == 0x7f }
 
 // LoadSecret reads the deployment secret that every fake secret is derived
 // from. Whoever can read it can forge them, so a file that anyone but its
-// owner and its group can read is refused.
+// owner and its group can read is refused, and so is one a person made up:
+// see weakness.
 func LoadSecret(file string) ([]byte, error) {
 	st, err := os.Stat(file)
 	if err != nil {
@@ -270,6 +325,9 @@ func LoadSecret(file string) ([]byte, error) {
 	}
 	if b = bytes.TrimSpace(b); len(b) < 32 {
 		return nil, fmt.Errorf("%s must hold at least 32 bytes", file)
+	}
+	if err := weakness(b); err != nil {
+		return nil, fmt.Errorf("%s could be guessed from one fake secret: %w. Move it away and run baitwire init: it keeps your plan and writes a random one", file, err)
 	}
 	return b, nil
 }

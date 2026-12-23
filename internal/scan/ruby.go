@@ -13,17 +13,18 @@ var (
 	// the app's module name, and config/routes.rb read block by block.
 	reRubyEnv = regexp.MustCompile(`\bENV(?:\[\s*|\.fetch\(\s*)['"]([A-Z_][A-Z0-9_]*)['"]`)
 	// ENV.fetch("PORT", 3000), ENV.fetch("PORT") { 3000 } and ENV["X"] || "y": a default, as an example file gives one.
-	reRubyDefault = regexp.MustCompile(`\bENV(?:\.fetch\(\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*(?:,\s*|\)\s*\{\s*)|\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]\s*\|\|\s*)(?:['"]([^'"]*)['"]|(\d[\d.]*)\b)`)
-	reRailsModule = regexp.MustCompile(`(?m)^module\s+(\w+)`)
-	reMySQLGem    = regexp.MustCompile(`(?m)^\s*gem\s+['"](mysql2|trilogy)['"]`)
-	reRailsScope  = regexp.MustCompile(`^(?:namespace|scope)\b\s*\(?\s*(?::(\w+)|['"]/?([^'"(]*)['"]|path:\s*['"]/?([^'"]*)['"])`)
-	reRailsRes    = regexp.MustCompile(`^(resources|resource)\b\s*\(?\s*:(\w+)`)
-	reRailsVerb   = regexp.MustCompile(`^(?:get|post|put|patch|delete|match)\b\s*\(?\s*(?:['"]/?([^'"]*)['"]|:(\w+))`)
-	reRailsMount  = regexp.MustCompile(`^mount\b.*(?:=>|\bat:)\s*['"]/?([^'"]*)['"]`)
-	reRailsPath   = regexp.MustCompile(`\bpath:\s*['"]/?([^'"]*)['"]`)
-	reRubyEnd     = regexp.MustCompile(`^end\b`)
-	reRubyOpener  = regexp.MustCompile(`^(?:if|unless|case|while|until|begin|def)\b`)
-	reDoBlock     = regexp.MustCompile(`\bdo\s*(?:\|[^|]*\|)?\s*$`)
+	reRubyDefault   = regexp.MustCompile(`\bENV(?:\.fetch\(\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*(?:,\s*|\)\s*\{\s*)|\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]\s*\|\|\s*)(?:['"]([^'"]*)['"]|(\d[\d.]*)\b)`)
+	reRailsPassword = regexp.MustCompile(`(?m)^\s*(?:password|url):.*\bENV\b`) // in config/database.yml
+	reRailsModule   = regexp.MustCompile(`(?m)^module\s+(\w+)`)
+	reMySQLGem      = regexp.MustCompile(`(?m)^\s*gem\s+['"](mysql2|trilogy)['"]`)
+	reRailsScope    = regexp.MustCompile(`^(?:namespace|scope)\b\s*\(?\s*(?::(\w+)|['"]/?([^'"(]*)['"]|path:\s*['"]/?([^'"]*)['"])`)
+	reRailsRes      = regexp.MustCompile(`^(resources|resource)\b\s*\(?\s*:(\w+)`)
+	reRailsVerb     = regexp.MustCompile(`^(?:get|post|put|patch|delete|match)\b\s*\(?\s*(?:['"]/?([^'"]*)['"]|:(\w+))`)
+	reRailsMount    = regexp.MustCompile(`^mount\b.*(?:=>|\bat:)\s*['"]/?([^'"]*)['"]`)
+	reRailsPath     = regexp.MustCompile(`\bpath:\s*['"]/?([^'"]*)['"]`)
+	reRubyEnd       = regexp.MustCompile(`^end\b`)
+	reRubyOpener    = regexp.MustCompile(`^(?:if|unless|case|while|until|begin|def)\b`)
+	reDoBlock       = regexp.MustCompile(`\bdo\s*(?:\|[^|]*\|)?\s*$`)
 )
 
 // railsName names the project after its module, OrdersApi: orders-api, and
@@ -36,6 +37,10 @@ func (in *inspection) railsName() {
 }
 
 func (in *inspection) rubySource(path, text string) {
+	if filepath.Base(path) == "database.yml" && reRailsPassword.MatchString(text) {
+		in.bare[notesRailsDB] = true
+	}
+	in.settings = append(in.settings, switches(text)...)
 	for _, m := range reRubyEnv.FindAllStringSubmatch(text, -1) {
 		in.fromSource = append(in.fromSource, m[1])
 	}

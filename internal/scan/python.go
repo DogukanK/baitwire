@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"cmp"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -8,7 +9,12 @@ import (
 
 // Flask, FastAPI and Django.
 var (
-	rePyEnv    = regexp.MustCompile(`os\.(?:environ\.get\(|environ\[|getenv\()\s*['"]([A-Z_][A-Z0-9_]*)['"]`)
+	rePyEnv = regexp.MustCompile(`os\.(?:environ\.get\(|environ\[|getenv\()\s*['"]([A-Z_][A-Z0-9_]*)['"]`)
+	// dj_database_url.config() reads DATABASE_URL without naming it, and its
+	// default gives the scheme; so do its kin and django-environ's env.db().
+	rePyURLs   = regexp.MustCompile(`\b(dj_database_url|dj_email_url|django_cache_url)\.config\(([^\n]*(?:\n[^\n)]*)?)|\benv\.(db|db_url|cache|cache_url|email|email_url)\(\s*(?:\)|default\s*=\s*([^\n]*))`)
+	rePyURLEnv = regexp.MustCompile(`\benv\s*=\s*['"]([A-Z_][A-Z0-9_]*)['"]`)
+	rePyURL    = regexp.MustCompile(`default\s*=\s*f?['"]([a-z][a-z0-9+.-]*://)|^f?['"]([a-z][a-z0-9+.-]*://)`)
 	rePyRoute  = regexp.MustCompile(`@\w+\.(?:route|api_route|get|post|put|patch|delete|head|options)\(\s*['"](/[^'"]*)['"]`) // Flask and FastAPI
 	rePyPrefix = regexp.MustCompile(`\b(?:(\w+)\.)?(APIRouter|include_router|Blueprint|register_blueprint)\((?:[^()]|\([^()]*\))*?\b(?:url_)?prefix\s*=\s*(?:['"](/[^'"]*)['"]|(?:\w+\.)*(\w+))`)
 	// Django: path() in a urls.py, a route or, with include(), a prefix; and a DRF router's resources.
@@ -50,6 +56,19 @@ func (in *inspection) pythonSource(path, text string) {
 	for _, m := range prefixes {
 		onApp := !strings.Contains(strings.ToLower(m[1]), "router") // app.include_router; api_router.include_router(x, prefix="/articles") is a section under it
 		in.python = append(in.python, pyPrefix{(m[2] == "include_router" || m[2] == "register_blueprint") && onApp, m[3], m[4]})
+	}
+	var urls [][]string
+	if has(text, "_url.config(", "env.") {
+		urls = rePyURLs.FindAllStringSubmatch(text, -1)
+	}
+	for _, m := range urls {
+		name := map[string]string{"dj_email_url": "EMAIL_URL", "email": "EMAIL_URL", "email_url": "EMAIL_URL",
+			"django_cache_url": "CACHE_URL", "cache": "CACHE_URL", "cache_url": "CACHE_URL"}[m[1]+m[3]]
+		scheme := "" // all an example URL gives
+		if d := rePyURL.FindStringSubmatch(m[2] + m[4]); d != nil {
+			scheme = d[1] + d[2]
+		}
+		in.settings = append(in.settings, Var{cmp.Or(first(rePyURLEnv, m[2]), name, "DATABASE_URL"), scheme})
 	}
 	var settings [][]string
 	if has(text, "Settings") {

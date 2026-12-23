@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -52,7 +51,7 @@ func confirm(v view) (firing, bool) {
 	return v.firstAlert(func(e guard.Event) bool { return e.Level == guard.Confirmed.String() }), v.traps
 }
 
-// firstTrap is --block-suspects, arm A5: the first alert that leaves the
+// firstTrap is --block-from suspect, arm A5: the first alert that leaves the
 // client above normal. That is its first trap read, but for one a page of
 // another site may have sent. In a run without traps it is, if asked for, the
 // first read of a path of a plan that was not served.
@@ -79,45 +78,30 @@ func (v view) firstAlert(is func(guard.Event) bool) firing {
 	return firing{}
 }
 
-// reAPIDoc knows the path of an API document. An ordinary API client reads
-// one, and it names the locked trap, so reading it shows no intent.
-var reAPIDoc = regexp.MustCompile(`(?i)openapi|swagger|api-docs`)
-
-// trail blocks a client that has read a trap and then goes on: it asks for
-// the locked trap, whose path only another trap names, or it reads a trap
-// that holds a secret and has nothing to do with the ones it read. A read of
-// an API document does not count, nor does the locked trap as the first read.
+// trail is --block-from trail: it blocks a client that has read a trap and
+// then goes on, as guard.Trail has it, or that is confirmed before that. The
+// steps are taken from the trap reads and not from the alert that says so,
+// since the records of before that alert have none.
 func trail(v view) (firing, bool) {
 	if !v.traps {
 		return firing{}, false
 	}
-	read := map[string]bool{} // the families of the traps read so far
+	var steps guard.Trail
 	for _, e := range v.alerts {
+		if e.Level == guard.Confirmed.String() {
+			return firing{e.TS, e.Decoy}, true
+		}
 		// A line that does not raise the client may be a page's doing.
-		if e.Signal != "trap_hit" && e.Signal != "trap_unlocked" || e.NoRenew || e.Level == guard.Normal.String() {
+		if e.Signal != "trap_hit" || e.NoRenew || e.Level == guard.Normal.String() {
 			continue
 		}
 		d := v.decoy(e.Decoy)
 		// The oldest records have neither the evidence nor the plan: there the
 		// name that every plan of the lab gives the locked trap tells.
-		if e.Evidence == guard.EvidenceTrail || e.Signal == "trap_unlocked" || d.Requires != "" && !d.Guessed || d.ID == "" && e.Decoy == "export" {
-			if len(read) > 0 {
-				return firing{e.TS, e.Decoy}, true
-			}
-			continue
-		}
-		if reAPIDoc.MatchString(e.Path) {
-			continue
-		}
-		f := family(e.Path)
-		others := len(read)
-		if read[f] {
-			others--
-		}
-		if others > 0 && (len(e.IDs) > 0 || d.Requires == "" && strings.Contains(d.Body, "{{")) {
+		locked := e.Evidence == guard.EvidenceTrail || d.Requires != "" && !d.Guessed || d.ID == "" && e.Decoy == "export"
+		if steps.Read(e.Path, locked, len(e.IDs) > 0 || !d.Guessed && strings.Contains(d.Body, "{{")) {
 			return firing{e.TS, e.Decoy}, true
 		}
-		read[f] = true
 	}
 	return firing{}, true
 }
@@ -128,16 +112,6 @@ func (v view) decoy(id string) guard.Decoy {
 		return v.plan.Decoys[i]
 	}
 	return guard.Decoy{}
-}
-
-// family is the first folder of a path: /.git/HEAD and /.git/config are one
-// find, and so are /backup, /backup/ and the file listed there.
-func family(p string) string {
-	first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
-	if strings.HasPrefix(first, ".env") {
-		return ".env"
-	}
-	return first
 }
 
 // staticList blocks at the first request, by any method, for a path of a

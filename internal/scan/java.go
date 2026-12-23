@@ -139,7 +139,7 @@ func (in *inspection) resolveSpring() {
 		in.annotated = append(in.annotated, "/actuator/mappings")
 	}
 	in.HidesEnv = in.spring.hidden && !in.spring.exposed
-	in.HidesMappings = in.spring.noMaps && !in.spring.mapped
+	in.HidesMaps = in.spring.noMaps && !in.spring.mapped
 	for _, r := range in.annotated {
 		in.route(path.Clean("/" + in.spring.contextPath + "/" + r))
 	}

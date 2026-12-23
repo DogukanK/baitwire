@@ -78,7 +78,7 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 	if p.HasActuator && p.HidesEnv {
 		serves["hidden-env"] = "the app's settings expose actuator endpoints now, and env is not among them: a real one would answer 404 there"
 	}
-	if p.HasActuator && p.HidesMappings {
+	if p.HasActuator && p.HidesMaps {
 		serves["hidden-mappings"] = "the app's settings expose actuator endpoints now, and mappings is not among them: a real one would answer 404 there"
 	}
 	gone := map[string]bool{}

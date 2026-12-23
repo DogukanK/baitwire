@@ -1,0 +1,19 @@
+# A client read a trap. A hint, no more: scanners and rude crawlers ask every
+# site for /.env all day, and a user may open a link to one. So it bans
+# nobody unless you set remediation to true, which does through CrowdSec what
+# serve's --block-suspects does.
+type: trigger
+name: DogukanK/baitwire-trap-read
+description: "A client read a baitwire trap (a signal, no ban by default)"
+filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.signal == 'trap_hit' && evt.Meta.evidence != 'trail_followed' && evt.Meta.level == 'suspect' && evt.Meta.no_renew != 'true' && evt.Meta.not_blocked == ''"
+groupby: evt.Meta.source_ip
+blackhole: 5m
+labels:
+  remediation: false
+  classification:
+    - attack.T1552.001
+  behavior: "http:scan"
+  label: "Read of a planted file (signal only)"
+  spoofable: 0
+  service: http
+  confidence: 1

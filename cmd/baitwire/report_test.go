@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"unicode"
+
+	"github.com/DogukanK/baitwire/internal/guard"
 )
 
 // reportOn runs report in a folder holding the logs given, a line each,
@@ -637,22 +640,23 @@ func TestReportSaysWhatBlockingWouldHaveKeptFromTheApp(t *testing.T) {
 			m(accessLine("10:04:59", "203.0.113.24", "GET", "/api/x", 200), confirmed),
 			m(accessLine("10:06:00", "203.0.113.24", "GET", "/b", 200), confirmed),
 			m(accessLine("10:07:00", "203.0.113.24", "POST", "/api/checkins", 500), confirmed),
-			m(accessLine("10:03:00", "198.51.100.9", "GET", "/c", 200), `,"level":"suspect"`),
+			m(accessLine("10:03:00", "198.51.100.9", "GET", "/c", 200), `,"level":"suspect","trail":true`),
 		}
 	}
 	would := "note: the app was passed 3 requests of 1 client that was confirmed at the time: --policy block gives those its not-found answer."
-	early := "note: the app was passed 3 requests of 2 clients that were suspect at the time: --block-suspects refuses those too, and with them whoever shares the address."
+	early := "note: the app was passed 3 requests of 2 clients that were suspect at the time: --block-from suspect refuses those too, and with them whoever shares the address."
+	onward := "note: 1 request of those, of 1 client, came once the client was on the trail, from one trap on to the next: --block-from trail refuses these, and not the rest a suspect sent."
 	did := "note: 3 requests of 1 client got the not-found answer in the app's place: it was blocked."
 	for name, c := range map[string]struct {
 		access       []string
 		args         []string
 		want, wantNo []string
 	}{
-		"alerts only":           {access(true, `,"level":"confirmed"`), nil, []string{would, early}, []string{did}},
+		"alerts only":           {access(true, `,"level":"confirmed"`), nil, []string{would, early, onward}, []string{did}},
 		"blocked":               {access(true, `,"level":"confirmed","blocked":true`), nil, []string{did, early}, []string{would}},
-		"a serve with no marks": {access(false, ""), nil, nil, []string{"--policy block gives", "--block-suspects refuses", "in the app's place"}},
-		"one client":            {access(true, `,"level":"confirmed"`), []string{"--client", "203.0.113.24"}, nil, []string{"--policy block gives", "--block-suspects refuses"}},
-		"without an access log": {nil, nil, nil, []string{"--policy block gives", "--block-suspects refuses"}},
+		"a serve with no marks": {access(false, ""), nil, nil, []string{"--policy block gives", "--block-from suspect refuses", "in the app's place"}},
+		"one client":            {access(true, `,"level":"confirmed"`), []string{"--client", "203.0.113.24"}, nil, []string{"--policy block gives", "--block-from suspect refuses"}},
+		"without an access log": {nil, nil, nil, []string{"--policy block gives", "--block-from suspect refuses"}},
 	} {
 		out, err := reportOn(t, alerts, c.access, c.args...)
 		if err != nil {
@@ -728,5 +732,61 @@ func TestReportPassesOverLinesOfANewerVersion(t *testing.T) {
 	}
 	if _, err = reportOn(t, alerts[:2], access[:2], "--client", "203.0.113.5", "--export", "md"); err == nil || strings.Contains(err.Error(), "newer") {
 		t.Errorf("an export of a client no line names: %v", err)
+	}
+}
+
+// A client on the trail is told so wherever a report names it, and what it
+// asked at a trap with a value in its path is a trap's, not the app's.
+func TestReportTellsATrail(t *testing.T) {
+	trail := func(at, client, decoy, path, evidence string) string {
+		line := alertLine(at, client, guard.SignalTrail, "suspect", "suspect", decoy, "GET", path)
+		return line[:len(line)-1] + `,"evidence":"` + evidence + `"}`
+	}
+	const at = "/api/internal/tenants/[4f9c2a7b1e8d]/export"
+	alerts := []string{
+		alertLine("10:00:00", "203.0.113.24", "trap_hit", "normal", "suspect", "env", "GET", "/.env"),
+		alertLine("10:01:00", "203.0.113.24", "trap_hit", "suspect", "suspect", "export", "GET", at),
+		trail("10:01:00", "203.0.113.24", "export", at, guard.EvidenceTrail),
+		alertLine("10:00:00", "198.51.100.9", "trap_hit", "normal", "suspect", "env", "GET", "/.env"),
+		alertLine("10:01:00", "198.51.100.9", "trap_hit", "suspect", "suspect", "git-config", "GET", "/.git/config"),
+		trail("10:01:00", "198.51.100.9", "git-config", "/.git/config", guard.EvidenceSecondTrap),
+	}
+	access := []string{accessLine("10:01:00", "203.0.113.24", "GET", "/api/internal/tenants/*/export", 401)}
+	for name, c := range map[string]struct{ args, want []string }{
+		"all": {nil, []string{"0 confirmed, 2 suspect", "went for the locked trap", "on the trail: it went on from one trap to a second that holds secrets"}},
+		"one": {[]string{"--client", "203.0.113.24"}, []string{"went on from a trap to the locked one, " + at + "\n            suspect, on the trail", "(1 request in all, 1 of them for traps"}},
+		"two": {[]string{"--client", "198.51.100.9"}, []string{"went on to a second trap, /.git/config\n            suspect, on the trail"}},
+	} {
+		out, err := reportOn(t, alerts, access, c.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: lacks %q:\n%s", name, want, out)
+			}
+		}
+	}
+	page := filepath.Join(t.TempDir(), "r.html")
+	if _, err := reportOn(t, alerts, access, "--html", page); err != nil {
+		t.Fatal(err)
+	}
+	html, _ := os.ReadFile(page)
+	for _, want := range []string{"Went on from a trap to the locked one", "Went on from a trap to a second one", "went on from one to the next, and sent no fake secret back", "On the trail. "} {
+		if !strings.Contains(string(html), want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	var watched strings.Builder
+	show := &alertLines{t: newTerm(strings.NewReader(""), &watched)}
+	for _, line := range alerts {
+		var l logged
+		json.Unmarshal([]byte(line), &l)
+		show.show(l)
+	}
+	for _, want := range []string{"went on from a trap to the locked one", guard.Why(guard.EvidenceTrail), "went on to a second trap, /.git/config", guard.Why(guard.EvidenceSecondTrap)} {
+		if !strings.Contains(watched.String(), want) {
+			t.Errorf("watch lacks %q:\n%s", want, watched.String())
+		}
 	}
 }

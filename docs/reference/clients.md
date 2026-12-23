@@ -29,11 +29,52 @@ The address is:
 
 **When one address is not one person:**
 
-- Behind a load balancer that is not listed, or a NAT, every user is one client.
+- Behind a load balancer that is not listed, or a NAT, every user is one client. `serve` can often tell the first, see [below](#a-proxy-that-is-not-named).
 - An attacker with many addresses is many clients. Enough of them push older ones [out of the table](signals.md#how-many-clients-are-tracked), confirmed ones too once the newer ones are confirmed. Alerts already written stay.
+
+### A proxy that is not named
+
+Behind a proxy that `--trusted-proxies` does not name, every visitor has the proxy's address, so they are all one client. `serve` can tell most such proxies. A peer that sends `X-Forwarded-For` or `Forwarded` from a loopback, private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) or link-local address is almost surely one. `serve` still believes nothing the header says, but:
+
+- **It says so:** once in its log, with the flag to add (`start serve with --trusted-proxies 127.0.0.1`), for ten such addresses at most; as a problem in the [health](admin.md#what-health-says); and in the metric `baitwire_unlisted_proxy_requests_total`.
+- **It does not block that address,** under `--policy block` or `--block-suspects`, if you named no proxy at all: that would cut every visitor off for what one of them did. Its level rises and its alerts go out as ever, and each says why it is let through: `"not_blocked":"unlisted_proxy"`.
+
+Anyone in your own network can write the header too, so the exception is narrow:
+
+- **Only without `--trusted-proxies`.** Once you name any proxy, another address that sends the header is warned of, and blocked like any client. With no proxy in front, say so with `--trusted-proxies none`: then no address is spared, and the warning stays.
+- **Only for an address that sent the header while its client was `normal`,** as a real proxy does from its first request. A client already above normal gets nothing by it, until it is [released](commands.md#clients) or its level runs out. An alert on such an address holds it as `unlisted_proxy`, so with [`--keep-levels`](signals.md#levels-across-a-restart) it is spared after a restart too.
+- **Only for that exact address,** also over IPv6, where the rest of its /64 is blocked.
+
+The problem and the exception last until the address has sent no such header for `--ttl`, or until a restart with the proxy named. Name an address only if nobody else sends from it: not the gateway of Docker's network while the port is open to the outside, as [Deploying](../deploy.md#where-it-sits) says.
+
+What this leaves:
+
+- **A public address is never taken for a proxy.** Anyone can write the header, and an attacker would send it to escape a block. So a proxy at a public address is not noticed, nor is one that sends neither header.
+- **Someone in your own network** who reaches `serve` directly, where you named no proxy, and sends the header from the first request on is not blocked. The alerts still name their address. Naming your proxy ends this.
 
 ## The secret
 
-Every fake secret is an HMAC of the deployment secret, the client and the setting name. Nothing is stored per client.
-- **Keep it across deploys.** With a new secret, fake secrets already handed out are no longer recognised.
+Every fake secret is an HMAC of the deployment secret, the client, the setting name and a [period](signals.md#an-expired-secret). Nothing is stored per client.
+- **Keep it across deploys.** With a new secret, fake secrets already handed out are no longer recognised, unless you name the old one: see [Rotating it](#rotating-it).
 - **Keep it private.** Whoever has it can mint fake secrets for any client, or recognise them.
+- **Let a tool make it.** One fake secret is enough to try guesses at the deployment secret against, without a request to you. `baitwire init` and `baitwire scan` write 32 random bytes as hex where no secret is.
+
+`serve` refuses a secret that looks made up, and says why. It wants at least 32 bytes, and:
+
+- no short pattern that repeats, such as one byte, or `deadbeef` eight times;
+- text only as hex, with at least 8 different digits, or as base64. A passphrase is refused;
+- in base64, or in bytes that are no text, at least 16 different ones. Base64 that runs on in small letters, in capitals or in digits, in two places of three or more, reads as words and is refused.
+
+This catches the usual mistakes, not every secret that can be guessed.
+
+### Rotating it
+
+Rotate it when someone may have read it, or as often as your own rules ask:
+
+1. Move the file away, `mv baitwire-secret baitwire-secret.old`, and run `baitwire init`: it can keep the plan that is there, and writes a new secret.
+2. Start `serve` with the new file as `--secret-file` and the old one as `--previous-secret`.
+3. Two periods later nothing made with the old secret counts any more. Take the flag out and delete the old file.
+
+The traps hand out the new secret's values from the first start. One made with the old secret confirms its client as it would have without the rotation: in the period it was handed out in and the next, so for one period at least. With `--secret-period 0` it counts for as long as the flag is there.
+
+**If the old secret leaked, leave `--previous-secret` out.** Whoever has it can make a value for any client, and with the flag that value would confirm the client.

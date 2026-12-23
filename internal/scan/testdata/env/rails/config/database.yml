@@ -1,0 +1,10 @@
+default: &default
+  adapter: postgresql
+  sslmode: <%= ENV['DB_SSLMODE'] || "prefer" %>
+
+production:
+  <<: *default
+  database: <%= ENV['DB_NAME'] || 'murmur_production' %>
+  username: <%= ENV['DB_USER'] || 'murmur' %>
+  password: <%= (ENV['DB_PASS'] || '').to_json %>
+  host: <%= ENV['DB_HOST'] || 'localhost' %>

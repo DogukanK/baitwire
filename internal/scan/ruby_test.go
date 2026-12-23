@@ -62,7 +62,7 @@ func TestProposeFitsARailsProject(t *testing.T) {
 		t.Fatalf("scan read the real .env:\n%s", raw)
 	}
 	env := decoy(p, "/.env")
-	for _, want := range []string{"RAILS_ENV=production\n", "STRIPE_SECRET_KEY=sk_live_{{hex STRIPE_SECRET_KEY}}\n",
+	for _, want := range []string{"RAILS_ENV=production\n", "STRIPE_SECRET_KEY=sk_live_{{alnum24 STRIPE_SECRET_KEY}}\n",
 		"SECRET_KEY_BASE={{hex SECRET_KEY_BASE}}{{hex SECRET_KEY_BASE_2}}{{hex SECRET_KEY_BASE_3}}{{hex SECRET_KEY_BASE_4}}\n",
 		"RAILS_MASTER_KEY={{hex RAILS_MASTER_KEY}}\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n",
 		"PORT=3000\n", "RAILS_MAX_THREADS=5\n", "DATABASE_HOST=db\n"} { // the profile's defaults before the app's
@@ -79,12 +79,11 @@ func TestProposeFitsARailsProject(t *testing.T) {
 }
 
 // Rails reads the production password of config/database.yml from
-// APP_DATABASE_PASSWORD: the leaked file and the leaked .env agree on it.
+// APP_DATABASE_PASSWORD, and so does the leaked file: the leaked .env has it.
 func TestRailsTrapsAgreeOnTheDatabasePassword(t *testing.T) {
 	p, _ := propose(t, "rails-app")
 	db, env := decoy(p, "/config/database.yml"), decoy(p, "/.env")
-	const pw = "{{hex SHOP_FRONT_DATABASE_PASSWORD}}"
-	if db == nil || env == nil || !strings.Contains(db.Body, "  password: "+pw+"\n") || !strings.Contains(env.Body, "SHOP_FRONT_DATABASE_PASSWORD="+pw+"\n") {
+	if db == nil || env == nil || !strings.Contains(db.Body, "  password: <%= ENV[\"SHOP_FRONT_DATABASE_PASSWORD\"] %>\n") || !strings.Contains(env.Body, "SHOP_FRONT_DATABASE_PASSWORD={{hex SHOP_FRONT_DATABASE_PASSWORD}}\n") {
 		t.Fatalf("database.yml:\n%v\n.env:\n%v", db, env)
 	}
 }

@@ -124,7 +124,7 @@ func TestHealthReadsARunningServe(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- run([]string{"serve", "--listen", addr, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan),
-			"--secret-file", write(t, "secret", strings.Repeat("k", 40)), "--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"),
+			"--secret-file", write(t, "secret", testSecret), "--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"),
 			"--admin", admin}, io.Discard)
 	}()
 	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}

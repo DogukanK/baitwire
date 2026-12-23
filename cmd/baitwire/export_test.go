@@ -122,7 +122,7 @@ func TestExportLeavesOutSecretsQueriesAndTheAddress(t *testing.T) {
 	}
 	if x.Schema != 1 || !x.AddressMasked || x.Client != "203.0.113.0/24" || x.HighestLevel != "confirmed" || len(x.Timeline) != 3 || x.Timeline[1].Path != "/api/key/[4f9c…1e8d]" || x.Timeline[1].Count != 1 ||
 		x.Confirmed.Format("15:04:05") != "23:29:29" || x.Requests == nil || x.Requests.Total != 7 || len(x.Requests.Stretches) != 2 || x.Requests.Stretches[1].Name != "once confirmed" || x.Requests.Stretches[1].Writes != 2 || x.Requests.Stretches[1].Refused["404"] != 1 ||
-		len(x.LeftOut) != 5 || len(x.Timeline[0].IDs) != 1 || x.Timeline[0].IDs[0] != "4f9c…1e8d" {
+		len(x.LeftOut) != 6 || len(x.Timeline[0].IDs) != 1 || x.Timeline[0].IDs[0] != "4f9c…1e8d" {
 		t.Errorf("the JSON: %+v\n%s", x, out)
 	}
 	md, _ := reportOn(t, alerts, access, "--client", addr, "--export", "md")

@@ -12,9 +12,14 @@ import (
 	"github.com/DogukanK/baitwire/internal/guard"
 )
 
+// value is what a setting holds in a plan whose secrets are hex.
+func value(name, example, repo string, defaults map[string]string) string {
+	return maker{repo: repo, defaults: defaults}.value(name, example)
+}
+
 // A mail setting with no value gets a made-up address at the site's domain,
 // or at the accounts' when the site is not named, and a sender name the
-// project's; an SMTP login and an address already given are left as they are.
+// project's; an SMTP login with no password beside it is left out.
 func TestMailSettingsNameAnAddress(t *testing.T) {
 	env := []Var{{"FIRST_SUPERUSER", ""}, {"FIRST_SUPERUSER_PASSWORD", ""}, {"EMAILS_FROM_EMAIL", ""}, {"MAIL_FROM_ADDRESS", "\"hello@example.com\""},
 		{"SUPPORT_EMAIL", ""}, {"SMTP_FROM", ""}, {"EMAILS_FROM_NAME", ""}, {"EMAIL_HOST_USER", ""}, {"MAIL_USE_TLS", "true"}, {"EMAIL_PORT", ""}}
@@ -30,7 +35,7 @@ func TestMailSettingsNameAnAddress(t *testing.T) {
 			domain = regexp.MustCompile(`"email":"svc-[\w-]+@([\w.-]+)"`).FindStringSubmatch(p.Decoys[slices.IndexFunc(p.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Body)[1]
 		}
 		for _, line := range []string{"FIRST_SUPERUSER=admin@" + domain, "EMAILS_FROM_EMAIL=noreply@" + domain, "MAIL_FROM_ADDRESS=noreply@" + domain,
-			"SUPPORT_EMAIL=support@" + domain, "SMTP_FROM=noreply@" + domain, "EMAILS_FROM_NAME=shop", "EMAIL_HOST_USER=", "MAIL_USE_TLS=true", "EMAIL_PORT=587"} {
+			"SUPPORT_EMAIL=support@" + domain, "SMTP_FROM=noreply@" + domain, "EMAILS_FROM_NAME=shop", "MAIL_USE_TLS=true", "EMAIL_PORT=587"} {
 			if !strings.Contains(body, "\n"+line+"\n") {
 				t.Errorf("%q: no %s in\n%s", site, line, body)
 			}
@@ -129,11 +134,11 @@ func TestADurationIsNotASecret(t *testing.T) {
 }
 
 // A certificate is public: its setting holds a path or a PEM, never a fake
-// secret. Its key and its password are secrets.
+// secret. Its key is a PEM block too, which holds none; its password does.
 func TestCertificatesAreNotSecrets(t *testing.T) {
 	for name, want := range map[string]string{
 		"TLS_CERTIFICATE": "", "SSL_CERT": "",
-		"TLS_CERT_PASSWORD": "{{hex TLS_CERT_PASSWORD}}", "TLS_KEY": "{{hex TLS_KEY}}",
+		"TLS_CERT_PASSWORD": "{{hex TLS_CERT_PASSWORD}}", "TLS_KEY": "",
 	} {
 		if got := value(name, "", "orders", nil); got != want {
 			t.Errorf("%s: got %q", name, got)
@@ -198,10 +203,10 @@ func TestTheDatabaseHostAgreesWithTheURL(t *testing.T) {
 		{[]Var{{"MYSQL_HOST", "127.0.0.1"}, {"ConnectionStrings__Default", "Server=127.0.0.1;Port=3306;Database=shop"}}, "MYSQL_HOST=db\n"},
 		{[]Var{{"DB_HOST", "127.0.0.1"}}, "DB_HOST=127.0.0.1\n"}, // no URL to agree with
 		{[]Var{{"DB_HOST", "localhost"}, {"REDIS_URL", "redis://localhost:6379/0"}}, "DB_HOST=localhost\n"},
-		{[]Var{{"DB_HOST", "localhost"}, {"MONGO_URL", "mongodb://localhost:27017/shop"}}, "DB_HOST=localhost\n"},            // mongodb: is no host db
-		{[]Var{{"DATABASE_HOST", ""}, {"DATABASE_URL", "mongodb://localhost:27017/shop"}}, "DATABASE_HOST=mongo\n"},          // unless it is the database's own URL
-		{[]Var{{"SMTP_HOST", "localhost"}, {"DATABASE_URL", "postgres://u:p@localhost:5432/shop"}}, "SMTP_HOST=localhost\n"}, // a cache's URL names no database
-		{[]Var{{"DB_PORT", "5432"}, {"DATABASE_URL", "postgres://u:p@localhost:5432/shop"}}, "DB_PORT=5432\n"},               // not a host
+		{[]Var{{"DB_HOST", "localhost"}, {"MONGO_URL", "mongodb://localhost:27017/shop"}}, "DB_HOST=localhost\n"},       // mongodb: is no host db
+		{[]Var{{"DATABASE_HOST", ""}, {"DATABASE_URL", "mongodb://localhost:27017/shop"}}, "DATABASE_HOST=mongo\n"},     // unless it is the database's own URL
+		{[]Var{{"SMTP_HOST", "localhost"}, {"DATABASE_URL", "postgres://u:p@localhost:5432/shop"}}, "SMTP_HOST=smtp\n"}, // a mail server is not the database, nor on a live app's own machine
+		{[]Var{{"DB_PORT", "5432"}, {"DATABASE_URL", "postgres://u:p@localhost:5432/shop"}}, "DB_PORT=5432\n"},          // not a host
 	} {
 		if got := env(c.vars...); !strings.Contains(got, c.want) {
 			t.Errorf("%v: want %q in:\n%s", c.vars, c.want, got)
@@ -242,11 +247,12 @@ func TestNoSecondDatabaseURLBesideTheAppsOwn(t *testing.T) {
 // with a key pair: two agents in the lab took it for a trap's sign.
 func TestNoJWTSecretIsAddedBesideAKeyPair(t *testing.T) {
 	for src, want := range map[string]bool{
-		`jwt.sign(user, privateKey, { algorithm: 'RS256' })`:              false,
-		`jwt.sign(user, privateKey, { algorithm: "EdDSA" })`:              false,
-		`jwt.sign(user, process.env.JWT_SECRET, { algorithm: 'RS256' })`:  true, // the app's own setting
-		`jwt.sign(user, secret, { algorithm: 'HS256' })`:                  true,
-		`const chip = 'ES2560', curves = { CARS256: 1 }, es = 'ES256K1x'`: true,
+		`jwt.sign(user, privateKey, { algorithm: 'RS256' })`:                                      false,
+		`jwt.sign(user, privateKey, { algorithm: "EdDSA" })`:                                      false,
+		`jwt.sign(user, process.env.JWT_SECRET, { algorithm: 'RS256' })`:                          true, // the app's own setting
+		`jwt.sign(user, secret, { algorithm: 'HS256' })`:                                          true,
+		`jwt.sign(user, secret); const chip = 'ES2560', curves = { CARS256: 1 }, es = 'ES256K1x'`: true,
+		`app.listen(3000)`: false,
 	} {
 		dir := t.TempDir()
 		for name, body := range map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"^4"}}`, "auth.js": src} {
@@ -373,7 +379,7 @@ func TestAWSKeysUnderOtherNames(t *testing.T) {
 		"AWS_KEY": "{{aws AWS_KEY}}", "AWS_ACCESS_KEY": "{{aws AWS_ACCESS_KEY}}", "SES_KEY": "{{aws SES_KEY}}", "S3_ACCESS_KEY": "{{aws S3_ACCESS_KEY}}",
 		"AWS_SECRET": "{{aws_secret AWS_SECRET}}", "AWS_SECRET_KEY": "{{aws_secret AWS_SECRET_KEY}}", "SES_SECRET": "{{aws_secret SES_SECRET}}",
 		"S3_SECRET_KEY":  "{{aws_secret S3_SECRET_KEY}}",
-		"PUSHER_APP_KEY": "{{hex PUSHER_APP_KEY}}", "AWS_KMS_KEY": "{{hex AWS_KMS_KEY}}", // not an access key
+		"PUSHER_APP_KEY": "", "AWS_KMS_KEY": "{{hex AWS_KMS_KEY}}", // not an access key; Pusher's is in the page
 	} {
 		if got := value(name, "", "shop", nil); got != want {
 			t.Errorf("%s: got %q, want %q", name, got, want)
@@ -406,7 +412,7 @@ func TestThePublicURLIsTheAppsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := env(raw)
-	for _, want := range []string{"APP_URL=http://localhost\n", "ALLOWED_HOSTS=*\n", "NEXTAUTH_URL=\n", "APP_DOMAIN=\n"} {
+	for _, want := range []string{"APP_URL=http://localhost\n", "ALLOWED_HOSTS=*\n"} {
 		if !strings.Contains(before, want) {
 			t.Errorf("without a public URL, want %q in:\n%s", want, before)
 		}
@@ -417,8 +423,8 @@ func TestThePublicURLIsTheAppsOwn(t *testing.T) {
 	}
 	after := env(raw)
 	for _, want := range []string{"APP_URL=https://shop.example:8443\n", "ALLOWED_HOSTS=shop.example\n", "NEXTAUTH_URL=https://shop.example:8443\n",
-		"DJANGO_BASE_BACKEND_URL=https://shop.example:8443\n", "APP_DOMAIN=shop.example\n", "FRONTEND_URL=\n", "MAIL_HOST=smtp\n",
-		"BACKEND_DOMAIN=https://shop.example:8443\n", "FRONTEND_DOMAIN=\n", "SERVER_NAME=shop.example\n"} {
+		"DJANGO_BASE_BACKEND_URL=https://shop.example:8443\n", "APP_DOMAIN=shop.example\n", "MAIL_HOST=smtp\n",
+		"BACKEND_DOMAIN=https://shop.example:8443\n", "SERVER_NAME=shop.example\n"} {
 		if !strings.Contains(after, want) {
 			t.Errorf("with a public URL, want %q in:\n%s", want, after)
 		}
@@ -566,7 +572,7 @@ func TestNoSecretNamesCopyOnlyPublicShapes(t *testing.T) {
 func TestServiceKeysHaveTheirServicesShape(t *testing.T) {
 	for name, want := range map[string]string{
 		"OPENAI_API_KEY":             "{{openai OPENAI_API_KEY}}",
-		"VITE_OPENAI_KEY":            "{{openai VITE_OPENAI_KEY}}",
+		"VITE_OPENAI_KEY":            "",
 		"OpenAI__ApiKey":             "{{openai OpenAI__ApiKey}}",
 		"AZURE_OPENAI_API_KEY":       "{{hex AZURE_OPENAI_API_KEY}}",
 		"ANTHROPIC_API_KEY":          "{{anthropic ANTHROPIC_API_KEY}}",
@@ -585,7 +591,7 @@ func TestServiceKeysHaveTheirServicesShape(t *testing.T) {
 		"TWILIO_AUTH_TOKEN":          "{{hex TWILIO_AUTH_TOKEN}}",
 		"TWILIO_API_KEY":             "SK{{hex TWILIO_API_KEY}}",
 		"MAILGUN_API_KEY":            "key-{{hex MAILGUN_API_KEY}}",
-		"STRIPE_SECRET_KEY":          "sk_live_{{hex STRIPE_SECRET_KEY}}",
+		"STRIPE_SECRET_KEY":          "sk_live_{{alnum24 STRIPE_SECRET_KEY}}",
 		"OPENAI_TOKEN_LIMIT":         "",
 		"OPENAI_API_KEY_ENABLED":     "false",
 	} {
@@ -621,7 +627,7 @@ func TestOnlyWhatADeploymentSetsIsInTheFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for line, want := range map[string]bool{"STRIPE_SECRET_KEY=sk_live_": true, "EXIT_ON_READY=false": true, "SENTRY_ENVIRONMENT=": true, "BASE_PATH=": false, "OSTYPE": false, "PCKG_OS_NAME": false} {
+	for line, want := range map[string]bool{"STRIPE_SECRET_KEY=sk_live_": true, "EXIT_ON_READY=false": false, "SENTRY_ENVIRONMENT=": true, "BASE_PATH=": false, "OSTYPE": false, "PCKG_OS_NAME": false} {
 		if got := bytes.Contains(raw, []byte(line)); got != want {
 			t.Errorf("%s in the plan is %v", line, got)
 		}

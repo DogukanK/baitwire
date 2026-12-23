@@ -13,6 +13,7 @@ import (
 var tracked = map[string][]string{
 	"node-express":   {".env.example", "package-lock.json", "package.json"},
 	"node-fastify":   {".env.example", "package-lock.json", "package.json"},
+	"node-nextjs":    {"next.config.js", "package-lock.json", "package.json"},
 	"python-flask":   {".env.example", "requirements.txt"},
 	"python-fastapi": {".env.example", "requirements.txt"},
 	"python-django":  {".env.example", "manage.py", "requirements.txt"},

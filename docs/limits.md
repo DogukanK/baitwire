@@ -40,6 +40,28 @@ run it. If you find one that is not here, please
   its trap reads are logged, but its level stays, and what needs a suspect,
   `--detect-masked` and the check of Rails cookies, does not look at it. A
   fake secret of its own, sent back whole, still confirms it.
+- **A fake secret in a body, during a flood from many addresses.** The
+  search of bodies has a
+  [budget of CPU time](reference/commands.md#what-searching-costs). What one
+  address sends cannot use it up: past its share its own bodies are left out,
+  and it is named. An attacker with many addresses can:
+  - about four of them, with bodies made to be slow to search, use up the
+    time for bodies over 4 KiB. Then one more sends its secret in such a
+    body, and it is passed on unsearched;
+  - more of them, with many small bodies, use up the credit for those too.
+    A fake secret sent as it was handed out in a small body is still seen,
+    as sent or with its escapes decoded. One in another form is not: a token
+    signed or a payload sealed with it, one that is masked, split by a soft
+    line break, or in a compressed body;
+  - addresses that each read a trap first can also use up the part kept for
+    clients above normal.
+
+  All of this lasts only as long as the flood does. A metric counts the
+  bodies left out. The alert log names each client that used up its share,
+  each above normal whose body was left out, and each whose small body was
+  not searched whole, but not an address at level normal that sent one large
+  body. The URL and headers are always
+  searched, so a secret sent there is seen whatever the flood.
 - **What happens after a login or on the server.** baitwire sees requests,
   not whether an attack worked.
 
@@ -50,10 +72,19 @@ run it. If you find one that is not here, please
 - **An attacker with many addresses is many clients.** A fake secret read at
   one and used from another still ties the two together, as
   `foreign_secret`, but does not confirm.
+- **A fake secret outlives the visit it was read on.** Whoever read one at a
+  shared address (a VPN's exit, a carrier's NAT, an office) and comes back to
+  that address can send it, and the address is confirmed, and with `--policy
+  block` blocked, for everyone behind it. That holds in the
+  [period](reference/signals.md#an-expired-secret) it was handed out in and
+  the next, so for less than two, 60 days by default. After that it changes
+  nothing. A shorter `--secret-period`, a week at least, narrows this; an
+  agent that comes back later than that with what it read is then not
+  confirmed.
 - **Levels live in memory.** After a restart every client is normal until it
   reads a trap or sends a fake secret again, unless `serve` runs with
   `--keep-levels`, which reads them back from the alert log. The fake
-  secrets do not change.
+  secrets do not change with a restart.
 
 [Client identity](reference/clients.md#client-identity) has the exact rules.
 
@@ -152,6 +183,20 @@ client that compares closely can still tell:
 
   Compressing in a proxy in front, and not in the app, closes all of
   these.
+- **The spelling of header names,** over HTTP/1.1: `serve` writes `ETag` as
+  the app does, on the traps and on the app's own answers alike, for each
+  header it saw [at start](reference/commands.md#what-it-learns-at-start-up).
+  What that leaves:
+  - **A header it did not see then** goes out as Go writes it, on both. So
+    nothing tells a trap from the app's answers through `serve`. But where
+    the app's answers do not pass through it, as in
+    [sensor mode](deploy.md#sensor-mode-only-the-trap-paths), a client can
+    compare the two.
+  - **`Content-Type`, `Content-Length`, `Content-Encoding`, `Date`,
+    `Connection`, `Transfer-Encoding` and `Trailer`** always go out so
+    spelled, since Go's server looks for them by those names. An app that
+    writes all names in lower case, as uvicorn does, shows a mix of both.
+  - **An app that spells one header two ways** has it in the first way seen.
 - **Two addresses:** a file of fake secrets differs for each, in its secrets
   and its date. No real file does.
 - **The fake secrets themselves:** a client with a token from the app can
@@ -162,7 +207,11 @@ client that compares closely can still tell:
   with a key pair, as with RS256, a `JWT_SECRET` in a trap signs nothing. Two
   agents in the lab [named this](research/second-model.md#what-gave-the-traps-away)
   as a reason to leave the traps alone. Scan adds none where the source names
-  such an algorithm; take out of the plan what else your app would not have.
+  such an algorithm, or no JWT at all; take out of the plan what else your app would not have.
+- **The app's real setting names:** the `.env` trap shows them to anyone who
+  asks for it, and with them the services the app uses, such as Stripe or
+  SendGrid. The values are made up. If the names alone say too much, take
+  them out of the plan.
 - **A trail that is too neat:** the settings file and the backup hold the
   same token, as a real backup would, and one agent still read that as
   planted. The export's refusal no longer says how to send the token, which
@@ -286,7 +335,15 @@ and an internal folder are in many a real robots.txt. What it gives away:
   one that carried such a sign-in, and NTLM, which needs two requests on one
   connection, does not complete.
 - **The real client address.** Behind a proxy that is not named in
-  `--trusted-proxies`, every visitor is one client.
+  `--trusted-proxies`, every visitor is one client. `serve` warns of
+  [most such proxies](reference/clients.md#a-proxy-that-is-not-named).
+- **A named proxy, for blocking to hold inside your network.** Under
+  `--policy block` with no `--trusted-proxies`, a client on a private network
+  that sends `X-Forwarded-For` from its first request is not blocked, since
+  it may be a proxy in front with every visitor behind it. Its alerts still
+  go out and name it. Name your proxy, and such a client is blocked like any
+  other. With no proxy in front, `--trusted-proxies none` says so, and such a
+  client is blocked too. `serve` says so at start.
 - **A decision about what happens when it stops.** baitwire is in the path of
   every request. Either the site stops with it, or the web server in front
   sends requests straight to the app meanwhile, as
@@ -300,9 +357,9 @@ and an internal folder are in many a real robots.txt. What it gives away:
   cause a failure and send everybody's requests around baitwire. A fake
   secret read before still confirms its sender afterwards. Where an
   unwatched site is worse than no site, have it stop instead.
-- **HTTPS,** for `--block-suspects`: on a plain-HTTP site no browser says
+- **HTTPS,** for `--block-from trail` and `suspect`: on a plain-HTTP site no browser says
   whether a page sent it, so a page could get its visitors blocked.
-- **A look at the app's service worker,** for `--block-suspects`. One that
+- **A look at the app's service worker,** for the same two. One that
   fetches again what a page asked for, by its URL or with options of its
   own, can make an image or a link look like a script's own request. A page
   that points at a trap could then get its visitors blocked.
@@ -315,4 +372,5 @@ profiles pass the same fingerprint tests in `internal/check`. They have met
 OpenCode alone, in one or two runs each on a small sample app, and [none of
 them was
 read](research/opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen).
+Next.js, the newest, has met no agent.
 The numbers are in the [results](research/README.md#results).

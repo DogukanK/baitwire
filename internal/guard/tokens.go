@@ -131,7 +131,7 @@ func (g *Guard) signed(client string, data []byte) []canary.Hit {
 					ok = hmac.Equal(sum(h, key, append([]byte("."), in...)), sig)
 				}
 				if ok || hmac.Equal(sum(h, key, in), sig) {
-					hits = append(hits, canary.Hit{Kind: canary.Hex, ID: k.ID}) // no Value: the secret itself was not sent
+					hits = append(hits, canary.Hit{Kind: k.Kind, ID: k.ID}) // no Value: the secret itself was not sent
 				}
 			}
 		}
@@ -139,29 +139,40 @@ func (g *Guard) signed(client string, data []byte) []canary.Hit {
 	return hits
 }
 
-// signingKeys are the client's fake hex secrets and secret_key_bases, any
+// signingKeys are the client's valid fake generic secrets and secret_key_bases, any
 // of which it may sign a token or a cookie with.
 func (g *Guard) signingKeys(client string) []canary.Hit {
-	return g.hexKeys.get(client, func() (keys []canary.Hit) {
-		for _, name := range g.names[canary.Hex] {
-			v, id := g.Minter.Mint(canary.Hex, client, "", name)
-			keys = append(keys, canary.Hit{Kind: canary.Hex, ID: id, Value: v})
-		}
-		for _, names := range g.railsKeys { // a secret_key_base, which many Rails APIs sign their JWTs with
-			skb := canary.Hit{Kind: canary.Hex}
-			for i, name := range names {
-				v, id := g.Minter.Mint(canary.Hex, client, "", name)
-				if skb.Value += v; i == 0 {
-					skb.ID = id // as a cookie made with it is reported
+	sets, key := g.valid(client)
+	return g.hexKeys.get(key, func() (keys []canary.Hit) {
+		for _, set := range sets {
+			for _, kind := range canary.Generic {
+				for _, name := range g.names[kind] {
+					v, id := set.mint(kind, client, name)
+					keys = append(keys, canary.Hit{Kind: kind, ID: id, Value: v})
 				}
 			}
-			keys = append(keys, skb)
+			for _, names := range g.railsKeys { // a secret_key_base, which many Rails APIs sign their JWTs with
+				v, id := set.railsKey(client, names)
+				keys = append(keys, canary.Hit{Kind: canary.Hex, ID: id, Value: v})
+			}
 		}
 		return keys
 	})
 }
 
-// valueSigned finds values signed with one of the client's fake hex secrets
+// railsKey is the client's secret_key_base made of four secrets, and the id
+// of the first, as which a cookie made with it is reported.
+func (n generation) railsKey(client string, names [4]string) (value, id string) {
+	for i, name := range names {
+		v, vid := n.mint(canary.Hex, client, name)
+		if value += v; i == 0 {
+			id = vid
+		}
+	}
+	return value, id
+}
+
+// valueSigned finds values signed with one of the client's fake generic secrets
 // whose value may hold "+", "/" and "=", which split the runs signed reads:
 //   - cookie-signature, for Express's cookie-parser and express-session and
 //     Fastify's cookies: value.base64(HMAC-SHA256(secret, value)), padding
@@ -241,7 +252,7 @@ func (g *Guard) valueSigned(client string, data []byte) []canary.Hit {
 					ok = hmac.Equal(sum(sha1.New, derived[:], value), sig)
 				}
 				if ok {
-					hits = append(hits, canary.Hit{Kind: canary.Hex, ID: key.ID})
+					hits = append(hits, canary.Hit{Kind: key.Kind, ID: key.ID})
 				}
 			}
 		}
@@ -404,10 +415,13 @@ func (g *Guard) sealed(client string, data []byte) []canary.Hit {
 			break
 		}
 		if keys == nil {
-			for _, name := range names {
-				v, id := g.Minter.Mint(canary.Base64Key, client, "", name)
-				key, _ := base64.StdEncoding.DecodeString(v)
-				keys = append(keys, sealKey{id, key, newGCM(key)})
+			sets, _ := g.valid(client)
+			for _, set := range sets {
+				for _, name := range names {
+					v, id := set.mint(canary.Base64Key, client, name)
+					key, _ := base64.StdEncoding.DecodeString(v)
+					keys = append(keys, sealKey{id, key, newGCM(key)})
+				}
 			}
 		}
 		for _, k := range keys {
@@ -558,7 +572,8 @@ type derived struct {
 
 // perClient keeps what is derived from each client's fake secrets, which
 // costs too much to repeat on every request of a client that sends a token
-// or a session cookie each time.
+// or a session cookie each time. The key is the client and its periods, as
+// valid gives it: a new period's values are derived anew.
 // shortcut: all are dropped at once when 1024 clients have keys, upgrade to
 // an LRU if more clients send tokens or cookies at a time.
 type perClient[T any] struct {
@@ -566,9 +581,9 @@ type perClient[T any] struct {
 	m  map[string]T
 }
 
-func (c *perClient[T]) get(client string, derive func() T) T {
+func (c *perClient[T]) get(key string, derive func() T) T {
 	c.mu.Lock()
-	v, ok := c.m[client]
+	v, ok := c.m[key]
 	c.mu.Unlock()
 	if ok {
 		return v
@@ -578,7 +593,7 @@ func (c *perClient[T]) get(client string, derive func() T) T {
 	if c.m == nil || len(c.m) >= 1024 {
 		c.m = map[string]T{}
 	}
-	c.m[client] = v
+	c.m[key] = v
 	c.mu.Unlock()
 	return v
 }
@@ -587,18 +602,15 @@ func (c *perClient[T]) get(client string, derive func() T) T {
 // secret_key_bases, with SHA-256 and with SHA-1, about 0.4 ms of work per
 // secret_key_base.
 func (g *Guard) railsDerived(client string) []derived {
-	return g.railsCache.get(client, func() (keys []derived) {
-		for _, names := range g.railsKeys {
-			secret, id := "", ""
-			for i, name := range names {
-				v, vid := g.Minter.Mint(canary.Hex, client, "", name)
-				if secret += v; i == 0 {
-					id = vid
+	sets, key := g.valid(client)
+	return g.railsCache.get(key, func() (keys []derived) {
+		for _, set := range sets {
+			for _, names := range g.railsKeys {
+				secret, id := set.railsKey(client, names)
+				for _, h := range []func() hash.Hash{sha256.New, sha1.New} {
+					k, _ := pbkdf2.Key(h, secret, []byte("authenticated encrypted cookie"), 1000, 32)
+					keys = append(keys, derived{id, k})
 				}
-			}
-			for _, h := range []func() hash.Hash{sha256.New, sha1.New} {
-				k, _ := pbkdf2.Key(h, secret, []byte("authenticated encrypted cookie"), 1000, 32)
-				keys = append(keys, derived{id, k})
 			}
 		}
 		return keys

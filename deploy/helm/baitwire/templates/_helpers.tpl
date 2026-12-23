@@ -28,7 +28,8 @@ app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
 
 {{- /*
-The trap paths of sensor mode, as a JSON list. Each must be one that an exact rule takes:
+The trap paths of sensor mode, as a JSON list. One that ends in /* is a folder with all below
+it, and is routed as a prefix. Each other must be one that an exact rule takes:
 a path with a percent sign or a space would be matched as the controller reads it, which the
 chart cannot know.
 */ -}}

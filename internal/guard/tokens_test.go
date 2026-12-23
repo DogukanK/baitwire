@@ -52,6 +52,21 @@ func TestATokenSignedWithAFakeSecretIsReuse(t *testing.T) {
 	}
 }
 
+// The app's own secret may be of any generic kind, and signs tokens as well
+// as a hex one does.
+func TestATokenSignedWithAGenericSecretOfAnyKindIsReuse(t *testing.T) {
+	for _, kind := range canary.Generic {
+		g, _, alerts, m := setupWith(t, func(c *Config) {
+			c.Plan.Decoys = append(c.Plan.Decoys, Decoy{ID: "k", Path: "/k.txt", ContentType: "text/plain", Body: "{{" + string(kind) + " SESSION_SECRET}}"})
+		})
+		key, id := m.Mint(kind, "10.0.0.1", "", "SESSION_SECRET")
+		do(g, "10.0.0.1", "GET", "/api/Users", "", "Authorization", "Bearer "+jwt(sha256.New, "HS256", key))
+		if ev := alerts.events(t); len(ev) != 1 || ev[0].Signal != "secret_reuse" || !slices.Equal(ev[0].IDs, []string{id}) {
+			t.Errorf("%s: got %+v", kind, ev)
+		}
+	}
+}
+
 func TestATokenSignedWithTheLockTokenDoesNotOpenTheLock(t *testing.T) {
 	h, _, _, m := setup(t)
 	key, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
@@ -353,13 +368,14 @@ func TestALaravelPayloadMadeWithAFakeKeyIsReuse(t *testing.T) {
 func TestEveryKeyShapeComesBack(t *testing.T) {
 	shapes := map[string]*regexp.Regexp{
 		"hex":        regexp.MustCompile(`^[0-9a-f]{32}$`),
+		"uuid":       regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`),
 		"aws":        regexp.MustCompile(`^AKIA[A-Z2-7]{16}$`),
 		"aws_secret": regexp.MustCompile(`^[A-Za-z0-9+/]{40}$`),
 		"base64":     regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`),
 	}
 	for _, kind := range strings.Split(kinds, "|") {
 		if shapes[kind] == nil {
-			shapes[kind] = regexp.MustCompile(`^(GOCSPX|ghp|npm|xoxb|SG|re|sk)[-_.][\w.-]{28,}$`)
+			shapes[kind] = regexp.MustCompile(`^((GOCSPX|ghp|npm|xoxb|SG|re|sk|gsk|hf|glpat)[-_.][\w.-]{20,}|AIzaSy[\w-]{33}|\d{10}:AA[\w-]{33}|[\w-]{20,64})$`)
 		}
 	}
 	for kind, shape := range shapes {

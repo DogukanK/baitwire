@@ -125,7 +125,7 @@ func TestServeKeepsLevelsAcrossARestart(t *testing.T) {
 		line("10.0.0.8", "secret_reuse", "confirmed", 2*time.Hour),
 		line("10.0.0.8", "released", "normal", time.Hour),
 	}, "\n")+"\n")
-	plan, secret := write(t, "plan.json", testPlan), write(t, "secret", strings.Repeat("k", 40))
+	plan, secret := write(t, "plan.json", testPlan), write(t, "secret", testSecret)
 
 	serveOnce := func(extra ...string) (status int, said string) {
 		t.Helper()
@@ -201,7 +201,7 @@ func TestAnUnfinishedLastLineIsEnded(t *testing.T) {
 }
 
 func TestKeepLevelsNeedsALogItCanRead(t *testing.T) {
-	plan, secret := write(t, "plan.json", testPlan), write(t, "secret", strings.Repeat("k", 40))
+	plan, secret := write(t, "plan.json", testPlan), write(t, "secret", testSecret)
 	up := httptest.NewServer(http.NotFoundHandler())
 	defer up.Close()
 	// A device that never ends is refused, not read for ever.

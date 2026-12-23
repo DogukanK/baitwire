@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,6 +75,7 @@ func TestMintShapes(t *testing.T) {
 	}
 	// As the services write them, and as secret scanners look for them.
 	for k, shape := range map[Kind]string{
+		UUID:         `[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`,
 		GoogleSecret: `GOCSPX-[\w-]{28}`,
 		GitHub:       `ghp_[A-Za-z0-9]{36}`,
 		NPM:          `npm_[A-Za-z0-9]{36}`,
@@ -82,6 +84,19 @@ func TestMintShapes(t *testing.T) {
 		Resend:       `re_[A-Za-z0-9]{8}_[A-Za-z0-9]{24}`,
 		OpenAI:       `sk-proj-[\w-]{74}T3BlbkFJ[\w-]{74}`,
 		Anthropic:    `sk-ant-api03-[\w-]{93}AA`,
+		OpenRouter:   `sk-or-v1-[0-9a-f]{64}`,
+		Groq:         `gsk_[A-Za-z0-9]{20}WGdyb3FY[A-Za-z0-9]{24}`,
+		HuggingFace:  `hf_[A-Za-z]{34}`,
+		GoogleAPI:    `AIzaSy[\w-]{33}`,
+		GitLab:       `glpat-[\w-]{20}`,
+		Telegram:     `[1-9]\d{9}:AA[\w-]{33}`,
+		Hex64:        `[0-9a-f]{64}`,
+		Alnum20:      `[A-Za-z0-9]{20}`,
+		Alnum24:      `[A-Za-z0-9]{24}`,
+		Alnum32:      `[A-Za-z0-9]{32}`,
+		Alnum40:      `[A-Za-z0-9]{40}`,
+		Alnum48:      `[A-Za-z0-9]{48}`,
+		URLSafe43:    `[\w-]{43}`,
 	} {
 		re := regexp.MustCompile("^" + shape + "$")
 		for i := range 50 {
@@ -128,7 +143,7 @@ func TestFindRecognisesOwnCanaries(t *testing.T) {
 	b64V, b64ID := m.Mint(Base64Key, "c", "d", "n")
 	secV, secID := m.Mint(AWSSecret, "c", "d", "n")
 	gV, gID := m.Mint(GoogleSecret, "c", "d", "n")
-	for _, k := range shapes {
+	for _, k := range slices.Concat(Generic, shapes) {
 		v, id := m.Mint(k, "c", "d", "n")
 		for _, data := range []string{v, "KEY=" + v + "\n", `{"key":"` + v + `"}`, "Authorization: Bearer " + v, "https://x:" + v + "@example.com/", strings.Repeat(v[:len(v)/2], 2) + " " + v} {
 			if hits := m.Find([]byte(data)); len(hits) != 1 || hits[0] != (Hit{k, id, v}) {
@@ -150,6 +165,27 @@ func TestFindRecognisesOwnCanaries(t *testing.T) {
 	} {
 		if hits := m.Find([]byte(data)); len(hits) != 1 || hits[0] != want {
 			t.Fatalf("Find(%q) = %+v, want %+v", data, hits, want)
+		}
+	}
+}
+
+// A UUID is found as it stands in a path, in either case, and only whole
+// and unchanged: every one the app has is looked at.
+func TestFindKnowsItsOwnUUIDs(t *testing.T) {
+	m := minter(t, secret)
+	v, id := m.Mint(UUID, "c", "d", "n")
+	for _, data := range []string{v, "GET /api/tenants/" + v + "/export", `{"id":"` + strings.ToUpper(v) + `"}`, "urn:uuid:" + v, "x-" + v + "-y"} {
+		if hits := m.Find([]byte(data)); len(hits) != 1 || hits[0] != (Hit{UUID, id, v}) {
+			t.Errorf("Find(%q) = %+v", data, hits)
+		}
+	}
+	changed := []byte(v)
+	changed[35] = "10"[changed[35]&1]
+	other, _ := m.Mint(Hex, "c", "d", "n")
+	for _, data := range []string{string(changed), v + "0", "0" + v, v[:35], strings.ReplaceAll(v, "-", "_"), v[:14] + "7" + v[15:], v[:19] + "0" + v[20:],
+		"9b2f7c1e-3d4a-4f5b-8c6d-7e8f9a0b1c2d", other[:8] + "-" + other[8:12] + "-" + other[12:16] + "-" + other[16:20] + "-" + other[20:]} {
+		if hits := m.Find([]byte(data)); len(hits) != 0 {
+			t.Errorf("Find(%q) = %+v, want nothing", data, hits)
 		}
 	}
 }
@@ -243,9 +279,15 @@ func FuzzFind(f *testing.F) {
 	b, _ := m.Mint(Base64Key, "c", "d", "n")
 	s, _ := m.Mint(AWSSecret, "c", "d", "n")
 	g, _ := m.Mint(GoogleSecret, "c", "d", "n")
+	u, _ := m.Mint(UUID, "c", "d", "n")
+	f.Add([]byte(u + "-" + u + " " + strings.ToUpper(u)))
 	for _, k := range shapes {
 		x, _ := m.Mint(k, "c", "d", "n")
 		f.Add([]byte(x + " " + shaped[k].prefix + x))
+	}
+	for _, k := range Generic {
+		x, _ := m.Mint(k, "c", "d", "n")
+		f.Add([]byte(x + " a" + x + " -" + x))
 	}
 	for _, seed := range []string{"", v, a, "x=" + v + "&y=" + a, v[:31], "AKIA", strings.Repeat("f", 4096), "k=" + b, s + "==", b + s, g, "x" + g, g + "a", "GOCSPX-GOCSPX-" + g[7:]} {
 		f.Add([]byte(seed))
@@ -310,11 +352,11 @@ func TestAKindDoesNotHideAnother(t *testing.T) {
 	for _, k := range shapes {
 		v, id := m.Mint(k, "c", "d", "n")
 		f := shaped[k]
-		body := strings.TrimSuffix(v[len(f.prefix)+len(f.filler):], f.end)
+		body := strings.TrimSuffix(v[len(f.lead)+len(f.prefix)+len(f.filler):], f.end)
 		padding := ""
 		for _, o := range shapes {
 			if o != k {
-				padding += " " + shaped[o].prefix + strings.Repeat("x", len(shaped[o].filler)) + body + shaped[o].end
+				padding += " " + strings.Repeat("1", len(shaped[o].lead)) + shaped[o].prefix + strings.Repeat("x", len(shaped[o].filler)) + body + shaped[o].end
 			}
 		}
 		if hits := m.Find([]byte(padding + " " + v + padding)); len(hits) != 1 || hits[0].ID != id {
@@ -331,7 +373,10 @@ func TestAShapedKeysFillerIsChecked(t *testing.T) {
 	for _, k := range shapes {
 		f := shaped[k]
 		v, id := m.Mint(k, "c", "d", "n")
-		for i := len(f.prefix); i < len(f.prefix)+len(f.filler); i++ {
+		for i := range len(f.lead) + len(f.prefix) + len(f.filler) {
+			if i >= len(f.lead) && i < len(f.lead)+len(f.prefix) {
+				continue
+			}
 			for _, c := range []byte{0xff, '/', 0} {
 				bad := []byte(v)
 				bad[i] = c
@@ -398,7 +443,7 @@ func TestEndsNamesWhatEveryCanaryOfAKindShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range append([]Kind{Hex, AWSKeyID, Base64Key, AWSSecret}, shapes...) {
+	for _, k := range slices.Concat(Generic, []Kind{AWSKeyID, Base64Key, AWSSecret}, shapes) {
 		start, end, bits := Ends(k)
 		first, last, same := map[byte]bool{}, map[byte]bool{}, true
 		var one string
@@ -408,7 +453,7 @@ func TestEndsNamesWhatEveryCanaryOfAKindShares(t *testing.T) {
 				one = v
 			}
 			first[v[start]], last[v[len(v)-1-end]] = true, true
-			if s := shaped[k]; v[:len(s.prefix)] != one[:len(s.prefix)] || v[len(v)-len(s.end):] != one[len(one)-len(s.end):] {
+			if s := shaped[k]; v[len(s.lead):len(s.lead)+len(s.prefix)] != one[len(s.lead):len(s.lead)+len(s.prefix)] || v[len(v)-len(s.end):] != one[len(one)-len(s.end):] {
 				same = false
 			}
 		}

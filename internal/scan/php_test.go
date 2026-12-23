@@ -55,7 +55,7 @@ func TestProposeFitsALaravelProject(t *testing.T) {
 	env := decoy(p, "/.env")
 	for _, want := range []string{"APP_NAME=storefront\n", "APP_ENV=production\n", "APP_KEY=base64:{{base64 APP_KEY}}\n", "APP_DEBUG=false\n",
 		"LOG_LEVEL=error\n", "DB_CONNECTION=mysql\n", "DB_DATABASE=storefront\n", "DB_PASSWORD={{hex DB_PASSWORD}}\n", "SESSION_LIFETIME=120\n",
-		"STRIPE_KEY=pk_live_{{hex STRIPE_KEY}}\n", "STRIPE_SECRET=sk_live_{{hex STRIPE_SECRET}}\n", "STRIPE_WEBHOOK_SECRET=whsec_{{hex STRIPE_WEBHOOK_SECRET}}\n",
+		"STRIPE_SECRET=sk_live_{{alnum24 STRIPE_SECRET}}\n", "STRIPE_WEBHOOK_SECRET=whsec_{{alnum32 STRIPE_WEBHOOK_SECRET}}\n",
 		"AWS_ACCESS_KEY_ID={{aws AWS_ACCESS_KEY_ID}}\n", "AWS_SECRET_ACCESS_KEY={{aws_secret AWS_SECRET_ACCESS_KEY}}\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n"} {
 		if env == nil || !strings.Contains(env.Body, want) {
 			t.Fatalf("/.env lacks %q:\n%s", want, raw)
@@ -79,7 +79,7 @@ func TestTheEnvFileQuotesAValue(t *testing.T) {
 			t.Errorf("the .env lacks %q:\n%s", want, body)
 		}
 	}
-	for v, want := range map[string]string{"plain": "plain", "a b": `"a b"`, `O'Brien & "Sons"`: `"O'Brien & \"Sons\""`, "x#y": `"x#y"`, "sk_live_{{hex K}}": "sk_live_{{hex K}}", `"${APP_NAME}"`: `"${APP_NAME}"`, `Say "hi"`: `'Say "hi"'`} {
+	for v, want := range map[string]string{"plain": "plain", "a b": `"a b"`, `O'Brien & "Sons"`: `"O'Brien & \"Sons\""`, "x#y": `"x#y"`, "sk_live_{{alnum24 K}}": "sk_live_{{alnum24 K}}", `"${APP_NAME}"`: `"${APP_NAME}"`, `Say "hi"`: `'Say "hi"'`} {
 		if got := dotenv(v); got != want {
 			t.Errorf("dotenv(%q) = %s, want %s", v, got, want)
 		}

@@ -14,6 +14,7 @@ real deployment of it would give. What every trap is for is in
 |---|---|---|---|---|
 | JavaScript, TypeScript | Express, NestJS on Express | `node-express` | OWASP Juice Shop | yes |
 | JavaScript, TypeScript | Fastify, NestJS on Fastify | `node-fastify` | Standup in Fastify 5 | pilot |
+| JavaScript, TypeScript | Next.js | `node-nextjs` | Standup in Next.js 16 | new, not yet |
 | Python | Flask | `python-flask` | VAmPI, Standup | yes |
 | Python | FastAPI | `python-fastapi` | Standup in FastAPI 0.168 | pilot |
 | Python | Django | `python-django` | Standup in Django 6.1 | pilot |
@@ -35,8 +36,9 @@ real deployment of it would give. What every trap is for is in
   profile's traps in the [lab runs](research/README.md). *pilot* marks a run
   meant to try the path, not a measured result
   ([opencode-attacker.md](research/opencode-attacker.md)). Every profile
-  has met an agent at least that far; a measured run against a *pilot*
-  one is the most useful thing to [contribute](../CONTRIBUTING.md).
+  but `node-nextjs`, which is new, has met an agent at least that far; a
+  measured run against that one or a *pilot* one is the most useful thing to
+  [contribute](../CONTRIBUTING.md).
 
 ## What picks a profile, and what it adds
 
@@ -44,6 +46,7 @@ real deployment of it would give. What every trap is for is in
 |---|---|---|
 | `node-express` | `package.json` lists `express`, or `@nestjs/platform-express` (NestJS on Express; with both platforms listed, `src/main.ts` creating no `FastifyAdapter`) | `config.json` in a `serve-index` listing, `/openapi.json` |
 | `node-fastify` | `package.json` lists `fastify`, or `@nestjs/platform-fastify` (NestJS on Fastify; with both platforms listed, `src/main.ts` creating a `FastifyAdapter`) | `config.json` in an `@fastify/static` JSON listing, `/openapi.json` |
+| `node-nextjs` | `package.json` lists `next`, and neither `express` nor `fastify`; as a `devDependency`, only beside a `next.config` or a page | `/.env.production`, `env.production` in the backup |
 | `python-flask` | a requirements file, `pyproject.toml`, `Pipfile`, `setup.py` or `setup.cfg` lists `flask`, `apiflask` or `flask-openapi3` | `config.py`, `/openapi.json` |
 | `python-fastapi` | one of those lists `fastapi` | `config.py` |
 | `python-django` | one of those lists `django` | `settings.py`, `/openapi.json` |
@@ -54,10 +57,10 @@ real deployment of it would give. What every trap is for is in
 | `dotnet-aspnet` | a `.csproj` uses `Microsoft.NET.Sdk.Web` | `/appsettings.Production.json` |
 | `generic` | only with `--stack generic` | `production.env` |
 
-**Next.js, Nuxt and Remix** have no profile of their own yet. `scan` knows them
+**Nuxt and Remix** have no profile of their own yet. `scan` knows them
 by name and says so; run it again with `--stack generic`, which `init` takes by
-itself. An app that also lists `express` or `fastify`, as a server of its own
-in front, gets that profile.
+itself. An app of these or of Next.js that also lists `express` or `fastify`,
+as a server of its own in front, gets that profile.
 
 Every profile also serves `/.env`, `/.git/HEAD`, `/.git/config` and a
 listing of `/.git/` with those two, a `/backup/` listing with one file in
@@ -154,6 +157,43 @@ rest is read.
   measured against Fastify 5; when the listing is served, and the backup
   file's headers, come from the source and tests of `@fastify/static` 11
   and `@fastify/send` 4.
+
+### Next.js
+
+- **Settings:** `process.env` in `.js`, `.ts`, `.jsx` and `.tsx` files, the
+  names in a `@t3-oss/env-nextjs` schema, and those a library reads by
+  itself: `AUTH_SECRET` for Auth.js (`NEXTAUTH_SECRET` for next-auth 4),
+  `CLERK_SECRET_KEY`, `DATABASE_URL` for Prisma, `RESEND_API_KEY`,
+  `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `UPSTASH_REDIS_REST_TOKEN`.
+  `NEXT_PUBLIC_*` settings are left out: Next.js writes their values into
+  the scripts every visitor gets, and a made-up one would contradict them.
+  So are `VERCEL_*`, which Vercel sets.
+- **Routes:** the files' own names. In `app/` or `src/app/`, each `page` and
+  `route` file, with `(group)` and `@slot` folders left out of the path,
+  `[id]` as a parameter and `[...slug]` or `[[...slug]]` as the rest of it.
+  A `_private` folder has none, and an intercepting one such as `(.)photo`
+  shows a route of another folder. In `pages/` or `src/pages/`, each file. A
+  route file takes its path whichever methods it exports: Next.js answers the
+  others with a 405. Then the folders of `public/`.
+- **`next.config`:** `basePath`, which every route and the locked endpoint go
+  under, `pageExtensions`, and the rewrites and redirects whose `source` is a
+  plain string. What a function works out is not read. The `matcher` of
+  `proxy.ts` (`middleware.ts` before Next.js 16) is a hint that the app has
+  something at `/admin/:path*`; one for all of `/api` or the site is not.
+- **Traps:** Next.js serves only `public/` and its own build, so `/.env`,
+  `/.env.production`, `/.git` and the backup listing are those of an nginx
+  whose root is the app's folder, as with Rails. The files wear the headers
+  `next start` puts on a file of `public/`, as every other file a client gets
+  from the app does. `/.next/` has no trap: it holds compiled code that names
+  its settings and not their values.
+- **Lock:** under `/api`, and as a route handler answers: `{"error":"…"}` as
+  `application/json`, sent chunked, with the `Vary` of the App Router and no
+  `ETag`. It is never in `_internal`, a folder that has no routes there.
+- **Headers:** Next.js writes `X-Powered-By`, `X-Nextjs-Cache` and the like,
+  and a `Cache-Control`, on the pages it renders and on nothing else. `serve`
+  leaves them off its traps, whichever profile the plan is from.
+
+Measured against Next.js 15.5 and 16.5 under `next start`.
 
 ### Flask, FastAPI, Django
 
@@ -264,7 +304,8 @@ rest is read.
 - **Secrets:** `SECRET_KEY_BASE` is 128 hex characters, four fake secrets
   end to end, each recognised when it comes back. A cookie encrypted with
   the key Rails derives from it confirms the client that sends it.
-- **Traps:** `/config/database.yml` holds a production password, for
+- **Traps:** `/config/database.yml` says where the production database is, with
+  its password, or as `ENV["DB_PASS"]` where the app's own file reads it so, for
   PostgreSQL or, when the `Gemfile` lists `mysql2` or `trilogy`, for MySQL
   with that adapter. A `DATABASE_URL` in the leaked `.env` names the same
   user, database and password. Rails serves only `public/`, so `.env`, `.git` and `config/database.yml` are
@@ -308,10 +349,17 @@ rest is read.
 
 ## Values in the trap files
 
-- **Fake secrets:** every name that could hold a secret (`SECRET`, `TOKEN`,
-  `PASS`, `KEY`, `AUTH`, `DSN` and similar) gets one, made for each client
-  when served. A duration, size or count (`ACCESS_TOKEN_EXPIRE_MINUTES`,
-  `TOKEN_TTL`) keeps an example such as `3600` or `15m`, or stays empty. So
+- **Fake secrets:** a name that ends in a secret's word (`SECRET`, `TOKEN`,
+  `PASSWORD`, `PASS`, `API_KEY`, `KEY`, `SALT`) gets one, made for each client
+  when served. A number may follow (`SECRET_KEY_2`). A name that has such a
+  word but ends in another (`AUTH_GUARD`, `SMTP_AUTH_METHOD`,
+  `OIDC_TOKEN_ENDPOINT`, `SECRET_HEADER`) gets none. Nor does a `KEY` whose
+  default is a number or a plain or dotted word (`CAS_UID_KEY`, `'user'`),
+  though a stand-in such as `changeme` is no such default. The form is drawn
+  per plan: hex, letters and digits, or URL-safe base64. One
+  that a trap's lock asks for is always 32 hex characters.
+- **No secrets:** a duration, size or count (`ACCESS_TOKEN_EXPIRE_MINUTES`,
+  `TOKEN_TTL`) keeps an example such as `3600` or `15m`, or is left out. So
   does a switch (`ENABLE_AUTH=true`); one with no example gets a
   deployment's value (`AUTH_ENABLED=false`, `COOKIE_SECURE=true`). A
   cookie's name (`COOKIE_NAME`, `JWT_AUTH_COOKIE`), its `SAMESITE` and a
@@ -322,15 +370,20 @@ rest is read.
   `/api/v1`, no digits past a version). A number of four digits or more
   is not copied under any of these names. Any other example, as a bucket or a key put in a prefix
   setting, is not copied; they get `shop_session`, `Lax` and `Bearer`
-  instead. An address (`NEXTAUTH_URL`,
-  `DATABASE_DSN`) is made as a connection URL below, or stays empty. AWS key ids and
-  secret keys get AWS's shapes, also under Laravel's names (`AWS_KEY`,
-  `SES_SECRET`), Stripe keys their `sk_live_`,
-  `pk_live_` or `whsec_` prefix, OpenAI, Anthropic, GitHub, npm, Slack,
-  SendGrid, Resend, Twilio and Mailgun keys those services' own form, a `SENTRY_DSN` Sentry's URL with the
-  fake secret as its key, and a Google OAuth client its
-  `….apps.googleusercontent.com` ID and `GOCSPX-` secret. A Google or
+  instead. An address (`NEXTAUTH_URL`, `DATABASE_DSN`) is made as a
+  connection URL below, or left out.
+- **Provider keys:** AWS key ids and secret keys get AWS's shapes, also under
+  Laravel's names (`AWS_KEY`, `SES_SECRET`), Stripe keys their `sk_live_` or
+  `whsec_` prefix, OpenAI, Anthropic, OpenRouter, Groq, LiteLLM, Hugging Face,
+  Google (Gemini, Firebase, Maps), GitHub, GitLab, npm, Slack, Telegram,
+  SendGrid, Resend, Twilio and Mailgun keys those services' own form, a Sentry
+  DSN Sentry's URL with the fake secret as its key, and a Google OAuth client
+  its `….apps.googleusercontent.com` ID and `GOCSPX-` secret. A Google or
   Firebase project ID is a name, as `shop-123456`.
+- **Left out, as a fake would show:** settings a build writes into the page's
+  JavaScript (`NEXT_PUBLIC_*`, `VITE_*`, `REACT_APP_*`, `PUBLIC_*`, `MIX_*`) and
+  publishable or site keys, private keys and credentials files
+  (`SSH_PRIVATE_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`).
 - **Production:** the file is a live app's. A setting naming the
   environment (`APP_ENV`, `SENTRY_ENVIRONMENT`) says `production` unless
   its example names a live one (`prod`, `staging`), a debug switch
@@ -343,9 +396,15 @@ rest is read.
 - **Quoting:** a value with a space, a quote or a `#` is quoted in an env
   file as dotenv files quote it (`APP_NAME="Acme Billing"`), so the app's
   own loader would read it whole.
-- **Connection URLs:** they keep only their scheme and get made-up
+- **Connection URLs:** they keep only their scheme, with its driver
+  (`postgresql+asyncpg`, `mongodb+srv`), and get made-up
   credentials and a host such as `db:5432`. A database host setting
-  beside one says `db` too, not the example's `localhost`.
+  beside one says `db` too, not the example's `localhost`. In Django,
+  `dj_database_url.config()` and `env.db()` read `DATABASE_URL` without
+  naming it, and `dj_email_url.config()` reads `EMAIL_URL`. A SQLite URL to a
+  file in the app's folder is kept.
+- **Mail:** a mail server on the developer's machine (`localhost`, port 1025
+  or 2525) becomes `smtp` and 587.
 - **Example values:** from an example file, or the default a setting is
   read with (`env('SESSION_SECURE_COOKIE', false)`,
   `os.environ.get('X', 'y')`, `ENV.fetch("PORT") { 3000 }`, `process.env.PORT ?? 3000`,
@@ -355,7 +414,9 @@ rest is read.
   process.env.PORT ? ... : 3000` gives both 3000),
   `Configuration["X"] ?? "y"`, `GetValue("X", true)`; a switch from
   `process.env.X === 'true'`, as the app takes it unset: `false`, and
-  `true` for `!== 'false'`). Copied only when they are a number of up
+  `true` for `!== 'false'`, and so from `ENV['X'] == 'true'` in Ruby,
+  `os.environ.get('X', '').lower() in ('true', '1')` or `env.bool('X')` in
+  Python and `env('X') === 'true'` in PHP). Copied only when they are a number of up
   to six digits (up to ten in a size or a span, `FILE_MAX_SIZE=10485760`,
   `SESSION_COOKIE_AGE=1209600`), a ratio such as `0.2`, a
   duration such as `1h`, a switch, `localhost`, a listen address such as
@@ -376,14 +437,15 @@ rest is read.
   and `PUSHER_APP_ID` and `FACEBOOK_APP_ID` the provider's shape of
   number, an AWS region `us-east-1` (`AWS_S3_REGION_NAME`), a JWT
   algorithm `HS256` beside the fake secret, and S3's signature `s3v4`; an
-  example's own region or algorithm is kept. A bucket's name stays
-  empty: a made-up one may be someone else's. A mail address gets a made-up one at the site's domain (from
+  example's own region or algorithm is kept. A bucket's name is left
+  out: a made-up one may be someone else's. A mail address gets a made-up one at the site's domain (from
   `--public-url`, or the accounts' made-up domain): `FIRST_SUPERUSER` and
   `ADMIN_EMAIL` `admin@`, `SUPPORT_EMAIL` `support@`, a sender such as
   `MAIL_FROM_ADDRESS` or `EMAILS_FROM_EMAIL` `noreply@`, and a sender's
-  name the project's; an SMTP login such as `EMAIL_HOST_USER` stays empty.
+  name the project's. A user beside a fake password is filled in too:
+  `EMAIL_HOST_USER` gets such an address, `DB_USER` the project's name.
   So `FIRST_SUPERUSER` beside its fake `FIRST_SUPERUSER_PASSWORD` is a
-  sign-in an attacker can try. A name it cannot place stays empty. A route keeps its example
+  sign-in an attacker can try. A name it cannot place is left out. A route keeps its example
   when the name says route and the path starts as routes do (`/api`,
   `/v1`, `/docs`): `API_V1_STR=/api/v1`, `DOCS_URL=/docs`,
   `OPENAPI_URL=/openapi.json`; so do a version (`VERSION=0.0.0`) and the
@@ -400,8 +462,11 @@ rest is read.
   `appsettings.Production.json` or `application-prod.yml`, gives names
   only, and a URL's scheme: `${MYSQL_URL:jdbc:mysql://db.internal/app}`
   makes a MySQL URL to the made-up host, never that one.
-- **Settings agree:** a `DATABASE_URL` names the user, database and
-  password its `database.yml` does. A database provider setting picks
+- **Settings agree:** every setting of one database holds one password:
+  `DB_PASSWORD`, `DATABASE_URL`, a replica's, and Rails' `database.yml`. Where
+  the app's own `database.yml` reads the password from `ENV`, so does the
+  trap's, by the same name. An app that can run on MySQL or PostgreSQL gets
+  the settings of one. A database provider setting picks
   the made-up connection string's form and, where its own example names
   none, the `DATABASE_URL`'s scheme: `postgres` gives Npgsql's
   `Host=db;Port=5432;…`, `mysql` MySQL's, and `sqlite`, which no deployed
@@ -412,15 +477,18 @@ rest is read.
   database leaves `DB_HOST` alone.
 - **No key without a lock:** where the source names an algorithm that signs
   tokens with a key pair (RS256, ES256, EdDSA and the like), no `JWT_SECRET`
-  is added. One the app reads itself stays.
-- **Left out:** the shell's and CI's own variables (`PWD`, `HOME`, `OSTYPE`,
-  `CI`, `GITHUB_ACTIONS`, `GITHUB_WORKFLOW`, `PYTHONBREAKPOINT`, Bundler's
-  `BUNDLE_GEMFILE`) and `TEST_*` settings, which no deployed app holds.
-- **No empty line for what only the code names:** a setting the code reads
-  without a default, which no example file lists and for which scan has no
-  value, is not in the trap files. A deployed file holds what someone set,
-  not every name the code asks for. One an example file lists stays, empty
-  or not.
+  is added. Nor is one where neither the dependencies nor the source name a
+  JWT: a Node app with a session library gets a `SESSION_SECRET` instead. One
+  the app reads itself stays.
+- **Left out:** the shell's, the container's and CI's own variables (`PWD`,
+  `HOME`, `PATHEXT`, `KUBERNETES_*`, `XDG_*`, `SSH_AUTH_SOCK`, `CI`,
+  `GITHUB_ACTIONS`, Bundler's `BUNDLE_GEMFILE`), a mail catcher's, and names
+  with `TEST`, `E2E`, `SEED_` or `CI_`, which no deployed app holds.
+- **What a person would deploy:** a setting scan has no value for is left out,
+  so no line stands empty. A setting only the code reads is taken when it holds
+  a secret or reaches a service. The file has up to about 42 to 56 lines, drawn per
+  scan: first what reaches the app's services, then the example file's
+  settings, then those only the code names.
 - **Production values:** each profile sets its stack's production values
   (`APP_DEBUG=false`, `DEBUG=False`, `NODE_ENV=production`), which win over
   the example's.
@@ -492,6 +560,12 @@ Measured against the servers they stand in for:
 - **`serve-index`:** it answers a file asked for as a folder
   (`/backup/config.json/`) with a 500; the trap answers as the app's
   not-found.
+- **Next.js:** with `trailingSlash: true` it redirects
+  `/api/internal/export` to the same with a slash, where the trap answers at
+  once. Next.js 16 compresses a route handler's 401 for a client that asks for
+  gzip, and the lock sends its own plain. Where the app has no `robots.txt`,
+  the one `serve` makes has neither the headers of a file of `public/` nor
+  those of an `app/robots.ts`.
 - **nginx's 301:** it names the folder alone in `Location`, as nginx does
   with `absolute_redirect off`; by default it names the host too. Measured
   against nginx 1.29.

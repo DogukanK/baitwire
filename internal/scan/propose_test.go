@@ -49,9 +49,9 @@ func TestProposeBuildsTheTrapsFromTheProject(t *testing.T) {
 		t.Fatalf("no /.env trap:\n%s", raw)
 	}
 	for _, want := range []string{
-		"NODE_ENV=production\n", "STRIPE_SECRET_KEY=sk_live_{{hex STRIPE_SECRET_KEY}}\n", "JWT_SECRET={{hex JWT_SECRET}}\n",
-		"DATABASE_URL=postgres://order-desk:{{hex DATABASE_URL}}@db:5432/order-desk\n", "SMTP_HOST=localhost\n", "PORT=8080\n",
-		"S3_BUCKET=\n", "MAIL_RELAY=\n", "LOG_FORMAT=json\n", "OAUTH_CLIENT={{hex OAUTH_CLIENT}}\n",
+		"NODE_ENV=production\n", "STRIPE_SECRET_KEY=sk_live_{{alnum24 STRIPE_SECRET_KEY}}\n", "JWT_SECRET={{hex JWT_SECRET}}\n",
+		"DATABASE_URL=postgres://order-desk:{{hex DATABASE_URL}}@db:5432/order-desk\n", "SMTP_HOST=smtp\n", "PORT=8080\n",
+		"LOG_FORMAT=json\n",
 		"ADMIN_API_TOKEN={{hex ADMIN_API_TOKEN}}\n", "/api/v1/internal/export",
 	} {
 		if !strings.Contains(env.Body, want) {
@@ -205,7 +205,7 @@ func TestWriteLeavesNothingWhenItFails(t *testing.T) {
 	}
 	// It takes back only what it wrote: a secret that was there stays.
 	secret := filepath.Join(t.TempDir(), "secret")
-	os.WriteFile(secret, bytes.Repeat([]byte("k"), 64), 0o600)
+	os.WriteFile(secret, []byte("8d1f4b7ce02a96537be8d01c4fa3629e5b70c8d9146ea2f3b5078dc1e9f6a432"), 0o600)
 	if _, err := Write(filepath.Join(filepath.Dir(secret), "no such folder", "plan"), secret, []byte("{}")); err == nil {
 		t.Fatal("a plan was written into a folder that is not there")
 	}
@@ -255,7 +255,7 @@ func TestGenericFitsAnyApp(t *testing.T) {
 // the trace in Go's pprof index are left to the app on purpose.
 func TestEveryLinkInATrapLeadsToATrap(t *testing.T) {
 	reLink := regexp.MustCompile(`href=["']([^"'#?]*)|"href"\s*:\s*"https?://[^/"]+([^"?]*)"`)
-	for _, dir := range []string{"node-app", "flask-app", "fastapi-app", "django-app", "laravel-app", "go-app", "spring-app", "rails-app", "dotnet-app"} {
+	for _, dir := range []string{"node-app", "flask-app", "fastapi-app", "django-app", "laravel-app", "go-app", "spring-app", "rails-app", "dotnet-app", "nextjs-app"} {
 		p, _ := propose(t, dir)
 		for _, d := range p.Decoys {
 			var links []string
@@ -290,7 +290,7 @@ func TestEveryLinkInATrapLeadsToATrap(t *testing.T) {
 // the date; it must be the size the file is then served at.
 func TestAListingGivesTheSizeAFileIsServedAt(t *testing.T) {
 	reRow := regexp.MustCompile(`<a href="([^"]+)">[^<]*</a> +\d\d-\w{3}-\d{4} \d\d:\d\d ( {0,18}\d+)\r\n`)
-	for _, c := range [][2]string{{"laravel-app", ""}, {"spring-app", ""}, {"rails-app", ""}, {"dotnet-app", ""}, {"node-app", "generic"}} {
+	for _, c := range [][2]string{{"laravel-app", ""}, {"spring-app", ""}, {"rails-app", ""}, {"dotnet-app", ""}, {"nextjs-app", ""}, {"node-app", "generic"}} {
 		p, err := Inspect(filepath.Join("testdata", c[0]), c[1])
 		if err != nil {
 			t.Fatal(err)

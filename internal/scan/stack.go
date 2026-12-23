@@ -22,6 +22,7 @@ var stacks = []struct {
 }{
 	{"node-express", "package.json lists express or @nestjs/platform-express", npmLists("express", "@nestjs/platform-express")}, // NestJS's default platform is Express
 	{"node-fastify", "package.json lists fastify or @nestjs/platform-fastify", npmLists("fastify", "@nestjs/platform-fastify")},
+	{"node-nextjs", "package.json lists next", npmLists("next")},
 	{"python-flask", "a Python dependency file lists flask, apiflask or flask-openapi3", pythonLists(`(?:flask|apiflask|flask-openapi3)`)}, // the two bring Flask with them
 	{"python-fastapi", "a Python dependency file lists fastapi", pythonLists("fastapi")},
 	{"python-django", "a Python dependency file lists django", pythonLists("django")},
@@ -39,7 +40,6 @@ var frontends = []struct {
 	name string
 	deps []string
 }{
-	{"Next.js", []string{"next"}},
 	{"Nuxt", []string{"nuxt", "nuxt3"}},
 	{"Remix", []string{"@remix-run/react", "@remix-run/node", "@remix-run/serve", "@remix-run/dev", "remix"}},
 }
@@ -114,7 +114,7 @@ func builds(dir string) *build {
 // specDeps are the packages that serve an API document of the app's own, at
 // a path of their choosing: a trap's document beside it would contradict it.
 var specDeps = map[string]func(*build) bool{
-	"node":   npmLists("swagger-ui-express", "swagger-jsdoc", "@nestjs/swagger", "@fastify/swagger", "@fastify/swagger-ui", "express-jsdoc-swagger", "tsoa"),
+	"node":   npmLists("swagger-ui-express", "swagger-jsdoc", "@nestjs/swagger", "@fastify/swagger", "@fastify/swagger-ui", "express-jsdoc-swagger", "tsoa", "next-swagger-doc"),
 	"python": pythonLists(`(?:apiflask|flask-openapi3|flask-restx|flask-smorest|flasgger|connexion|drf-spectacular|drf-yasg|django-ninja)`),
 	"php": func(b *build) bool {
 		return b.composer["darkaonline/l5-swagger"] || b.composer["dedoc/scramble"] || b.composer["knuckleswtf/scribe"]
@@ -194,6 +194,13 @@ func fits(dir string) (found []string, framework string) {
 			found = append(found, st.name)
 		}
 	}
+	// An app that lists Express or Fastify too has a server of its own in
+	// front of Next.js, and that is what clients meet.
+	if i := slices.Index(found, "node-nextjs"); i > 0 {
+		found = slices.Delete(found, i, i+1)
+	} else if len(found) == 0 && b.npmDev["next"] && len(slices.Concat(glob(dir, "next.config.*"), glob(dir, "app/layout.*"), glob(dir, "src/app/layout.*"), glob(dir, "pages/index.*"), glob(dir, "src/pages/index.*"))) > 0 {
+		return []string{"node-nextjs"}, "" // an app, not a library whose tests use Next.js
+	}
 	// NestJS may list both platforms; its main.ts creates the one it runs on.
 	if slices.Equal(found, []string{"node-express", "node-fastify"}) && b.npm["@nestjs/core"] {
 		if main := string(readIn(dir, "src/main.ts")); strings.Contains(main, "FastifyAdapter") {
@@ -268,7 +275,7 @@ func pick(dir, stack string) (string, error) {
 type App struct {
 	Dir       string // relative to the root, with forward slashes
 	Stack     string // generic for an app of a framework with no profile
-	Framework string // that framework's name, such as Next.js
+	Framework string // that framework's name, such as Nuxt
 }
 
 // Held lists apps in a line, each with the profile it takes.

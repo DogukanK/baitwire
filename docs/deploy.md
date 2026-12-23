@@ -79,7 +79,8 @@ Then check the client address: request any page from outside and read the
 access log. If every line names the same address, clients are not told
 apart, and blocking one blocks them all:
 
-- **A proxy's address:** name that proxy in `--trusted-proxies`.
+- **A proxy's address:** name that proxy in `--trusted-proxies`. `serve`
+  logs a warning when it sees [one left out](reference/clients.md#a-proxy-that-is-not-named).
 - **The gateway of baitwire's Docker network** (what
   `docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' myapp`
   prints): Docker hides the address of whoever
@@ -852,7 +853,9 @@ find the client's address [as above](#behind-cloudflare-or-another-cdn).
 
 In a cluster the edge is the ingress controller or the Gateway you already
 have. The app's own Ingress or route stays as it is, and a second one
-beside it names the trap paths alone, each as an exact path, with
+beside it names the trap paths alone, each as an exact path (or as a prefix, for the
+folder of an export endpoint with a value in its path: [what that
+asks of you](reference/commands.md#edge)), with
 baitwire's Service behind them:
 
 ```text
@@ -1029,6 +1032,9 @@ Add the cache rule for the trap paths [as above](#behind-cloudflare-or-another-c
   template the store needs first, and what arrives there and what does not. Every line starts with its version, `v`, and the
   [reference](reference/logs.md#log-versions) says what may change under one
   number: build a parser on that.
+- **To CrowdSec or Fail2Ban:** `deploy/crowdsec` and `deploy/fail2ban` hold
+  what they need to read the alert log and ban a confirmed client
+  ([how, and when CrowdSec alone is enough](integrations/crowdsec.md)).
 
 ## Health and metrics
 
@@ -1104,8 +1110,9 @@ once, and `--resend` the alerts it missed
   [reference](reference/signals.md#levels-across-a-restart) says what does not
   come back.
 - **Keep the secret across deploys**, and back it up. A new secret means
-  that fake secrets already handed out are no longer recognised.
-- **Several instances** behind one balancer share the plan and the secret,
+  that fake secrets already handed out are no longer recognised, unless
+  `serve` is [given the old one too](reference/clients.md#rotating-it).
+- **Several instances** behind one balancer share the plan, the secret and `--secret-period`,
   and each keeps its own levels. A client confirmed on one is normal on
   another until it reads a trap or sends a fake secret there. Keep a client
   on one instance (a balancer's session affinity by client address) so

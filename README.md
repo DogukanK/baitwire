@@ -82,6 +82,12 @@ export PATH="$(go env GOPATH)/bin:$PATH"
 baitwire demo
 ```
 
+Without Go, the image runs the same demo:
+
+```sh
+docker run --rm ghcr.io/dogukank/baitwire:v0.1.2 demo
+```
+
 It needs nothing else. `demo` starts a small shop that is built in, puts
 baitwire in front of it, and plays the attacker: an ordinary request,
 `robots.txt`, a trap, and then a fake secret from that trap.
@@ -144,7 +150,10 @@ baitwire serve --listen 127.0.0.1:8080 --upstream http://127.0.0.1:3000 \
 
 `127.0.0.1:8080` is reached from this machine alone, as behind your web
 server, and is where `serve` listens when not told; `:8080` listens on every
-interface.
+interface. **Behind nginx or Caddy on the same machine, add
+`--trusted-proxies 127.0.0.1`.** Without it every visitor looks like one
+client, and once `--policy block` is on, what one of them does can cut them
+all off.
 [Getting started](docs/getting-started.md) goes through each step, and
 [deploying](docs/deploy.md) covers Docker, systemd, nginx, Caddy and CDNs, and
 a [sensor mode](docs/deploy.md#sensor-mode-only-the-trap-paths) in which only
@@ -185,20 +194,20 @@ of these:
 
 | Language | Frameworks |
 |---|---|
-| JavaScript, TypeScript | Express, Fastify, NestJS |
+| JavaScript, TypeScript | Express, Fastify, NestJS, Next.js |
 | Python | Flask, FastAPI, Django |
 | PHP | Laravel |
 | Go | `net/http`, chi, gin, echo, fiber |
 | Java, Kotlin | Spring Boot |
 | Ruby | Rails |
 | C# | ASP.NET Core |
-| Next.js, Nuxt, Remix | the common traps, with `--stack generic`. No profile of their own yet |
+| Nuxt, Remix | the common traps, with `--stack generic`. No profile of their own yet |
 | anything else | the traps every stack has, with `--stack generic` |
 
 Every profile behind this table has been run against a real app of its
 stack: `scan`, `check`, a trap firing, and an ordinary user's visit that
-must raise no alert. Every one of them has now also met an LLM attack agent
-in the lab: Express, Flask and Spring Boot against the agent in the results
+must raise no alert. Every one of them but Next.js, which is new, has also met an
+LLM attack agent in the lab: Express, Flask and Spring Boot against the agent in the results
 below, and Go, Fastify, FastAPI, Django, Laravel, Rails, ASP.NET Core and the
 `generic` profile in lighter pilots.
 [Stacks](docs/stacks.md) has what each one gets, how it is recognised, and

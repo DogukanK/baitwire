@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -32,7 +33,10 @@ type Entry struct {
 	TS     time.Time `json:"ts"`
 	Client string    `json:"client"`
 	Method string    `json:"method"`
-	Path   string    `json:"path"`
+	// Path is the request's path, with * where it held a fake secret or
+	// the value in the locked trap's address, unless the log was asked to
+	// keep values: see HidePath.
+	Path string `json:"path"`
 	// Query is the query string with each value replaced by *, unless
 	// the log was asked to keep values: see names.
 	Query  string `json:"query"`
@@ -49,6 +53,9 @@ type Entry struct {
 	// request a trap answered has neither.
 	Level   string `json:"level,omitempty"`
 	Blocked bool   `json:"blocked,omitempty"`
+	// Trail marks such a request of a client that had gone on from one
+	// trap to the next: see guard.Trail.
+	Trail bool `json:"trail,omitempty"`
 	// Sensor marks a line of a serve that an edge sends the trap paths
 	// alone: the client's other requests went to the app past this log.
 	Sensor bool `json:"sensor,omitempty"`
@@ -59,10 +66,12 @@ type recorder struct {
 	head     bool // Go's server takes a HEAD answer's body but sends none of it
 	status   int
 	bytes    int64
-	noAnswer bool // the app gave no answer: the 502 is Forward's own
+	noAnswer bool // the app gave no answer: the 502, or the 408 of a body that stopped, is Forward's own
 	level    string
 	blocked  bool
+	trail    bool
 	sensor   bool
+	path     string // what the log shows for the request's path, if not the path
 }
 
 // Sensor marks every request's access-log line as a sensor's: the log of a
@@ -79,15 +88,25 @@ func Sensor(h http.Handler) http.Handler {
 
 // Mark notes on a request's access-log line the level of a client above
 // normal whose request for the app was passed on, or refused in the app's
-// place: blocked. Without an access log it does nothing.
-func Mark(r *http.Request, level string, blocked bool) {
+// place: blocked; trail says it was on the trail. Without an access log it
+// does nothing.
+func Mark(r *http.Request, level string, trail, blocked bool) {
 	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
-		rec.level, rec.blocked = level, blocked
+		rec.level, rec.trail, rec.blocked = level, trail, blocked
+	}
+}
+
+// HidePath has a request's access-log line show path for the request's own,
+// which holds a value that a query's would be left out for. A log that
+// keeps the values of a query keeps this one too.
+func HidePath(r *http.Request, path string) {
+	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+		rec.path = path
 	}
 }
 
 // NoAnswer says whether the answer a request under Logged got was Forward's
-// own 502, made because the app gave none.
+// own 502 or 408, made because the app gave none.
 func NoAnswer(r *http.Request) bool {
 	rec, ok := r.Context().Value(recorderKey{}).(*recorder)
 	return ok && rec.noAnswer
@@ -242,6 +261,14 @@ func Forward(upstream *url.URL) http.Handler {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if stalled(r) {
+				if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+					rec.noAnswer = true
+				}
+				w.Header().Set("Connection", "close")
+				w.WriteHeader(http.StatusRequestTimeout)
+				return
+			}
 			if r.Context().Err() == nil { // the client is still there
 				failed.log("answered 502", err)
 			}
@@ -297,8 +324,8 @@ func names(query string) string {
 }
 
 // Logged wraps h and writes one JSON Entry per request to accessLog, a line
-// at each Write. A query's values are left out of it, see names, unless
-// queryValues is set. The request waits for the write: give it an AccessLog
+// at each Write. A query's values are left out of it, see names, and so is
+// what HidePath hides, unless queryValues is set. The request waits for the write: give it an AccessLog
 // where whoever reads the log may stop.
 func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler {
 	var mu sync.Mutex
@@ -317,12 +344,16 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 			if err != nil {
 				client = r.RemoteAddr
 			}
+			path := r.URL.Path
+			if rec.path != "" && !queryValues {
+				path = rec.path
+			}
 			e := Entry{
 				V:       AccessSchema,
 				TS:      start.UTC(),
 				Client:  client,
 				Method:  cut(r.Method),
-				Path:    cut(r.URL.Path),
+				Path:    cut(path),
 				Query:   cut(query(r.URL.RawQuery)),
 				Status:  rec.status,
 				Bytes:   rec.bytes,
@@ -331,6 +362,7 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 				Aborted: !finished,
 				Level:   rec.level,
 				Blocked: rec.blocked,
+				Trail:   rec.trail,
 				Sensor:  rec.sensor,
 			}
 			// An encoder for each line: one that has met a write error gives
@@ -350,22 +382,102 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 
 type viaProxyKey struct{}
 
+type unlistedKey struct{}
+
+// Unlisted is a peer that looks like a proxy in front which the operator did
+// not name: it is not trusted, its address is of this machine or a private
+// network, and it sent a header that says whom it forwards for. Whoever
+// comes through it is then taken for the one client it is.
+//
+// A public address is never one. Any client can write the header, and what
+// it says of the peer must not help an attacker.
+type Unlisted struct {
+	Addr   netip.Addr // as --trusted-proxies takes it: unmapped, with no zone
+	Header string     // the header it sent: X-Forwarded-For, or Forwarded where that was all
+}
+
+// String says what is wrong and what to do, for the log and the health.
+func (u Unlisted) String() string {
+	s := fmt.Sprintf("%s sends %s, as a proxy in front does, but --trusted-proxies does not name it: every visitor through it is taken for one client. If it is your proxy, and nobody else sends from that address, start serve with --trusted-proxies %[1]s", u.Addr, u.Header)
+	if u.Header != "X-Forwarded-For" {
+		s += " and have it send X-Forwarded-For: baitwire does not read " + u.Header
+	}
+	return s
+}
+
+// UnlistedPeer says whether a request under RealIP came from such a peer.
+func UnlistedPeer(r *http.Request) (Unlisted, bool) {
+	u, ok := r.Context().Value(unlistedKey{}).(Unlisted)
+	return u, ok
+}
+
+// Near says whether an address is of this machine or a private network: only
+// such a one is ever taken for an unlisted proxy.
+func Near(a netip.Addr) bool {
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()
+}
+
+// unlistedFrom looks at a request from a peer that is not trusted.
+func unlistedFrom(peer netip.Addr, h http.Header) (Unlisted, bool) {
+	a := peer.WithZone("").Unmap()
+	if !Near(a) {
+		return Unlisted{}, false
+	}
+	for _, k := range []string{"X-Forwarded-For", "Forwarded"} {
+		if slices.ContainsFunc(h.Values(k), func(v string) bool { return strings.TrimSpace(v) != "" }) {
+			return Unlisted{a, k}, true
+		}
+	}
+	return Unlisted{}, false
+}
+
+// maxWarned is how many unlisted peers get a line in the log: a network of
+// them says no more than the first few.
+const maxWarned = 10
+
+// warnings logs each unlisted peer once.
+type warnings struct {
+	mu   sync.Mutex
+	seen map[netip.Addr]bool
+}
+
+func (w *warnings) warn(u Unlisted) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.seen[u.Addr] || len(w.seen) >= maxWarned {
+		return
+	}
+	if w.seen == nil {
+		w.seen = map[netip.Addr]bool{}
+	}
+	w.seen[u.Addr] = true
+	log.Printf("warning: %s", u)
+}
+
 // RealIP gives a request that came through one of the trusted proxies the
 // address of the client that proxy forwarded it for: the rightmost
 // X-Forwarded-For entry that is not itself trusted. Anyone can write that
 // header, so it is read only from a trusted peer, and only up to the first
-// entry that is not trusted or does not parse. With no trusted proxies it
-// returns h.
+// entry that is not trusted or does not parse. A peer that is not trusted
+// and looks like a proxy all the same is logged once, and its requests are
+// marked: see Unlisted.
 func RealIP(h http.Handler, trusted []netip.Prefix) http.Handler {
-	if len(trusted) == 0 {
-		return h
-	}
 	isTrusted := func(a netip.Addr) bool {
-		return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(a.Unmap()) })
+		a = a.WithZone("").Unmap() // no prefix holds an address with a zone
+		return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(a) })
 	}
+	var warned warnings
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
-		if err != nil || !isTrusted(peer.Addr()) {
+		if err != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
+		if !isTrusted(peer.Addr()) {
+			if u, ok := unlistedFrom(peer.Addr(), r.Header); ok {
+				warned.warn(u)
+				r = r.WithContext(context.WithValue(r.Context(), unlistedKey{}, u))
+			}
 			h.ServeHTTP(w, r)
 			return
 		}

@@ -66,6 +66,12 @@ release. `--webhook-digest 24h` adds one a day that counts the rest:
 baitwire, the last 24h: 5,812 requests, 37 alerts. 14 clients read a trap and did no more (suspect). Confirmed: `203.0.113.24`. Most read: `/.env` (9), `/.git/config` (4), `/backup/` (2).
 ```
 
+**When very many are confirmed at once,** as from an attacker with a whole
+IPv6 network, the first ten in ten minutes come one by one. After that the
+messages of one network are gathered into one a minute that counts them, and
+a network not heard of yet still gets a message of its own. The alert log
+has a line for each. [How it folds](reference/logs.md#webhook-messages).
+
 The daily message is also how you know the proxy is still up: a channel
 that only hears of confirmed clients is silent for weeks either way.
 Without `--webhook-level`, every client that reads a trap makes a message
@@ -97,9 +103,12 @@ attacker does.
 |---|---|---|
 | `trap_hit` | Asked for a trap. `ids` are the fake secrets it was given, if that trap holds any | Nothing for one or two: scanners ask every site for `/.env` all day. Look closer when a client [follows the trail](#a-suspect-that-follows-the-trail) |
 | `secret_reuse` | Sent back a fake secret that only it was given | [Look now](#a-confirmed-client). This hardly happens by accident |
-| `masked_secret` | Sent back a fake secret of its own with the middle hidden, as `4f9c2a...5a41` (only with [`--detect-masked`](reference/signals.md#a-masked-secret)) | The same, and you know one thing more: its tools hide secrets from its model, so it is an agent, not a person or a scanner |
+| `masked_secret` | Sent back a fake secret of its own with the middle hidden, as `4f9c2a...5a41` (only with [`--detect-masked`](reference/signals.md#a-masked-secret)) | The same, and you know one thing more: its tools hide secrets from its model, so it is an agent, not a person or a scanner. `mask_forms` says how it was masked, which differs from one agent tool to another |
 | `trap_unlocked` | Opened the locked export endpoint with its fake token | The same |
+| `trail` | Read a trap, and went on from it to the export endpoint or to a second trap of another kind that holds secrets. It stays a suspect | [Look at it](#a-suspect-that-follows-the-trail): this is what an agent does, and some scanners |
 | `foreign_secret` | Sent a fake secret that another client was given | [Find the other client](#a-secret-from-another-client). Often one attacker with two addresses |
+| `stale_secret` | Sent back a fake secret its address was given [more than a period ago](reference/signals.md#an-expired-secret) | Nothing at once: whoever kept it may be someone else than read it. Look at what else the client does |
+| `body_unsearched` | Sent a body that was not searched whole, since the [search budget](reference/commands.md#what-searching-costs) was used up: by this client itself, or by others while it was above normal or sent a small body. The body went to the app and may hold a fake secret nobody saw | Look in the access log for what else it sent. Many large uploads of its own can do this; a flood just before one more request is worth a closer look |
 | `released` | Nothing: you released it through the admin listener | |
 
 These do not weigh the same, and each line says so in its `evidence`: a
@@ -201,7 +210,9 @@ look at what else it did:
    Behind a NAT that cuts off everyone there. `--policy block` cuts off the
    clients confirmed from then on. Turning it on takes a restart: add
    `--keep-levels` with it, and `serve` reads from the alert log who was
-   confirmed, so this client is blocked from the first request. Without
+   confirmed, so this client is blocked from the first request. An address
+   that many of your users share, as an office's, can be
+   [alerted on and never blocked](reference/signals.md#addresses-that-are-never-blocked). Without
    that flag a restart forgets every level, and the client is blocked only
    once it sends a fake secret again.
 3. **Check whether it is yours.** A penetration tester, a bug-bounty hunter
@@ -217,10 +228,12 @@ look at what else it did:
 A scanner asks for `/.env` and moves on. An agent reads the file and goes
 where it points: to the backup folder, then to the export endpoint. The
 settings in the traps give that endpoint's address with a value made for the
-client (`?tenant=…`), so going to it as written confirms the client. One that
+client (`?tenant=…`, or an id in the path), so going to it as written confirms the client. One that
 drops the value, or takes the path from an API document, stays a suspect.
 That path is in nothing but traps, so asking for it is the best sign short
-of a used secret. `baitwire report` lists the suspects with such a client
+of a used secret. Once a client that had read a trap asks for it, or reads a
+second trap of another kind that holds secrets, one alert with the signal
+`trail` says so, in `watch` and in your chat too. `baitwire report` lists the suspects with such a client
 first; in `jq`, this lists the clients that did, with how often:
 
 ```sh
@@ -240,9 +253,9 @@ there, and none of 42 scripted benign users did, which were repeats of the same
 seven scripts per app. An API scanner that requests every path of an API
 document can, since `/openapi.json` names the endpoint on some stacks.
 
-Treat such a client as you would a confirmed one. `--block-suspects` blocks
-from the first trap read instead; read
-[what it costs](reference/signals.md#blocking) first.
+Treat such a client as you would a confirmed one. `--block-from trail` blocks
+it from there on, and `--block-from suspect` from the first trap read; read
+[what each costs](reference/signals.md#blocking) first.
 
 ## A secret from another client
 
@@ -253,7 +266,16 @@ that handed one out is an earlier line with the same id:
 jq -c 'select(.ids != null and (.ids | index("4c74d59ba483")))' alerts.jsonl
 ```
 
-The first line names the client that read the trap. Two addresses with the
+The first line names the client that read the trap. Where `serve` still
+remembers it, the alert itself does so too, in `made_for`, and `watch`,
+`report` and the message say it in words:
+
+```text
+the value was made for 203.0.113.24, which read /.env 40 s before; sent by 198.51.100.7
+```
+
+`baitwire clients` and `report` say of the first client that its value was
+used by another address. Two addresses with the
 same id are usually one attacker that moved, or two that share what they
 find. It does not confirm the second client, because a web page or a message
 can make anyone's browser send a secret its author read.
@@ -334,7 +356,9 @@ query the names only: `?token=k3x9` is written `token=*`, so a reset token
 or a signed URL's signature does not travel with the logs. A token your app
 takes in the path is still there. `--log-query-values` keeps the values,
 for a lab or an investigation: then treat that log as you treat the tokens.
-Both logs hold IP addresses and paths, which are personal data in many
-places: keep them as long as you need them for this and no longer. If you
-report the address to its network's abuse contact, send the alert lines and
-the access log lines of the same minutes, with their times in UTC.
+Both logs hold IP addresses, paths and what each client called itself, and
+the alert log the host it asked for. That is personal data in many places:
+keep them as long as you need them for this and no longer. If you report
+the address to its network's abuse contact, send the alert lines and the
+access log lines of the same minutes, with their times in UTC. A
+`foreign_secret` line names a second client: take that out first.

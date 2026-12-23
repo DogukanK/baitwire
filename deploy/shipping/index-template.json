@@ -17,6 +17,22 @@
         "signal": { "type": "keyword" },
         "from": { "type": "keyword" },
         "level": { "type": "keyword" },
+        "not_blocked": { "type": "keyword" },
+        "body_unsearched": { "type": "boolean" },
+        "unlisted_proxy": { "type": "keyword" },
+        "addr": { "type": "keyword" },
+        "ua": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 1024 } } },
+        "host": { "type": "keyword" },
+        "instance": { "type": "keyword" },
+        "mask_forms": { "type": "keyword" },
+        "made_for": {
+          "properties": {
+            "client": { "type": "keyword" },
+            "decoy": { "type": "keyword" },
+            "path": { "type": "keyword", "ignore_above": 1024 },
+            "ts": { "type": "date" }
+          }
+        },
         "decoy": { "type": "keyword" },
         "id": { "type": "keyword" },
         "ids": { "type": "keyword" },

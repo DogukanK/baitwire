@@ -1,0 +1,20 @@
+# baitwire-confirmed for an IPv6 client. baitwire names it by its network, a
+# /64 unless serve has another --ipv6-prefix, so the decision is on the range.
+type: trigger
+name: DogukanK/baitwire-confirmed-ipv6
+description: "An IPv6 client sent back a fake secret that baitwire made for it alone"
+filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.level == 'confirmed' && evt.Meta.no_renew != 'true' && evt.Meta.not_blocked == '' && evt.Meta.client_range != ''"
+groupby: evt.Meta.client_range
+scope:
+  type: Range
+  expression: evt.Meta.client_range
+blackhole: 5m
+labels:
+  remediation: true
+  classification:
+    - attack.T1552.001
+  behavior: "http:exploit"
+  label: "Use of a planted secret"
+  spoofable: 0
+  service: http
+  confidence: 3

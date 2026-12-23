@@ -68,6 +68,7 @@ type Parity struct {
 	costlyParts    bool                 // many small parts of a file come as the whole file: nginx's way of counting them
 	readsLong      bool                 // a Range of more parts than Go's file code reads is read by the app's
 	rangesCut      bool                 // the app gave no answer to one of the questions about ranges
+	names          map[string]string    // the headers the app writes otherwise than Go, by Go's name for each; see LearnCasing
 }
 
 // Headers that belong to one answer, or to the connection, never to the app as a whole.
@@ -443,7 +444,7 @@ func (p *Parity) LearnPlan(ctx context.Context, upstream *url.URL, c *http.Clien
 	root := strings.Join(slices.Sorted(maps.Keys(p.local(p.rootHeader))), ",")
 	asked := map[string]*http.Response{} // by directory
 	for _, d := range plan.Decoys {
-		trap, _, _ := strings.Cut(d.Path, "?")
+		trap, _, _ := strings.Cut(d.Sample(), "?")
 		dir := path.Dir(strings.TrimSuffix(trap, "/"))
 		r := asked[dir]
 		if r == nil {

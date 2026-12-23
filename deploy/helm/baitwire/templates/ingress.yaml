@@ -31,8 +31,12 @@ spec:
         paths:
           {{- if .Values.sensor.enabled }}
           {{- range (include "baitwire.sensorPaths" . | fromJsonArray) }}
-          - path: {{ . | quote }}
-            pathType: Exact
+          {{- if hasSuffix "/*" . }}
+          # {{ trimSuffix "/*" . }} is routed whole, and serve passes what is no trap there on to
+          # the app: rules the site has for this folder, as a login or an address list, must be here too.
+          {{- end }}
+          - path: {{ trimSuffix "/*" . | quote }}
+            pathType: {{ hasSuffix "/*" . | ternary "Prefix" "Exact" }}
             backend:
               service:
                 name: {{ include "baitwire.name" $ | quote }}

@@ -54,7 +54,7 @@ func TestServeRefusesAWeakSecret(t *testing.T) {
 
 func TestServeRefusesAWebhookThatIsNotAURL(t *testing.T) {
 	err := run([]string{"serve", "--upstream", "http://127.0.0.1:1", "--plan", write(t, "plan.json", testPlan),
-		"--secret-file", write(t, "secret", strings.Repeat("k", 40)), "--alert-log", filepath.Join(t.TempDir(), "a.jsonl"),
+		"--secret-file", write(t, "secret", testSecret), "--alert-log", filepath.Join(t.TempDir(), "a.jsonl"),
 		"--webhook", "hooks.example/alerts"}, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "--webhook") {
 		t.Fatalf("got %v", err)
@@ -75,11 +75,32 @@ func TestTheWebhookURLComesFromAFileAndStaysOutOfErrors(t *testing.T) {
 	}
 }
 
+// testSecret is a deployment secret as scan writes one.
+const testSecret = "8d1f4b7ce02a96537be8d01c4fa3629e5b70c8d9146ea2f3b5078dc1e9f6a432"
+
+// The secrets serve is given are looked at before it listens: one a person
+// made up is refused with how to make another, for either flag, and the
+// same one twice is no rotation.
+func TestServeLooksAtItsSecrets(t *testing.T) {
+	plan, good, weak := write(t, "plan.json", testPlan), write(t, "secret", testSecret), write(t, "weak", "correct horse battery staple, once more")
+	for want, set := range map[string][]string{
+		"run baitwire init": {"--secret-file", weak},
+		"--previous-secret: " + weak + " could be guessed": {"--secret-file", good, "--previous-secret", weak},
+		"--previous-secret: stat ":                         {"--secret-file", good, "--previous-secret", weak + "-gone"},
+		"--previous-secret holds the same secret":          {"--secret-file", good, "--previous-secret", write(t, "copy", testSecret+"\n")},
+	} {
+		args := append([]string{"serve", "--listen", "127.0.0.1:0", "--upstream", "http://127.0.0.1:1", "--plan", plan, "--alert-log", filepath.Join(t.TempDir(), "a.jsonl")}, set...)
+		if err := run(args, io.Discard); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: got %v, want %q", set, err, want)
+		}
+	}
+}
+
 // serve refuses, before it reads the plan, a flag it would otherwise
 // misread: the plan here does not exist, so a check that let one through
 // would fail on reading it instead.
 func TestServeRefusesFlagsItWouldMisread(t *testing.T) {
-	secret, alerts := write(t, "secret", strings.Repeat("k", 40)), filepath.Join(t.TempDir(), "a.jsonl")
+	secret, alerts := write(t, "secret", testSecret), filepath.Join(t.TempDir(), "a.jsonl")
 	flags := map[string]string{"--upstream": "http://127.0.0.1:1", "--plan": filepath.Join(t.TempDir(), "missing.json"), "--secret-file": secret, "--alert-log": alerts}
 	for _, c := range []struct {
 		set  []string
@@ -88,10 +109,15 @@ func TestServeRefusesFlagsItWouldMisread(t *testing.T) {
 	}{
 		{set: []string{"--policy", "deny"}, want: "--policy"},
 		{set: []string{"--block-suspects"}, want: "--block-suspects"},
+		{set: []string{"--block-from", "first"}, want: "--block-from is confirmed, trail or suspect"},
+		{set: []string{"--block-from", "trail", "--policy", "observe"}, want: "--policy observe blocks nobody"},
+		{set: []string{"--block-from", "trail", "--block-suspects"}, want: "--block-suspects is --block-from suspect"},
 		{set: []string{"--webhook", "https:///alerts"}, want: "--webhook"},
 		{set: []string{"--webhook", "https://hooks.example/a", "--webhook-format", "teams"}, want: "--webhook-format"},
 		{set: []string{"--webhook-format", "slack"}, want: "--webhook-format needs --webhook"},
 		{set: []string{"--ttl", "0s"}, want: "--ttl"},
+		{set: []string{"--secret-period", "1h"}, want: "--secret-period is at least 168h"},
+		{set: []string{"--secret-period", "-720h"}, want: "--secret-period is at least 168h"},
 		{set: []string{"--trusted-proxies", "10.0.0.0/33"}, want: "--trusted-proxies"},
 		{set: []string{"--allow", "not-an-address"}, want: "--allow"},
 		{set: []string{"--ipv6-prefix", "47"}, want: "--ipv6-prefix"},
@@ -398,6 +424,11 @@ func TestTrustedProxiesTakeAddressesAndRanges(t *testing.T) {
 	if err != nil || len(p) != 3 || p[1].Bits() != 32 || p[2].Bits() != 128 {
 		t.Fatalf("got %v %v", p, err)
 	}
+	// An IPv4 address written as IPv6 is the IPv4 one, as requests are matched.
+	p, err = prefixes("::ffff:10.0.0.1,::ffff:192.168.0.0/112")
+	if err != nil || len(p) != 2 || p[0].String() != "10.0.0.1/32" || p[1].String() != "192.168.0.0/16" {
+		t.Fatalf("mapped: got %v %v", p, err)
+	}
 	if _, err := prefixes("10.0.0.0/8,lb.internal"); err == nil {
 		t.Fatal("a name is not an address")
 	}
@@ -691,7 +722,7 @@ func TestServeBlocksAClientThatUsesItsSecret(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- run([]string{"serve", "--listen", addr, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan),
-			"--secret-file", write(t, "secret", strings.Repeat("k", 40)), "--alert-log", alerts, "--access-log", access,
+			"--secret-file", write(t, "secret", testSecret), "--alert-log", alerts, "--access-log", access,
 			"--policy", "block"}, io.Discard)
 	}()
 	// A spare keep-alive connection that never sends a request holds
@@ -859,7 +890,7 @@ func TestAScannedPlanBlocksOneClientAndSparesAnother(t *testing.T) {
 		t.Fatalf("benign before: %d %q", code, body)
 	}
 	_, env := get(attacker, "/.env")
-	m := regexp.MustCompile(`(?m)^JWT_SECRET=([0-9a-f]{32})$`).FindStringSubmatch(env)
+	m := regexp.MustCompile(`(?m)^JWT_SECRET=([A-Za-z0-9_-]{32,64})$`).FindStringSubmatch(env)
 	if m == nil {
 		t.Fatalf("the scanned .env held no JWT_SECRET secret:\n%s", env)
 	}
@@ -980,7 +1011,7 @@ func TestLearnKeepsARedirectAsTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusFound {
+	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusFound {
 		t.Fatalf("got %+v", p)
 	}
 }
@@ -1004,7 +1035,7 @@ func TestLearnAsksAsAClientIsForwarded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := learn(u, &url.URL{Scheme: "https", Host: "shop.example"}, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
+	if p, _ := learn(u, &url.URL{Scheme: "https", Host: "shop.example"}, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
 		t.Fatalf("got %+v", p)
 	}
 }
@@ -1034,7 +1065,7 @@ func TestLearnAsksForThePlainAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := learn(u, nil, &guard.Plan{}); p == nil || p.LastModified == "" {
+	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.LastModified == "" {
 		t.Fatalf("the app's file headers were not learned: %+v", p)
 	}
 }
@@ -1058,7 +1089,7 @@ func TestLearnWaitsForAnAppThatIsStarting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
+	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
 		t.Fatalf("got %+v", p)
 	}
 
@@ -1072,7 +1103,7 @@ func TestLearnWaitsForAnAppThatIsStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if p := learn(u, nil, &guard.Plan{}); p != nil || time.Since(start) > 5*time.Second {
+	if p, _ := learn(u, nil, &guard.Plan{}); p != nil || time.Since(start) > 5*time.Second {
 		t.Fatalf("got %+v after %v", p, time.Since(start))
 	}
 }
@@ -1430,7 +1461,7 @@ func TestClientsListsWhyAndReleases(t *testing.T) {
 			"sent back a fake secret of its own (alert " + id[1] + ")",
 			" UTC, in 1h\n",
 			"2 clients above normal, ",
-			"Not blocked: 2 requests of 2 clients were passed on while they were suspect. With --block-suspects those get the not-found answer too.",
+			"Not blocked: 2 requests of 2 clients were passed on while they were suspect. With --block-from suspect those get the not-found answer too.",
 		}
 		if block {
 			want = append(want, "203.0.113.24  confirmed  blocked, 3 requests refused", "2 clients above normal, 1 blocked.")

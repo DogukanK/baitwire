@@ -1,0 +1,20 @@
+name: DogukanK/baitwire
+description: "baitwire: its alert log, and a ban for a client that used a planted secret"
+author: DogukanK
+parsers:
+  - crowdsecurity/syslog-logs
+  - DogukanK/baitwire-logs
+  - crowdsecurity/dateparse-enrich
+scenarios:
+  - DogukanK/baitwire-confirmed
+  - DogukanK/baitwire-confirmed-ipv6
+  - DogukanK/baitwire-trail
+  - DogukanK/baitwire-trap-read
+  - DogukanK/baitwire-unlisted-proxy
+labels:
+  label: "baitwire"
+tags:
+  - security_engine
+  - linux
+  - deception
+  - http

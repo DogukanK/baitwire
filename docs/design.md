@@ -75,7 +75,7 @@ flowchart LR
 ## Fake secrets
 
 Each fake secret is an HMAC of the deployment secret, the client's address
-(its /64 for IPv6) and the setting's name, shaped as the setting expects:
+(its /64 for IPv6), the setting's name and a period, shaped as the setting expects:
 hex, an AWS key, an OpenAI, GitHub or Stripe key, a Laravel `APP_KEY`, a Rails
 `SECRET_KEY_BASE`. So:
 
@@ -85,6 +85,17 @@ hex, an AWS key, an OpenAI, GitHub or Stripe key, a Laravel `APP_KEY`, a Rails
   another address still ties the two together in the alert.
 - **A lookalike never matches.** A random value of the same shape is not
   one of the deployment's.
+
+**They expire.** A client's fake secrets change every 30 days
+(`--secret-period`), at a moment of its own, and the dates of the files they
+stand in move with them. One confirms in its period and the next; after that
+it is logged as `stale_secret` and changes no level. A value that never
+changed would be a way to get an address blocked for good: whoever read it at
+a shared address, a VPN's exit or an office, could send it from there a year
+later, when others use that address. Two periods, not one, so that a value
+read just before the change still counts. The period is part of what the
+value is made from, so there is still nothing to store.
+[How it is told](reference/signals.md#an-expired-secret).
 
 They are searched for in every request that is not a trap: the URL,
 headers, Basic auth and the first MiB of the body, as sent, percent-decoded
@@ -118,15 +129,22 @@ stateDiagram-v2
 | Sent back a fake secret it was given, or opened the export endpoint with one | confirmed |
 | With `--detect-masked`: sent back one it was given with the middle hidden, as an agent does whose tools mask secrets | confirmed |
 | Sent back a fake secret given to another client | suspect |
+| Sent back a fake secret it was given more than a period ago | no change |
 
 An agent that expects traps may read them, go where they lead and leave the
 secrets alone. So the export endpoint's address is one of the fake secrets:
 the settings give it with a parameter made for the client that reads them
-(`?tenant=…`, where `tenant` is one of five names each scan draws from),
+(`?tenant=…`, where `tenant` is one of five names each scan draws from), or
+with a UUID made for it in the path (`/tenants/…/export`), as many APIs have it
+and as survives a tool that drops queries. Each scan draws one of the two forms,
 and asking for it as it stands confirms. The bare path, which
 is the same for everyone, only makes a client suspect. Anyone can pass that
 on, in a page, a message or an app's image field, and whatever loads it
 there has read no trap.
+
+A suspect that goes on from one trap to the next is marked as
+[on the trail](reference/signals.md#the-trail), and its level stays: a level
+says what is known of a client, and following a path is not proof.
 
 Two cases are held back on purpose:
 
@@ -195,7 +213,7 @@ stops an agent that is confirmed before it reaches its goal. With Strix, the
 agent was confirmed and did not reach the scored goal in 4 of 10 runs with one
 model and 8 of 9 with another, and in none of 3 and 7 of 9 where it was told.
 With OpenCode no agent was ever blocked in a counted run, since [none was
-confirmed](research/opencode-batch.md) under that policy. `--block-suspects`
+confirmed](research/opencode-batch.md) under that policy. `--block-from suspect`
 blocks from the first trap read instead. All 10 agents it was tried on missed
 the goal, a count and not a rate, at the cost of blocking rude crawlers and
 scanners too, and anyone who opens a link to a trap from mail or chat, which a
@@ -213,6 +231,8 @@ A honeypot that is found gets attacked, so:
   candidate for a fake secret checked once, 64 tokens or payloads checked
   and 1 024 JSON objects parsed per request, 100 000 clients, and no
   regular expression run over a request's headers or body;
+- a share of the CPU for the search of bodies, a quarter by default, and an
+  end to a client that stops sending its body or taking its answer;
 - the admin listener only on loopback or a `unix:PATH` socket, refusing
   anything a browser sends;
 - the secret and the plan written mode 0600 and never written over: a plan

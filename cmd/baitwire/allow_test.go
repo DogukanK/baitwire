@@ -363,6 +363,7 @@ func TestReportNamesClientsOnASchedule(t *testing.T) {
 // serve reads the allow file at start and when it is sent SIGHUP, and does
 // not start with one it cannot read.
 func TestServeReadsTheAllowFile(t *testing.T) {
+	withTerminal(t, false)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/account" {
 			io.WriteString(w, "the account")
@@ -372,7 +373,7 @@ func TestServeReadsTheAllowFile(t *testing.T) {
 	}))
 	defer up.Close()
 	dir := t.TempDir()
-	plan, secret := write(t, "plan.json", testPlan), write(t, "secret", strings.Repeat("k", 40))
+	plan, secret := write(t, "plan.json", testPlan), write(t, "secret", testSecret)
 	file := filepath.Join(dir, "allow.txt")
 	args := func(listen string) []string {
 		return []string{"serve", "--listen", listen, "--upstream", up.URL, "--plan", plan, "--secret-file", secret,

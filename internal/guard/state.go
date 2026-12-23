@@ -2,6 +2,7 @@ package guard
 
 import (
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -161,7 +162,19 @@ type tracked struct {
 	why     Reason
 	passed  [2]int
 	refused int
+	// steps are the kinds of trap it read, trail the alert that put it on
+	// the trail, if one did, and passedTrail the requests of passed[0] that
+	// came after that: see Trail.
+	steps       Trail
+	trail       Reason
+	passedTrail int
+	// usedBy are the other clients that sent a fake secret made for this
+	// one, the first maxUsedBy of them.
+	usedBy []string
 }
+
+// maxUsedBy is how many clients are kept for that.
+const maxUsedBy = 5
 
 // Reason is the alert that put a client at its level: enough to find its
 // line in the alert log, and to say in a word what it was.
@@ -222,13 +235,27 @@ func (t *tracker) raiseFor(client string, to Level, why Reason) (from, now Level
 	return from, now
 }
 
-// pass counts a request for the app that is passed on from a client at
-// level, which is above Normal.
-func (t *tracker) pass(client string, level Level) {
+// pass counts a request for the app that is passed on from a client that
+// stood at s, which is above Normal.
+func (t *tracker) pass(client string, s standing) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if e, ok := t.m[client]; ok && level > Normal {
-		e.passed[level-Suspect] = min(e.passed[level-Suspect]+1, 1<<30)
+	if e, ok := t.m[client]; ok && s.level > Normal {
+		e.passed[s.level-Suspect] = min(e.passed[s.level-Suspect]+1, 1<<30)
+		if s.trail && s.level == Suspect {
+			e.passedTrail = min(e.passedTrail+1, 1<<30)
+		}
+		t.m[client] = e
+	}
+}
+
+// used notes on a client above Normal that another one sent a fake secret
+// made for it. It raises neither.
+func (t *tracker) used(client, by string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, ok := t.m[client]; ok && t.current(client, t.now()) > Normal && len(e.usedBy) < maxUsedBy && !slices.Contains(e.usedBy, by) {
+		e.usedBy = append(slices.Clip(e.usedBy), by) // a list above handed out is not written to
 		t.m[client] = e
 	}
 }
@@ -247,8 +274,9 @@ func (t *tracker) refuse(client string) {
 // recall gives client the level a line of the alert log says it had at
 // at, as the raise that wrote the line did: for a table that has served
 // nothing yet, line by line in the order they were written. A level whose
-// ttl has run out since is not taken up.
-func (t *tracker) recall(client string, level Level, at time.Time, why Reason, rise bool) {
+// ttl has run out since is not taken up, nor one from before a release, and
+// then recall reports false.
+func (t *tracker) recall(client string, level Level, at time.Time, why Reason, rise bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -256,7 +284,7 @@ func (t *tracker) recall(client string, level Level, at time.Time, why Reason, r
 		at = now
 	}
 	if level == Normal || now.Sub(at) >= t.ttl || !at.After(t.released[client]) {
-		return
+		return false
 	}
 	e, ok := t.m[client]
 	if !ok || at.Sub(e.at) >= t.ttl { // none, or one that had run out by then
@@ -281,6 +309,7 @@ func (t *tracker) recall(client string, level Level, at time.Time, why Reason, r
 		e.at = at
 	}
 	t.m[client] = e
+	return true
 }
 
 // forget is a release read back from the log: the client is Normal, and
@@ -402,19 +431,31 @@ type Client struct {
 	// through all the same: an address the allow list names.
 	Blocked bool `json:"blocked"`
 	Allowed bool `json:"allowed,omitempty"`
+	// NotBlocked is why a client that the policy would block is not: see
+	// NotBlockedProxy and NotBlockedObserve.
+	NotBlocked string `json:"not_blocked,omitempty"`
 	// Reason is the alert that raised it to this level.
 	Reason *Reason `json:"reason,omitempty"`
+	// Trail is the alert that put it on the trail: it read a trap and went
+	// on to the next. Absent if it did not.
+	Trail *Reason `json:"trail,omitempty"`
+	// ValueUsedBy are other clients that sent a fake secret made for this
+	// one, five at most: often one attacker that changes its address.
+	ValueUsedBy []string `json:"value_used_by,omitempty"`
 	// FirstAlert is when it left normal. Since then the app answered
 	// Served of its requests. PassedAsSuspect and PassedAsConfirmed are
 	// its requests for the app that were passed on while it was at that
-	// level, which --block-suspects and --policy block would have refused,
-	// and Refused those that got the not-found answer instead. The counts
+	// level, which --block-from suspect and --policy block would have
+	// refused, PassedOnTrail those of PassedAsSuspect it sent once on the
+	// trail, which --block-from trail would have refused, and Refused those
+	// that got the not-found answer instead. The counts
 	// start again at a restart, and with a level that ran out or was
 	// released.
 	FirstAlert        time.Time `json:"first_alert"`
 	Served            int       `json:"served"`
 	PassedAsSuspect   int       `json:"passed_as_suspect"`
 	PassedAsConfirmed int       `json:"passed_as_confirmed"`
+	PassedOnTrail     int       `json:"passed_on_trail"`
 	Refused           int       `json:"refused"`
 }
 
@@ -427,10 +468,14 @@ func (t *tracker) above() []Client {
 	for c, e := range t.m {
 		if l := t.current(c, now); l > Normal {
 			one := Client{Addr: c, Level: l.String(), LastSignal: e.at.UTC(), Until: e.at.Add(t.ttl).UTC(),
-				FirstAlert: e.first.UTC(), Served: e.served, PassedAsSuspect: e.passed[0], PassedAsConfirmed: e.passed[1], Refused: e.refused}
+				FirstAlert: e.first.UTC(), Served: e.served, PassedAsSuspect: e.passed[0], PassedAsConfirmed: e.passed[1], PassedOnTrail: e.passedTrail, Refused: e.refused, ValueUsedBy: e.usedBy}
 			if e.why.Signal != "" {
 				why := e.why
 				one.Reason = &why
+			}
+			if e.trail.Signal != "" {
+				trail := e.trail
+				one.Trail = &trail
 			}
 			out = append(out, one)
 		}

@@ -136,7 +136,17 @@ a folder where one is already it stops and says so.
    ```
 
    `127.0.0.1:8080` is this machine alone, as behind a web server on the same
-   host; `:8080` listens on every interface. On a machine that is yours
+   host; `:8080` listens on every interface.
+
+   **Behind nginx or Caddy on the same machine, add
+   `--trusted-proxies 127.0.0.1`.** Every request then comes from the web
+   server's address, and this has `serve` read the visitor's own from the
+   `X-Forwarded-For` it sends. Without it every visitor looks like one client:
+   an alert does not say who it was, and `--policy block` can cut them all
+   off for what one of them did. [Deploying](deploy.md#behind-nginx) has the
+   web server's side.
+
+   On a machine that is yours
    alone, add `--admin 127.0.0.1:9091`, the listener that clears one client
    after a false alarm: it has no password.
 
@@ -153,9 +163,9 @@ To see a trap fire before clients do, `baitwire rehearse --upstream
 http://127.0.0.1:3000` plays the attacker against a throwaway copy.
 [Deploying](deploy.md) covers Docker, systemd, nginx, Caddy and CDNs.
 
-**Stacks:** Express, NestJS, Fastify, Flask, FastAPI, Django, Laravel, Go,
-Spring Boot, Rails and ASP.NET Core are recognised from their dependency
-files; `--stack generic` fits anything else, also Next.js, Nuxt and Remix. [Supported stacks](stacks.md)
+**Stacks:** Express, NestJS, Fastify, Next.js, Flask, FastAPI, Django, Laravel,
+Go, Spring Boot, Rails and ASP.NET Core are recognised from their dependency
+files; `--stack generic` fits anything else, also Nuxt and Remix. [Supported stacks](stacks.md)
 has what is read and served for each. You can
 [add traps of your own](traps.md#adding-your-own-traps) with `--add`.
 
