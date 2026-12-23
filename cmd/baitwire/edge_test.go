@@ -461,6 +461,9 @@ func TestServeAsASensorRefusesAnUpstreamThatIsTheEdge(t *testing.T) {
 				return l, err
 			}
 			t.Cleanup(func() { listen = net.Listen })
+			live := make(chan struct{})
+			upstreamAsked = func() { close(live) }
+			t.Cleanup(func() { upstreamAsked = func() {} })
 			said := &locked{}
 			log.SetOutput(said)
 			t.Cleanup(func() { log.SetOutput(os.Stderr) })
@@ -526,10 +529,14 @@ func TestServeAsASensorRefusesAnUpstreamThatIsTheEdge(t *testing.T) {
 				// the app. A client's request has the site's: what serve
 				// passes on for it comes back, once, and is answered 508
 				// in place of going round.
-				for i := 0; i < 500 && int(asked.Load()) < len(all); i++ { // until serve has asked for each path, and they went to the app
-					time.Sleep(10 * time.Millisecond)
+				select { // until serve has asked for each path, they went to the app, and it took that in
+				case <-live:
+				case <-time.After(20 * time.Second):
+					t.Fatal("serve did not finish asking its upstream")
 				}
-				time.Sleep(100 * time.Millisecond)
+				if int(asked.Load()) < len(all) {
+					t.Errorf("serve asked the app for %d paths, want %d", asked.Load(), len(all))
+				}
 				turns := turned.Load()
 				status, _ := get("/robots.txt")
 				if status != http.StatusLoopDetected {
