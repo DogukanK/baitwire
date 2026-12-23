@@ -3,11 +3,17 @@ package scan
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/DogukanK/baitwire/internal/canary"
+	"github.com/DogukanK/baitwire/internal/guard"
 )
 
 func TestInspectSpring(t *testing.T) {
@@ -51,7 +57,7 @@ func TestProposeFitsASpringProject(t *testing.T) {
 			Properties map[string]struct{ Value any }
 		}
 	}
-	if err := json.Unmarshal([]byte(env.Body), &shape); err != nil || len(shape.PropertySources) != 5 {
+	if err := json.Unmarshal([]byte(env.Body), &shape); err != nil || len(shape.PropertySources) != 7 {
 		t.Fatalf("/actuator/env is not the actuator's JSON: %v\n%s", err, env.Body)
 	}
 	if b := decoy(p, "/backup/application-prod.properties"); b == nil || !strings.Contains(b.Body, "\ndb.password={{hex DB_PASSWORD}}\n") {
@@ -295,5 +301,53 @@ func TestADeployedProfileGivesAURLsSchemeOnly(t *testing.T) {
 	}
 	if bytes.Contains(raw, []byte("acme.internal")) {
 		t.Errorf("a deployed profile's host is served:\n%s", raw)
+	}
+}
+
+// A value with a quote or a backslash in it leaves the served env JSON that
+// gives the value back: an example of the app's, which scan does not repeat
+// where it is no common word, and one the operator sets with --add.
+func TestAQuoteInAValueLeavesTheEnvJSON(t *testing.T) {
+	const value = `say "hi" to C:\new\shop & <all>`
+	dir := app(t, map[string]string{"pom.xml": springPom, "src/main/resources/application.properties": "shop.greeting=${SHOP_GREETING:" + value + "}\nshop.db=${DB_PASSWORD:a\"b}\n"})
+	set, _ := json.Marshal(map[string]any{"env_defaults": map[string]string{"SHOP_GREETING": value}})
+	for _, c := range []struct {
+		name  string
+		added [][]byte
+		want  any
+	}{{"the app's own", nil, nil}, {"the operator's", [][]byte{set}, value}} {
+		for _, major := range []int{2, 3, 4} {
+			p := inspectDir(t, dir)
+			if !slices.Contains(p.Env, Var{"SHOP_GREETING", value}) {
+				t.Fatalf("scan read %q", p.Env)
+			}
+			p.SpringBoot = major
+			raw, err := Propose(p, c.added...)
+			if err != nil {
+				t.Fatalf("%s, version %d: %v", c.name, major, err)
+			}
+			plan, err := guard.ParsePlan(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, _ := canary.New(bytes.Repeat([]byte{7}, 32))
+			w := httptest.NewRecorder()
+			guard.New(http.NotFoundHandler(), guard.Config{Plan: plan, Minter: m, Alerts: io.Discard}).ServeHTTP(w, httptest.NewRequest("GET", "/actuator/env", nil))
+			var env struct {
+				PropertySources []struct {
+					Properties map[string]struct{ Value any }
+				}
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || len(env.PropertySources) < 4 {
+				t.Fatalf("%s, version %d: %v\n%s", c.name, major, err, w.Body)
+			}
+			vars := env.PropertySources[3].Properties
+			if got := vars["SHOP_GREETING"].Value; got != c.want {
+				t.Errorf("%s, version %d: %q, want %q", c.name, major, got, c.want)
+			}
+			if pw, _ := vars["DB_PASSWORD"].Value.(string); len(pw) < 20 || strings.Contains(w.Body.String(), "{{") || strings.Contains(w.Body.String(), `\u00`) {
+				t.Errorf("%s, version %d: a placeholder left, or an escape Jackson does not write: %s", c.name, major, w.Body)
+			}
+		}
 	}
 }

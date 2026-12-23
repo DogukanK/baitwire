@@ -32,7 +32,8 @@ endpoint and the admin users, at the one or two names the stack's tools use:
 
 **No trap lists your app's routes.** An API document and Spring Boot's
 `/actuator/mappings` go to whoever asks, so scan writes into them only the
-locked traps and what every app of the framework has. What they do show is
+locked traps and what every app of the framework has, in the form of the
+Spring Boot version the app is on. What they do show is
 the prefix your API is under, such as `/api/v1`, as the locked traps stand there.
 
 Given the site's address with `--public-url`, a plan also has services on
@@ -274,6 +275,7 @@ entries are Go templates with `[[ ]]` delimiters, filled in by scan. An
 | `[[.Denied]]` | What the export says to a client without the token, where the app writes its own words |
 | `[[.API.Title]]`, `[[.API.Version]]`, `[[.API.Summary]]` | The OpenAPI document's words |
 | `[[.Actuator]]` | Spring Boot's actuator path, under the app's context path; `[[.APIDocs]]` is springdoc's document there |
+| `[[.Boot]]`, `[[.OwnActuator]]` | The Spring Boot version whose actuator the app has, 2, 3 or 4; its build lists the actuator |
 | `[[.StaticCharset]]` | How `express.static` names UTF-8: `UTF-8` up to Express 4, `utf-8` from Express 5 |
 | `[[.Nest]]` | The app is NestJS's, whose exceptions answer in its own shape |
 | `[[.MySQL]]` | A Rails app's MySQL adapter, `mysql2` or `trilogy`, or empty for PostgreSQL |
@@ -294,6 +296,7 @@ Functions:
 | `dotenv` | `[[dotenv .Value]]`: a value as an env file holds it, quoted when it has a space, a quote or a `#`: `APP_NAME="Acme Billing"` |
 | `py` | `[[py .Name .Value]]`: a setting as a Python settings module holds it, as `DEBUG = False` or `ALLOWED_HOSTS = ['shop.example']` |
 | `yaml` | `[[yaml .Value]]`: a value as a YAML config holds it: `port: 8080`, `debug: false`, the rest double-quoted |
+| `environ`, `property` | `[[environ .Name .Value]]`: an environment variable as the actuator's `env` shows it, for the app's Spring Boot; `[[property .Value "class path resource [application.properties] - 1:25"]]` is any other property with where it is from |
 | `size` | `[[size "/backup/config.json"]]`: the length that trap is served at, for a listing |
 | `autoindex` | `[[autoindex "config.json"]]`: the spaces nginx's autoindex puts after a file's name, before its date |
 
@@ -359,6 +362,7 @@ These are the fields of a trap in a profile and in the plan:
 | `headers` | Put on this trap's answers only, last. Names are matched in any case, but each may be written once. With `Last-Modified` and `Accept-Ranges` the trap answers ranges and `If-Modified-Since` as a file server does, and its `ETag` names that date where the app's style does. In a trap with fake secrets the date is each client's own, up to 12 days before this one, and so is a `page`'s date of it after its link, as `serve-index` and nginx's autoindex list it; such a trap answers a 304 only to its own `ETag` |
 | `page` | A page a handler writes whole, as `serve-index`'s listing: a `Content-Length`, but none of the app's file headers and no `ETag` |
 | `chunked` | Send the answer chunked however short, as nginx sends its autoindex. An empty answer still goes out with `Content-Length: 0` |
+| `length` | Send the answer with a `Content-Length` also where the app's JSON beside the trap goes out chunked, as Spring Boot 4 sends its actuator's `env`. Not with `chunked` or `streamed`. baitwire 0.2.0 and older refuse a plan with this field |
 | `streamed` | No `Content-Length` of its own, as a handler that writes as it goes: chunked above 2 KB |
 | `closed` | Makes the path a service that turns every key down: it answers every method with `status`, 400 to 499. A request with a key gets `body` and `rejected_headers`, one without `locked_body`, if set, and `locked_headers`. Which keys count: those `body` repeats, or else any `Authorization` or `X-Api-Key`. A hit by itself raises no level |
 | `guessed` | For a locked endpoint whose path an attacker may guess, as `/api/admin`: asking for it is a trap read, and no step on the trail |

@@ -338,9 +338,24 @@ and an internal folder are in many a real robots.txt. What it gives away:
 - with `--stack generic`, the backup's redirect and listing are nginx's own
   pages, whatever server the app's `Server` header names;
 - on Spring Boot, `/v3/api-docs` lists the export alone and not the app's
-  controllers. Where the actuator is in the build but the project sets no
-  exposure, `/actuator/env` answers though the app's own `/actuator` may
-  list only `health`.
+  controllers;
+- where a Spring Boot app has the actuator and the project sets no exposure,
+  the app's own `/actuator` lists only `health`, and `/actuator/env` and
+  `/actuator/mappings` answer though a real app would list them there. A client
+  that reads the index first can tell. It stays so on purpose: baitwire
+  changes no answer of the app, and Spring Boot Admin reads that index and then
+  polls every endpoint it lists. With the traps in it, a monitoring server
+  would ask for `/actuator/env` and be flagged or blocked;
+- `/actuator/env/{toMatch}` stands in the mappings, as a real app lists it, and
+  is no trap: `/actuator/env/PATH` gets the app's 404. On Spring Boot 2 so
+  does `/actuator/env/`, which a real one answers as `/actuator/env`;
+- the fake `env` holds fewer Java system properties than a real one, 6 of some 60;
+- Spring Boot 1 and 2.0 to 2.3 get the actuator of 2.7. Before 2.4 the `env`
+  names its property files `applicationConfig: [...]`, where the fake has
+  `Config resource '...'`, and the actuator of Spring Boot 1 was another one,
+  at other paths and with other answers;
+- where no build file says the app's Spring Boot version, the fake actuator is
+  version 3's. In front of an app on 4, its class names are then the old ones.
 
 ## What it needs from the deployment
 

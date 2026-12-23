@@ -35,6 +35,7 @@ type Project struct {
 	HasActuator bool            // the build lists Spring Boot's actuator, so the app serves /actuator and /actuator/health itself
 	HidesEnv    bool            // the settings name the actuator endpoints exposed, and env is not among them
 	HidesMaps   bool            // the same of the actuator's mappings
+	SpringBoot  int             // Spring Boot's major version as the build files say it, or 0 when none does
 	ContextPath string          // Spring's server.servlet.context-path, or Next.js's basePath: the app's routes, and Spring's actuator, are under it
 	KeyPair     bool            // the source names an algorithm that signs tokens with a key pair, as RS256
 	bare        map[string]bool // settings only the code names, and without a default
@@ -239,6 +240,8 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 		read = in.springConfig
 	case spring && (name == "pom.xml" || strings.HasPrefix(name, "build.gradle") || strings.HasSuffix(name, ".versions.toml")): // a module's build, or a version catalog
 		read = in.springBuild
+	case spring && (strings.HasPrefix(name, "settings.gradle") || name == "gradle.properties"): // where Gradle builds keep their plugins' versions
+		read = in.springVersion
 	case spring && (strings.HasPrefix(name, "Dockerfile") || ext == ".yml" || ext == ".yaml"): // how it is deployed: compose files, manifests
 		read = in.springExposure
 	case in.Stack == "dotnet-aspnet" && reAppSettings.MatchString(name):

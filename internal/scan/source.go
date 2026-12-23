@@ -104,7 +104,14 @@ func (in *inspection) source(path, text string) {
 		in.csSource(text)
 		return
 	case ext == ".java" || ext == ".kt":
+		had := len(in.annotated)
 		in.javaSource(text)
+		if n := len(in.annotated) - had; n > 0 {
+			if in.spring.routesIn == nil {
+				in.spring.routesIn = map[string]int{}
+			}
+			in.spring.routesIn[filepath.ToSlash(filepath.Dir(in.rel(path)))] += n
+		}
 		return
 	case in.Stack == "node-nextjs":
 		in.nextSource(path, text)

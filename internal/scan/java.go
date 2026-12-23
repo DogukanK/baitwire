@@ -36,10 +36,12 @@ var (
 
 // springApp is what Spring's settings say across their files.
 type springApp struct {
-	contextPath     string // server.servlet.context-path: every route is under it
-	rank            int    // how much the file that gave it counts
-	exposed, hidden bool   // whether any file exposes the actuator's env, and whether one names the exposure without it
-	mapped, noMaps  bool   // the same of its mappings
+	contextPath     string         // server.servlet.context-path: every route is under it
+	rank            int            // how much the file that gave it counts
+	exposed, hidden bool           // whether any file exposes the actuator's env, and whether one names the exposure without it
+	mapped, noMaps  bool           // the same of its mappings
+	builds          []*buildFile   // the build files, for Spring Boot's version: see springboot.go
+	routesIn        map[string]int // how many routes the controllers of each folder have
 }
 
 // springName names the project as settings.gradle or pom.xml does, and its
@@ -81,7 +83,8 @@ func (in *inspection) springConfig(path, text string) {
 	in.springExposure(path, text)
 }
 
-func (in *inspection) springBuild(_, text string) {
+func (in *inspection) springBuild(path, text string) {
+	in.springVersion(path, text)
 	in.HasActuator = in.HasActuator || reActuator.MatchString(text)
 	in.HasSpec = in.HasSpec || reSpringDoc.MatchString(text)
 }
@@ -129,6 +132,7 @@ func (in *inspection) resolveSpring() {
 	}
 	in.HidesEnv = in.spring.hidden && !in.spring.exposed
 	in.HidesMaps = in.spring.noMaps && !in.spring.mapped
+	in.SpringBoot = in.spring.bootMajor()
 	for _, r := range in.annotated {
 		in.route(path.Clean("/" + in.spring.contextPath + "/" + r))
 	}
