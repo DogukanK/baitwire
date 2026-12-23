@@ -225,6 +225,8 @@ A honeypot that is found gets attacked, so:
   candidate for a fake secret checked once, 64 tokens or payloads checked
   and 1 024 JSON objects parsed per request, 100 000 clients, and no
   regular expression run over a request's headers or body;
+- a share of the CPU for the search of bodies, a quarter by default, and an
+  end to a client that stops sending its body or taking its answer;
 - the admin listener only on loopback or a `unix:PATH` socket, refusing
   anything a browser sends;
 - the secret and the plan written mode 0600 and never written over: a plan

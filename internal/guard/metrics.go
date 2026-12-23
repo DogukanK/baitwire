@@ -36,11 +36,14 @@ type counts struct {
 	confirmed atomic.Int64    // clients raised to confirmed
 	alerts    [len(alertSignals) + 1]atomic.Int64
 	added     histogram
+	// unsearched are the bodies the search had no time for, or not for
+	// every way it reads one: see budget.
+	unsearched atomic.Int64
 }
 
 // alertSignals are the alert signals, in the order their counts are told; a
 // signal that is none of them is counted as "other".
-var alertSignals = [...]string{"trap_hit", "secret_reuse", "masked_secret", "foreign_secret", "stale_secret", "trap_unlocked", "released"}
+var alertSignals = [...]string{"trap_hit", "secret_reuse", "masked_secret", "foreign_secret", "stale_secret", "trap_unlocked", "body_unsearched", "released"}
 
 func (c *counts) alert(signal string) {
 	for i, s := range alertSignals {
@@ -139,12 +142,14 @@ type ProxyHealth struct {
 }
 
 // AppHealth says whether the app takes a connection, asked at most once a
-// second, and when it last answered a client's request.
+// second, when it last answered a client's request, and whether serve has
+// learned how it answers.
 type AppHealth struct {
 	Reachable  bool      `json:"reachable"`
 	Checked    time.Time `json:"checked"`
 	Error      string    `json:"error,omitempty"`
 	LastAnswer time.Time `json:"last_answer,omitzero"`
+	Learned    bool      `json:"learned"`
 }
 
 // HookHealth is how the webhook's deliveries went. Dropped lines found the
@@ -173,10 +178,14 @@ func (g *Guard) Health(ctx context.Context) Health {
 	if g.Upstream != nil {
 		app := g.probe.ask(ctx, g.Upstream)
 		app.LastAnswer = unixNano(g.n.answered.Load())
+		app.Learned = g.parity.Load() != nil
 		h.App = &app
 		if !app.Reachable {
 			h.Problems = append(h.Problems, fmt.Sprintf("the app takes no connection at %s: %s", hostPort(g.Upstream), app.Error))
 		}
+	}
+	if why := g.unlearned.Load(); why != nil {
+		h.Problems = append(h.Problems, "serve has not learned yet how the app answers, so the traps and a blocked client's not-found answer do not look like the app's; it goes on asking: "+*why)
 	}
 	if g.hook != nil {
 		k := g.hook.health()
@@ -298,6 +307,14 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	for i := range n.classes {
 		fmt.Fprintf(w, "baitwire_app_responses_total{code=\"%dxx\"} %d\n", i+2, n.classes[i].Load())
 	}
+	learned := 0
+	if g.parity.Load() != nil {
+		learned = 1
+	}
+	metric("baitwire_app_learned", "gauge", "Whether serve has learned how the app answers: until it is 1, the traps and a blocked client's not-found answer do not look like the app's.")
+	fmt.Fprintf(w, "baitwire_app_learned %d\n", learned)
+	metric("baitwire_bodies_unsearched_total", "counter", "Request bodies that were not searched for fake secrets, or not in every way, since --search-budget was used up. They went to the app as any other.")
+	fmt.Fprintf(w, "baitwire_bodies_unsearched_total %d\n", n.unsearched.Load())
 	metric("baitwire_alerts_total", "counter", "Alert lines written, by signal.")
 	for i, s := range alertSignals {
 		fmt.Fprintf(w, "baitwire_alerts_total{signal=%q} %d\n", s, n.alerts[i].Load())

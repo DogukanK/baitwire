@@ -20,8 +20,9 @@ import (
 	"github.com/DogukanK/baitwire/internal/canary"
 )
 
-// reuse raises one alert for the fake secrets found in a request.
-func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
+// reuse raises one alert for the fake secrets found in a request. cut says
+// that its body was not searched whole.
+func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit, cut bool) {
 	if len(seen) == 0 {
 		return
 	}
@@ -50,7 +51,7 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 	}
 	short = slices.DeleteFunc(short, func(id string) bool { return slices.Contains(own, id) }) // whole says more
 	if own != nil {
-		g.emit(r, Event{Client: client, Signal: "secret_reuse", Evidence: EvidenceSecret, Method: r.Method, Path: at, IDs: own}, Confirmed)
+		g.emit(r, Event{Client: client, Signal: "secret_reuse", Evidence: EvidenceSecret, Method: r.Method, Path: at, IDs: own, BodyUnsearched: cut}, Confirmed)
 	}
 	if len(short) > 0 {
 		// A page can send a browser here with a guess, and would need many:
@@ -67,17 +68,17 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 				forms = append(forms, form[id])
 			}
 		}
-		g.emit(r, Event{Client: client, Signal: "masked_secret", MaskForms: forms, Evidence: EvidenceMasked, Method: r.Method, Path: g.unshortened(client, at), IDs: short}, to)
+		g.emit(r, Event{Client: client, Signal: "masked_secret", MaskForms: forms, Evidence: EvidenceMasked, Method: r.Method, Path: g.unshortened(client, at), IDs: short, BodyUnsearched: cut}, to)
 	}
 	if foreign != nil {
 		readers := g.handed.readers(foreign, g.Now(), g.TTL)
 		for _, o := range readers {
 			g.state.used(o.Client, client)
 		}
-		g.emit(r, Event{Client: client, Signal: "foreign_secret", MadeFor: readers[:min(len(readers), maxReaders)], Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign}, suspectUnlessSent(r))
+		g.emit(r, Event{Client: client, Signal: "foreign_secret", MadeFor: readers[:min(len(readers), maxReaders)], Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign, BodyUnsearched: cut}, suspectUnlessSent(r))
 	}
 	if stale != nil {
-		g.emit(r, Event{Client: client, Signal: "stale_secret", Evidence: EvidenceStale, Method: r.Method, Path: at, IDs: stale}, Normal)
+		g.emit(r, Event{Client: client, Signal: "stale_secret", Evidence: EvidenceStale, Method: r.Method, Path: at, IDs: stale, BodyUnsearched: cut}, Normal)
 	}
 }
 
@@ -411,29 +412,24 @@ func fromAnotherSite(r *http.Request) bool {
 // otherwise run into it and hide it): as text, as the key of a signed
 // token, and as the key of a Laravel or Rails encrypted payload.
 func (g *Guard) find(client string, data []byte) []canary.Hit {
-	hits, guesses := g.search(client, data)
+	hits, guesses := g.read(client, data)
+	if dec := unescape(data); !bytes.Equal(dec, data) {
+		more, n := g.read(client, dec)
+		hits, guesses = append(hits, more...), max(guesses, n)
+	}
 	return g.settle(client, hits, guesses)
 }
 
-// search is find before the client is charged for the masks that told
-// nothing: it returns the hits and how many such masks data holds. The
-// decoded text holds the same masks as the text as sent, so they are
-// counted once, not once for each reading.
-func (g *Guard) search(client string, data []byte) ([]canary.Hit, int) {
+// read looks through data as it stands, before the client is charged for
+// the masks that told nothing: it returns the hits and how many such masks
+// data holds. The decoded text holds the same masks as the text as sent, so
+// whoever reads both counts them once, not once for each reading.
+func (g *Guard) read(client string, data []byte) ([]canary.Hit, int) {
 	hits := append(g.canaries(data), g.signed(client, data)...)
 	hits = append(hits, g.valueSigned(client, data)...)
 	hits = append(hits, g.sealed(client, data)...)
 	hits = append(hits, g.railsSealed(client, data)...)
 	masked, guesses := g.masks(client, data)
-	if dec := unescape(data); !bytes.Equal(dec, data) {
-		more, n := g.masks(client, dec)
-		masked, guesses = append(masked, more...), max(guesses, n)
-		hits = append(hits, g.canaries(dec)...)
-		hits = append(hits, g.signed(client, dec)...)
-		hits = append(hits, g.valueSigned(client, dec)...)
-		hits = append(hits, g.sealed(client, dec)...)
-		hits = append(hits, g.railsSealed(client, dec)...)
-	}
 	return append(hits, masked...), guesses
 }
 
@@ -570,26 +566,73 @@ func basicReadings(cred string) [][]byte {
 // inflated as an app that inflates it reads it. Most apps read it as sent,
 // so declaring an encoding hides nothing: not a stream that does not open,
 // ends early or is followed by more, nor text in a gzip header's name or
-// comment.
-func (g *Guard) findBody(client, encoding string, body []byte) []canary.Hit {
-	hits, guesses := g.searchBody(client, encoding, body)
-	return g.settle(client, hits, guesses)
+// comment. why says whether the time for searching bodies ran out first:
+// see budget.
+func (g *Guard) findBody(client, encoding string, body []byte) (hits []canary.Hit, why cut) {
+	hits, guesses, why := g.searchBody(client, encoding, body)
+	return g.settle(client, hits, guesses), why
 }
 
 // searchBody is findBody before the client is charged for its guesses.
 // The inflated body is another reading of the same bytes, so its masks are
 // counted once with theirs.
-func (g *Guard) searchBody(client, encoding string, body []byte) ([]canary.Hit, int) {
-	hits, guesses := g.search(client, body)
-	if dec := inflated(encoding, body); dec != nil {
-		more, n := g.search(client, dec)
+//
+// Time is set aside once for all the readings of a body of up to
+// smallBody. Where there is none it is still searched for a fake secret as
+// it stands, as sent and with its escapes decoded. Inflated, it may be longer, and is then read as a large one is:
+// each reading if there is time.
+func (g *Guard) searchBody(client, encoding string, body []byte) (hits []canary.Hit, guesses int, why cut) {
+	above := g.state.level(client) > Normal
+	read := func(data []byte) {
+		more, n := g.read(client, data)
 		hits, guesses = append(hits, more...), max(guesses, n)
 	}
-	if dec := softBroken(body); dec != nil {
-		more, n := g.search(client, dec)
-		hits, guesses = append(hits, more...), max(guesses, n)
+	// each reads data as it stands and with its escapes decoded, by way of read or paid.
+	each := func(data []byte, by func([]byte)) {
+		if len(data) == 0 {
+			return
+		}
+		by(data)
+		if dec := unescape(data); !bytes.Equal(dec, data) {
+			by(dec)
+		}
 	}
-	return hits, guesses
+	paid := func(data []byte) {
+		if why != notCut {
+			return
+		}
+		done, refused := g.search.take(client, above, false, len(data))
+		if why = refused; done != nil {
+			read(data)
+			done()
+		}
+	}
+	if len(body) <= smallBody {
+		done, refused := g.search.take(client, above, true, 4*len(body)) // as sent and without soft breaks, each decoded too
+		if done == nil {                                                 // the plain match alone, which costs too little to be worth skipping
+			each(body, func(data []byte) { hits = append(hits, g.canaries(data)...) })
+			return hits, 0, refused
+		}
+		each(body, read)
+		each(softBroken(body), read)
+		unpacked := inflated(encoding, body)
+		if len(unpacked) <= smallBody {
+			each(unpacked, read)
+		}
+		done()
+		if len(unpacked) > smallBody {
+			each(unpacked, paid)
+		}
+		return hits, guesses, why
+	}
+	each(body, paid)
+	if why == notCut { // nor is the next reading made
+		each(inflated(encoding, body), paid)
+	}
+	if why == notCut {
+		each(softBroken(body), paid)
+	}
+	return hits, guesses, why
 }
 
 // softBroken is a body read as quoted-printable, as a multipart part may be
@@ -768,6 +811,8 @@ type bodySearch struct {
 	done     int             // how far into the body it has searched
 	guesses  int             // masks that told nothing in the window held, charged already
 	raised   map[string]bool // ids raised for this request so far
+	cut      cut             // whether some of the body was not searched, or not in every way: see budget
+	told     bool            // an alert has said so
 }
 
 // watch puts a search of r's body in its way. seen is what the request's
@@ -796,10 +841,12 @@ func (s *bodySearch) run() {
 	}
 	// The window is searched whole each time it grows, so a guess in it is
 	// charged the first time it is seen and not again.
-	found, guesses := s.g.searchBody(s.client, encoding, body)
+	found, guesses, why := s.g.searchBody(s.client, encoding, body)
 	if n > len(body) { // a later window: other bytes, but for its overlap with the last
 		s.guesses = 0
+		why = max(why, s.cut)
 	}
+	s.cut = why // a longer copy that was searched whole makes up for a shorter one
 	charge := max(0, guesses-s.guesses)
 	s.guesses = max(s.guesses, guesses)
 	var more []canary.Hit
@@ -811,11 +858,29 @@ func (s *bodySearch) run() {
 	for _, h := range more {
 		s.raised[raisedAs(h)] = true
 	}
-	s.g.reuse(s.client, s.r, more)
+	s.g.reuse(s.client, s.r, more, s.cut != notCut)
+	s.told = s.told || s.cut != notCut && len(more) > 0
 }
 
-// end searches what came since the last run.
+// end searches what came since the last run. Where a body was not searched
+// whole, and no alert has said so, one names its client if that is above
+// normal, since the operator watches it, or if it had used up its own share
+// of the time, at any level, since it may have done so to hide the body.
+// So does one for any small body, which is seldom cut and is how a secret is
+// mostly sent. The level stays as it is: an upload of many files does the
+// same. No line is written for a large body of anybody else, which somebody
+// else's flood left out: the metric counts it.
 func (s *bodySearch) end() {
 	s.run()
+	s.mu.Lock()
+	if s.cut != notCut {
+		s.g.n.unsearched.Add(1)
+	}
+	tell, named := s.cut != notCut && !s.told, s.cut == cutShare || s.done <= smallBody
+	s.told = s.told || tell
+	s.mu.Unlock()
+	if tell && (named || s.g.state.level(s.client) > Normal) {
+		s.g.emit(s.r, Event{Client: s.client, Signal: "body_unsearched", Method: s.r.Method, Path: s.g.unshortened(s.client, s.g.masked(s.r.URL.Path)), BodyUnsearched: true}, Normal)
+	}
 	s.c.release()
 }

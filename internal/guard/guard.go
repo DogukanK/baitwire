@@ -55,7 +55,7 @@ type Event struct {
 	TS            time.Time `json:"ts"`
 	Client        string    `json:"client"`
 	ClientKeyType string    `json:"client_key_type"`    // "ip": many users can share one
-	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, released
+	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, body_unsearched, released
 	From          string    `json:"from"`               // the client's level before this event
 	Level         string    `json:"level"`              // and after it
 	Evidence      string    `json:"evidence,omitempty"` // what the alert rests on: see the Evidence constants
@@ -78,6 +78,10 @@ type Event struct {
 	IDs       []string `json:"ids,omitempty"`      // secrets handed out, or seen coming back
 	MoreIDs   int      `json:"more_ids,omitempty"` // ids past the first maxAlertIDs, counted, not listed
 	Skipped   int      `json:"skipped,omitempty"`  // alerts like this one left out since the last one written
+	// BodyUnsearched says that the search of request bodies had used up its
+	// time, so that this request's was not searched, or not in every way:
+	// it may hold more than IDs names.
+	BodyUnsearched bool `json:"body_unsearched,omitempty"`
 	// NoRenew is on the line of a signal that says nothing of the client
 	// itself, as a trap read a page may have sent, written for a client
 	// above normal: its level is not renewed by it, and --ttl counts on from
@@ -111,7 +115,7 @@ type Config struct {
 	Minter *canary.Minter
 	Alerts io.Writer
 	// Optional below.
-	Parity        *Parity       // the app's own answer shape, from Learn; without it only the plan's headers are used
+	Parity        *Parity       // the app's own answer shape, from Learn; without it only the plan's headers are used, until Learned is given one
 	Webhook       string        // URL that also receives each alert line, best effort
 	WebhookFormat string        // what the webhook is sent: FormatJSON (the default) or another of Formats
 	WebhookLevel  Level         // the webhook is sent the alerts of clients at this level or above; all if Normal
@@ -163,6 +167,10 @@ type Config struct {
 	// PreviousMinter makes the fake secrets of the deployment secret before
 	// this one: none is handed out, and those that were still count.
 	PreviousMinter *canary.Minter
+	// SearchBudget is how much time the search of request bodies may take,
+	// all together, in seconds for each second: 2 is two CPUs' worth. No
+	// limit if zero. A body it leaves out goes to the app as any other.
+	SearchBudget float64
 }
 
 const (
@@ -208,7 +216,11 @@ type Guard struct {
 	ending    context.Context // done once the server shuts down, which ends the holds
 	end       context.CancelFunc
 
-	room room // for the copies of bodies that are searched
+	room   room    // for the copies of bodies that are searched
+	search *budget // and for the time that takes
+
+	parity    atomic.Pointer[Parity] // Config's, or the one Learned was given: a request takes it once
+	unlearned atomic.Pointer[string] // why there is none yet, for Health; nil where nobody said
 
 	lostMu      sync.Mutex // for undelivered
 	lostEvery   time.Duration
@@ -245,6 +257,10 @@ func New(next http.Handler, c Config) *Guard {
 	g.ending, g.end = context.WithCancel(context.Background())
 	g.n.started = c.Now()
 	g.room.give(maxHeld)
+	g.search = newBudget(c.SearchBudget)
+	if c.Parity != nil {
+		g.parity.Store(c.Parity)
+	}
 	if c.Webhook != "" {
 		g.hook = webhookTo(c.Webhook, c.WebhookFormat)
 		g.hook.blocks = c.Block
@@ -287,6 +303,20 @@ func New(next http.Handler, c Config) *Guard {
 	return g
 }
 
+// Learned gives the guard the app's shape once it is known, while it
+// serves: every request from then on is answered with it.
+func (g *Guard) Learned(p *Parity) {
+	g.parity.Store(p)
+	g.unlearned.Store(nil)
+}
+
+// NotLearned notes that the app's shape is not known yet, and why: Health
+// names it as a problem until Learned is called.
+func (g *Guard) NotLearned(why error) {
+	s := why.Error()
+	g.unlearned.Store(&s)
+}
+
 func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	addr, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -294,6 +324,8 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	began := time.Now()
 	g.n.last.Store(began.UnixNano())
+	par := g.parity.Load() // once: an answer is made with one, or with none
+	w = par.cased(w, r)
 	if p, ok := proxy.UnlistedPeer(r); ok {
 		g.n.unlisted.Add(1)
 		g.unlisted.note(peerOf(r), p, g.state.level(keyOf(addr, g.IPv6Prefix)) == Normal, g.Now(), g.TTL)
@@ -317,7 +349,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	head := headText(r)
-	seen := g.find(client, head)
+	seen, unsearched := g.find(client, head), false
 	if d != nil {
 		if r.Method == http.MethodPost { // only the locked endpoint takes a body, and a slow one may not hold it open
 			http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -327,7 +359,13 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				limit = scanMax
 			}
 			body, _ := io.ReadAll(io.LimitReader(r.Body, int64(limit)))
-			seen = append(seen, g.findBody(client, r.Header.Get("Content-Encoding"), body)...)
+			var found []canary.Hit
+			var why cut
+			if found, why = g.findBody(client, r.Header.Get("Content-Encoding"), body); why != notCut {
+				unsearched = true
+				g.n.unsearched.Add(1)
+			}
+			seen = append(seen, found...)
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body)) // whole again, should the app answer it
 		} else if r.ContentLength != 0 {
 			// The app's paths pass a GET's body on, and it is read whole; Go's
@@ -339,15 +377,15 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rc.SetReadDeadline(time.Time{}) // a profile trap's hold must not end with it
 			}
 		}
-		g.reuse(client, r, seen)
-		g.serve(w, r, client, d, seen)
+		g.reuse(client, r, seen, unsearched)
+		g.serve(w, r, par, client, d, seen, unsearched)
 		return
 	}
 
 	// Secrets in the target and headers are raised before the app answers,
 	// which may take long (a stream) or fail (the client goes away). So the
 	// request that confirms a client is already blocked.
-	g.reuse(client, r, seen)
+	g.reuse(client, r, seen, false)
 	robots := read && r.URL.EscapedPath() == "/robots.txt" && len(g.Plan.RobotsDisallow) > 0
 	// The level decides here, once: what is passed on now is counted as
 	// passed, whatever the request's body or the app's answer makes of the
@@ -358,7 +396,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.n.blocked.Add(1)
 		g.state.refuse(client)
 		proxy.Mark(r, level.String(), true)
-		g.block(w, r, client, seen)
+		g.block(w, r, par, client, seen)
 		return
 	}
 	if level > Normal && !robots && !g.Sensor { // a sensor sees too little of a client to say what blocking would refuse
@@ -384,9 +422,9 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	count := func() { g.state.answered(client, Wrote(r.Method, fw.code)) }
 	switch {
 	case robots:
-		g.robots(fw, r, blocked)
+		g.robots(fw, r, par, blocked)
 	case upgrading(r.Header):
-		t := &tunnel{ResponseWriter: fw, g: g, client: client, r: r}
+		t := &tunnel{ResponseWriter: fw, g: g, par: par, client: client, r: r}
 		// The headers are the client's word: an app that upgrades nothing
 		// answers such a request as any other, and it counts as any other.
 		fw.counted = func() {
@@ -400,7 +438,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// An ordinary client's answer also shows how the app compresses.
 		to, learned := http.ResponseWriter(fw), func() string { return "" }
 		if level == Normal {
-			to, learned = g.Parity.learning(fw, r)
+			to, learned = par.learning(fw, r)
 		}
 		kind := ""
 		func() {
@@ -474,6 +512,7 @@ func (f *firstWrite) Unwrap() http.ResponseWriter { return f.ResponseWriter }
 type tunnel struct {
 	http.ResponseWriter
 	g       *Guard
+	par     *Parity
 	client  string
 	r       *http.Request
 	refused bool // answered as blocked: what the proxy writes after goes nowhere
@@ -498,7 +537,7 @@ func (t *tunnel) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 func (t *tunnel) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if t.g.blocked(t.client, peerOf(t.r)) { // blocked by another request while this one was on its way
 		t.refused = true // first: the answer is not the app's, and does not count as one
-		t.g.block(t.ResponseWriter, t.r, t.client, nil)
+		t.g.block(t.ResponseWriter, t.r, t.par, t.client, nil)
 		return nil, nil, errBlocked
 	}
 	conn, brw, err := http.NewResponseController(t.ResponseWriter).Hijack()
@@ -775,21 +814,21 @@ func (g *Guard) writeUndelivered(u Undelivered) {
 // would: a body cut short closes the connection where the app's does not.
 // One sent with Expect: 100-continue is left alone, as the app leaves it on
 // a path it does not have: reading it would send the 100 the app does not.
-func (g *Guard) block(w http.ResponseWriter, r *http.Request, client string, seen []canary.Hit) {
+func (g *Guard) block(w http.ResponseWriter, r *http.Request, par *Parity, client string, seen []canary.Hit) {
 	if r.Body != nil && r.Body != http.NoBody && !strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
 		s := g.watch(client, r, seen)
 		io.Copy(io.Discard, r.Body)
 		s.end()
 	}
 	status, body, ctype := http.StatusNotFound, []byte("404 page not found\n"), "text/plain; charset=utf-8"
-	if p := g.Parity; p != nil {
-		status, body, ctype = p.NotFoundStatus, p.notFound(r.Method, p.echoBase+r.URL.EscapedPath(), r.URL.RawQuery), p.NotFoundType
+	if par != nil {
+		status, body, ctype = par.NotFoundStatus, par.notFound(r.Method, par.echoBase+r.URL.EscapedPath(), r.URL.RawQuery), par.NotFoundType
 	}
 	g.Sleep(r.Context(), g.delay())
-	w, sent := g.Parity.squeezing(w, r) // compressed, if the app's own not-found answer comes so
+	w, sent := par.squeezing(w, r) // compressed, if the app's own not-found answer comes so
 	defer sent()
-	if g.Parity != nil {
-		g.Parity.notFoundHeader(w.Header(), body)
+	if par != nil {
+		par.notFoundHeader(w.Header(), body)
 	}
 	for k, v := range g.Plan.Headers {
 		w.Header().Set(k, v)

@@ -63,7 +63,7 @@ On a quiet day a proxy that works and one that does not look the same: no alerts
 {"status":"degraded","problems":["the last message to the webhook was not delivered: it answered 404 Not Found"],
  "version":"v0.1.0","started":"2026-12-18T06:50:00Z","uptime_seconds":11529,
  "proxy":{"requests":1204,"last_request":"2026-12-18T10:02:07Z"},
- "app":{"reachable":true,"checked":"2026-12-18T10:02:09Z","last_answer":"2026-12-18T10:02:07Z"},
+ "app":{"reachable":true,"checked":"2026-12-18T10:02:09Z","last_answer":"2026-12-18T10:02:07Z","learned":true},
  "webhook":{"last_delivery":"2026-12-18T09:15:44Z","last_failure":"2026-12-18T10:01:58Z","failing":true,
             "last_error":"it answered 404 Not Found","delivered":3,"failed":1,"dropped":0,"held":1},
  "logs":{"alerts":{"failing":false,"write_errors":0,"dropped":0},"access":{"failing":false,"write_errors":0,"dropped":0}}}
@@ -74,10 +74,13 @@ On a quiet day a proxy that works and one that does not look the same: no alerts
 | `status`, `problems` | `ok`, or `degraded` with what is wrong, a line each |
 | `proxy` | The requests it has seen, and when the last one came. That it answers at all is that the proxy is up: the admin listener and the proxy are one process |
 | `app.reachable` | Whether the app took a TCP connection at `--upstream`'s address, asked when the health is, and at most once a second. No request is made, so the app logs nothing. It does not say that the app answers well: `last_answer` is when the app last answered a client that is not in `--allow`, and the [metrics](#metrics) count its answers by status |
+| `app.learned` | Whether `serve` has [learned](commands.md#what-it-learns-at-start-up) how the app answers |
 | `webhook` | Absent without `--webhook`. `failing` is true when the last message was not delivered. `last_error` says why: what the webhook answered, or why it could not be reached, which names its host and never its path or query, where a chat webhook's token is; for mail it is the server's reply, at most 300 bytes of it. A message is `failed` when the webhook refused it or gave no answer, after the tries a confirmation gets; it is `dropped` when 256 were waiting already. `held` are the alerts among those that `serve` still has, to [send again](commands.md#webhook). Every alert is in the alert log either way |
 | `logs.alerts`, `logs.access` | How the writing of each log goes. `failing` is true when the last write failed, and `last_error` says why. `write_errors` counts the lines that could not be written; such an alert is in the process log. `dropped` counts the access-log lines that found the queue full; an alert is never dropped. `last_loss` is when a line was last lost, either way, and `stalled_seconds` how long a write has waited, from 5 s on |
 
 A [proxy that `--trusted-proxies` does not name](clients.md#a-proxy-that-is-not-named) is a problem too, since every visitor through it is one client. The line names its address and the flag to add. At most three addresses get a line, and one more counts the rest.
+
+An app that `serve` has not learned yet is a problem: the traps and a blocked client's not-found answer do not look like the app's until then. The line says why, as when the app takes no connection. `serve` [goes on asking](commands.md#what-it-learns-at-start-up), and the problem ends by itself once the app is learned. It stays for an app whose not-found answer is never the same twice, which [`baitwire check`](commands.md#check) reports as G4.
 
 The webhook is a problem while its last message was not delivered, and stops being one with the next that is: the next alert, the next [digest](logs.md#webhook-messages), or a test message, which [`baitwire webhook --test`](commands.md#webhook) sends at once. Whoever can read a trap can make it one: a flood of trap reads at a webhook that answers "too many requests" ends in a message that failed. So route nothing by this status, and restart nothing for it: [`--alive`](commands.md#health) is for that.
 
@@ -93,6 +96,8 @@ A log is a problem while its last write failed, while a write has waited for 5 s
 | `baitwire_unlisted_proxy_requests_total` | counter | Requests that came through a proxy that `--trusted-proxies` [seems to leave out](clients.md#a-proxy-that-is-not-named). They are in `baitwire_requests_total` too. It should stay at 0 |
 | `baitwire_app_requests_above_normal_total{level}` | counter | Requests for the app that were passed on from a client above normal, by its level then: `suspect` or `confirmed`. `--policy block` would have refused those of `confirmed`, and `--block-suspects` those of both: this is their dry run. What blocking does refuse is `handled="blocked"`, and not here |
 | `baitwire_app_responses_total{code}` | counter | The app's answers to the `app` requests, by class, `2xx` to `5xx`. A `502` is also what the proxy answers when the app gives none. The answers to `allowed` requests are not counted |
+| `baitwire_app_learned` | gauge | 1 once `serve` has learned how the app answers, 0 until then |
+| `baitwire_bodies_unsearched_total` | counter | Request bodies that were not searched for fake secrets, or not in every way, since the [search budget](commands.md#what-searching-costs) was used up. The app got them as any other |
 | `baitwire_alerts_total{signal}` | counter | Alert lines written, by [signal](signals.md#signals-and-levels); `other` counts a signal that is none of those |
 | `baitwire_confirmations_total` | counter | Clients raised to `confirmed` |
 | `baitwire_clients{level}` | gauge | Clients that are `suspect` and `confirmed` now |
@@ -103,4 +108,4 @@ A log is a problem while its last write failed, while a write has waited for 5 s
 | `baitwire_added_latency_seconds` | histogram | What the proxy spent on a forwarded request before the app got it: the search of its target and headers for fake secrets. It leaves out the copy of the body it searches while the app reads, and the connection to the app |
 | `baitwire_build_info{version}`, `baitwire_start_time_seconds` | gauge | The version that runs, and when it started |
 
-Prometheus scrapes addresses, not sockets: where it reads baitwire's counts, give `--admin` an address. That address is on loopback, so the scraper runs on the same machine, or in a container that shares baitwire's network (`network_mode: "service:baitwire"` in Compose, a sidecar in a pod), with `127.0.0.1:9091` as its target. What to alert on: `baitwire_webhook_messages_total{result="failed"}` rising, `baitwire_app_responses_total{code="5xx"}` rising, `baitwire_log_write_errors_total` or `baitwire_log_lines_dropped_total` rising, `baitwire_unlisted_proxy_requests_total` rising, and no scrape at all.
+Prometheus scrapes addresses, not sockets: where it reads baitwire's counts, give `--admin` an address. That address is on loopback, so the scraper runs on the same machine, or in a container that shares baitwire's network (`network_mode: "service:baitwire"` in Compose, a sidecar in a pod), with `127.0.0.1:9091` as its target. What to alert on: `baitwire_webhook_messages_total{result="failed"}` rising, `baitwire_app_responses_total{code="5xx"}` rising, `baitwire_log_write_errors_total` or `baitwire_log_lines_dropped_total` rising, `baitwire_unlisted_proxy_requests_total` rising, `baitwire_bodies_unsearched_total` rising, `baitwire_app_learned` at 0 for more than a few minutes, and no scrape at all.
