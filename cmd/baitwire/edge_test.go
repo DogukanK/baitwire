@@ -1078,6 +1078,7 @@ func TestAgainstNamesTheRoutesNoTrapAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	whole := raw
 	var at string
 	plan.Decoys = slices.DeleteFunc(plan.Decoys, func(d guard.Decoy) bool {
 		if d.Route {
@@ -1094,6 +1095,15 @@ func TestAgainstNamesTheRoutesNoTrapAnswers(t *testing.T) {
 	}
 	var out strings.Builder
 	if err := compare(&out, p, file, nil); err != nil || at == "" || !strings.Contains(out.String(), "\nmissing  "+at+": ") || !strings.Contains(out.String(), "\nbehind: ") {
+		t.Errorf("%v, for %q:\n%s", err, at, &out)
+	}
+	// One that scan cannot judge any more is not called current either.
+	p.Unseen = true
+	if err := os.WriteFile(file, whole, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := compare(&out, p, file, nil); err != nil || !strings.Contains(out.String(), "\nunsure   "+at+"/*: ") || !strings.Contains(out.String(), "\nbehind: scan cannot tell") {
 		t.Errorf("%v, for %q:\n%s", err, at, &out)
 	}
 }

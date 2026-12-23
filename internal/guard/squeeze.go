@@ -416,9 +416,10 @@ type squeezer struct {
 	r       *http.Request
 	status  int
 	body    bytes.Buffer
-	flushed bool   // the headers were sent before the body, to have it go out chunked
-	size    int    // of the body a HEAD's answer does not write, where no Content-Length says it
-	coding  string // gzip, br or zstd: what the app would send this client
+	flushed bool      // the headers were sent before the body, to have it go out chunked
+	size    int       // of the body a HEAD's answer does not write, where no Content-Length says it
+	coding  string    // gzip, br or zstd: what the app would send this client
+	as      *squeezed // how the app compressed this very answer, where that is known: its ETag has the ending already
 }
 
 // sized tells the size of an answer's body before it is written, for a
@@ -719,7 +720,10 @@ func (s *squeezer) send() {
 	if n, err := strconv.Atoi(h.Get("Content-Length")); err == nil {
 		size, lengthSet = n, true
 	}
-	z := s.fits(s.status, size, lengthSet)
+	z := s.as
+	if z == nil {
+		z = s.fits(s.status, size, lengthSet)
+	}
 	if z == nil {
 		w.WriteHeader(s.status)
 		if s.flushed {
@@ -750,6 +754,7 @@ func (s *squeezer) send() {
 		h["Vary"] = z.vary
 	}
 	switch tag := h.Get("Etag"); {
+	case s.as != nil:
 	case z.dropsETag:
 		h.Del("Etag")
 	case z.weakens && tag != "" && !strings.HasPrefix(tag, "W/"):

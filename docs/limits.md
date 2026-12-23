@@ -226,8 +226,10 @@ client that compares closely can still tell:
   `/actuator/mappings` does not name the routes your app has, and a client
   that knows some of them can tell. That is on purpose: with them, the trap
   would hand every attacker the app's real map. The API document names the
-  locked traps alone. The few routes the mappings make up answer 401, also
-  to a client signed in to your app, which no route of yours may do. Where
+  locked traps alone. The few routes the mappings make up, in the export
+  endpoint's own folder, answer 401 also to a client signed in to your app.
+  An app that has routes there, under those names, and in a form scan does not
+  read would lose them: `baitwire check` asks the running app. Where
   your app refuses made-up paths itself, they give its answer to a GET, also
   to a POST, PUT or DELETE, which your app may refuse in other words, as with
   Spring's 403 for a missing CSRF token.

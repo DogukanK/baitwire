@@ -25,6 +25,7 @@ type Drift struct {
 	Settings []string // settings the app reads that no trap file names, where every new scan's would
 	Unset    []string // ids of the traps every scan would set now and the plan has not
 	Missing  []string // paths the plan's mappings name and no trap answers, as in a plan of an earlier version
+	Unsure   []string // the plan's made-up routes, where scan no longer reads all of the app's: it cannot tell that they cover none
 	Unlisted []string // robots.txt entries every scan would write now and the plan has not, each as the names it may have
 	Moved    []Taken  // the locked endpoint, where the app's API is under another prefix now
 	Own      []string // ids of the plan's traps that are not the profile's: compared for routes alone
@@ -234,6 +235,9 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 		}
 	}
 	for _, dc := range plan.Decoys {
+		if dc.Route && p.halfRead() {
+			d.Unsure = append(d.Unsure, dc.Path)
+		}
 		ctx, ok := strings.CutSuffix(dc.Path, "/actuator/mappings")
 		if !ok {
 			continue

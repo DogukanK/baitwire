@@ -44,8 +44,11 @@ type (
 type handler struct{ method, route string }
 
 // besides are what the made-up routes of the mappings are for.
-var besides = []string{"activity", "attachments", "bookmarks", "comments", "contacts", "documents", "feedback", "messages", "notes",
-	"notifications", "preferences", "reminders", "reports", "subscriptions", "surveys", "tags", "tickets", "uploads"}
+// They are a back office's own words, and stand in the locked endpoint's
+// folder: a trap at a word of a public API's, such as comments, would answer
+// in the place of a controller that scan did not read.
+var besides = []string{"audit", "backfills", "cache", "dead-letters", "flags", "jobs", "maintenance", "migrations",
+	"quotas", "rate-limits", "reconciliations", "reindex", "retention", "snapshots", "sync-runs", "webhook-replays"}
 
 // madeID is the id of the trap that answers a made-up resource, less its name.
 const madeID = "mapped-"
@@ -60,19 +63,21 @@ func (w *proposal) apiFolder() string {
 	return w.prefix
 }
 
-// placeMade makes up the routes of a few resources under the API, drawn once
-// per plan. None has a word that a route or a mount of the app has: the
+// placeMade makes up the routes of a few resources beside the locked
+// endpoint, in the back-office folder it was put in, drawn once per plan:
+// an internal API where all of it wants the token the export does. None has a word that a route or a mount of the app has: the
 // listing goes to whoever asks, and tells nothing of the app's own routes.
 // Each resource's folder is one where nothing of the app may answer and no
 // other trap is, for closeMade puts a trap there. So there are none where
-// scan has not read all of the app's routes: such a trap would take one from
-// the app's users.
+// scan has not read all of the app's routes, nor where the locked endpoint
+// has no folder of its own: such a trap would take a route from the app's
+// users.
 func (w *proposal) placeMade() {
-	if w.p.Unseen || w.p.Partial || len(w.p.Unread) > 0 || len(w.p.Routes) == 0 ||
+	api := w.d.EndpointDir
+	if w.p.halfRead() || w.clash != "" || api == "/" || within(w.prefix, api) || within(w.mount, api) ||
 		!slices.ContainsFunc(w.prof.Decoys, func(x trap) bool { return strings.Contains(x.Body, "[[mappings]]") }) {
 		return
 	}
-	api := w.apiFolder()
 	var others []string // where the profile's traps are
 	for _, x := range w.prof.Decoys {
 		if at, err := w.render(x.Path); err == nil { // else traps says so
@@ -116,6 +121,13 @@ func (w *proposal) madeClash(folder string) string {
 	return ""
 }
 
+// halfRead says that the app may have routes scan did not read, or that scan
+// read none at all, less those it adds itself for an actuator.
+func (p *Project) halfRead() bool {
+	return p.Unseen || p.Partial || len(p.Unread) > 0 ||
+		!slices.ContainsFunc(p.Routes, func(r string) bool { return !strings.HasPrefix(r, p.ContextPath+"/actuator/") })
+}
+
 // closeMade puts a closed trap at each made-up resource that a trap of the
 // plan names: a route the mappings list and the app's 404 answers would give
 // the listing away. It refuses as the locked endpoint does.
@@ -146,8 +158,8 @@ func (w *proposal) closeMade(plan *guard.Plan) {
 }
 
 // mappings is what the actuator lists of the dispatcher servlet: the locked
-// traps, made-up routes beside them that closed traps answer, and what every Spring Boot app has. No
-// route of the app's own is in it: an attacker would have the app's real
+// traps, made-up routes beside them that closed traps answer, and what every
+// Spring Boot app has. No route of the app's own is in it: an attacker would have the app's real
 // map from it. The controllers' names are made up from the routes.
 func (w *proposal) mappings() (string, error) {
 	below := func(p string) string { return strings.TrimPrefix(p, w.d.Context) } // a pattern has no context path

@@ -33,9 +33,10 @@ endpoint and the admin users, at the one or two names the stack's tools use:
 **No trap lists your app's routes.** An API document and Spring Boot's
 `/actuator/mappings` go to whoever asks, so scan writes into them only the
 locked traps, routes it makes up, and what every app of the framework has.
-A made-up route has no word that a route of yours has, and is a trap too:
-whatever is sent to it, it answers the export endpoint's 401, so no route
-the mappings list gives your app's 404. A request there by itself raises no
+The made-up routes stand beside the export endpoint, as
+`/api/v1/internal/jobs`. None has a word that a route of yours has, and each
+is a trap too: whatever is sent to it, it answers the export endpoint's 401,
+so no route the mappings list gives your app's 404. A request there by itself raises no
 level; a fake key in it confirms its owner. What the listings do
 show is the prefix your API is under, such as `/api/v1`, as the locked traps
 stand there.

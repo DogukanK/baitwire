@@ -265,6 +265,7 @@ conflict: 4 of the plan's paths are where the app answers now. Take them out of 
 | `setting` | The app reads a setting that no trap file names, and every new scan's would: the trap files look older than the app |
 | `unset` | A trap, by its id, that every scan would set now and the plan has not: you took it out, the app no longer answers there, or this version's profile has more |
 | `missing` | A path that the plan's `/actuator/mappings` names and no trap answers, so it gives your app's 404: the plan is of a version that did not trap the routes it made up |
+| `unsure` | A made-up route's trap, which answers a whole folder, where scan can no longer read all of your app's routes: `baitwire check` asks the running app |
 | `unlisted` | A `robots.txt` entry that every scan would write now and the plan has not, with the names a scan may give it |
 | `moved` | The locked endpoint stands under one prefix, and the app's API is under another now, where a scan would put it |
 
@@ -273,7 +274,7 @@ Its last line is its verdict, and its exit status says the same:
 | Last line | Status | Meaning |
 |---|---|---|
 | `current: …` | 0 | Nothing of the above |
-| `behind: …` | 0 | Nothing is in the app's way, and a new scan would hold more: `setting`, `unset`, `missing`, `unlisted` and `moved` lines |
+| `behind: …` | 0 | Nothing was found in the app's way, and a new scan would hold more (`setting`, `unset`, `missing`, `unlisted` and `moved` lines) or cannot tell (`unsure`) |
 | `conflict: …` | 1 | `taken` or `robots` lines, one alone too: the plan must not be served to this app as it is |
 
 A file that cannot be read, is no plan or holds no trap ends it with status 2 and no verdict, as any error does.

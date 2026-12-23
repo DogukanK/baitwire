@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -403,19 +404,15 @@ func TestAClosedTrapKeepsWhatItIsSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var zipped bytes.Buffer
-	zw := gzip.NewWriter(&zipped)
-	io.WriteString(zw, `{"error":"the app's own"}`)
-	zw.Close()
 	for name, c := range map[string]struct {
 		path, body, coding string
 		status             int
 	}{
-		"a gzipped 401 beside a route":     {"/api/notes/42", zipped.String(), "gzip", 401},
-		"a gzipped 403 beside a route":     {"/api/notes", zipped.String(), "gzip", 403},
-		"a 503 too long beside a route":    {"/api/notes/42", strings.Repeat("x", maxRobots+1), "", 503},
-		"a 503 too long beside a service":  {"/svc/llm/v1/models", strings.Repeat("x", maxRobots+1), "", 503},
-		"a gzipped 429 beside the service": {"/svc/llm", zipped.String(), "gzip", 429},
+		"a 401 in a coding of another kind": {"/api/notes/42", "not to be read", "br", 401},
+		"a 403 that is no gzip after all":   {"/api/notes", "0123456789 not gzip", "gzip", 403},
+		"a 401 too long once inflated":      {"/api/notes/42", gzipped(strings.Repeat("x", maxRobots+1)), "gzip", 401},
+		"a 503 too long beside a route":     {"/api/notes/42", strings.Repeat("x", maxRobots+1), "", 503},
+		"a 503 too long beside a service":   {"/svc/llm/v1/models", strings.Repeat("x", maxRobots+1), "", 503},
 	} {
 		var seen []string
 		g, _, _, _ := setupWith(t, func(cfg *Config) { cfg.Plan = p })
@@ -456,6 +453,74 @@ func TestARouteKeepsTheLocksHeaders(t *testing.T) {
 		}
 		if got, want := ask("/api/notes"), ask("/api/internal/export"); !reflect.DeepEqual(got, want) || got.Get("Cache-Control") != "no-store" || got.Get("Www-Authenticate") == "" {
 			t.Errorf("the route sends %v, the lock %v", got, want)
+		}
+	}
+}
+
+// Where the app compresses its refusals, the one a route trap passes on is
+// the app's: the same status, text, coding and headers as at a path the app
+// does not have, for a client that takes gzip and for one that does not.
+func TestARoutePassesACompressedRefusalOn(t *testing.T) {
+	const plan = `{"decoys":[{"id":"mapped-notes","path":"/api/notes/*","closed":true,"route":true,"status":401,"content_type":"","body":"","locked_headers":{"WWW-Authenticate":"Bearer"}}]}`
+	textOf := func(f fetched) string { // a HEAD's has none, whatever its headers say
+		if len(f.raw) == 0 {
+			return ""
+		}
+		return f.text(t)
+	}
+	for _, length := range []bool{false, true} {
+		var sent []string
+		app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Cookie") != "" {
+				sent = append(sent, r.Method+" "+r.URL.Path)
+			}
+			body := []byte(`{"status":401,"error":"Unauthorized","path":"` + r.URL.Path + `"}`)
+			h := w.Header()
+			h.Set("Content-Type", "application/json")
+			h.Set("Vary", "Accept-Encoding")
+			h.Set("Www-Authenticate", `Basic realm="app"`)
+			if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+				h.Set("Content-Encoding", "gzip")
+				var b bytes.Buffer
+				zw := gzip.NewWriter(&b)
+				zw.OS = 3
+				zw.Write(body)
+				zw.Close()
+				body = b.Bytes()
+			}
+			if length {
+				h.Set("Content-Length", strconv.Itoa(len(body)))
+			}
+			w.WriteHeader(401)
+			if !length {
+				w.(http.Flusher).Flush()
+			}
+			if r.Method != http.MethodHead {
+				w.Write(body)
+			}
+		})
+		front, _ := squeezedFrontOf(t, app, nil, plan)
+		for _, method := range []string{"GET", "HEAD", "DELETE"} {
+			for _, offer := range []string{"", "gzip", "gzip, deflate, br", "br"} {
+				hdr := []string{"Cookie", "session=1"}
+				if offer != "" {
+					hdr = append(hdr, "Accept-Encoding", offer)
+				}
+				got, own := fetchAs(t, method, front.URL+"/api/notes/1234", hdr...), fetchAs(t, method, front.URL+"/api/other/1234", hdr...)
+				if got.StatusCode != own.StatusCode || strings.ReplaceAll(textOf(got), "notes", "other") != textOf(own) || got.ContentLength != own.ContentLength {
+					t.Errorf("length %v, %s offering %q: %d %q (%d), the app's %d %q (%d)", length, method, offer, got.StatusCode, got.raw, got.ContentLength, own.StatusCode, own.raw, own.ContentLength)
+				}
+				got.Header.Del("Date")
+				own.Header.Del("Date")
+				if !reflect.DeepEqual(got.Header, own.Header) || len(own.raw) > 10 && !bytes.Equal(got.raw[:10], own.raw[:10]) {
+					t.Errorf("length %v, %s offering %q: %v, the app's %v", length, method, offer, got.Header, own.Header)
+				}
+			}
+		}
+		for _, s := range sent {
+			if strings.HasPrefix(s, "DELETE /api/notes") || strings.HasSuffix(s, "/api/notes/1234") {
+				t.Errorf("the app was asked for %s", s)
+			}
 		}
 	}
 }
