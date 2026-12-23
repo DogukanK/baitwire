@@ -101,7 +101,7 @@ func TestReportPageTellsAVisit(t *testing.T) {
 		"POST /api/checkins201", "118GET /api/teams/*/day/*200", "Refused: 14 with 404.",
 		"--policy block would have refused 120 requests",
 		// 16 as a suspect, 2 of them for robots.txt, which blocking lets through.
-		"--block-suspects would have refused 14 requests", "Counted from the times of its alerts",
+		"--block-from suspect would have refused 14 requests", "Counted from the times of its alerts",
 	)
 	for _, once := range []string{`<section class="band normal">`, `<section class="band suspect">`, `<section class="band confirmed">`} {
 		if n := strings.Count(piped.String(), once); n != 1 {
@@ -217,7 +217,7 @@ func TestReportPageCountsAndBlocking(t *testing.T) {
 	holds(t, "the page", text, "1 confirmed 1 suspect 1 released, back to normal 2 normal, no alert",
 		"203.0.113.2 used the fake secret from /.env 10 s after reading it.",
 		"203.0.113.1 read 1 trap and sent no fake secret back.",
-		"Blocking refused 1 of its requests.", "--policy block would have refused 1 request,", "--block-suspects would have refused 1 request,",
+		"Blocking refused 1 of its requests.", "--policy block would have refused 1 request,", "--block-from suspect would have refused 1 request,",
 		"1 of those got baitwire's not-found answer", "All clients together")
 	lacks(t, "the page", text, "Counted from the times", "203.0.113.3")
 	if n := strings.Count(page, `<article`); n != 2 {

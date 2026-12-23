@@ -357,9 +357,9 @@ and an internal folder are in many a real robots.txt. What it gives away:
   cause a failure and send everybody's requests around baitwire. A fake
   secret read before still confirms its sender afterwards. Where an
   unwatched site is worse than no site, have it stop instead.
-- **HTTPS,** for `--block-suspects`: on a plain-HTTP site no browser says
+- **HTTPS,** for `--block-from trail` and `suspect`: on a plain-HTTP site no browser says
   whether a page sent it, so a page could get its visitors blocked.
-- **A look at the app's service worker,** for `--block-suspects`. One that
+- **A look at the app's service worker,** for the same two. One that
   fetches again what a page asked for, by its URL or with options of its
   own, can make an image or a link look like a script's own request. A page
   that points at a trap could then get its visitors blocked.

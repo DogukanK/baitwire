@@ -109,6 +109,9 @@ func TestServeRefusesFlagsItWouldMisread(t *testing.T) {
 	}{
 		{set: []string{"--policy", "deny"}, want: "--policy"},
 		{set: []string{"--block-suspects"}, want: "--block-suspects"},
+		{set: []string{"--block-from", "first"}, want: "--block-from is confirmed, trail or suspect"},
+		{set: []string{"--block-from", "trail", "--policy", "observe"}, want: "--policy observe blocks nobody"},
+		{set: []string{"--block-from", "trail", "--block-suspects"}, want: "--block-suspects is --block-from suspect"},
 		{set: []string{"--webhook", "https:///alerts"}, want: "--webhook"},
 		{set: []string{"--webhook", "https://hooks.example/a", "--webhook-format", "teams"}, want: "--webhook-format"},
 		{set: []string{"--webhook-format", "slack"}, want: "--webhook-format needs --webhook"},
@@ -1458,7 +1461,7 @@ func TestClientsListsWhyAndReleases(t *testing.T) {
 			"sent back a fake secret of its own (alert " + id[1] + ")",
 			" UTC, in 1h\n",
 			"2 clients above normal, ",
-			"Not blocked: 2 requests of 2 clients were passed on while they were suspect. With --block-suspects those get the not-found answer too.",
+			"Not blocked: 2 requests of 2 clients were passed on while they were suspect. With --block-from suspect those get the not-found answer too.",
 		}
 		if block {
 			want = append(want, "203.0.113.24  confirmed  blocked, 3 requests refused", "2 clients above normal, 1 blocked.")

@@ -5,6 +5,7 @@ package check
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -83,7 +84,41 @@ func ask(ctx context.Context, c *http.Client, base *url.URL, method, path, accep
 // happens in ParsePlan.
 func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client) ([]Finding, error) {
 	var out []Finding
-	probe := func(gate, what, method, p string) error {
+	// against asks the app for p and for sib, a made-up path like it, and
+	// says how it answered p if it answers that itself.
+	against := func(method, p, query, sib string) (own *answer, err error) {
+		a, err := ask(ctx, c, upstream, method, p+query, "identity")
+		if err != nil {
+			return nil, err
+		}
+		b, err := ask(ctx, c, upstream, method, sib+query, "identity")
+		if err != nil {
+			return nil, err
+		}
+		without := func(body []byte, p string) []byte { // the path, with or without the query or the slashes at its ends or with its slashes written &#47; as Tomcat's, as the answer repeats it, and the digits of a timestamp in it, as Spring's
+			for _, s := range []string{p + query, p, strings.Trim(p, "/"), strings.ReplaceAll(p, "/", "&#47;")} {
+				body = bytes.ReplaceAll(body, []byte(s), nil)
+			}
+			return reDigits.ReplaceAll(body, []byte("0"))
+		}
+		differs := a.status != b.status || !bytes.Equal(without(a.body, p), without(b.body, sib))
+		if differs && a.status == b.status {
+			// A not-found page with a nonce or a request id differs from
+			// itself: when a second made-up path differs from the first as
+			// well, only the status can tell the app's own path apart.
+			sib2 := strings.Replace(sib, "xxxxxx", "xxxxxz", 1)
+			c2, err := ask(ctx, c, upstream, method, sib2+query, "identity")
+			if err != nil {
+				return nil, err
+			}
+			differs = c2.status != b.status || bytes.Equal(without(c2.body, sib2), without(b.body, sib))
+		}
+		if !differs {
+			return nil, nil
+		}
+		return &a, nil
+	}
+	probe := func(gate, what, method, name, p string) error { // name is p as the plan writes it
 		p, query, _ := strings.Cut(p, "?") // a trap for one query: its sibling is asked the same query
 		dir, slash := path.Dir(strings.TrimSuffix(p, "/")), ""
 		if strings.HasSuffix(p, "/") {
@@ -100,54 +135,62 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 		if query != "" {
 			query = "?" + query
 		}
-		a, err := ask(ctx, c, upstream, method, p+query, "identity")
+		a, err := against(method, p, query, sib)
 		if err != nil {
 			return err
 		}
-		b, err := ask(ctx, c, upstream, method, sib+query, "identity")
-		if err != nil {
-			return err
-		}
-		without := func(body []byte, p string) []byte { // the path, with or without the query or the slashes at its ends or with its slashes written &#47; as Tomcat's, as the answer repeats it, and the digits of a timestamp in it, as Spring's
-			for _, s := range []string{p + query, p, strings.Trim(p, "/"), strings.ReplaceAll(p, "/", "&#47;")} {
-				body = bytes.ReplaceAll(body, []byte(s), nil)
-			}
-			return reDigits.ReplaceAll(body, []byte("0"))
-		}
-		differs := a.status != b.status || !bytes.Equal(without(a.body, p), without(b.body, sib))
-		if differs && a.status == b.status {
-			// A not-found page with a nonce or a request id differs from
-			// itself: when a second made-up path differs from the first as
-			// well, only the status can tell the app's own path apart.
-			sib2 := strings.Replace(sib, "xxxxxx", "xxxxxz", 1)
-			c2, err := ask(ctx, c, upstream, method, sib2+query, "identity")
-			if err != nil {
-				return err
-			}
-			differs = c2.status != b.status || bytes.Equal(without(c2.body, sib2), without(b.body, sib))
-		}
-		if differs {
+		if a != nil {
 			if method != http.MethodGet {
 				what = method + " to " + what
 			}
-			out = append(out, Finding{gate, fmt.Sprintf("%s %s: the app answers it itself (%d, %d bytes), not as it answers paths that do not exist", what, p+query, a.status, len(a.body))})
+			out = append(out, Finding{gate, fmt.Sprintf("%s %s: the app answers it itself (%d, %d bytes), not as it answers paths that do not exist", what, name, a.status, len(a.body))})
 		}
 		return nil
 	}
-	for _, d := range p.Decoys {
-		if err := probe("G2", "trap", http.MethodGet, d.Path); err != nil {
+	// alone looks for what the app has at the folder that a value in a trap's
+	// path stands in, and below it: an Ingress sends baitwire that folder
+	// whole, past the rules the site has for it. It is held against a made-up
+	// folder, since a route for any name in it answers every name alike.
+	alone := func(d guard.Decoy, at string) error {
+		before, _, ok := strings.Cut(d.Path, "/{")
+		if !ok {
+			return nil
+		}
+		value, _, _ := strings.Cut(strings.TrimPrefix(at, before+"/"), "/")
+		sib := path.Join(path.Dir(before), "xxxxxx"+fmt.Sprint(time.Now().UnixNano()%1e6))
+		for _, rest := range []string{"", "/", "/" + value, "/" + value + "/", "/" + value + "/wwwwww"} {
+			a, err := against(http.MethodGet, before+rest, "", sib+rest)
+			if err != nil {
+				return err
+			}
+			if a != nil {
+				out = append(out, Finding{"G2", fmt.Sprintf("trap %s: the app answers %s itself (%d, %d bytes), and the folder %s must be the trap's alone", d.Path, before+rest, a.status, len(a.body), before)})
+				return nil
+			}
+		}
+		return nil
+	}
+	for i := range p.Decoys {
+		d := p.Decoys[i]
+		at := d.Sample()
+		if err := probe("G2", "trap", http.MethodGet, d.Path, at); err != nil {
 			return nil, err
 		}
 		// serve answers a POST on a locked endpoint too, where Express, Fastify,
 		// gin and Rails answer GET on a POST-only route with their plain 404.
 		if d.Requires != "" && !named(out, "G2", d.Path) {
-			if err := probe("G2", "trap", http.MethodPost, d.Path); err != nil {
+			if err := probe("G2", "trap", http.MethodPost, d.Path, at); err != nil {
+				return nil, err
+			}
+		}
+		if !named(out, "G2", d.Path) {
+			if err := alone(d, at); err != nil {
 				return nil, err
 			}
 		}
 	}
 	for _, r := range p.RobotsDisallow {
-		if err := probe("G3", "robots entry", http.MethodGet, r); err != nil {
+		if err := probe("G3", "robots entry", http.MethodGet, r, r); err != nil {
 			return nil, err
 		}
 	}
@@ -162,12 +205,13 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 // as an app behind a login does, and it may answer a real one the same.
 func Hidden(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client) ([]string, error) {
 	var paths, out []string
+	asked := map[string]string{} // the path to ask for in place of one with a {name} in it
 	for _, d := range p.Decoys {
-		paths = append(paths, d.Path)
+		paths, asked[d.Path] = append(paths, d.Path), d.Sample()
 	}
 	beside := map[string]int{}
 	for _, full := range append(paths, p.RobotsDisallow...) {
-		bare, _, _ := strings.Cut(full, "?")
+		bare, _, _ := strings.Cut(cmp.Or(asked[full], full), "?")
 		dir := path.Dir(strings.TrimSuffix(bare, "/"))
 		if beside[dir] == 0 {
 			a, err := get(ctx, c, upstream, path.Join(dir, strings.Repeat("w", 24)))

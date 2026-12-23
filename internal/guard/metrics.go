@@ -29,13 +29,14 @@ type counts struct {
 	unlisted                    atomic.Int64 // those of them from a proxy that --trusted-proxies does not name
 	// passed are the requests for the app passed on from a suspect client
 	// and from a confirmed one: those blocking would have refused.
-	passed    [2]atomic.Int64
-	last      atomic.Int64    // when the last request came, in Unix nanoseconds
-	answered  atomic.Int64    // when the app last answered one
-	classes   [4]atomic.Int64 // the app's answers: 2xx, 3xx, 4xx, 5xx
-	confirmed atomic.Int64    // clients raised to confirmed
-	alerts    [len(alertSignals) + 1]atomic.Int64
-	added     histogram
+	passed      [2]atomic.Int64
+	passedTrail atomic.Int64    // those of passed[0] whose client was on the trail
+	last        atomic.Int64    // when the last request came, in Unix nanoseconds
+	answered    atomic.Int64    // when the app last answered one
+	classes     [4]atomic.Int64 // the app's answers: 2xx, 3xx, 4xx, 5xx
+	confirmed   atomic.Int64    // clients raised to confirmed
+	alerts      [len(alertSignals) + 1]atomic.Int64
+	added       histogram
 	// unsearched are the bodies the search had no time for, or not for
 	// every way it reads one: see budget.
 	unsearched atomic.Int64
@@ -43,7 +44,7 @@ type counts struct {
 
 // alertSignals are the alert signals, in the order their counts are told; a
 // signal that is none of them is counted as "other".
-var alertSignals = [...]string{"trap_hit", "secret_reuse", "masked_secret", "foreign_secret", "stale_secret", "trap_unlocked", "body_unsearched", "released"}
+var alertSignals = [...]string{"trap_hit", "secret_reuse", "masked_secret", "foreign_secret", "stale_secret", "trap_unlocked", SignalTrail, "body_unsearched", "released"}
 
 func (c *counts) alert(signal string) {
 	for i, s := range alertSignals {
@@ -301,8 +302,10 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	}
 	metric("baitwire_unlisted_proxy_requests_total", "counter", "Requests from a private address that sent X-Forwarded-For or Forwarded, as a proxy in front does, and that --trusted-proxies does not name: every visitor through it is one client.")
 	fmt.Fprintf(w, "baitwire_unlisted_proxy_requests_total %d\n", n.unlisted.Load())
-	metric("baitwire_app_requests_above_normal_total", "counter", "Requests for the app that were passed on from a client above normal, by its level then. --policy block would have refused those of level confirmed, --block-suspects those of both: this is their dry run. What is refused is handled=\"blocked\" above, and not here.")
+	metric("baitwire_app_requests_above_normal_total", "counter", "Requests for the app that were passed on from a client above normal, by its level then. --policy block would have refused those of level confirmed, --block-from suspect those of both: this is their dry run. What is refused is handled=\"blocked\" above, and not here.")
 	fmt.Fprintf(w, "baitwire_app_requests_above_normal_total{level=\"suspect\"} %d\nbaitwire_app_requests_above_normal_total{level=\"confirmed\"} %d\n", n.passed[0].Load(), n.passed[1].Load())
+	metric("baitwire_app_requests_on_trail_total", "counter", "Those of level suspect above whose client had gone on from one trap to the next: --block-from trail would have refused these and those of level confirmed.")
+	fmt.Fprintf(w, "baitwire_app_requests_on_trail_total %d\n", n.passedTrail.Load())
 	metric("baitwire_app_responses_total", "counter", "The app's answers to forwarded requests, by status class. A 502 is also what the proxy answers when the app gives none.")
 	for i := range n.classes {
 		fmt.Fprintf(w, "baitwire_app_responses_total{code=\"%dxx\"} %d\n", i+2, n.classes[i].Load())
@@ -325,6 +328,9 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	metric("baitwire_clients", "gauge", "Clients above normal now, by level.")
 	suspect, confirmed := g.state.count()
 	fmt.Fprintf(w, "baitwire_clients{level=\"suspect\"} %d\nbaitwire_clients{level=\"confirmed\"} %d\n", suspect, confirmed)
+
+	metric("baitwire_clients_on_trail", "gauge", "Suspect clients now that went on from one trap to the next.")
+	fmt.Fprintf(w, "baitwire_clients_on_trail %d\n", g.OnTrail())
 
 	var k HookHealth
 	if g.hook != nil {

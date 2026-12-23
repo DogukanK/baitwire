@@ -33,7 +33,10 @@ type Entry struct {
 	TS     time.Time `json:"ts"`
 	Client string    `json:"client"`
 	Method string    `json:"method"`
-	Path   string    `json:"path"`
+	// Path is the request's path, with * where it held a fake secret or
+	// the value in the locked trap's address, unless the log was asked to
+	// keep values: see HidePath.
+	Path string `json:"path"`
 	// Query is the query string with each value replaced by *, unless
 	// the log was asked to keep values: see names.
 	Query  string `json:"query"`
@@ -50,6 +53,9 @@ type Entry struct {
 	// request a trap answered has neither.
 	Level   string `json:"level,omitempty"`
 	Blocked bool   `json:"blocked,omitempty"`
+	// Trail marks such a request of a client that had gone on from one
+	// trap to the next: see guard.Trail.
+	Trail bool `json:"trail,omitempty"`
 	// Sensor marks a line of a serve that an edge sends the trap paths
 	// alone: the client's other requests went to the app past this log.
 	Sensor bool `json:"sensor,omitempty"`
@@ -63,7 +69,9 @@ type recorder struct {
 	noAnswer bool // the app gave no answer: the 502, or the 408 of a body that stopped, is Forward's own
 	level    string
 	blocked  bool
+	trail    bool
 	sensor   bool
+	path     string // what the log shows for the request's path, if not the path
 }
 
 // Sensor marks every request's access-log line as a sensor's: the log of a
@@ -80,10 +88,20 @@ func Sensor(h http.Handler) http.Handler {
 
 // Mark notes on a request's access-log line the level of a client above
 // normal whose request for the app was passed on, or refused in the app's
-// place: blocked. Without an access log it does nothing.
-func Mark(r *http.Request, level string, blocked bool) {
+// place: blocked; trail says it was on the trail. Without an access log it
+// does nothing.
+func Mark(r *http.Request, level string, trail, blocked bool) {
 	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
-		rec.level, rec.blocked = level, blocked
+		rec.level, rec.trail, rec.blocked = level, trail, blocked
+	}
+}
+
+// HidePath has a request's access-log line show path for the request's own,
+// which holds a value that a query's would be left out for. A log that
+// keeps the values of a query keeps this one too.
+func HidePath(r *http.Request, path string) {
+	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+		rec.path = path
 	}
 }
 
@@ -306,8 +324,8 @@ func names(query string) string {
 }
 
 // Logged wraps h and writes one JSON Entry per request to accessLog, a line
-// at each Write. A query's values are left out of it, see names, unless
-// queryValues is set. The request waits for the write: give it an AccessLog
+// at each Write. A query's values are left out of it, see names, and so is
+// what HidePath hides, unless queryValues is set. The request waits for the write: give it an AccessLog
 // where whoever reads the log may stop.
 func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler {
 	var mu sync.Mutex
@@ -326,12 +344,16 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 			if err != nil {
 				client = r.RemoteAddr
 			}
+			path := r.URL.Path
+			if rec.path != "" && !queryValues {
+				path = rec.path
+			}
 			e := Entry{
 				V:       AccessSchema,
 				TS:      start.UTC(),
 				Client:  client,
 				Method:  cut(r.Method),
-				Path:    cut(r.URL.Path),
+				Path:    cut(path),
 				Query:   cut(query(r.URL.RawQuery)),
 				Status:  rec.status,
 				Bytes:   rec.bytes,
@@ -340,6 +362,7 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 				Aborted: !finished,
 				Level:   rec.level,
 				Blocked: rec.blocked,
+				Trail:   rec.trail,
 				Sensor:  rec.sensor,
 			}
 			// An encoder for each line: one that has met a write error gives

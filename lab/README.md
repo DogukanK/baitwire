@@ -178,8 +178,8 @@ It takes run folders, or folders that hold them at any depth. Until a block come
 | Policy | Blocks at |
 |---|---|
 | `confirm` | the first use of a fake secret: `--policy block`, arm A4 |
-| `first-trap` | the first trap read: `--block-suspects`, arm A5 |
-| `trail` | a request for the export endpoint after a trap was read, or a read of a second trap that holds a secret and has nothing to do with the first. A read of an API document does not count, and two files of one folder are one trap. `serve` has no such setting |
+| `first-trap` | the first trap read: `--block-from suspect`, arm A5 |
+| `trail` | a request for the export endpoint after a trap was read, or a read of a second trap that holds a secret and has nothing to do with the first. A read of an API document does not count, and two files of one folder are one trap. Or the first use of a fake secret, if that comes before. It is `--block-from trail`, by the same code: `guard.Trail` |
 | `static-list` | the first request for a path in [`replay/static-paths.txt`](replay/static-paths.txt); `--static-list` takes another file |
 | `404-count` | the 5th answer of 404, 403 or 400 in 10 minutes, fail2ban's own defaults; the 5th counts: `--miss-count`, `--miss-window` |
 | `crowdsec-probing` | an emulation of CrowdSec's `http-probing`, not CrowdSec itself: more than 10 different paths, each with its query, answered 404, 403 or 400, where one leaks out every 10 seconds: `--probe-capacity`, `--probe-leak` |

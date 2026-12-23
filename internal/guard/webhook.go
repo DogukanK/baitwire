@@ -106,6 +106,8 @@ type webhook struct {
 	mu      sync.Mutex
 	told    map[string]time.Time // when each client's signal last made a chat message
 
+	blocksTrail bool // and one on the trail
+
 	// For a flood of confirmations, under mu: see flood.go.
 	oneByOne  []toldOf           // those of the last foldWindow that got a message each
 	folds     map[string]*Folded // the summaries that wait, by network
@@ -760,6 +762,7 @@ func (w *webhook) note(line []byte) note {
 		"stale_secret":    "sent back a fake secret its address was given long ago, which has expired",
 		"trap_unlocked":   "opened the locked endpoint with its fake secret",
 		"body_unsearched": "sent a body that was not searched whole for fake secrets, since the search budget was used up",
+		SignalTrail:       "went on from a trap it had read to another",
 		"released":        "was released by the operator",
 	}[e.Signal]
 	if what == "" {
@@ -806,6 +809,8 @@ func (w *webhook) note(line []byte) note {
 			told()
 			if why != "" && e.NotBlocked != "" {
 				n.say(" %s", WhyNotBlocked(e.NotBlocked))
+			} else if e.Signal == SignalTrail && w.blocksTrail {
+				n.say(" It is blocked from now on.")
 			}
 		}
 		return n

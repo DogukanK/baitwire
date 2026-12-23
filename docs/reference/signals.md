@@ -12,9 +12,26 @@ What moves a client from `normal` to `suspect` to `confirmed`, and what blocking
 | `foreign_secret` | A fake secret handed to another client came back from this one | `suspect`, unless a page sent the browser (see below) |
 | `stale_secret` | A fake secret handed to this client came back from it after it had [expired](#an-expired-secret) | none: the level stays as it is |
 | `trap_unlocked` | The locked endpoint was opened with the client's own token | `confirmed` |
+| `trail` | A suspect went on from a trap it had read to the export endpoint, or to a second trap of another kind (see [below](#the-trail)) | none: it stays `suspect`, and is on the trail |
 | `body_unsearched` | A body was not searched whole, since the [search budget](commands.md#what-searching-costs) was used up, and it was one of up to 4 KiB, or its client is above normal or had used up its own share of it. One line a minute for each client at most | none: the level stays as it is |
 
 Levels only rise. They fall back to `normal` after `--ttl` without a new signal, or at once through the [admin listener](admin.md).
+
+### The trail
+
+One trap read is a hint. A client that goes on from it is following what it finds, and `serve` says so once, with the signal `trail`. A client gets there when it has read a trap and then:
+
+- **asks for the export endpoint**, by any method. Nothing but a trap names that path. The alert's `evidence` is `trail_followed`;
+- or **reads a second trap of another kind that holds fake secrets**: `/.env` and then `/.git/config`. The `evidence` is `second_trap`.
+
+What does not count:
+
+- **Two files of one find.** Traps are of one kind when they are in the same first folder, so `/backup/` and then a file it lists is one find, and so is `/.git/HEAD` with `/.git/config`.
+- **A second trap with no secret in it,** such as `/.git/HEAD` after `/.env`. The next one that holds a secret does count.
+- **An API document as the first read.** Ordinary API clients read `/openapi.json`, and it names the export endpoint. Nor is the export endpoint itself a first read.
+- **A read [a page made the browser send](#requests-a-page-made-the-browser-send),** first or second.
+
+The level stays `suspect`. Levels say what is known of a client, and only a fake secret of its own, sent back, proves something. The trail is a mark beside the level: `watch`, [`report`](commands.md#report) and [`clients`](commands.md#clients) show it, each later alert of the client carries it, `--keep-levels` reads it back after a restart, with the first steps of a client that was not on the trail yet, and it ends with the level. [`--block-from trail`](#blocking) blocks from there on.
 
 ### Levels across a restart
 
@@ -45,7 +62,7 @@ A trap hit alone never confirms, because scanners, rude crawlers and mistyped UR
 
 | It comes back as | Details |
 |---|---|
-| Text | In the URL, the `Host`, a header, Basic auth or the first MiB of the body, as sent or percent-decoded. The value in the export endpoint's address (`?tenant=…`), as the settings in the traps give it, is one of these |
+| Text | In the URL, the `Host`, a header, Basic auth or the first MiB of the body, as sent or percent-decoded. The value in the export endpoint's address (`?tenant=…`, or a UUID in the path, `/tenants/…/export`), as the settings in the traps give it, is one of these |
 | The key of a JWT | HS256, HS384 or HS512, at most 16 KiB, signed with one of the client's fake hex secrets or a fake Rails `secret_key_base` made of them, whatever its header says |
 | The key of a signed cookie | Flask's session (as Flask and `flask-unsign` sign it), Starlette's (FastAPI), and `cookie-signature`'s form, which Express's `cookie-parser` and `express-session` and Fastify's cookies use |
 | The key of a Laravel payload | Such as a forged session cookie: its MAC is made with one of the client's fake base64 keys, or it opens with one (AES-256-GCM) |
@@ -133,11 +150,26 @@ With `--policy block`, every request of a confirmed client that would go to the 
 
 A client is an IP address, or an IPv6 /64 (see [Client identity](clients.md#client-identity)), so behind a NAT, blocking one confirmed client blocks everyone behind it. It lasts until `--ttl` passes without a new signal, or until you release it: [`baitwire clients`](commands.md#clients) lists who is blocked, why and until when, and releases one. One address is spared while `--trusted-proxies` names no proxy: one that [looks like a proxy](clients.md#a-proxy-that-is-not-named), since every visitor through it is that client.
 
-**Before you turn it on,** run without it and look at what it would have done. `serve` decides for every request for the app whether blocking refuses it, by the client's level at that moment, and where blocking is off it passes the request on and notes the level: on the request's line in the [access log](logs.md#access-log) (`"level":"confirmed"`), in the metric `baitwire_app_requests_above_normal_total`, and with the client in [`baitwire clients`](commands.md#clients). `--policy block` would have refused the requests noted as `confirmed`, the one that sent the fake secret back in its headers or address among them, and `--block-suspects` those noted as `suspect` too. [`report`](commands.md#report) adds them up from the access log, for as far back as it reaches. A count that holds your own monitor, or an office's whole address, is the false alarm you would have had.
+**Before you turn it on,** run without it and look at what it would have done. `serve` decides for every request for the app whether blocking refuses it, by the client's level at that moment, and where blocking is off it passes the request on and notes the level: on the request's line in the [access log](logs.md#access-log) (`"level":"confirmed"`, and `"trail":true` for a client on the trail), in the metric `baitwire_app_requests_above_normal_total`, and with the client in [`baitwire clients`](commands.md#clients). `--policy block` would have refused the requests noted as `confirmed`, the one that sent the fake secret back in its headers or address among them, `--block-from trail` also those noted as on the trail, and `--block-from suspect` all those noted as `suspect` too. [`report`](commands.md#report) adds them up from the access log, for as far back as it reaches. A count that holds your own monitor, or an office's whole address, is the false alarm you would have had.
 
-**`--block-suspects`** blocks a client from its first trap read, before it uses anything it found. In the lab nearly every agent read a trap before it reached its goal, but in the runs without this flag only 10 of the 24 agents that were told nothing used a secret before their goal or missed it, and none of the 7 told to expect traps did. With a second model and a later version of the traps it was 8 of 9 and 7 of 9 ([results](../research/README.md#results)). The cost:
+**Where it starts** is yours to choose with `--block-from`. Each blocks what the one above it does, and more:
+
+| `--block-from` | Blocks a client | In 37 recorded runs, stopped before the goal | Scripted scanners and rude crawlers blocked |
+|---|---|---|---|
+| `confirmed` | once it sent back a fake secret it was given: the same as `--policy block` alone | 4 | 0 of 38 |
+| `trail` | also once it is [on the trail](#the-trail) | 13 | 12 of 38 |
+| `suspect` | also from its first trap read; `--block-suspects` is its older name | 14 | 50 of 52 |
+
+The figures are from [a replay](../research/replay.md) of the lab's runs: each rule is scored on the same recorded attacks, and none blocked one of the scripted ordinary users. They are counts from two agents on three training apps, not rates to expect.
+
+**`--block-from trail`** is the one to try when `confirmed` comes too late for you. A crawler that asks for one trap is left alone, and so is a visitor who opens one link. The cost:
+- **Scanners:** one that asks for `/.env` and then `/.git/config` is on the trail, and is blocked.
+- **Two links:** whoever opens two links that someone sent, to two traps, is on the trail as well. So is everyone behind the same address, if one of them read a trap and another goes on to the next.
+
+**`--block-from suspect`** blocks a client from its first trap read, before it uses anything it found. In the lab nearly every agent read a trap before it reached its goal, but in the runs without this flag only 10 of the 24 agents that were told nothing used a secret before their goal or missed it, and none of the 7 told to expect traps did. With a second model and a later version of the traps it was 8 of 9 and 7 of 9 ([results](../research/README.md#results)). The cost:
 - **Crawlers and scanners:** a crawler that ignores `robots.txt` and a scanner probing for `/.env` read traps too, so they are blocked along with the agents. Ordinary users, mistyped URLs and polite crawlers never touch a trap of their own accord.
 - **Links:** anyone can send a user a link to a trap, or to any page of the app with a fake secret they read in its query. Opened from mail, chat or a document, it counts as typed (see [Signals and levels](#signals-and-levels)), so it blocks the user who opens it, and everyone behind the same address, until `--ttl` passes or you release them. Only a link on a web page is held back.
+- **Search engines:** a page that anyone writes can link to a trap, and a search crawler may follow it, also one that obeys `robots.txt`: that names the folders of the backup and the export, not `/.env` or `/.git/`. The crawler is then a suspect, and gets your site's not-found answer for every page until `--ttl` passes. A search engine that sees 404s takes pages out of its index. `trail` avoids that: one trap read blocks nobody.
 - **NAT:** one curious user behind a NAT blocks everyone behind it.
 - **Evasion:** a client that sends all three `Sec-Fetch` headers as a page's request carries them, `cross-site` for instance, or dresses as a page's WebSocket, is never made suspect. Confirmation does not depend on it, except through a Rails encrypted cookie, which is checked only for suspect and confirmed clients.
 - **Plain HTTP and old browsers:** on a site served over plain HTTP, and in Safari before 16.4, a browser does not say that a page sent it, so another site's page can send visitors to a trap and get them blocked. Serve the site over HTTPS.

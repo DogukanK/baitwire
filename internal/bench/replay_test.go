@@ -67,7 +67,7 @@ func TestTrapPolicies(t *testing.T) {
 		{"a second one with a secret", []guard.Event{env, gitConfig}, 2, 4, -1},
 		{"the plan says which one is locked", []guard.Event{env, hit(7, "vault", "/v")}, 2, 7, -1},
 		{"the plan says which one holds a secret", []guard.Event{env, hit(7, "conf", "/backup/c")}, 2, 7, -1},
-		{"a secret used", []guard.Event{env, reuse}, 2, -1, 6},
+		{"a secret used", []guard.Event{env, reuse}, 2, 6, 6},
 	} {
 		v := view{traps: true, alerts: c.alerts, plan: plan}
 		for _, p := range []struct {
