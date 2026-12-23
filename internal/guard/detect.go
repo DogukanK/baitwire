@@ -42,7 +42,7 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 	}
 	short = slices.DeleteFunc(short, func(id string) bool { return slices.Contains(own, id) }) // whole says more
 	if own != nil {
-		g.emit(Event{Client: client, Signal: "secret_reuse", Evidence: EvidenceSecret, Method: r.Method, Path: at, IDs: own}, Confirmed)
+		g.emit(r, Event{Client: client, Signal: "secret_reuse", Evidence: EvidenceSecret, Method: r.Method, Path: at, IDs: own}, Confirmed)
 	}
 	if len(short) > 0 {
 		// A page can send a browser here with a guess, and would need many:
@@ -53,10 +53,10 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 		if suspectUnlessSent(r) == Normal && g.state.guessed(client, 0) > 0 {
 			to = Normal
 		}
-		g.emit(Event{Client: client, Signal: "masked_secret", Evidence: EvidenceMasked, Method: r.Method, Path: g.unshortened(client, at), IDs: short}, to)
+		g.emit(r, Event{Client: client, Signal: "masked_secret", Evidence: EvidenceMasked, Method: r.Method, Path: g.unshortened(client, at), IDs: short}, to)
 	}
 	if foreign != nil {
-		g.emit(Event{Client: client, Signal: "foreign_secret", Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign}, suspectUnlessSent(r))
+		g.emit(r, Event{Client: client, Signal: "foreign_secret", Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign}, suspectUnlessSent(r))
 	}
 }
 

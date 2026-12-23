@@ -398,6 +398,11 @@ func TestTrustedProxiesTakeAddressesAndRanges(t *testing.T) {
 	if err != nil || len(p) != 3 || p[1].Bits() != 32 || p[2].Bits() != 128 {
 		t.Fatalf("got %v %v", p, err)
 	}
+	// An IPv4 address written as IPv6 is the IPv4 one, as requests are matched.
+	p, err = prefixes("::ffff:10.0.0.1,::ffff:192.168.0.0/112")
+	if err != nil || len(p) != 2 || p[0].String() != "10.0.0.1/32" || p[1].String() != "192.168.0.0/16" {
+		t.Fatalf("mapped: got %v %v", p, err)
+	}
 	if _, err := prefixes("10.0.0.0/8,lb.internal"); err == nil {
 		t.Fatal("a name is not an address")
 	}

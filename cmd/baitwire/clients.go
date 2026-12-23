@@ -44,7 +44,7 @@ func clientsCmd(args []string, stdout io.Writer) error {
 	now := time.Now()
 	rows := [][5]string{{"client", "level", "now", "because", "until"}}
 	wide := [5]int{}
-	blocked := 0
+	blocked, spared := 0, false
 	var passed, passedOf [2]int
 	for i, c := range list {
 		state := "served"
@@ -54,11 +54,14 @@ func clientsCmd(args []string, stdout io.Writer) error {
 		case c.Blocked:
 			blocked++
 			state = "blocked, " + count(c.Refused, "request") + " refused"
+		case c.NotBlocked != "":
+			spared = true
+			state = "served " + count(c.Served, "request") + ", not blocked: see below"
 		case c.Served > 0:
 			state = "served " + count(c.Served, "request")
 		}
 		for j, n := range [2]int{c.PassedAsSuspect, c.PassedAsConfirmed} {
-			if n > 0 {
+			if n > 0 && c.NotBlocked == "" { // the policy is on for that one, and spares it
 				passed[j], passedOf[j] = passed[j]+n, passedOf[j]+1
 			}
 		}
@@ -78,6 +81,9 @@ func clientsCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "and %d more, with earlier signals: --all lists them\n", more)
 	}
 	fmt.Fprintf(stdout, "\n%s above normal, %d blocked. Each goes back to normal at its \"until\" unless a signal renews it, or now with: baitwire clients --release CLIENT\n", count(len(list), "client"), blocked)
+	if spared {
+		fmt.Fprintln(stdout, guard.WhyNotBlocked(guard.NotBlockedProxy)+" baitwire health names the address and the flag to add.")
+	}
 	// The dry run of a policy that is not on: what was passed on to the app
 	// from these clients since their levels began, and blocking would have
 	// refused.

@@ -46,7 +46,7 @@ Every input is a flag: a word left over, such as a directory given without `--di
 | `--listen` | `127.0.0.1:8080` | Address to listen on. The default is this machine alone, as behind a web server on the same host. `:8080` is every interface of the machine, so whoever reaches the machine reaches the traps and, through them, the app: a container needs it, since its loopback is not the host's. Left out, `serve` says at start that only this machine reaches it |
 | `--access-log` | `-` (stdout) | One JSON line per request, see below |
 | `--log-query-values` | off | The [access log](logs.md#access-log) keeps the values in a query string. Without it, it keeps the names and writes `*` for each value, since reset tokens, signed URLs and session ids travel there |
-| `--trusted-proxies` | none | Comma-separated addresses or CIDR ranges of proxies in front, see [Client identity](clients.md#client-identity). Each must set or strip `X-Forwarded-Host` and `X-Forwarded-Proto` itself |
+| `--trusted-proxies` | none | Comma-separated addresses or CIDR ranges of proxies in front, see [Client identity](clients.md#client-identity). Behind nginx or Caddy on the same machine it is `127.0.0.1`. An IPv4 address may be written as IPv6 (`::ffff:10.0.0.1`). Each proxy must set or strip `X-Forwarded-Host` and `X-Forwarded-Proto` itself. `serve` logs a warning when [a proxy seems to be left out](clients.md#a-proxy-that-is-not-named) |
 | `--tls-cert`, `--tls-key` | none | Serve HTTPS with this certificate and key. Both or neither |
 | `--plan` | none | The trap plan. Without it `serve` only forwards and logs, and refuses the flags below this one |
 | `--secret-file` | with `--plan` | The deployment secret: at least 32 bytes, mode 0600, or 0640 to be read through its group, as a container's user is (see [Deploying](../deploy.md)) |
@@ -61,7 +61,7 @@ Every input is a flag: a word left over, such as a directory given without `--di
 | `--block-suspects` | off | With `--policy block`, also block a client that is only suspect, from its first trap read on, see [Blocking](signals.md#blocking) |
 | `--detect-masked` | off | Also confirm a client that read a trap and sends back a fake secret of its own with the middle hidden, as `4f9c2a...5a41`: see [A masked secret](signals.md#a-masked-secret) |
 | `--allow` | none | Comma-separated addresses or CIDR ranges that go straight to the app, with no traps and no signals: your own scanners and monitoring |
-| `--allow-file` | none | A file of more such clients, a line each with a note: see [`allow`](#allow), which adds to it. Read at start, when `serve` is sent `SIGHUP`, and when `baitwire allow` asks. A file that is not there yet is an empty list. One with a line that cannot be read stops `serve` at start; read again later, it is not taken, the list stays as it was, and the process log says which line. Not a pipe or a device |
+| `--allow-file` | none | A file of more such clients, a line each with a note: see [`allow`](#allow), which adds to it. Read at start, when `serve` is sent [`SIGHUP`](#stopping-and-timeouts), and when `baitwire allow` asks. A file that is not there yet is an empty list. One with a line that cannot be read stops `serve` at start; read again later, it is not taken, the list stays as it was, and the process log says which line. Not a pipe or a device. |
 | `--ipv6-prefix` | `64` | How many leading bits of an IPv6 address name its client, 48 to 128; `128` makes each address a client of its own. See [Client identity](clients.md#client-identity) |
 | `--admin` | none | A loopback address, or `unix:` and the whole path of a socket, for the [admin listener](admin.md), which lists the clients above normal, releases one, tells the proxy's health and counts, and sends the webhook a test message or what it did not take. It has no password: on an address, whoever has an account on the machine reaches it; on a socket, `serve`'s user, its group and root |
 | `--sensor` | off | Sensor mode: an edge in front sends `serve` the trap paths alone, as [`edge`](#edge) has it do, and every other request straight to the app. `serve` then sees no fake secret that is sent to the app and can block nobody, so `--policy block` and `--block-suspects` are refused, and it counts no request as one that blocking would have refused. It needs `--trusted-proxies` for the edge and a plan with a trap. What it passes on to its upstream carries the header `X-Loop-Check` with a value of its own: it asks the upstream for each trap path at start and ends if one comes back, since its `--upstream` is then that edge, and it answers one that comes back later with 508 and logs it. Each alert and each line of the access log has `"sensor":true`. [Deploying](../deploy.md#sensor-mode-only-the-trap-paths) says what the mode cannot tell you |
@@ -116,6 +116,11 @@ Any other trap answer with an `ETag` answers a matching `If-None-Match` with a 3
 ### Stopping and timeouts
 
 On SIGINT or SIGTERM, `serve` stops taking connections and lets requests in flight finish, for up to 30 s. A stream that is still open then is cut, and `serve` ends with status 0 all the same: it stopped as asked. After that the webhook gets up to 5 s to take what still waits for it, the messages that confirm a client first, and the access log up to 2 s to be written; what the webhook did not take is noted in the [alert log](logs.md#alert-log). A second signal ends it at once. A held trap (`seconds`) drops its connection at once, as the app's exit would. Idle keep-alive connections are closed after 2 minutes. There is no read or write timeout on what is passed to the app, so streams and uploads pass through, also an upload that goes on after the app has started to answer. The one read deadline is on a `POST` to the locked export endpoint: its body must arrive within 10 s.
+
+What `SIGHUP` does depends on `serve`'s standard input:
+
+- **A terminal:** `serve` stops as on SIGTERM, since closing the terminal sends it. So `baitwire allow` is how to have the allow file read again there. Under `nohup` it runs on.
+- **Anything else,** as under systemd or in a container without a terminal: `serve` reads the [`--allow-file`](#allow) again and runs on. Without that flag it logs that there is nothing to reload.
 
 An idle connection to the app is closed after a second, before the app would close it. When the app gives no answer, the client gets a 502 and the process log says why, at most once in ten seconds.
 
@@ -474,7 +479,7 @@ degraded: up 3h14m9s, 1210 requests
 | Status | When |
 |---|---|
 | 0 | `serve` answered and named no problem |
-| 1 | It named one, on the lines after the first: the app takes no connection, or the last message to the webhook was not delivered |
+| 1 | It named one, on the lines after the first: the app takes no connection, the last message to the webhook was not delivered, or [a proxy in front is not named](clients.md#a-proxy-that-is-not-named) |
 | 2 | No answer in `--timeout`, as from a `serve` that hangs or is gone, or something else answered there |
 
 ## webhook
