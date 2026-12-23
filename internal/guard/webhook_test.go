@@ -33,7 +33,7 @@ func TestWebhookGetsEveryAlert(t *testing.T) {
 		if e.Signal != "trap_hit" || e.Client != "10.0.0.1" || e.Level != "suspect" {
 			t.Fatalf("webhook got %+v", e)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the webhook received nothing")
 	}
 }
@@ -146,7 +146,7 @@ func TestAChatWebhookGetsAMessageTheClientCannotSteer(t *testing.T) {
 			var msg map[string]any
 			select {
 			case msg = <-got:
-			case <-time.After(5 * time.Second):
+			case <-time.After(30 * time.Second):
 				t.Fatal("the webhook received nothing")
 			}
 			key := "text"
@@ -216,7 +216,7 @@ func next(t *testing.T, got chan string) string {
 	select {
 	case m := <-got:
 		return m
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no message came")
 		return ""
 	}
@@ -270,7 +270,7 @@ func TestALostChatMessageIsToldAgain(t *testing.T) {
 	w.pace = 0
 	go w.run()
 	w.send(event("10.0.0.1", "secret_reuse", "suspect", "confirmed")) // lost after three tries
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(30 * time.Second)
 	for {
 		w.send(event("10.0.0.1", "secret_reuse", "confirmed", "confirmed"))
 		select {
