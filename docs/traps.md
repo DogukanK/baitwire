@@ -33,8 +33,12 @@ endpoint and the admin users, at the one or two names the stack's tools use:
 **No trap lists your app's routes.** An API document and Spring Boot's
 `/actuator/mappings` go to whoever asks, so scan writes into them only the
 locked traps, routes it makes up, and what every app of the framework has.
-A made-up route has no word that a route of yours has. What they do show is
-the prefix your API is under, such as `/api/v1`, as the locked traps stand there.
+A made-up route has no word that a route of yours has, and is a trap too:
+whatever is sent to it, it answers the export endpoint's 401, so no route
+the mappings list gives your app's 404. A request there by itself raises no
+level; a fake key in it confirms its owner. What the listings do
+show is the prefix your API is under, such as `/api/v1`, as the locked traps
+stand there.
 
 Given the site's address with `--public-url`, a plan also has services on
 that address, [where the fake keys are tried](#where-a-fake-key-is-tried).
@@ -133,7 +137,8 @@ and the export's path always ends in `/export`; see
 - **The older `.env`'s name and date,** and the commit the `.git` files name.
 - **The robots.txt lines:** both, or one of the two, each at a place among
   your app's own rules.
-- **The made-up routes** in Spring Boot's `/actuator/mappings`.
+- **The made-up routes** in Spring Boot's `/actuator/mappings`, and with
+  them the paths of the traps that answer them.
 - **Where the export's settings stand** among the app's own, and how many
   lines the settings file has.
 - **The form of the app's own secrets and passwords:** drawn once per plan,
@@ -363,6 +368,7 @@ These are the fields of a trap in a profile and in the plan:
 | `chunked` | Send the answer chunked however short, as nginx sends its autoindex. An empty answer still goes out with `Content-Length: 0` |
 | `streamed` | No `Content-Length` of its own, as a handler that writes as it goes: chunked above 2 KB |
 | `closed` | Makes the path a service that turns every key down: it answers every method with `status`, 400 to 499. A request with a key gets `body` and `rejected_headers`, one without `locked_body`, if set, and `locked_headers`. Which keys count: those `body` repeats, or else any `Authorization` or `X-Api-Key`. A hit by itself raises no level |
+| `route` | For a closed trap that stands for a route of your app's own API, as those Spring Boot's mappings make up: it refuses as a locked endpoint does. `body` may be empty when `locked_headers` is set, the only key that counts is a bearer token, and where your app answers a made-up path beside it with 401 or 403, the trap gives that answer |
 | `guessed` | For a locked endpoint whose path an attacker may guess, as `/api/admin`: asking for it is a trap read, and no step on the trail |
 | `base64` | `body` is the base64 of a file that is not text, as git's index |
 | `gzip` | Serve the body gzip-compressed as a file to download, as pprof serves a profile |
@@ -389,6 +395,7 @@ for a file trap, and those of the part of the app the trap sits in. See
   there. No other trap's path may.
 - **Closed traps:** `closed` comes with a `status` of 400 to 499 and a
   `body`, and not with `requires`, `gzip`, `page`, `streamed` or `seconds`.
+  With `route` the body may be empty where `locked_headers` is set.
   Only its path may end in `/*`, and only it may have the placeholders of a
   request.
 - **Placeholders:** every `{{` starts a valid placeholder, and only in a

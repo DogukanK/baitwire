@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	mrand "math/rand/v2"
+	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/DogukanK/baitwire/internal/guard"
 )
 
 type (
@@ -43,45 +47,112 @@ type handler struct{ method, route string }
 var besides = []string{"activity", "attachments", "bookmarks", "comments", "contacts", "documents", "feedback", "messages", "notes",
 	"notifications", "preferences", "reminders", "reports", "subscriptions", "surveys", "tags", "tickets", "uploads"}
 
-// beside makes up the routes of a few resources under the API, drawn once
+// madeID is the id of the trap that answers a made-up resource, less its name.
+const madeID = "mapped-"
+
+// apiFolder is where the mappings say the app's API is. The admin routes'
+// mount may have a service's name before it, which the listing, served to
+// whoever asks, does not say.
+func (w *proposal) apiFolder() string {
+	if w.d.AdminListed {
+		return w.mount
+	}
+	return w.prefix
+}
+
+// placeMade makes up the routes of a few resources under the API, drawn once
 // per plan. None has a word that a route or a mount of the app has: the
 // listing goes to whoever asks, and tells nothing of the app's own routes.
-func (w *proposal) beside(api string) []handler {
+// Each resource's folder is one where nothing of the app may answer and no
+// other trap is, for closeMade puts a trap there.
+func (w *proposal) placeMade() {
+	if !slices.ContainsFunc(w.prof.Decoys, func(x trap) bool { return strings.Contains(x.Body, "[[mappings]]") }) {
+		return
+	}
+	api := w.apiFolder()
+	var others []string // where the profile's traps are
+	for _, x := range w.prof.Decoys {
+		if at, err := w.render(x.Path); err == nil { // else traps says so
+			at, _, _ = strings.Cut(at, "?")
+			others = append(others, at)
+		}
+	}
 	taken := map[string]bool{}
 	for _, r := range slices.Concat(w.routes, w.mounts) {
 		for s := range strings.SplitSeq(strings.ToLower(r), "/") {
 			taken[s] = true
 		}
 	}
-	free := slices.DeleteFunc(slices.Clone(besides), func(s string) bool { return taken[s] })
+	free := slices.DeleteFunc(slices.Clone(besides), func(s string) bool {
+		at := api + "/" + s
+		return taken[s] || w.madeClash(at) != "" || w.holds(at) ||
+			slices.ContainsFunc(others, func(o string) bool { return o != "" && within(o, at) }) ||
+			slices.ContainsFunc(w.prof.Decoys, func(x trap) bool { return x.ID == madeID+s })
+	})
 	draw := mrand.New(mrand.NewPCG(w.d.Beside, 0))
 	draw.Shuffle(len(free), func(i, j int) { free[i], free[j] = free[j], free[i] })
-	var out []handler
 	for _, name := range free[:min(len(free), 3+draw.IntN(3))] {
 		all, one := api+"/"+name, api+"/"+name+"/{id}"
-		out = append(out, handler{"GET", all})
+		w.made = append(w.made, all)
+		w.madeUp = append(w.madeUp, handler{"GET", all})
 		for _, h := range []handler{{"GET", one}, {"POST", all}, {"PUT", one}, {"DELETE", one}} {
 			if draw.IntN(3) > 0 {
-				out = append(out, h)
+				w.madeUp = append(w.madeUp, h)
 			}
 		}
 	}
-	return out
+}
+
+// madeClash is the route of the app that may answer at a made-up resource's
+// folder or below it, or "". A router mounted at the API is the app's API
+// itself, as for the locks.
+func (w *proposal) madeClash(folder string) string {
+	if found := w.clashes(path.Dir(folder), folder+"/{id}", false); len(found) > 0 {
+		return found[0]
+	}
+	return ""
+}
+
+// closeMade puts a closed trap at each made-up resource that a trap of the
+// plan names: a route the mappings list and the app's 404 answers would give
+// the listing away. It refuses as the locked endpoint does.
+func (w *proposal) closeMade(plan *guard.Plan) {
+	no := guard.Decoy{LockedHeaders: map[string]string{"WWW-Authenticate": "Bearer"}} // Spring's, for a profile whose own lock is of no use here
+	for _, d := range plan.Decoys {
+		if d.Requires != "" && d.Path == w.d.Endpoint && !strings.Contains(d.LockedBody, "{{") { // a closed trap hands out no fake secret
+			no = guard.Decoy{Headers: d.Headers, Body: d.LockedBody, LockedHeaders: d.LockedHeaders, RejectedHeaders: d.RejectedHeaders, Chunked: d.Chunked}
+			if no.Body != "" {
+				no.ContentType = d.ContentType
+				for k, v := range d.LockedHeaders {
+					if strings.EqualFold(k, "Content-Type") {
+						no.ContentType = v
+					}
+				}
+			}
+		}
+	}
+	no.Closed, no.Route, no.Status = true, true, http.StatusUnauthorized
+	for _, folder := range w.made {
+		named := strconv.Quote(strings.TrimPrefix(folder, w.d.Context))
+		if slices.ContainsFunc(plan.Decoys, func(d guard.Decoy) bool { return strings.Contains(d.Body, named) }) {
+			d := no
+			d.ID, d.Path = madeID+path.Base(folder), folder+"/*"
+			plan.Decoys = append(plan.Decoys, d)
+		}
+	}
 }
 
 // mappings is what the actuator lists of the dispatcher servlet: the locked
-// traps, made-up routes beside them, and what every Spring Boot app has. No
+// traps, made-up routes beside them that closed traps answer, and what every Spring Boot app has. No
 // route of the app's own is in it: an attacker would have the app's real
 // map from it. The controllers' names are made up from the routes.
 func (w *proposal) mappings() (string, error) {
 	below := func(p string) string { return strings.TrimPrefix(p, w.d.Context) } // a pattern has no context path
-	// The admin routes' mount may have a service's name before it, which
-	// this listing, served to whoever asks, does not say.
-	api := below(w.prefix)
-	if w.d.AdminListed {
-		api = below(w.mount)
+	api := below(w.apiFolder())
+	var own []handler
+	for _, h := range w.madeUp {
+		own = append(own, handler{h.method, below(h.route)})
 	}
-	own := w.beside(api)
 	if dir := path.Dir(api); reVersion.MatchString(path.Base(api)) && dir != "/" {
 		api = dir // the export may be under /api beside /api/v2
 	}
@@ -95,6 +166,9 @@ func (w *proposal) mappings() (string, error) {
 	var all []mapping
 	const media = "application/vnd.spring-boot.actuator."
 	for _, name := range []string{"env", "health", "info", "mappings"} {
+		if name == "info" && w.p.HasActuator { // the app's own, which exposes health alone where no setting names more
+			continue
+		}
 		at := "/actuator/" + name
 		m := newMapping("Actuator web endpoint '"+name+"'", "org.springframework.boot.actuate.endpoint.web.servlet.AbstractWebMvcEndpointHandlerMapping.OperationHandler",
 			"handle", "(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;", "GET", at)

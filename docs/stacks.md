@@ -303,7 +303,9 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   when the context path holds a word that would give them away.
 - **Mappings:** `/actuator/mappings` lists the locked traps, a few routes
   scan makes up, and what every Spring Boot app has, never a route of the
-  app's own. It is left out as `/actuator/env` is, where the settings
+  app's own. Each made-up resource, such as `/api/v1/notes`, is a trap that
+  answers 401 as the locked endpoint does, at every path in it. None is made
+  up where a route of the app, such as `/api/v1/{kind}`, may answer it. It is left out as `/actuator/env` is, where the settings
   expose `mappings`, or expose the actuator without it.
 - **API document:** `/v3/api-docs` answers as springdoc does by default
   and lists the locked endpoint and the admin users, under the context path.

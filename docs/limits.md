@@ -222,12 +222,12 @@ client that compares closely can still tell:
   same token, as a real backup would, and one agent still read that as
   planted. The export's refusal no longer says how to send the token, which
   the same agent had named.
-- **Made-up routes that answer nothing:** Spring Boot's fake
-  `/actuator/mappings` names a few routes your app does not have, and a
-  client that asks for one gets the app's 404. Nor does it name the routes
-  your app does have, and a client that knows some of them can tell. That is
-  on purpose: with them, the trap would hand every attacker the app's real
-  map. The API document names the locked traps alone.
+- **Mappings without your app's routes:** Spring Boot's fake
+  `/actuator/mappings` does not name the routes your app has, and a client
+  that knows some of them can tell. That is on purpose: with them, the trap
+  would hand every attacker the app's real map. The API document names the
+  locked traps alone. The few routes the mappings make up answer 401, also
+  to a client signed in to your app, which no route of yours may do.
 - **Two names for one API document:** on some stacks `/openapi.json` and
   `/swagger.json` give the same file, as an app may set up, but not every
   app does.

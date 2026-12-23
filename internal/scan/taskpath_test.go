@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -409,5 +410,141 @@ func TestServicesKeepClearOfTheLocks(t *testing.T) {
 		if _, err := json.Marshal(plan); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A client that asks for what the mappings list never gets the app's 404:
+// each route is a trap's, or one every Spring Boot app has. The made-up ones
+// refuse as the locked endpoint does, in folders where nothing of the app
+// and no other trap is.
+func TestEveryRouteOfTheMappingsAnswers(t *testing.T) {
+	drawNames = newNames
+	t.Cleanup(func() { drawNames = fixedNames })
+	sample := func() *Project { return inspect(t, "spring-app") }
+	spring := func(edit func(*Project)) func() *Project {
+		return func() *Project {
+			p := &Project{Stack: "java-spring", Org: "acme", Repo: "shop", Routes: []string{"/api/v1/orders", "/api/v1/orders/{id}", "/api/v1/notes/{id}"}}
+			edit(p)
+			return p
+		}
+	}
+	patterns := regexp.MustCompile(`"methods":\["(\w+)"\],"params":\[\],"patterns":\["([^"]+)"\]`)
+	for name, project := range map[string]func() *Project{
+		"the sample app":               sample,
+		"no routes":                    spring(func(p *Project) { p.Routes = nil }),
+		"an API of a version":          spring(func(*Project) {}),
+		"a context path":               spring(func(p *Project) { p.ContextPath, p.Routes = "/shop", []string{"/shop/api/v1/orders"} }),
+		"a service's name":             spring(func(p *Project) { p.Routes = []string{"/identity/api/v2/user/login", "/identity/api/v2/tags"} }),
+		"services on the site":         spring(func(p *Project) { p.PublicURL, p.OpenAI, p.S3 = "https://shop.example", true, true }),
+		"an endpoint where one may be": spring(func(p *Project) { p.Endpoint = "/api/v1/tickets/export" }),
+	} {
+		for range 40 {
+			p := project()
+			plan := must(t, p)
+			d, lock := decoy(plan, p.ContextPath+"/actuator/mappings"), (*guard.Decoy)(nil)
+			for i := range plan.Decoys {
+				if plan.Decoys[i].ID == "export" {
+					lock = &plan.Decoys[i]
+				}
+			}
+			if d == nil || lock == nil {
+				t.Fatalf("%s: no mappings or no locked endpoint", name)
+			}
+			used := map[string]bool{}
+			for _, m := range patterns.FindAllStringSubmatch(d.Body, -1) {
+				at := p.ContextPath + strings.ReplaceAll(m[2], "{id}", "42")
+				i := slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Path == p.ContextPath+m[2] || d.Serves(at) })
+				if i < 0 && !(p.HasActuator && m[2] == "/actuator/health") { // the app's own
+					t.Fatalf("%s: no trap answers %s %s", name, m[1], at)
+				}
+				if i >= 0 && plan.Decoys[i].Route {
+					used[plan.Decoys[i].Path] = true
+				} else if m[1] != "GET" {
+					t.Fatalf("%s: %s %s is no closed trap's", name, m[1], at)
+				}
+			}
+			if len(used) < 3 {
+				t.Fatalf("%s: made up %v", name, used)
+			}
+			for _, r := range plan.Decoys {
+				if !r.Route {
+					continue
+				}
+				if !used[r.Path] || !r.Closed || r.Status != 401 || r.Body != lock.LockedBody || !maps.Equal(r.LockedHeaders, lock.LockedHeaders) || !maps.Equal(r.RejectedHeaders, lock.RejectedHeaders) {
+					t.Fatalf("%s: %+v does not refuse as %+v, or is not listed", name, r, lock)
+				}
+				for _, route := range p.Routes {
+					if within(route, r.Folder()) {
+						t.Fatalf("%s: the app's %s is in %s", name, route, r.Path)
+					}
+				}
+				for _, o := range plan.Decoys {
+					if o.ID != r.ID && (within(o.Path, r.Folder()) || o.Folder() != "" && within(r.Folder(), o.Folder())) {
+						t.Fatalf("%s: the trap %s is in %s, or around it", name, o.Path, r.Path)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Where a route of the app may answer any name under the API, nothing is
+// made up there, and an operator's own traps keep their places.
+func TestMadeUpRoutesGiveWay(t *testing.T) {
+	made := func(p *guard.Plan) (at []string) {
+		for _, d := range p.Decoys {
+			if d.Route {
+				at = append(at, d.Path)
+			}
+		}
+		return at
+	}
+	project := func(routes ...string) *Project {
+		return &Project{Stack: "java-spring", Org: "acme", Repo: "shop", Routes: append(routes, "/api/v1/orders")}
+	}
+	for _, r := range []string{"/api/v1/{kind}", "/api/v1/{kind}/{id}", "/api/v1/*", "/{a}/{b}/{c}"} {
+		plan := must(t, project(r))
+		if at := made(plan); len(at) != 0 {
+			t.Errorf("%s: %v", r, at)
+		}
+		for _, name := range besides {
+			if strings.Contains(decoy(plan, "/actuator/mappings").Body, "/"+name) {
+				t.Errorf("%s: the mappings name %s, which no trap answers", r, name)
+			}
+		}
+	}
+	own := `{"decoys":[`
+	for i, name := range besides[1:] { // all but activity: at the folder, in it, with a query, of the same id
+		id, at := "mine-"+name, "/api/v1/"+name+[]string{"", "/list", "?all=1"}[i%3]
+		if i%4 == 3 {
+			id, at = madeID+name, "/elsewhere/"+name
+		}
+		own += `{"id":"` + id + `","path":"` + at + `","content_type":"application/json","body":"{}"},`
+	}
+	own = strings.TrimSuffix(own, ",") + "]}"
+	if at := made(must(t, project(), []byte(own))); !slices.Equal(at, []string{"/api/v1/activity/*"}) {
+		t.Errorf("beside the operator's own traps: %v", at)
+	}
+	if at := made(must(t, project(), []byte(`{"decoys":[{"id":"actuator-mappings","path":"/actuator/mappings","content_type":"application/json","body":"{}"}]}`))); len(at) != 0 {
+		t.Errorf("mappings of the operator's own, and still %v", at)
+	}
+	// A locked endpoint of the operator's own refuses in its own words, and
+	// what it refuses with may be of no use to a trap that never opens.
+	for body, want := range map[string]string{`{\"error\":\"no\"}`: `{"error":"no"}`, `{\"id\":\"{{hex X}}\"}`: ""} {
+		plan := must(t, project(), []byte(`{"decoys":[{"id":"export","path":"[[.Endpoint]]","content_type":"text/plain","body":"x","requires":"[[.Token]]","locked_body":"`+body+`","locked_headers":{"content-type":"application/json"}}]}`))
+		i := slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Route })
+		if i < 0 || plan.Decoys[i].Body != want || want != "" && plan.Decoys[i].ContentType != "application/json" {
+			t.Errorf("a lock that says %s: %+v", body, plan.Decoys[max(i, 0)])
+		}
+	}
+	// scan --compare takes them for its own, and says when the app has one.
+	p := project()
+	plan := must(t, p)
+	if d, err := Compare(p, plan); err != nil || len(d.Own)+len(d.Taken) != 0 {
+		t.Errorf("compared with the same app: %v, %+v", err, d)
+	}
+	at := strings.TrimSuffix(made(plan)[0], "/*")
+	if d, err := Compare(project(at+"/{id}"), plan); err != nil || len(d.Taken) != 1 || d.Taken[0].Path != at+"/*" {
+		t.Errorf("an app that has %s now: %v, %+v", at, err, d)
 	}
 }

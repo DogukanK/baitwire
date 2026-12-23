@@ -121,6 +121,9 @@ users the list does: [the replay](docs/research/replay.md).
 - `/.git/logs/HEAD`, `/.git/packed-refs` and `/.git/index`, one older copy of
   `.env` with a retired token, and Spring Boot's `/actuator/mappings`. No
   trap lists a route of your app.
+- The routes that `/actuator/mappings` makes up are traps too: each answers
+  the locked endpoint's 401, where it gave your app's 404 and gave the
+  listing away. The plan field `route` marks them.
 - Some plans name one folder in robots.txt, not two.
 
 ### init

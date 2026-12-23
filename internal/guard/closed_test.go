@@ -1,15 +1,21 @@
 package guard
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
+	"io"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DogukanK/baitwire/internal/canary"
 )
 
 // closedPlan has the services a scan puts on the site's own host, with the
@@ -295,10 +301,13 @@ func TestClosedPlanRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for why, change := range map[string][2]string{
-		"no status":           {`"status":401,`, ``},
-		"a status of success": {`401`, `200`},
-		"opens":               {`"closed":true`, `"closed":true,"requires":"T"`},
-		"hands out a secret":  {`{{sent_key}}`, `{{hex A}}`},
+		"no status":                             {`"status":401,`, ``},
+		"no body":                               {`"content_type":"application/json","headers":{"X-Id":"{{new_upper16}}"},"body":"{\"k\":\"{{sent_key}}\"}"`, `"content_type":"","body":"","locked_headers":{"X":"y"}`},
+		"a route with neither body nor headers": {`"content_type":"application/json","headers":{"X-Id":"{{new_upper16}}"},"body":"{\"k\":\"{{sent_key}}\"}"`, `"content_type":"","body":"","route":true`},
+		"a route that opens":                    {`"closed":true,"status":401`, `"route":true,"requires":"T","locked_body":"x"`},
+		"a status of success":                   {`401`, `200`},
+		"opens":                                 {`"closed":true`, `"closed":true,"requires":"T"`},
+		"hands out a secret":                    {`{{sent_key}}`, `{{hex A}}`},
 		"a folder that is no service, and a request's own key": {`"closed":true,`, ``},
 		"the client's key in a header":                         {`{{new_upper16}}`, `{{sent_key}}`},
 		"a star inside":                                        {`/a/*`, `/a/*/b`},
@@ -312,5 +321,72 @@ func TestClosedPlanRules(t *testing.T) {
 	kinds := strings.Split(kinds, "|")
 	if !slices.Contains(kinds, "hex40") {
 		t.Error("TestEveryKindExpires does not cover the forge's token")
+	}
+}
+
+// A route that Spring's mappings make up refuses as the locked endpoint
+// beside it does, by every method and with any key, and asks nothing of the
+// app but a made-up name, as every trap does.
+func TestAMadeUpRouteRefusesAsTheLock(t *testing.T) {
+	const refusal = `"locked_headers":{"WWW-Authenticate":"Bearer"},"rejected_headers":{"WWW-Authenticate":"Bearer error=\"invalid_token\""}`
+	p, err := ParsePlan([]byte(`{"decoys":[
+	  {"id":"env","path":"/.env","content_type":"text/plain","body":"ADMIN_API_TOKEN={{hex ADMIN_API_TOKEN}}\n"},
+	  {"id":"export","path":"/api/internal/export","content_type":"application/json","body":"{}","requires":"ADMIN_API_TOKEN",` + refusal + `},
+	  {"id":"mapped-notes","path":"/api/notes/*","closed":true,"route":true,"status":401,"content_type":"","body":"",` + refusal + `}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := http.StatusNotFound
+	var seen []string
+	m, _ := canary.New(bytes.Repeat([]byte{7}, 32))
+	alerts := &syncBuf{}
+	g := New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(app)
+		io.WriteString(w, "the app's own")
+	}), Config{Plan: p, Minter: m, Alerts: alerts, Parity: &Parity{NotFoundStatus: 404, ETagStyle: "size-hash"}, Sleep: func(context.Context, time.Duration) {}})
+	for _, path := range []string{"/api/notes", "/api/notes/", "/api/notes/42"} {
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"} {
+			for _, auth := range [][]string{nil, {"Authorization", "Bearer x"}, {"Authorization", "Bearer "}, {"Authorization", "Basic eDp5"}, {"X-Api-Key", "x"}} {
+				lockMethod := method
+				if method != "GET" && method != "HEAD" {
+					lockMethod = "POST"
+				}
+				got, want := do(g, "10.0.0.1", method, path, "", auth...), do(g, "10.0.0.1", lockMethod, "/api/internal/export", "", auth...)
+				got.Header().Del("Date")
+				want.Header().Del("Date")
+				if got.Code != 401 || got.Body.String() != want.Body.String() || !reflect.DeepEqual(got.Header(), want.Header()) || got.Header().Get("Www-Authenticate") == "" {
+					t.Errorf("%s %s with %v: %d %v %q, the lock %d %v %q", method, path, auth, got.Code, got.Header(), got.Body, want.Code, want.Header(), want.Body)
+				}
+			}
+		}
+	}
+	for _, s := range seen { // a name made up for this question: as long as the trap's, and four characters at least
+		if strings.HasSuffix(s, "/notes") || strings.HasSuffix(s, "/42") || !strings.HasPrefix(s, "GET ") && !strings.HasPrefix(s, "HEAD ") {
+			t.Errorf("the app was asked for %s", s)
+		}
+	}
+	for _, e := range alerts.events(t) {
+		if e.Decoy == "mapped-notes" && (e.Level == "confirmed" || e.Evidence != EvidenceTrapRead) {
+			t.Errorf("%+v", e)
+		}
+	}
+	// The client's own fake key does not open it, and confirms the client.
+	key := leaked(t, g, "10.0.0.2", "ADMIN_API_TOKEN=")
+	n := len(alerts.events(t))
+	if w := do(g, "10.0.0.2", "POST", "/api/notes", `{"text":"x"}`, "Authorization", "Bearer "+key); w.Code != 401 {
+		t.Errorf("its own key: %d", w.Code)
+	}
+	if ev := alerts.events(t)[n:]; len(ev) == 0 || ev[0].Signal != "secret_reuse" || ev[0].Level != "confirmed" {
+		t.Errorf("its own key: %+v", ev)
+	}
+	// An API that refuses whatever it is asked for refuses this too, in its
+	// own words, and a rate limit is the app's as well.
+	for _, app = range []int{401, 403, 429} {
+		seen = nil
+		if w := do(g, "10.0.0.3", "POST", "/api/notes/42", "{}"); w.Code != app || w.Body.String() != "the app's own" || len(seen) != 1 || strings.HasSuffix(seen[0], "/42") {
+			t.Errorf("an app that answers %d: %d %q, asked for %v", app, w.Code, w.Body, seen)
+		}
 	}
 }

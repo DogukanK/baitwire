@@ -117,6 +117,11 @@ type Decoy struct {
 	// Body. A request with no key gets LockedBody, if set, and LockedHeaders,
 	// one with a key RejectedHeaders. See closed.go.
 	Closed bool `json:"closed,omitempty"`
+	// Route is a closed trap that stands for a route of the app's own API,
+	// not for another service: it refuses as a locked trap does. Its body may
+	// be empty where LockedHeaders are set, the key it turns down is a bearer
+	// token, and where the app refuses what is beside it, that is its answer.
+	Route bool `json:"route,omitempty"`
 }
 
 // Text is the trap's body as a client gets it, but for its placeholders.
@@ -241,7 +246,7 @@ func ParsePlan(raw []byte) (*Plan, error) {
 			bad("%s: a query must be written as it is sent, after the path", where)
 		}
 		paths[d.At("{}")] = true
-		if d.Body == "" && d.Status/100 != 3 || d.Body != "" && d.ContentType == "" {
+		if d.Body == "" && d.Status/100 != 3 && !(d.Route && len(d.LockedHeaders) != 0) || d.Body != "" && d.ContentType == "" {
 			bad("%s: content_type and body are required, but for a redirect's empty body", where)
 		}
 		if strings.ContainsFunc(d.ContentType, control) || strings.Contains(d.ContentType, "{{") {
@@ -271,8 +276,11 @@ func ParsePlan(raw []byte) (*Plan, error) {
 		if _, err := base64.StdEncoding.DecodeString(d.Body); d.Base64 && (err != nil || d.Requires != "" || d.Closed || d.Gzip) {
 			bad("%s: base64 needs a body in base64, and is not for a locked endpoint a closed one or one with gzip", where)
 		}
-		if d.Closed && (d.Status/100 != 4 || d.Body == "" || d.Requires != "" || d.Gzip || d.Page || d.Streamed || d.Seconds != 0) {
+		if d.Closed && (d.Status/100 != 4 || d.Body == "" && !d.Route || d.Requires != "" || d.Gzip || d.Page || d.Streamed || d.Seconds != 0) {
 			bad("%s: a closed trap needs a status of 400 to 499 and a body, and takes no requires, gzip, page, streamed or seconds", where)
+		}
+		if d.Route && !d.Closed {
+			bad("%s: route is for a closed trap", where)
 		}
 		if d.Closed && rePlaceholder.MatchString(d.Body+d.LockedBody) {
 			bad("%s: a closed trap hands out no fake secret, and its body holds a placeholder for one", where)

@@ -228,10 +228,11 @@ func (w *proposal) spot(service string, nth int) string {
 	return ""
 }
 
-// holds says whether a locked trap is at a folder or below it: a service
-// answers all of its own.
+// holds says whether a locked trap or a made-up route is at a folder or below
+// it: a service answers all of its own.
 func (w *proposal) holds(folder string) bool {
-	return slices.ContainsFunc([]string{w.d.Endpoint, w.d.AdminRoute, w.d.AdminUsers}, func(at string) bool { return at != "" && within(at, folder) })
+	locks := []string{w.d.Endpoint, w.d.AdminRoute, w.d.AdminUsers}
+	return slices.ContainsFunc(append(locks, w.made...), func(at string) bool { return at != "" && within(at, folder) })
 }
 
 // taker is the route of the app at a folder or below it, or the one that

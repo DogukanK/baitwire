@@ -549,7 +549,7 @@ type area struct {
 // when it was learned, as Juice Shop's 500 for what its API does not have. A
 // lock leaves 401 and 403 aside: it has refusals of its own, and the token
 // that opens it is none of the app's. So does a closed trap, which stands
-// for another service.
+// for another service; serve passes the app's own on for one with route set.
 func (p *Parity) refuses(status int, d *Decoy) bool {
 	switch {
 	case status < 400, status == http.StatusNotFound, status == http.StatusGone,

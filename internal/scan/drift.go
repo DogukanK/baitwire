@@ -89,7 +89,8 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 	gone := map[string]bool{}
 	for _, dc := range plan.Decoys {
 		x, known := ofProfile[dc.ID]
-		if !known {
+		made := dc.Route && strings.HasPrefix(dc.ID, madeID)
+		if !known && !made {
 			d.Own = append(d.Own, dc.ID)
 		}
 		why := ""
@@ -116,6 +117,10 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 			pre := strings.TrimSuffix(strings.TrimSuffix(dc.Path, "/users"), "/admin")
 			if found := w.clashes(pre, dc.Path, false); len(found) > 0 {
 				why = "the app has the route " + found[0] + " now"
+			}
+		case made && dc.Folder() != "": // under the app's API as well
+			if r := w.madeClash(dc.Folder()); r != "" {
+				why = "the app has the route " + r + " now"
 			}
 		case dc.Folder() != "":
 			if r := w.taker(dc.Folder(), true); r != "" {

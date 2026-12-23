@@ -553,6 +553,8 @@ func imitates(d guard.Decoy, p *guard.Plan) string {
 		return "Go's profiling pages"
 	case strings.HasPrefix(id, "actuator-"):
 		return "Spring Boot's actuator"
+	case d.Route:
+		return "a made-up part of your API that the actuator names: 401, whatever is sent"
 	case id == "database-yml":
 		return "Rails' database settings"
 	case id == "appsettings":
