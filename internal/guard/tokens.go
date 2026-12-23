@@ -131,7 +131,7 @@ func (g *Guard) signed(client string, data []byte) []canary.Hit {
 					ok = hmac.Equal(sum(h, key, append([]byte("."), in...)), sig)
 				}
 				if ok || hmac.Equal(sum(h, key, in), sig) {
-					hits = append(hits, canary.Hit{Kind: canary.Hex, ID: k.ID}) // no Value: the secret itself was not sent
+					hits = append(hits, canary.Hit{Kind: k.Kind, ID: k.ID}) // no Value: the secret itself was not sent
 				}
 			}
 		}
@@ -139,13 +139,15 @@ func (g *Guard) signed(client string, data []byte) []canary.Hit {
 	return hits
 }
 
-// signingKeys are the client's fake hex secrets and secret_key_bases, any
+// signingKeys are the client's fake generic secrets and secret_key_bases, any
 // of which it may sign a token or a cookie with.
 func (g *Guard) signingKeys(client string) []canary.Hit {
 	return g.hexKeys.get(client, func() (keys []canary.Hit) {
-		for _, name := range g.names[canary.Hex] {
-			v, id := g.Minter.Mint(canary.Hex, client, "", name)
-			keys = append(keys, canary.Hit{Kind: canary.Hex, ID: id, Value: v})
+		for _, kind := range canary.Generic {
+			for _, name := range g.names[kind] {
+				v, id := g.Minter.Mint(kind, client, "", name)
+				keys = append(keys, canary.Hit{Kind: kind, ID: id, Value: v})
+			}
 		}
 		for _, names := range g.railsKeys { // a secret_key_base, which many Rails APIs sign their JWTs with
 			skb := canary.Hit{Kind: canary.Hex}
@@ -161,7 +163,7 @@ func (g *Guard) signingKeys(client string) []canary.Hit {
 	})
 }
 
-// valueSigned finds values signed with one of the client's fake hex secrets
+// valueSigned finds values signed with one of the client's fake generic secrets
 // whose value may hold "+", "/" and "=", which split the runs signed reads:
 //   - cookie-signature, for Express's cookie-parser and express-session and
 //     Fastify's cookies: value.base64(HMAC-SHA256(secret, value)), padding
@@ -241,7 +243,7 @@ func (g *Guard) valueSigned(client string, data []byte) []canary.Hit {
 					ok = hmac.Equal(sum(sha1.New, derived[:], value), sig)
 				}
 				if ok {
-					hits = append(hits, canary.Hit{Kind: canary.Hex, ID: key.ID})
+					hits = append(hits, canary.Hit{Kind: key.Kind, ID: key.ID})
 				}
 			}
 		}
