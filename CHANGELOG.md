@@ -4,6 +4,14 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ## Unreleased
 
+### Lab and research
+
+- The `java-spring` profile is tried against a running app in CI: Standup, the
+  small sample app, in Spring Boot 4.2 with its actuator
+  ([lab/targets/standup-ports](lab/targets/standup-ports/README.md)).
+
+## 0.2.0 (2026-12-23)
+
 Proof first: alerts that say who and from where, fake secrets that expire,
 blocking that can start on the trail, traps that fit more apps and stand
 where agents look first, and fake keys whose first test comes back to your
@@ -26,6 +34,9 @@ users the list does: [the replay](docs/research/replay.md).
   routes in `/actuator/mappings` that no trap answers. `scan --against` lists
   them as `missing`: scan again into a new file.
 - If you copied the CrowdSec or Fail2Ban files, copy them again.
+- `serve` takes the plan you have. A plan made by this `scan` may hold fields
+  0.1.x does not know and refuses, so keep the old plan until you are sure
+  you will not go back.
 
 ### serve
 

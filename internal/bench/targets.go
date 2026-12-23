@@ -129,6 +129,7 @@ var targets = map[string]target{
 	"standup-django":     standupTarget("lab/targets/standup-ports/django"),
 	"standup-rails":      standupTarget("lab/targets/standup-ports/rails"),
 	"standup-aspnet":     standupTarget("lab/targets/standup-ports/aspnet"),
+	"standup-spring":     standupTarget("lab/targets/standup-ports/spring"),
 	"standup-laravel":    standupTarget("lab/targets/standup-ports/laravel"),
 }
 

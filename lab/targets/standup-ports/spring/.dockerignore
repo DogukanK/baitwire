@@ -1,0 +1,8 @@
+.env
+target
+Dockerfile
+Containerfile
+.dockerignore
+setup.sh
+run.sh
+README.md

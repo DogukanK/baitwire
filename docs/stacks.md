@@ -20,7 +20,7 @@ real deployment of it would give. What every trap is for is in
 | Python | Django | `python-django` | Standup in Django 6.1 | pilot |
 | PHP | Laravel | `php-laravel` | Standup in Laravel 13 | pilot |
 | Go | `net/http`, chi, gin, echo, fiber | `go-http` | Standup on `net/http` | pilot |
-| Java, Kotlin | Spring Boot | `java-spring` | OWASP crAPI | yes |
+| Java, Kotlin | Spring Boot | `java-spring` | OWASP crAPI, Standup in Spring Boot 4.2 | yes |
 | Ruby | Rails | `ruby-rails` | Standup in Rails 8.1 | pilot |
 | C# | ASP.NET Core | `dotnet-aspnet` | Standup in ASP.NET Core 10 | pilot |
 | any other | any | `generic` | Standup on Node's `http` | pilot |
