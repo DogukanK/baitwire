@@ -50,7 +50,8 @@ binary, standard library only, and works in front of an app in any language.
 
 1. **`scan` reads your source** and proposes traps in your stack's own
    shapes: the file names, formats and error answers a real deployment of
-   it would give, with your app's setting names in them.
+   it would give, with your app's setting names in them. Given your site's
+   address, it also has fake LLM, S3, git and MCP keys tried on your own site.
 2. **`serve` stands in front of the app.** A trap path gets a file of fake
    secrets made for that client alone. Every other request goes to your app
    as it came. No page of yours links to a trap, so a user never meets one.

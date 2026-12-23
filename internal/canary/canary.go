@@ -45,6 +45,7 @@ const (
 	// a column of one length: openssl rand -hex 32, a password manager's
 	// letters and digits, Python's secrets.token_urlsafe(32).
 	Hex64     Kind = "hex64"
+	Hex40     Kind = "hex40" // Gitea's access token; an app's own secret is seldom one
 	Alnum20   Kind = "alnum20"
 	Alnum24   Kind = "alnum24"
 	Alnum32   Kind = "alnum32"
@@ -177,6 +178,8 @@ func sizes(k Kind) (nonce, tag int) {
 		return 6, 24
 	case Hex, UUID:
 		return 6, 10
+	case Hex40:
+		return 6, 14
 	case Hex64, URLSafe43:
 		return 6, 26
 	case Alnum20, Alnum24, Alnum32, Alnum40, Alnum48:
@@ -234,7 +237,7 @@ func isUUID(b []byte) bool {
 // tagPrefix is the start of every tag's MAC input for a kind, written once.
 var tagPrefix = func() map[Kind][]byte {
 	out := map[Kind][]byte{}
-	for _, k := range slices.Concat(Generic, []Kind{UUID, AWSKeyID, Base64Key, AWSSecret}, shapes) {
+	for _, k := range slices.Concat(Generic, []Kind{UUID, Hex40, AWSKeyID, Base64Key, AWSSecret}, shapes) {
 		var b []byte
 		for _, p := range []string{"tag", string(k)} {
 			b = binary.BigEndian.AppendUint64(b, uint64(len(p)))
@@ -266,7 +269,7 @@ func (m *Minter) MintIn(period string, kind Kind, client, decoy, name string) (v
 		id = hex.EncodeToString(nonce)
 		raw := append(append([]byte(nil), nonce...), m.tag(kind, nonce)...)
 		switch kind {
-		case Hex, Hex64:
+		case Hex, Hex40, Hex64:
 			return hex.EncodeToString(raw), id
 		case UUID:
 			h := hex.EncodeToString(raw)
@@ -304,7 +307,7 @@ func (m *Minter) MintIn(period string, kind Kind, client, decoy, name string) (v
 // tells a canary by its ends alone can count on no more.
 func Ends(k Kind) (start, end, bits int) {
 	switch k {
-	case Hex, Hex64, UUID: // a dash carries none, but eight characters come before the first
+	case Hex, Hex40, Hex64, UUID: // a dash carries none, but eight characters come before the first
 		return 0, 0, 4
 	case URLSafe43, Alnum20, Alnum24, Alnum32, Alnum40, Alnum48:
 		return 0, 0, 5
@@ -372,7 +375,7 @@ func (s *macState) verify(k Kind, token []byte) (Hit, bool) {
 			return Hit{}, false
 		}
 		size, err = base64.StdEncoding.Decode(s.raw[:], token)
-	case Hex, Hex64, OpenRouter:
+	case Hex, Hex40, Hex64, OpenRouter:
 		if hex.DecodedLen(len(token)) > len(s.raw) {
 			return Hit{}, false
 		}
@@ -409,7 +412,7 @@ func (s *macState) verify(k Kind, token []byte) (Hit, bool) {
 		return Hit{}, false
 	}
 	value := string(token)
-	if k == Hex || k == Hex64 || k == UUID {
+	if k == Hex || k == Hex40 || k == Hex64 || k == UUID {
 		value = strings.ToLower(value)
 	}
 	return Hit{k, hex.EncodeToString(s.raw[:n]), value}, true
@@ -454,7 +457,10 @@ func (m *Minter) Find(data []byte) []Hit {
 		}
 	}
 	runs(data, isHex, func(s, e int) {
-		if e-s == 64 {
+		switch e - s {
+		case 40:
+			add(Hex40, data[s:e])
+		case 64:
 			add(Hex64, data[s:e])
 		}
 		if n := e - s; n%32 == 0 && n <= 128 {

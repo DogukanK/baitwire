@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -113,7 +112,16 @@ func (w *proposal) fillEnv() error {
 		}
 	}
 	w.defaults[w.d.Export] = w.d.ExportURL
-	w.d.make = maker{repo: w.p.Repo, defaults: w.defaults, secret: w.d.Secret, password: w.d.Password, engine: w.engine()}
+	if w.d.Forge != "" && w.defaults[w.d.GitToken] == "" { // a setting of that name holds the remote's token
+		w.defaults[w.d.GitToken] = "{{" + w.d.GitKind + " " + w.d.GitToken + "}}"
+	}
+	on := func(path string) string { // a service on the site
+		if path != "" {
+			path = w.d.Site + path
+		}
+		return path
+	}
+	w.d.make = maker{llm: on(w.d.LLM), store: on(w.d.Store), repo: w.p.Repo, defaults: w.defaults, secret: w.d.Secret, password: w.d.Password, engine: w.engine()}
 	if w.d.make.pinned, err = w.pinned(); err != nil {
 		return err
 	}
@@ -121,6 +129,7 @@ func (w *proposal) fillEnv() error {
 	if err != nil {
 		return err
 	}
+	vars = w.serviceSettings(vars, added)
 	held := map[string]kind{}
 	for _, v := range vars {
 		if held[v.Name] == unknown {
@@ -194,7 +203,7 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 				continue
 			}
 			if _, code := w.p.bare[v.Name]; code {
-				if !w.d.make.classify(v.Name, v.Example).holdsSecret() && !connects(v.Name) && !account[key] {
+				if k := w.d.make.classify(v.Name, v.Example); !k.holdsSecret() && k != endpoint && !connects(v.Name) && !account[key] {
 					continue
 				}
 				// A service is named once: by the example file's settings, or by its
@@ -341,18 +350,21 @@ func (w *proposal) trim(held map[string]kind, added map[string]bool) {
 // into the settings that hold it. domain is the one the app's mail is under.
 func (w *proposal) ownAddress() (domain string, err error) {
 	domain = w.d.Mail
-	if w.p.PublicURL != "" {
-		u, err := url.Parse(w.p.PublicURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-			return "", fmt.Errorf("the public URL must be one such as https://shop.example, got %q", w.p.PublicURL)
-		}
+	host := "" // the git remote's as a module's path has it, with no port
+	if u, err := siteOf(w.p); err != nil {
+		return "", err
+	} else if u != nil {
 		if h := u.Hostname(); net.ParseIP(h) == nil && strings.Contains(h, ".") { // the operator's own domain, not an address
 			domain = strings.TrimPrefix(h, "www.")
 			prefix, _, _ := strings.Cut(w.d.GitHost, ".")
 			w.d.Mail, w.d.GitHost = domain, prefix+"."+domain
 		}
+		if w.d.Forge != "" {
+			w.d.GitHost, host = u.Host+w.d.Forge, u.Hostname()+w.d.Forge
+		}
 		for i, s := range w.d.Env {
 			switch {
+			case w.d.make.endpoint(upperSnake(s.Name)) != "": // of a service there, not of the app
 			case reOwnURL.MatchString(s.Name) || reOwnDomain.MatchString(s.Name) && strings.Contains(w.examples[s.Name], "://"): // a domain the app gives as a URL
 				w.d.Env[i].Value = u.Scheme + "://" + u.Host
 			case reOwnDomain.MatchString(s.Name):
@@ -366,7 +378,7 @@ func (w *proposal) ownAddress() (domain string, err error) {
 	if guard.HasTell(main) {
 		main = "main.go"
 	}
-	w.d.Main = w.d.GitHost + "/" + w.p.Org + "/" + w.p.Repo + "/" + main
+	w.d.Main = cmp.Or(host, w.d.GitHost) + "/" + w.p.Org + "/" + w.p.Repo + "/" + main
 	return domain, nil
 }
 

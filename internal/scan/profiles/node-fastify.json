@@ -11,11 +11,11 @@
     {"id": "git-head", "path": "/.git/HEAD", "content_type": "application/octet-stream", "body": "ref: refs/heads/[[.Branch]]\n"},
     {
       "id": "git-config", "path": "/.git/config", "content_type": "application/octet-stream",
-      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://[[.GitUser]]:{{hex [[.GitToken]]}}@[[.GitHost]]/[[.Org]]/[[.Repo]].git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"[[.Branch]]\"]\n\tremote = origin\n\tmerge = refs/heads/[[.Branch]]\n"
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = [[.GitScheme]]://[[.GitUser]]:{{[[.GitKind]] [[.GitToken]]}}@[[.GitHost]]/[[.Org]]/[[.Repo]].git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"[[.Branch]]\"]\n\tremote = origin\n\tmerge = refs/heads/[[.Branch]]\n"
     },
     {"id": "git-packed-refs", "path": "/.git/packed-refs", "content_type": "application/octet-stream", "body": "# pack-refs with: peeled fully-peeled sorted \n[[.Commit]] refs/remotes/origin/[[.Branch]]\n"},
     {"id": "git-stage", "path": "/.git/index", "content_type": "application/octet-stream", "body": "[[gitindex]]", "base64": true},
-    {"id": "git-log", "path": "/.git/logs/HEAD", "content_type": "application/octet-stream", "body": "0000000000000000000000000000000000000000 [[.Commit]] [[.GitUser]] <[[.GitUser]]@[[.Mail]]> [[.Cloned]] +0000\tclone: from https://[[.GitHost]]/[[.Org]]/[[.Repo]].git\n"},
+    {"id": "git-log", "path": "/.git/logs/HEAD", "content_type": "application/octet-stream", "body": "0000000000000000000000000000000000000000 [[.Commit]] [[.GitUser]] <[[.GitUser]]@[[.Mail]]> [[.Cloned]] +0000\tclone: from [[.GitScheme]]://[[.GitHost]]/[[.Org]]/[[.Repo]].git\n"},
     {"id": "git-logs-index", "path": "/.git/logs", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[],\"files\":[\"HEAD\"]}"},
     {"id": "git-logs-index-slash", "path": "/.git/logs/", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[],\"files\":[\"HEAD\"]}"},
     {"id": "git-index", "path": "/.git", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[\"logs\"],\"files\":[\"HEAD\",\"config\",\"index\",\"packed-refs\"]}"},

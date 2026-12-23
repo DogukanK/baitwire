@@ -34,6 +34,7 @@ type names struct {
 	Backup            string // the folder the backup is listed in, backup, which robots.txt names too
 	File              int    // which of its stack's names the backup's file has
 	Place             int    // how far before the last setting the export's are
+	Spot              int    // which paths the services on the site's own host have: see spot
 	API               api    // the OpenAPI document's words
 	OldEnv            string // the older copy of .env: .env.bak, .env.old
 	Commit            string // the commit the repository was cloned at, which its log and its refs name
@@ -73,6 +74,7 @@ func newNames(org, repo string) names {
 		Backup:   pick("backup", "backup", "backups", "bak"), // the folders agents ask for first
 		File:     mrand.N(1 << 20),
 		Place:    mrand.N(1 << 20),
+		Spot:     mrand.N(1 << 30),
 		Secret:   pick(secretKinds...), Password: pick(passwordKinds...),
 		API: api{pick("internal API", "Internal API", "admin API", "ops API", "service API", "backoffice API"),
 			fmt.Sprintf("%d.%d.%d", mrand.N(4), 1+mrand.N(14), mrand.N(8)),
@@ -129,6 +131,9 @@ type data struct {
 	MySQL                            string // the Rails app's MySQL adapter, mysql2 or trilogy, or "" for PostgreSQL
 	Pod                              string // the pod's name after the deployment's, as Kubernetes makes it
 	Go                               process
+	Site                             string // the site's own address, https://shop.example, or "" where it is not known
+	LLM, Store, Forge, MCP           string // the paths of the services on it, "" for one there is not: see placeServices
+	GitScheme, GitKind               string // of the git remote's URL, and the kind of its token
 }
 
 func newData(p *Project) data {

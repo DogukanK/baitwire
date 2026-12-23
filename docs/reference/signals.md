@@ -6,7 +6,7 @@ What moves a client from `normal` to `suspect` to `confirmed`, and what blocking
 
 | Signal | When | Level it raises the client to |
 |---|---|---|
-| `trap_hit` | A trap was read | `suspect`, unless a page sent the browser there (see below) |
+| `trap_hit` | A trap was read | `suspect`, unless a page sent the browser there (see below), or the trap is a [service that takes no key](../traps.md#where-a-fake-key-is-tried): then the level stays |
 | `secret_reuse` | A fake secret handed to this client came back from it (see below) | `confirmed` |
 | `masked_secret` | With `--detect-masked`: a fake secret handed to this client came back from it with its middle hidden (see [below](#a-masked-secret)) | `confirmed` |
 | `foreign_secret` | A fake secret handed to another client came back from this one | `suspect`, unless a page sent the browser (see below) |

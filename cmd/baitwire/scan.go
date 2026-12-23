@@ -23,7 +23,7 @@ func scanCmd(args []string, stdout io.Writer) error {
 	secretOut := fs.String("secret-out", "baitwire-secret", "the deployment secret: written if it is not there, kept if it is")
 	stack := fs.String("stack", "", "the profile, when the project's dependencies show none or more than one: "+strings.Join(scan.Stacks(), ", "))
 	against := fs.String("against", "", "a plan made earlier: write nothing, and tell how it stands to the source now. Ends with status 1 when the app answers where a trap or a robots.txt entry of the plan is")
-	publicURL := fs.String("public-url", "", "URL clients reach the app at, such as https://shop.example: the trap files name it in the app's own address settings (APP_URL, ALLOWED_HOSTS)")
+	publicURL := fs.String("public-url", "", "URL clients reach the app at, such as https://shop.example: the trap files name it in the app's own address settings (APP_URL, ALLOWED_HOSTS), and as the host of the git server, LLM gateway, object store and MCP server their fake keys are for")
 	endpoint := fs.String("endpoint", "", "the path of the locked endpoint, such as /api/ops/export, where the one scan would pick does not suit your app")
 	partial := fs.Bool("allow-partial", false, "go on where the source has more files than scan reads, with the routes and settings of those it read; without it scan writes nothing then")
 	var added [][]byte
@@ -115,6 +115,9 @@ func scanCmd(args []string, stdout io.Writer) error {
 	}
 	if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 { // it answers every one-segment path: check sees only the names taken by then
 		fmt.Fprintf(stdout, "note: the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app, or leave those traps out with --add and omit\n", p.Routes[i])
+	}
+	if site == "" {
+		fmt.Fprintf(stdout, "note: scan was not given the site's address, so the fake keys are of services elsewhere, where nobody here sees them tried. With --public-url the traps also name a git server on your own site and, where the app uses one, an LLM gateway, an object store and an MCP server: a fake key tried there confirms the client\n")
 	}
 	next := "baitwire check --plan " + *planOut + " --upstream URL"
 	if *planOut == "-" {

@@ -53,6 +53,8 @@ type proposal struct {
 	mounts   []string          // the app's, also as written under each other mount
 	loose    map[string]bool   // those of routes and mounts that a part starting with a parameter makes: /{base}/* on its own, or under a mount
 	omitted  []string          // as routes: the path of an omit with a query, and a folder with everything in it
+	openAI   bool              // the app talks to an LLM in OpenAI's form
+	claude   bool              // and in Anthropic's
 	bodies   map[string]string // the traps' bodies after a first pass, for size
 	gone     map[string]bool   // traps left out where the app answers, and those that lead to them
 }
@@ -90,6 +92,9 @@ func draft(p *Project, added [][]byte) (*proposal, *guard.Plan, error) {
 	}
 	w := &proposal{p: p, prof: prof, d: newData(p), defaults: map[string]string{}, examples: map[string]string{}, gone: map[string]bool{}}
 	if err := w.placeEndpoint(); err != nil {
+		return nil, nil, err
+	}
+	if err := w.placeServices(); err != nil {
 		return nil, nil, err
 	}
 	if err := w.fillEnv(); err != nil {

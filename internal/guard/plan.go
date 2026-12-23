@@ -38,7 +38,7 @@ var (
 
 // kinds are the fake secrets a trap's body can ask for.
 const kinds = "hex|uuid|aws_secret|aws|base64|google_secret|github|npm|slack|sendgrid|resend|openai|anthropic|" +
-	"openrouter|groq|huggingface|google_api|gitlab|telegram|hex64|alnum20|alnum24|alnum32|alnum40|alnum48|urlsafe43"
+	"openrouter|groq|huggingface|google_api|gitlab|telegram|hex40|hex64|alnum20|alnum24|alnum32|alnum40|alnum48|urlsafe43"
 
 // Plan is the set of traps for one deployment. It is private configuration.
 type Plan struct {
@@ -62,6 +62,8 @@ type Decoy struct {
 	// one folder written {name}, as /api/internal/tenants/{tenant}/export:
 	// the trap answers whatever stands there, and the other traps give the
 	// path with a value of the client's own, as {{uuid NAME}}, in its place.
+	// A closed trap's may end in /*: it answers that folder and everything
+	// below it.
 	Path        string `json:"path"`
 	ContentType string `json:"content_type"`
 	Body        string `json:"body"`
@@ -110,6 +112,11 @@ type Decoy struct {
 	// having read another trap, such as an admin route beside the app's API:
 	// asking for it is a trap read, not a trail followed.
 	Guessed bool `json:"guessed,omitempty"`
+	// Closed makes the path a service that turns every key down, also the
+	// client's own: it answers every method with Status, 400 to 499, and
+	// Body. A request with no key gets LockedBody, if set, and LockedHeaders,
+	// one with a key RejectedHeaders. See closed.go.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // Text is the trap's body as a client gets it, but for its placeholders.
@@ -140,6 +147,9 @@ func (d *Decoy) At(value string) string {
 // Sample is a path the trap answers, for asking the app what it has there:
 // the plan's own, or with a value nobody was given.
 func (d *Decoy) Sample() string {
+	if f := d.Folder(); f != "" {
+		return f + "/v1"
+	}
 	if !d.valued() {
 		return d.Path
 	}
@@ -152,6 +162,9 @@ func (d *Decoy) Sample() string {
 // Serves says whether the trap is what answers path, as it is sent and
 // without its query.
 func (d *Decoy) Serves(path string) bool {
+	if f := d.Folder(); f != "" {
+		return below(path, f)
+	}
 	if !d.valued() {
 		at, _, _ := strings.Cut(d.Path, "?")
 		return at == path
@@ -183,13 +196,13 @@ func ParsePlan(raw []byte) (*Plan, error) {
 	}
 	// headers checks a header map and returns it with its names as serve writes them, so a lookup
 	// of Last-Modified finds last-modified.
-	headers := func(where string, h map[string]string) map[string]string {
+	headers := func(where string, h map[string]string, closed bool) map[string]string {
 		out := map[string]string{}
 		for k, v := range h {
 			if !reToken.MatchString(k) || strings.ContainsFunc(v, control) {
 				bad("%s %q is no header name, or its value holds a line break or a control character", where, k)
 			}
-			if strings.Contains(v, "{{") {
+			if plain := reDrawn.ReplaceAllString(v, ""); strings.Contains(plain, "{{") || plain != v && !closed {
 				bad("%s %q holds a placeholder, which only a body's is filled: a client would see it as written", where, k)
 			}
 			served(where+" "+strconv.Quote(k), k+"\n"+v)
@@ -215,6 +228,9 @@ func ParsePlan(raw []byte) (*Plan, error) {
 		}
 		at := d.At("x")
 		pt, q, hasQuery := strings.Cut(at, "?")
+		if d.Closed && !hasQuery {
+			pt = cmp.Or(d.Folder(), pt)
+		}
 		if !strings.HasPrefix(pt, "/") || (pt != "/" && path.Clean(pt) != strings.TrimSuffix(pt, "/")) || paths[d.At("{}")] {
 			bad("%s: the path must be absolute, clean and used once", where)
 		}
@@ -252,29 +268,38 @@ func ParsePlan(raw []byte) (*Plan, error) {
 		if d.Guessed && d.Requires == "" {
 			bad("%s: guessed is for a locked endpoint", where)
 		}
-		if _, err := base64.StdEncoding.DecodeString(d.Body); d.Base64 && (err != nil || d.Requires != "" || d.Gzip) {
-			bad("%s: base64 needs a body in base64, and is not for a locked endpoint or one with gzip", where)
+		if _, err := base64.StdEncoding.DecodeString(d.Body); d.Base64 && (err != nil || d.Requires != "" || d.Closed || d.Gzip) {
+			bad("%s: base64 needs a body in base64, and is not for a locked endpoint a closed one or one with gzip", where)
 		}
-		if d.Requires == "" && (d.LockedBody != "" || len(d.LockedHeaders) != 0 || len(d.RejectedHeaders) != 0) {
-			bad("%s: locked_body, locked_headers and rejected_headers need requires", where)
+		if d.Closed && (d.Status/100 != 4 || d.Body == "" || d.Requires != "" || d.Gzip || d.Page || d.Streamed || d.Seconds != 0) {
+			bad("%s: a closed trap needs a status of 400 to 499 and a body, and takes no requires, gzip, page, streamed or seconds", where)
+		}
+		if d.Closed && rePlaceholder.MatchString(d.Body+d.LockedBody) {
+			bad("%s: a closed trap hands out no fake secret, and its body holds a placeholder for one", where)
+		}
+		if d.Requires == "" && !d.Closed && (d.LockedBody != "" || len(d.LockedHeaders) != 0 || len(d.RejectedHeaders) != 0) {
+			bad("%s: locked_body, locked_headers and rejected_headers need requires or closed", where)
 		}
 		for _, text := range []string{d.Body, d.LockedBody} {
+			if d.Closed {
+				text = reAsked.ReplaceAllString(text, "")
+			}
 			if strings.Contains(rePlaceholder.ReplaceAllString(text, ""), "{{") {
 				bad("%s: a placeholder is not {{KIND NAME}} with one of the kinds %s", where, strings.ReplaceAll(kinds, "|", ", "))
 			}
 		}
 		for _, b := range [][2]string{{d.Body, d.ContentType}, {d.LockedBody, cmp.Or(http.Header(canonical(d.LockedHeaders)).Get("Content-Type"), d.ContentType)}} {
 			// x, not a number: {{hex X}} outside quotes is no JSON value once it is served
-			if mt, _, _ := mime.ParseMediaType(b[1]); b[0] != "" && (mt == "application/json" || strings.HasSuffix(mt, "+json")) && !json.Valid([]byte(rePlaceholder.ReplaceAllString(b[0], "x"))) {
+			if mt, _, _ := mime.ParseMediaType(b[1]); b[0] != "" && (mt == "application/json" || strings.HasSuffix(mt, "+json")) && !json.Valid([]byte(reAsked.ReplaceAllString(rePlaceholder.ReplaceAllString(b[0], "x"), "x"))) {
 				bad("%s: a body served as %s must be JSON", where, mt)
 			}
 		}
 		served(where, d.Path+"\n"+d.Text()+"\n"+d.LockedBody+"\n"+d.ContentType)
-		p.Decoys[i].Headers = headers(where+" header", d.Headers)
-		p.Decoys[i].LockedHeaders = headers(where+" locked header", d.LockedHeaders)
-		p.Decoys[i].RejectedHeaders = headers(where+" rejected header", d.RejectedHeaders)
+		p.Decoys[i].Headers = headers(where+" header", d.Headers, d.Closed)
+		p.Decoys[i].LockedHeaders = headers(where+" locked header", d.LockedHeaders, d.Closed)
+		p.Decoys[i].RejectedHeaders = headers(where+" rejected header", d.RejectedHeaders, d.Closed)
 	}
-	p.Headers = headers("header", p.Headers)
+	p.Headers = headers("header", p.Headers, false)
 	// A lock wants the client's {{hex NAME}}: one whose name the traps hand
 	// out only in another kind, as {{aws NAME}}, never opens.
 	kinds := map[string][]string{}

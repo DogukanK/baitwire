@@ -768,6 +768,29 @@ func TestFingerprintLearnsNoCompressionFromAChunkedOrIdentityAnswer(t *testing.T
 	}
 }
 
+// A closed trap that answers a folder is a clash with the app where the app
+// has anything there: at the folder, in it, or at what a client of the
+// service asks for, whichever method it takes.
+func TestGatesAskInsideAServicesFolder(t *testing.T) {
+	plan, err := guard.ParsePlan([]byte(`{"decoys":[{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},
+		{"id":"mcp","path":"/svc/tools/mcp","closed":true,"status":401,"content_type":"application/json","body":"{}"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for route, want := range map[string]string{"GET /other": "", "GET /svc/llm": "/svc/llm/*", "/svc/llm/": "/svc/llm/*", "GET /svc/llm/v1/models": "/svc/llm/*",
+		"POST /svc/llm/{x}": "/svc/llm/*", "POST /svc/tools/mcp": "/svc/tools/mcp"} {
+		mux := http.NewServeMux()
+		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "the app's own") })
+		up := httptest.NewServer(mux)
+		f := gates(t, plan, up)
+		up.Close()
+		f = slices.DeleteFunc(f, func(f Finding) bool { return f.Gate != "G2" })
+		if (want == "") != (len(f) == 0) || want != "" && (len(f) != 1 || !strings.Contains(f[0].Detail, " "+want+": ")) {
+			t.Errorf("an app with %s: %+v", route, f)
+		}
+	}
+}
+
 // A trap with a value in its path is asked for with one, as a client would,
 // and named as the plan has it.
 func TestGatesAskForAPathWithAValue(t *testing.T) {

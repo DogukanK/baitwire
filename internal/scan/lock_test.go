@@ -48,9 +48,10 @@ func TestMadeUpHostsAreNoOnesElse(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ site, git, mail string }{
-		{"https://www.shop.example", "git.shop.example", "shop.example"},
-		{"https://203.0.113.5:8443", "git.acme.internal", "shop.internal"}, // an address, not a domain
-		{"http://localhost:3000", "git.acme.internal", "shop.internal"},
+		{"https://www.shop.example", "www.shop.example/gitlab", "shop.example"},
+		{"https://203.0.113.5:8443", "203.0.113.5:8443/gitlab", "shop.internal"}, // an address, not a domain
+		{"http://localhost:3000", "localhost:3000/gitlab", "shop.internal"},
+		{"", "git.acme.internal", "shop.internal"},
 	} {
 		plan := must(t, &Project{Stack: "node-express", Org: "acme", Repo: "shop", PublicURL: c.site})
 		git, export := "", ""
