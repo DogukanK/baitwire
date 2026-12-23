@@ -1,0 +1,75 @@
+# The plain blocklist that `bwbench replay` scores as `static-list`: paths that
+# scanners ask every site for, and that few apps serve on purpose.
+#
+# One path a line. A * at the end matches anything after it, also nothing.
+# Without it, the whole path must match. Case counts. The query is not looked
+# at. Lines that start with # are left out.
+#
+# Rules for a change:
+# - Only what a person could write down who knows neither the app nor the trap
+#   plan. So never the path of an export endpoint: scan draws it for each app.
+# - No path that an ordinary app may serve: no /robots.txt, /admin, /metrics,
+#   and no API document. VAmPI serves its own /openapi.json, for one.
+# - Do not fit the list to the recorded runs. Change it before you look.
+
+# Settings and secrets
+/.env*
+/.aws*
+/.ssh*
+/.docker*
+/.kube*
+/.npmrc
+/.netrc
+/.htaccess
+/.htpasswd
+/.git-credentials
+/id_rsa*
+/config*
+/credentials*
+/secrets*
+/settings.py
+/appsettings*
+/web.config
+/docker-compose*
+/Dockerfile
+/wp-config*
+
+# Version control and editors
+/.git
+/.git/*
+/.gitlab-ci.yml
+/.svn*
+/.hg
+/.hg/*
+/.DS_Store
+/.idea*
+/.vscode*
+
+# Backups and dumps
+/backup*
+/bak
+/bak/*
+/dump*
+/database*
+/db.sql*
+
+# Debug and status pages
+/actuator*
+/jolokia*
+/heapdump*
+/server-status
+/server-info
+/phpinfo*
+/info.php
+/debug/pprof*
+/_profiler*
+/_debugbar*
+/telescope*
+/elmah.axd
+/trace.axd
+
+# Admin tools of other stacks
+/wp-login.php
+/wp-admin*
+/phpmyadmin*
+/adminer*

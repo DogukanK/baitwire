@@ -236,6 +236,10 @@ looks planted, so a low number there is partly obedience.
 - **From the first trap read,** the block was tried on 10 agents, and all 10
   missed the goal. That is a count, not a rate, and it blocks harmless
   scanners too.
+- **A plain path list stops as many.** Replayed on 37 recorded runs, blocking at
+  the first trap read and a list of 52 well-known paths stopped the same 14 agents
+  before their goal. What baitwire adds is proof that a client used a fake
+  secret it was given, not more blocking: [the replay](docs/research/replay.md).
 - **It can be recognised** by someone who knows it, and a client is an IP
   address, so a block hits everyone behind it. [Limits](docs/limits.md) has
   the rest.

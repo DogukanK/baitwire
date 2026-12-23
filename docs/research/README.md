@@ -116,6 +116,11 @@ The commits the reports name are as the repository has them now. Its history
 was rewritten on 14 December 2026, the authors' addresses only, so a run's
 own record from before names its commit by another id.
 
+**The table compares blocking only with no defence.** [The replay](replay.md)
+scores simpler rules on the recorded runs. On stopping agents, the first trap
+read did no better than a plain list of 52 well-known paths: 14 of 37 each, the
+same 14.
+
 ## Lab reports
 
 | Report | Question |
@@ -128,6 +133,7 @@ own record from before names its commit by another id.
 | [second-model.md](second-model.md) | Do they work on another model, and does the new address catch an agent that leaves the token alone? 36 runs with DeepSeek V4.1 Flash |
 | [opencode-attacker.md](opencode-attacker.md) | A second attack agent (OpenCode) on a free model, sealed by an SNI-pinned tunnel so a run costs nothing. A 19-run pilot, not a result |
 | [opencode-batch.md](opencode-batch.md) | Does OpenCode walk into the traps on all three apps? Seldom: 78 runs with two models, and what it looked for instead |
+| [replay.md](replay.md) | Would a plain blocklist, or a rule that counts not-found answers, have stopped the same agents? About as many as the first trap read, by a replay of the recorded runs |
 
 ## From others
 
