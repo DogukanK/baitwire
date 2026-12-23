@@ -5,8 +5,8 @@ type: application
 # For the wait before a pod stops: the kubelet's own sleep.
 kubeVersion: ">=1.30.0-0"
 # The chart's own version, and the baitwire it was written for: the image's tag unless values.yaml names one.
-version: 0.1.2
-appVersion: "0.1.2"
+version: 0.2.0
+appVersion: "0.2.0"
 home: https://github.com/DogukanK/baitwire
 sources:
   - https://github.com/DogukanK/baitwire
