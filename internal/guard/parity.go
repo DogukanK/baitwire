@@ -500,9 +500,13 @@ var onError = map[string]bool{"Www-Authenticate": true, "Vary": true, "Content-L
 // ctype, those its handler put there: Express's a policy of its own and
 // nosniff, Go's http.Error nosniff, and Tomcat's error page its
 // Content-Language, which no file or redirect of Tomcat's has. An app that
-// sends other such headers, as helmet does, sends nosniff with every answer.
+// sends other such headers, as helmet does, sends nosniff with every answer;
+// one that answers in the client's language, as Django's LocaleMiddleware
+// does, puts Accept-Language in its Vary, which Tomcat's error page has not.
 func DropErrorHeaders(h http.Header, ctype string) {
-	h.Del("Content-Language")
+	if !strings.Contains(strings.ToLower(strings.Join(h.Values("Vary"), ",")), "accept-language") {
+		h.Del("Content-Language")
+	}
 	express := h.Get("Content-Security-Policy") == "default-src 'none'"
 	if express {
 		h.Del("Content-Security-Policy")

@@ -777,6 +777,27 @@ func TestNoTrapWearsTomcatsErrorLanguage(t *testing.T) {
 	}
 }
 
+// An app that answers in the client's language says so on every answer, its
+// errors too: Django's LocaleMiddleware sends Content-Language with Vary:
+// Accept-Language. Where its base page is an error, a trap still wears both.
+func TestATrapWearsTheLanguageOfALocalizedApp(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Language", "de")
+		w.Header().Set("Vary", "Accept-Language, Cookie")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, "<h1>Not Found</h1>")
+	}))
+	t.Cleanup(app.Close)
+	par := learned(t, app)
+	p, m := plainSetup(t)
+	learnPlan(t, par, app, p)
+	g := New(through(t, app.URL), Config{Plan: p, Minter: m, Alerts: io.Discard, Parity: par, Sleep: func(context.Context, time.Duration) {}})
+	if got := do(g, "10.0.0.1", "GET", "/.env", ""); got.Code != http.StatusOK || got.Header().Get("Content-Language") != "de" || !strings.Contains(got.Header().Get("Vary"), "Accept-Language") {
+		t.Errorf("/.env: %d %v", got.Code, got.Header())
+	}
+}
+
 // Spring Boot 4 sends its actuator's env with a length, though the app's own
 // 404 beside it is chunked and has other headers than the root: there a trap
 // that says length has one, and one that does not is chunked as the 404.
