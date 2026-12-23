@@ -19,10 +19,14 @@ import (
 //
 // Small ones are read on credit when there is no time left: that is how a
 // secret is mostly sent, and one costs less to search than the request
-// around it. So nobody can flood first and then send a secret in one
-// unseen. The credit ends for a client at twice its share, and for all
-// together at as much as the budget saves up, so the flood itself is no way
-// to take the machine. When the first pool runs short, no client gets more
+// around it. The credit ends for a client at twice its share, and for all
+// together at as much as the budget saves up, so a flood of them is no way
+// to take the machine. Past that a small body is still searched for a fake
+// secret as it was handed out, in the text as sent and with its escapes
+// decoded: one pass over 4 KiB, outside the budget. No flood hides that.
+// What a flood can hide in a small body is a secret in another form: a
+// token signed or a payload sealed with one, one masked, split by a soft
+// line break, or compressed. When the first pool runs short, no client gets more
 // than its share, a quarter of the whole. While it does not, a client's own
 // use is no reason to look away.
 //

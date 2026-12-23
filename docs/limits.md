@@ -48,15 +48,19 @@ run it. If you find one that is not here, please
   - about four of them, with bodies made to be slow to search, use up the
     time for bodies over 4 KiB. Then one more sends its secret in such a
     body, and it is passed on unsearched;
-  - more of them, with many small bodies, use up the credit for those too,
-    and then small bodies are passed on unsearched as well;
+  - more of them, with many small bodies, use up the credit for those too.
+    A fake secret sent as it was handed out in a small body is still seen,
+    as sent or with its escapes decoded. One in another form is not: a token
+    signed or a payload sealed with it, one that is masked, split by a soft
+    line break, or in a compressed body;
   - addresses that each read a trap first can also use up the part kept for
     clients above normal.
 
   All of this lasts only as long as the flood does. A metric counts the
   bodies left out. The alert log names each client that used up its share,
-  and each above normal whose body was left out, but not an address at level
-  normal that sent only the one body. The URL and headers are always
+  each above normal whose body was left out, and each whose small body was
+  not searched whole, but not an address at level normal that sent one large
+  body. The URL and headers are always
   searched, so a secret sent there is seen whatever the flood.
 - **What happens after a login or on the server.** baitwire sees requests,
   not whether an attack worked.

@@ -101,7 +101,7 @@ attacker does.
 | `trap_unlocked` | Opened the locked export endpoint with its fake token | The same |
 | `foreign_secret` | Sent a fake secret that another client was given | [Find the other client](#a-secret-from-another-client). Often one attacker with two addresses |
 | `stale_secret` | Sent back a fake secret its address was given [more than a period ago](reference/signals.md#an-expired-secret) | Nothing at once: whoever kept it may be someone else than read it. Look at what else the client does |
-| `body_unsearched` | Sent a large body that was not searched, since the [search budget](reference/commands.md#what-searching-costs) was used up: by this client itself, or while it was above normal. The body went to the app and may hold a fake secret nobody saw | Look in the access log for what else it sent. Many large uploads of its own can do this; a flood just before one more request is worth a closer look |
+| `body_unsearched` | Sent a body that was not searched whole, since the [search budget](reference/commands.md#what-searching-costs) was used up: by this client itself, or by others while it was above normal or sent a small body. The body went to the app and may hold a fake secret nobody saw | Look in the access log for what else it sent. Many large uploads of its own can do this; a flood just before one more request is worth a closer look |
 | `released` | Nothing: you released it through the admin listener | |
 
 These do not weigh the same, and each line says so in its `evidence`: a

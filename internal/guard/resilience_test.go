@@ -308,6 +308,50 @@ func TestAFloodOfSmallBodiesHasACeiling(t *testing.T) {
 	}
 }
 
+// Where other clients have used up all there is, the credit for small bodies
+// too, a fake secret sent as it was handed out in a small body still
+// confirms, and the alert says that the search was not whole. A small body
+// with nothing in it is named as well, once a minute.
+func TestNoFloodHidesAPlainSecretInASmallBody(t *testing.T) {
+	now := time.Now()
+	g, _, alerts, m := setupWith(t, func(c *Config) { c.SearchBudget = 0.5 })
+	g.search.now = func() time.Time { return now }
+	spend(t, g.search, false)
+	why := notCut
+	for i := 0; i < 100_000 && why == notCut; i++ {
+		_, why = g.search.take(fmt.Sprintf("n%d", i), false, true, 4*smallBody)
+	}
+	if why != cutPool {
+		t.Fatalf("the small bodies' credit ends with %v", why)
+	}
+	g.search.mu.Lock()
+	g.search.left[bySmall] = g.search.deepest(bySmall) // the last crumb, which a body of a few bytes would fit in
+	g.search.mu.Unlock()
+	secret := func(client string) string {
+		v, _ := m.Mint(canary.Hex, client, "", "ADMIN_API_TOKEN")
+		return v
+	}
+	asSent, escaped := secret("10.0.0.1"), secret("10.0.0.2")
+	for client, body := range map[string]string{
+		"10.0.0.1": `{"key":"` + asSent + `"}`,
+		"10.0.0.2": fmt.Sprintf("k=%%%02x", escaped[0]) + escaped[1:],
+	} {
+		do(g, client, "POST", "/api/x", body)
+		ev := alerts.events(t)
+		if e := ev[len(ev)-1]; e.Signal != "secret_reuse" || e.Client != client || e.Level != "confirmed" || !e.BodyUnsearched {
+			t.Errorf("%s: %+v", body, e)
+		}
+	}
+	before := len(alerts.events(t))
+	for range 5 {
+		do(g, "10.0.0.3", "POST", "/api/x", "nothing")
+	}
+	ev := alerts.events(t)[before:]
+	if len(ev) != 1 || ev[0].Signal != "body_unsearched" || ev[0].Client != "10.0.0.3" || ev[0].Level != "normal" {
+		t.Errorf("five small bodies not searched whole: %+v", ev)
+	}
+}
+
 // A client that floods to use up its share, and all there is, cannot then
 // send its secret unseen: a small body is searched all the same, in every
 // way it can hide there, and a large one is named in the alert log, once a

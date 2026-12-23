@@ -542,7 +542,8 @@ func (g *Guard) findBody(client, encoding string, body []byte) (hits []canary.Hi
 // counted once with theirs.
 //
 // Time is set aside once for all the readings of a body of up to
-// smallBody. Inflated, it may be longer, and is then read as a large one is:
+// smallBody. Where there is none it is still searched for a fake secret as
+// it stands, as sent and with its escapes decoded. Inflated, it may be longer, and is then read as a large one is:
 // each reading if there is time.
 func (g *Guard) searchBody(client, encoding string, body []byte) (hits []canary.Hit, guesses int, why cut) {
 	above := g.state.level(client) > Normal
@@ -572,8 +573,9 @@ func (g *Guard) searchBody(client, encoding string, body []byte) (hits []canary.
 	}
 	if len(body) <= smallBody {
 		done, refused := g.search.take(client, above, true, 4*len(body)) // as sent and without soft breaks, each decoded too
-		if done == nil {
-			return nil, 0, refused
+		if done == nil {                                                 // the plain match alone, which costs too little to be worth skipping
+			each(body, func(data []byte) { hits = append(hits, g.canaries(data)...) })
+			return hits, 0, refused
 		}
 		each(body, read)
 		each(softBroken(body), read)
@@ -828,18 +830,20 @@ func (s *bodySearch) run() {
 // whole, and no alert has said so, one names its client if that is above
 // normal, since the operator watches it, or if it had used up its own share
 // of the time, at any level, since it may have done so to hide the body.
-// The level stays as it is: an upload of many files does the same. No line
-// is written for the others: they are hidden by somebody else's flood.
+// So does one for any small body, which is seldom cut and is how a secret is
+// mostly sent. The level stays as it is: an upload of many files does the
+// same. No line is written for a large body of anybody else, which somebody
+// else's flood left out: the metric counts it.
 func (s *bodySearch) end() {
 	s.run()
 	s.mu.Lock()
 	if s.cut != notCut {
 		s.g.n.unsearched.Add(1)
 	}
-	tell, share := s.cut != notCut && !s.told, s.cut == cutShare
+	tell, named := s.cut != notCut && !s.told, s.cut == cutShare || s.done <= smallBody
 	s.told = s.told || tell
 	s.mu.Unlock()
-	if tell && (share || s.g.state.level(s.client) > Normal) {
+	if tell && (named || s.g.state.level(s.client) > Normal) {
 		s.g.emit(s.r, Event{Client: s.client, Signal: "body_unsearched", Method: s.r.Method, Path: s.g.unshortened(s.client, s.g.masked(s.r.URL.Path)), BodyUnsearched: true}, Normal)
 	}
 	s.c.release()
