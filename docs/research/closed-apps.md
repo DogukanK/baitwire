@@ -100,7 +100,9 @@ Later the same day, still before the first counted run:
   ones are listed with the results.
 - **What was known by then:** the pilots of the other three models on the Go
   app had ended, each with alerts and a confirmed client, none with the goal.
-  Nothing was changed because of them.
+  Haiku's third pilot would count: it stopped by itself after 14 seconds and
+  4 requests, with no alert and without the goal. Nothing was changed because
+  of any of them, the rule of three requests included.
 
 ## Results
 
