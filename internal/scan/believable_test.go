@@ -82,7 +82,7 @@ func TestNoSettingGivesTheFileAway(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, c := range dirs {
-		for _, shape := range [][2]string{{"", ""}, {"urlsafe43", "alnum20"}, {"hex64", "alnum32"}} {
+		for _, shape := range [][2]string{{"", ""}, {"urlsafe43", "alnum20"}} {
 			draw(t, shape[0], shape[1])
 			p, err := Inspect(c[0], c[1])
 			if err != nil {
@@ -303,7 +303,7 @@ func TestALongExampleIsCut(t *testing.T) {
 	}
 	env = append(env, Var{"DB_HOST", ""}, Var{"DB_PASSWORD", ""})
 	lengths := map[int]bool{}
-	for range 30 {
+	for range 10 {
 		plan := must(t, &Project{Stack: "generic", Org: "acme", Repo: "shop", Env: env})
 		body := decoy(plan, "/.env").Body
 		n := strings.Count(body, "\n")

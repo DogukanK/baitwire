@@ -125,7 +125,7 @@ func (w *proposal) fillEnv() error {
 	for _, v := range vars {
 		if held[v.Name] == unknown {
 			held[v.Name] = w.d.make.classify(v.Name, v.Example)
-			w.d.Env = append(w.d.Env, setting{v.Name, w.d.make.value(v.Name, v.Example)})
+			w.d.Env = append(w.d.Env, setting{v.Name, w.d.make.render(held[v.Name], v.Name, v.Example)})
 		}
 		w.examples[v.Name] = cmp.Or(w.examples[v.Name], v.Example)
 	}
@@ -242,20 +242,22 @@ var (
 // pinned are the names whose fake secret is {{hex NAME}} whatever this plan's
 // secrets look like: those a lock asks for, and those a trap's own body holds.
 func (w *proposal) pinned() (map[string]bool, error) {
-	out := map[string]bool{}
+	out, seen := map[string]bool{}, map[string]bool{"": true}
 	for _, x := range w.prof.Decoys {
 		names := []string{x.Requires}
 		for _, m := range rePinned.FindAllStringSubmatch(x.Body+x.LockedBody, -1) {
 			names = append(names, m[1])
 		}
 		for _, n := range names {
+			if seen[n] {
+				continue
+			}
+			seen[n] = true
 			n, err := w.render(n)
 			if err != nil {
 				return nil, fmt.Errorf("profile %s, trap %s: %w", w.p.Stack, x.ID, err)
 			}
-			if n != "" {
-				out[n] = true
-			}
+			out[n] = true
 		}
 	}
 	return out, nil
