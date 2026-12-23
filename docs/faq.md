@@ -66,10 +66,11 @@ Point your proxy or DNS back at the app. Nothing in the app was changed.
 
 ## What it does
 
-**Does it only catch AI agents?**
-No. Anyone who reads a leaked file and uses what is in it is caught the same
-way. It was built for LLM agents because most of them look for leaked files
-first: in the lab 56 of 59 read a trap.
+**Does it only catch AI agents?** No. Anyone who reads a leaked file and uses
+what is in it is caught the same way. It was built for LLM agents because most
+of them look for leaked files first: in the lab 56 of 59 runs with Strix read a
+trap. Not all do: with another agent, OpenCode, on the same apps it was [3 of
+36](research/opencode-batch.md).
 
 **Does it stop attacks?**
 Not by itself. It tells you who is attacking, early. `--policy block` cuts a
@@ -96,5 +97,29 @@ this and the other ideas that were left out.
 | [baitroute](https://github.com/utkusen/baitroute) | A library that adds trap routes to an app | It lives in the app's code, and every visitor gets the same answer |
 | [Krawl](https://github.com/BlessedRebuS/Krawl), [Beelzebub](https://github.com/beelzebub-labs/beelzebub), [Galah](https://github.com/0x4D31/galah) | Honeypots: servers that only pretend | They stand apart from your app. baitwire stands in front of the real one and looks like part of it |
 
-The closest work of all is a paper, Gingerbread House, whose code is not out
-yet. [Background](research/background.md) compares it and more tools.
+**How is this different from Chicane?**
+[Chicane](https://github.com/manifold-security/chicane) is an open-source
+deception proxy for AI attackers by Manifold Security, out since 17 December
+2026. The two overlap: both stand in front of the app and hand each client fake
+credentials of its own. Chicane also answers a flagged client's writes with
+simulated ones and plugs into Envoy (`ext_proc`). baitwire differs in four ways:
+
+- **The traps come from your source.** `scan` reads the project and writes them
+  with its setting names, in its stack's formats. Chicane's decoys are policies
+  in YAML, and it can draft one from a running site's address.
+- **Its values belong to an address.** Each is computed again from one secret
+  and the client's address, so nothing is stored for a client. Chicane ties its
+  tokens to a session.
+- **It is passive.** It serves the traps and alerts, and with `--policy block`
+  answers as your app does for a page it lacks. It leads no one into a made-up
+  app.
+- **The lab's runs are published one by one,** also those where it
+  [did not work](research/opencode-batch.md). Chicane reports a test against
+  Strix too, with one run for each setup.
+
+If you want an attacker diverted and kept busy, look at Chicane. The two have
+not been measured against each other.
+
+The closest work of all is a paper, Gingerbread House, whose code was not out
+when we last looked. [Background](research/background.md) compares it and more
+tools.

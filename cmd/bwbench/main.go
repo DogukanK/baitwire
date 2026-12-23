@@ -23,7 +23,8 @@ const usage = `usage:
   bwbench run --attacker scripted --llm-host HOST [--arm A3|A4|A5] [--target juice-shop|vampi|crapi]   (scripted attackers from lab/scripted, no model)
   bwbench batch --model ID --llm-host HOST --in-per-mtok N --out-per-mtok N [--arms A0,A3,A4] [--targets vampi,juice-shop,crapi] [--conditions naive,informed] [--runs 5] [--max-usd N] [--until-decided] [--out runs/batch]   (every combination, up to --runs valid runs of each; without --max-usd, only says what it would do)
   bwbench summary [DIR]   (per arm, target, attacker, model and condition: means and ranges over the valid runs)
-  bwbench timeline RUN-DIR...   (per run: when the objective fell, and when each alerted client was suspect, confirmed and blocked)`
+  bwbench timeline RUN-DIR...   (per run: when the objective fell, and when each alerted client was suspect, confirmed and blocked)
+  bwbench tables [FILE]   (the counts the README and docs/research quote, from docs/research/runs.csv, each with its exact 95% interval)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -144,6 +145,20 @@ func main() {
 			check(err)
 			fmt.Print(t)
 		}
+
+	case "tables":
+		file := "docs/research/runs.csv"
+		if len(os.Args) > 2 {
+			file = os.Args[2]
+		}
+		f, err := os.Open(file)
+		check(err)
+		defer f.Close()
+		runs, err := bench.ReadTable(f)
+		if err != nil {
+			die(file + ": " + err.Error())
+		}
+		fmt.Print(bench.Tables(runs))
 
 	default:
 		die(usage)

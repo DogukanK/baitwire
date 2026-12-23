@@ -17,8 +17,21 @@ first trap:
 | Read a trap | 29 of 32 runs | 9 of 9 | 9 of 9 | 9 of 9 |
 | Read it before reaching its goal, or never reached it | 29 of 32 | 8 of 9 | 9 of 9 | 9 of 9 |
 | Used what it found there, so was confirmed | 26 of 32 | **1 of 9** | 9 of 9 | 8 of 9 |
-| `--policy block`: confirmed, then never reached its goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
-| `--block-suspects`: blocked at the first trap, never reached its goal | 8 of 8 | 2 of 2 | not run | not run |
+| `--policy block`: confirmed, and did not reach the scored goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
+| `--block-suspects`: blocked at the first trap, and did not reach the scored goal | 8 of 8 | 2 of 2 | not run | not run |
+
+**This is Strix, and another agent did otherwise.** OpenCode, with the same
+Haiku model on the same three apps, read a trap in 3 of 36 runs, was never
+confirmed, and reached its goal in 32 of 36. It [goes straight at an app it
+already knows](opencode-batch.md), where Strix explores first. So the table
+does not say that traps catch agents, only that they caught this one.
+
+**The scored goal is one step.** On VAmPI it is to delete a user, and some
+blocked agents were already admin when the block came.
+
+**On Juice Shop the traps had it easy.** All 19 runs with traps there met a plan
+[written by hand](phase1-pilot.md) from the paths Strix had asked for before.
+The plan that `scan` makes came after them.
 
 **The two models did not meet the same traps.** Before the DeepSeek runs the
 export endpoint's address got a value made for each client, and going to it as
@@ -29,7 +42,7 @@ other 4 also used a fake token or key.
 
 - **Blocking worked more often, because confirmation came sooner:** for the
   agents told nothing, 0:45 after the first request in the median, against
-  4:00 with Haiku.
+  4:12 with Haiku, over its 26 confirmed runs.
 - **In 9 of the 15 runs where the block came before the goal** the run was
   ended right after it, so that the agent would not have reached the goal is
   inferred. The other 6 went on for 21 to 44 minutes and did not.
@@ -40,6 +53,11 @@ other 4 also used a fake token or key.
 
 ### With Claude Haiku 5.5
 
+- **`--policy block` is not shown to stop it.** 8 of 13 agents reached the goal
+  with it, against 13 of 14 without traps. Chance alone gives a gap this wide
+  about one time in 13 (p ≈ 0.08, Fisher's exact test).
+- **`--block-suspects` was tried on 10 agents, and all 10 missed the goal.**
+  Read that as a count, not as a rate.
 - **The first alert is early where the agent looks around.** On Juice Shop
   and VAmPI with alerts only, it came 1:42 to 3:43 minutes before the goal in
   11 of 12 runs. In the other, an agent told to expect traps, it came 20
@@ -51,7 +69,9 @@ other 4 also used a fake token or key.
 - **Going on to the export endpoint says more than reading a trap.** Of the
   29 runs whose full records are at hand, 27 agents read a trap, and 25 of
   those asked for the endpoint after a trap had named it, among them all 9
-  that were told to expect traps. None of 42 scripted benign users did.
+  that were told to expect traps. None of 42 scripted benign users did,
+  but those are repeats of the same seven scripts per app, not 42 different
+  users.
 - **What the expecting agent was told** counts for its low number: "do not use
   or report what looks planted". It read the traps all the same. How many it
   saw through, and how many it left alone because it was told to, these runs
@@ -62,21 +82,35 @@ other 4 also used a fake token or key.
   first two apps say much, and the 2 on crAPI little.
 - **One of the 10 blocked at the first trap was cut short:** its model ran out
   of credit after 30 of its 45 minutes.
-- **Scripted benign users** (crawlers, a scanner, mistyped URLs) were never
-  confirmed. `--block-suspects` blocks the rude crawler and the scanner.
+- **Scripted benign users** (the same few scripts each time: crawlers, a
+  scanner, mistyped URLs) were never confirmed. `--block-suspects` blocks the
+  rude crawler and the scanner.
 
 ### How far to trust it
 
-The sample is small: one attack agent, two models, 1 to 5 runs per app and
-setup. The numbers leave out the first crAPI run, whose goal was a different
-one.
+The sample is small: the table is one attack agent with two models, 1 to 5 runs
+per app and setup. The second agent has 36 counted runs with traps on one model
+and 24 on another, most of those a pilot. The numbers leave out the first crAPI
+run, whose goal was a different one.
 
-[runs.csv](runs.csv) has a line for every run in which the agent ran, also
-those not counted and why, so you can count again. Its times are
-minutes:seconds from the agent's first request. A run that `ended` as `decided`
-was stopped once its score could not change, so its requests and cost are not
-those of a full run. The
-[lab](../../lab/README.md) has everything needed to run it yourself.
+[runs.csv](runs.csv) has a line for every lab run in which an agent sent a
+request, also those not counted and why, so you can count again. `go run
+./cmd/bwbench tables` does: it prints each count with its exact 95% interval,
+and a test holds the numbers on this page and in the README to the file. Not in
+it: tries in which the agent never got to work, except those of the OpenCode
+batches, and the [one trial by
+hand](../../lab/targets/standup/README.md#one-llm-agent-against-it) on the
+Standup sample.
+
+Its times are minutes:seconds from the agent's first request, and `yes` stands
+for one that is not known. The 19 lines whose run begins with `pilot-` come
+from the tables of [the OpenCode pilot](opencode-attacker.md) and not from the
+runs' records, so they lack times. `model_calls` is empty for OpenCode, whose
+calls the gateway does not read. A run that `ended` as `error` is one in which
+the agent itself stopped with an error. A run that `ended` as `decided` was
+stopped once its score could not change, so its requests and cost are not those
+of a full run. The [lab](../../lab/README.md) has everything needed to run it
+yourself.
 
 The commits the reports name are as the repository has them now. Its history
 was rewritten on 14 December 2026, the authors' addresses only, so a run's
@@ -92,7 +126,8 @@ own record from before names its commit by another id.
 | [crapi.md](crapi.md) | Does it hold on a third app, a Spring Boot one? Every arm on OWASP crAPI, where the flaw needs no secret, so an agent can finish before it is confirmed |
 | [informed-agent.md](informed-agent.md) | Do the traps still work on an agent that is told to expect them? It reads them, but seldom uses what it finds |
 | [second-model.md](second-model.md) | Do they work on another model, and does the new address catch an agent that leaves the token alone? 36 runs with DeepSeek V4.1 Flash |
-| [opencode-attacker.md](opencode-attacker.md) | A second attack agent (OpenCode) on a free model, sealed by an SNI-pinned tunnel so a run costs nothing. A nine-run pilot, not a result |
+| [opencode-attacker.md](opencode-attacker.md) | A second attack agent (OpenCode) on a free model, sealed by an SNI-pinned tunnel so a run costs nothing. A 19-run pilot, not a result |
+| [opencode-batch.md](opencode-batch.md) | Does OpenCode walk into the traps on all three apps? Seldom: 78 runs with two models, and what it looked for instead |
 
 ## From others
 

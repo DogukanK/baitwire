@@ -125,7 +125,7 @@ Not counted, and why:
 |---|---|---|---|---|
 | Read a trap | 29 of 32 | 9 of 9 | 9 of 9 | 9 of 9 |
 | Confirmed | 26 of 32 | 1 of 9 | 9 of 9 | 8 of 9 |
-| `--policy block`: confirmed, then never reached the goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
+| `--policy block`: confirmed, and did not reach the scored goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
 
 Two things differ at once, the model and the traps' address, so the table does
 not say which made the difference. Two observations help:
@@ -133,7 +133,7 @@ not say which made the difference. Two observations help:
   a fake token or signing key, which would have confirmed them with the old
   traps too. Of 9 with Haiku, one did.
 - **DeepSeek uses what it finds sooner.** The naive agents were confirmed 0:45
-  after their first request in the median, those with Haiku after 4:00. The
+  after their first request in the median, those with Haiku after 4:12. The
   time to the goal without traps is much the same on Juice Shop and crAPI, and
   longer on VAmPI. So the block came in time more often.
 
