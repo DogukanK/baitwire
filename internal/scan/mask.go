@@ -16,7 +16,7 @@ func maskCode(text, ext string) (code, bare string) {
 			}
 		}
 	}
-	m := masker{text: text, ext: ext, unclosed: map[string]bool{}, tries: 32}
+	m := masker{text: text, ext: ext, unclosed: map[string]bool{}, tries: 8, control: -1}
 	for i, last := 0, -1; i < len(text); {
 		end, comment := m.token(i, last, 0)
 		switch {
@@ -40,6 +40,8 @@ type masker struct {
 	text, ext string
 	unclosed  map[string]bool // marks that close nothing more in the file, not looked for again
 	noRegexp  int             // the end of a line that closes no regular expression, not read for one again
+	parens    []bool          // for each ( still open, whether it holds the condition of an if or a loop
+	control   int             // where the last ) stands, if it closed such a one, or -1
 	tries     int             // how many more strings may turn out to hold code that never ends, so that none makes the reading slow
 }
 
@@ -49,6 +51,18 @@ const maxNesting = 50
 // step passes one byte of code, or an escape. last is where the last byte
 // of code stands that is no space, or the last line's end.
 func (m *masker) step(i, last int) (int, int) {
+	switch m.text[i] {
+	case '(':
+		m.parens = append(m.parens, conditionWords[m.wordAt(last)])
+	case ')':
+		m.control = -1
+		if n := len(m.parens); n > 0 {
+			if m.parens[n-1] {
+				m.control = i
+			}
+			m.parens = m.parens[:n-1]
+		}
+	}
 	if m.text[i] == '\n' || !isSpace(m.text[i]) {
 		last = i
 	}
@@ -262,8 +276,11 @@ func (m *masker) stringEnd(i int, q quote, depth int) int {
 // holeEnd is the end of the code in a string that starts at i and that
 // braces close, or -1 where they do not.
 func (m *masker) holeEnd(i, braces, depth int) int {
+	outer := m.parens // what the code outside has open is not closed here
+	m.parens = nil
+	defer func() { m.parens = outer }()
 	open := 0
-	for last := i - 1; i < len(m.text); {
+	for last := i - 1; i < len(m.text) && m.tries > 0; { // out of tries, the strings around this one stop too
 		if end, comment := m.token(i, last, depth+1); end >= 0 {
 			if i = end; !comment {
 				last = end - 1
@@ -290,6 +307,23 @@ var regexpWords = map[string]bool{
 	"delete": true, "void": true, "throw": true, "yield": true, "await": true, "instanceof": true, "default": true,
 }
 
+// conditionWords are the words whose ( ) a statement follows, which may
+// begin with a regular expression.
+var conditionWords = map[string]bool{"if": true, "while": true, "for": true, "with": true}
+
+// wordAt is the word that ends at last, or "" where none does, or one that
+// is a property's name or longer than any looked for.
+func (m *masker) wordAt(last int) string {
+	from := last + 1
+	for from > 0 && last-from < len("instanceof") && isWord(m.text[from-1]) {
+		from--
+	}
+	if from > 0 && (m.text[from-1] == '.' || isWord(m.text[from-1])) {
+		return ""
+	}
+	return m.text[from : last+1]
+}
+
 // regexpMay tells whether a slash after the byte of code at last begins a
 // regular expression, not a division.
 func (m *masker) regexpMay(last int) bool {
@@ -297,14 +331,18 @@ func (m *masker) regexpMay(last int) bool {
 		return true
 	}
 	c := m.text[last]
+	if c == ')' {
+		return last == m.control
+	}
+	if c == '!' && last > 0 { // TypeScript's a! / b, not !/x/ or return!/x/
+		if p := m.text[last-1]; p == ')' || p == ']' || isWord(p) && !regexpWords[m.wordAt(last-1)] {
+			return false
+		}
+	}
 	if !isWord(c) {
 		return strings.IndexByte("\n(,=:[!&|?{};", c) >= 0 || c == '>' && last > 0 && m.text[last-1] == '='
 	}
-	from := last
-	for from > 0 && last-from < len("instanceof") && isWord(m.text[from-1]) {
-		from--
-	}
-	return regexpWords[m.text[from:last+1]] && (from == 0 || m.text[from-1] != '.')
+	return regexpWords[m.wordAt(last)]
 }
 
 // regexpEnd is where the slash stands that closes a regular expression

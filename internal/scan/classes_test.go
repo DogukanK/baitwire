@@ -61,6 +61,11 @@ var maskedFiles = []classFile{
 	{"a regular expression after =>", "a.ts", "const f = (s) => /[`]/.test(s);\n" + cats, []string{"/cats/list"}},
 	{"a comment's mark in a set", "a.ts", "const f = (s) => /[/*]/.test(s);\n" + cats, []string{"/cats/list"}},
 	{"a regular expression after other words", "a.ts", "function* g(s) { yield /`/; typeof /`/; void /`/; if (s) s(); else /`/.test(s); }\n" + cats, []string{"/cats/list"}},
+	{"a division after a non-null !", "a.ts", "const f = a! / b; const g = `/`;\n" + cats, []string{"/cats/list"}},
+	{"divisions after a call's and an index's non-null !", "a.ts", "const f = a()! / b[0]! / c; const g = `/`;\n" + cats, []string{"/cats/list"}},
+	{"a regular expression after a real !", "a.ts", "function f(s) { if (!/`/.test(s) && !(!/`/.test(s))) return!/`/.test(s); }\n" + cats, []string{"/cats/list"}},
+	{"a regular expression after a condition", "a.ts", "if (s) /`/.test(s);\nwhile (f(s, (1))) /`/.test(s);\nfor (const x of `${(y)}`) /`/.test(x);\n" + cats, []string{"/cats/list"}},
+	{"a division after a call", "a.ts", "const f = (a) / b + x.if(a) / b; const g = `/`;\n" + cats, []string{"/cats/list"}},
 	{"divisions", "a.ts", "const half = (a.return / 2) + `/${a / 2}`.length / 2;\n" + cats, []string{"/cats/list"}},
 
 	{"a string in a Kotlin string's code", "A.kt", kotlinWith(`fun h(u: String): String { return "${u.removePrefix("https://")}/z" }`), []string{"/a/x", "/b/y"}},
@@ -131,6 +136,15 @@ func TestClassesReadALargeFileOnce(t *testing.T) {
 			if d := time.Since(start); d > 10*time.Second {
 				t.Errorf("%q over and over in %s takes %v", s, ext, d)
 			}
+		}
+	}
+	for ext, s := range map[string]string{".kt": strings.Repeat("\"${", maxNesting-1), ".ts": strings.Repeat("`${", maxNesting-1), ".cs": strings.Repeat("$\"{", maxNesting-1)} {
+		start := time.Now()
+		classes(s+strings.Repeat("*/", (maxSize-len(s))/2), ext)
+		d := time.Since(start)
+		t.Logf("strings that never end, one in the other, in %s: %v", ext, d)
+		if d > 10*time.Second {
+			t.Errorf("strings that never end in %s take %v", ext, d)
 		}
 	}
 	up, down := "", "" // C#'s raw strings, each longer or shorter than the one before it
