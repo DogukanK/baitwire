@@ -10,6 +10,13 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   refuses what is beside it with a page that names the path, as a rate
   limit's may, the path the client asked for is escaped in that page. A `'`
   or `&` in it went out as sent. Only 0.2.0 has this.
+- Where the app's base page is an error too, as for a Spring Boot app under a
+  context path (`/shop`), traps no longer wear the `Content-Language` that
+  Tomcat puts on its error page alone. Traps outside the context path had it
+  on a 200 or a redirect, and so did those under it once the client was
+  blocked. `check --served` asked every trap for it and reported F2 on the
+  right ones. An app that sends it with `Vary: Accept-Language`, as Django's
+  `LocaleMiddleware` does, keeps it on its traps.
 
 ### scan
 

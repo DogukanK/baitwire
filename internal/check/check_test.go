@@ -620,6 +620,30 @@ func TestFingerprintHoldsATrapToItsPartOfTheApp(t *testing.T) {
 	}
 }
 
+// Without Spring Security the app under its context path has no header that
+// tells it from Tomcat outside it: Standup on Spring Boot 4.2 under /shop
+// answered / and /zzz with Tomcat's 404 (text/html;charset=utf-8,
+// Content-Language: en) and /shop/actuator/zzz with a chunked JSON 404 with
+// no header but its Content-Type. F2 asked its traps for that
+// Content-Language, which Tomcat puts on its errors alone.
+func TestFingerprintAsksNoTrapForTomcatsErrorLanguage(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.HasPrefix(r.URL.Path, "/shop/") {
+			w.Header().Set("Content-Language", "en")
+			w.Header().Set("Content-Type", "text/html;charset=utf-8")
+		}
+		w.WriteHeader(http.StatusNotFound)
+		w.(http.Flusher).Flush()
+		io.WriteString(w, "not found")
+	}))
+	t.Cleanup(up.Close)
+	p := plan(t, `{"id":"actuator-env","path":"/shop/actuator/env","content_type":"application/vnd.spring-boot.actuator.v3+json","body":"{}"},`+envDecoy, "")
+	if f := fingerprint(t, p, served(t, p, up, true)); len(f) != 0 {
+		t.Errorf("learned as serve learns: %+v", f)
+	}
+}
+
 // A cookie the app sets on every answer, as express-session does by default,
 // is on a trap too; where baitwire has not learned the app, F6 says that it
 // is missing.
