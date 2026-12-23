@@ -55,7 +55,7 @@ type Event struct {
 	TS            time.Time `json:"ts"`
 	Client        string    `json:"client"`
 	ClientKeyType string    `json:"client_key_type"`    // "ip": many users can share one
-	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, trap_unlocked, released
+	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, released
 	From          string    `json:"from"`               // the client's level before this event
 	Level         string    `json:"level"`              // and after it
 	Evidence      string    `json:"evidence,omitempty"` // what the alert rests on: see the Evidence constants
@@ -137,6 +137,13 @@ type Config struct {
 	// AccessLog is the access log around the guard, for Health and the
 	// metrics to tell how its writing goes; set it before the first request.
 	AccessLog *proxy.AccessLog
+	// SecretPeriod is how long a client is handed the same fake secrets.
+	// They confirm it in that period and the next, see periods.go. With
+	// zero they never change.
+	SecretPeriod time.Duration
+	// PreviousMinter makes the fake secrets of the deployment secret before
+	// this one: none is handed out, and those that were still count.
+	PreviousMinter *canary.Minter
 }
 
 const (
@@ -170,7 +177,8 @@ type Guard struct {
 
 	railsCache perClient[[]derived]       // cookie keys derived per client
 	hexKeys    perClient[[]canary.Hit]    // the client's hex secrets and secret_key_bases, which may sign its tokens
-	ownIDs     perClient[map[string]bool] // the ids of the fake secrets handed to the client, by kind
+	ownIDs     perClient[map[string]bool] // the ids of the fake secrets that confirm the client, by kind
+	staleIDs   perClient[map[string]bool] // the ids of its fake secrets that have expired
 	ownValues  perClient[*ownValues]      // the client's fake secrets whole, which a masked one is told by
 
 	profiling atomic.Bool     // a held trap is answering: pprof records one CPU profile at a time

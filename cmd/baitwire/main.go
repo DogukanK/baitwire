@@ -33,6 +33,7 @@ const usage = `usage:
   baitwire serve --upstream URL [--listen ADDR] [--access-log PATH [--log-query-values]] [--trusted-proxies CIDRS]
                  [--tls-cert FILE --tls-key FILE]
                  [--plan FILE --secret-file FILE --alert-log PATH [--ttl DURATION] [--keep-levels]
+                  [--secret-period DURATION] [--previous-secret FILE]
                   [--webhook URL|@FILE [--webhook-format FORMAT] [--webhook-level LEVEL] [--webhook-digest DURATION]]
                   [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
                   [--allow CIDRS] [--allow-file FILE] [--ipv6-prefix BITS]
@@ -245,6 +246,8 @@ func serve(args []string) error {
 	logQueryValues := fs.Bool("log-query-values", false, "the access log keeps the values in a query string, tokens among them; without it, it keeps the names and writes * for each value")
 	planFile := fs.String("plan", "", "trap plan; without it every request is simply forwarded")
 	secretFile := fs.String("secret-file", "", "deployment secret, at least 32 bytes, mode 0600, or 0640 for a group that runs baitwire (with --plan)")
+	secretPeriod := fs.Duration("secret-period", guard.DefaultSecretPeriod, "how long a client is handed the same fake secrets, at least 168h, a week: one confirms its client in that period and the next, and is only logged after that; 0 for fake secrets that never change (with --plan)")
+	previousSecret := fs.String("previous-secret", "", "the deployment secret before this one, after a rotation: fake secrets made with it still count until they expire. Leave it out if that secret has leaked (with --plan)")
 	alertLog := fs.String("alert-log", "", "alert log path, or - for stdout (with --plan)")
 	webhook := fs.String("webhook", "", "URL that also receives the alerts, best effort, or @FILE, a file that holds it: a chat webhook's URL is a secret, and a command line is not (with --plan)")
 	webhookFormat := fs.String("webhook-format", "", "what the webhook is sent: json (the alert line), or a message for slack (also Mattermost, Rocket.Chat), discord, telegram, ntfy or email; by default what the address asks for, and json where it does not say (with --webhook)")
@@ -316,7 +319,7 @@ func serve(args []string) error {
 		var orphans []string
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "secret-file", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-suspects", "detect-masked", "allow", "allow-file", "ipv6-prefix", "admin", "public-url", "sensor":
+			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-suspects", "detect-masked", "allow", "allow-file", "ipv6-prefix", "admin", "public-url", "sensor":
 				orphans = append(orphans, "--"+f.Name)
 			}
 		})
@@ -401,6 +404,9 @@ func serve(args []string) error {
 		if *ttl <= 0 {
 			return errors.New("--ttl must be positive")
 		}
+		if *secretPeriod != 0 && *secretPeriod < guard.MinSecretPeriod {
+			return fmt.Errorf("--secret-period is at least 168h, a week, or 0 for fake secrets that never change, got %s", *secretPeriod)
+		}
 		raw, err := os.ReadFile(*planFile)
 		if err != nil {
 			return unreadable(err)
@@ -417,6 +423,19 @@ func serve(args []string) error {
 		if err != nil {
 			return err
 		}
+		var previous *canary.Minter
+		if *previousSecret != "" {
+			old, err := guard.LoadSecret(*previousSecret)
+			if err != nil {
+				return fmt.Errorf("--previous-secret: %w", unreadable(err))
+			}
+			if string(old) == string(secret) {
+				return errors.New("--previous-secret holds the same secret as --secret-file: it names the one from before the rotation")
+			}
+			if previous, err = canary.New(old); err != nil {
+				return err
+			}
+		}
 		f, err := appendTo(*alertLog)
 		if err != nil {
 			return err
@@ -427,7 +446,7 @@ func serve(args []string) error {
 				return fmt.Errorf("alert log: %w", err)
 			}
 		}
-		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: learn(u, as, plan),
+		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: learn(u, as, plan),
 			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0 && !noProxy, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, Version: version()})
 		h = g

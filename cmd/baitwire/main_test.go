@@ -54,7 +54,7 @@ func TestServeRefusesAWeakSecret(t *testing.T) {
 
 func TestServeRefusesAWebhookThatIsNotAURL(t *testing.T) {
 	err := run([]string{"serve", "--upstream", "http://127.0.0.1:1", "--plan", write(t, "plan.json", testPlan),
-		"--secret-file", write(t, "secret", strings.Repeat("k", 40)), "--alert-log", filepath.Join(t.TempDir(), "a.jsonl"),
+		"--secret-file", write(t, "secret", testSecret), "--alert-log", filepath.Join(t.TempDir(), "a.jsonl"),
 		"--webhook", "hooks.example/alerts"}, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "--webhook") {
 		t.Fatalf("got %v", err)
@@ -75,11 +75,32 @@ func TestTheWebhookURLComesFromAFileAndStaysOutOfErrors(t *testing.T) {
 	}
 }
 
+// testSecret is a deployment secret as scan writes one.
+const testSecret = "8d1f4b7ce02a96537be8d01c4fa3629e5b70c8d9146ea2f3b5078dc1e9f6a432"
+
+// The secrets serve is given are looked at before it listens: one a person
+// made up is refused with how to make another, for either flag, and the
+// same one twice is no rotation.
+func TestServeLooksAtItsSecrets(t *testing.T) {
+	plan, good, weak := write(t, "plan.json", testPlan), write(t, "secret", testSecret), write(t, "weak", "correct horse battery staple, once more")
+	for want, set := range map[string][]string{
+		"run baitwire init": {"--secret-file", weak},
+		"--previous-secret: " + weak + " could be guessed": {"--secret-file", good, "--previous-secret", weak},
+		"--previous-secret: stat ":                         {"--secret-file", good, "--previous-secret", weak + "-gone"},
+		"--previous-secret holds the same secret":          {"--secret-file", good, "--previous-secret", write(t, "copy", testSecret+"\n")},
+	} {
+		args := append([]string{"serve", "--listen", "127.0.0.1:0", "--upstream", "http://127.0.0.1:1", "--plan", plan, "--alert-log", filepath.Join(t.TempDir(), "a.jsonl")}, set...)
+		if err := run(args, io.Discard); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: got %v, want %q", set, err, want)
+		}
+	}
+}
+
 // serve refuses, before it reads the plan, a flag it would otherwise
 // misread: the plan here does not exist, so a check that let one through
 // would fail on reading it instead.
 func TestServeRefusesFlagsItWouldMisread(t *testing.T) {
-	secret, alerts := write(t, "secret", strings.Repeat("k", 40)), filepath.Join(t.TempDir(), "a.jsonl")
+	secret, alerts := write(t, "secret", testSecret), filepath.Join(t.TempDir(), "a.jsonl")
 	flags := map[string]string{"--upstream": "http://127.0.0.1:1", "--plan": filepath.Join(t.TempDir(), "missing.json"), "--secret-file": secret, "--alert-log": alerts}
 	for _, c := range []struct {
 		set  []string
@@ -92,6 +113,8 @@ func TestServeRefusesFlagsItWouldMisread(t *testing.T) {
 		{set: []string{"--webhook", "https://hooks.example/a", "--webhook-format", "teams"}, want: "--webhook-format"},
 		{set: []string{"--webhook-format", "slack"}, want: "--webhook-format needs --webhook"},
 		{set: []string{"--ttl", "0s"}, want: "--ttl"},
+		{set: []string{"--secret-period", "1h"}, want: "--secret-period is at least 168h"},
+		{set: []string{"--secret-period", "-720h"}, want: "--secret-period is at least 168h"},
 		{set: []string{"--trusted-proxies", "10.0.0.0/33"}, want: "--trusted-proxies"},
 		{set: []string{"--allow", "not-an-address"}, want: "--allow"},
 		{set: []string{"--ipv6-prefix", "47"}, want: "--ipv6-prefix"},
@@ -696,7 +719,7 @@ func TestServeBlocksAClientThatUsesItsSecret(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- run([]string{"serve", "--listen", addr, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan),
-			"--secret-file", write(t, "secret", strings.Repeat("k", 40)), "--alert-log", alerts, "--access-log", access,
+			"--secret-file", write(t, "secret", testSecret), "--alert-log", alerts, "--access-log", access,
 			"--policy", "block"}, io.Discard)
 	}()
 	// A spare keep-alive connection that never sends a request holds

@@ -70,7 +70,7 @@ func TestTheAdminListenerOnASocket(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- run([]string{"serve", "--listen", addr, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan),
-			"--secret-file", write(t, "secret", strings.Repeat("k", 40)), "--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"),
+			"--secret-file", write(t, "secret", testSecret), "--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"),
 			"--access-log", os.DevNull, "--admin", "unix:" + sock}, io.Discard)
 	}()
 	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
@@ -451,7 +451,7 @@ func TestAServeThatDoesNotStartLeavesNoSocket(t *testing.T) {
 	defer taken.Close()
 	sock := filepath.Join(socketDir(t), "admin.sock")
 	err = run([]string{"serve", "--listen", taken.Addr().String(), "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan),
-		"--secret-file", write(t, "secret", strings.Repeat("k", 40)), "--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"),
+		"--secret-file", write(t, "secret", testSecret), "--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"),
 		"--access-log", os.DevNull, "--admin", "unix:" + sock}, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "address already in use") {
 		t.Fatalf("serve on a port that is taken: %v", err)

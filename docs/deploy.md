@@ -1108,8 +1108,9 @@ once, and `--resend` the alerts it missed
   [reference](reference/signals.md#levels-across-a-restart) says what does not
   come back.
 - **Keep the secret across deploys**, and back it up. A new secret means
-  that fake secrets already handed out are no longer recognised.
-- **Several instances** behind one balancer share the plan and the secret,
+  that fake secrets already handed out are no longer recognised, unless
+  `serve` is [given the old one too](reference/clients.md#rotating-it).
+- **Several instances** behind one balancer share the plan, the secret and `--secret-period`,
   and each keeps its own levels. A client confirmed on one is normal on
   another until it reads a trap or sends a fake secret there. Keep a client
   on one instance (a balancer's session affinity by client address) so

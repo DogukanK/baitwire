@@ -24,8 +24,12 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 	if len(seen) == 0 {
 		return
 	}
-	var own, foreign, short []string
+	var own, foreign, stale, short []string
 	done, at := map[string]bool{}, g.masked(r.URL.Path)
+	// Looked up once a request, and only if need be: it may carry a
+	// thousand secrets read from other addresses.
+	valid := sync.OnceValue(func() map[string]bool { return g.validIDs(client) })
+	expired := sync.OnceValue(func() map[string]bool { return g.expiredIDs(client) })
 	for _, h := range seen {
 		if done[raisedAs(h)] {
 			continue
@@ -34,8 +38,10 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 		switch {
 		case h.Kind == maskedKind:
 			short = append(short, h.ID)
-		case g.owns(client, h):
+		case h.Value == "" || valid()[idOf(h.Kind, h.ID)]: // no value: a signed token, checked against this client's keys only
 			own = append(own, h.ID)
+		case expired()[idOf(h.Kind, h.ID)]:
+			stale = append(stale, h.ID)
 		default:
 			foreign = append(foreign, h.ID)
 		}
@@ -57,6 +63,9 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 	}
 	if foreign != nil {
 		g.emit(r, Event{Client: client, Signal: "foreign_secret", Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign}, suspectUnlessSent(r))
+	}
+	if stale != nil {
+		g.emit(r, Event{Client: client, Signal: "stale_secret", Evidence: EvidenceStale, Method: r.Method, Path: at, IDs: stale}, Normal)
 	}
 }
 
@@ -232,16 +241,19 @@ type ownValues struct {
 	starts map[[keptMin]byte][]int
 }
 
-// values are the client's fake secrets and its secret_key_bases, four of
+// values are the client's valid fake secrets and its secret_key_bases, four of
 // them end to end.
 func (g *Guard) values(client string) *ownValues {
-	return g.ownValues.get(client, func() *ownValues {
+	sets, key := g.valid(client)
+	return g.ownValues.get(key, func() *ownValues {
 		own := &ownValues{starts: map[[keptMin]byte][]int{}}
 		for kind, names := range g.names {
 			start, end, bits := canary.Ends(kind)
 			for _, name := range names {
-				v, id := g.Minter.Mint(kind, client, "", name)
-				own.all = append(own.all, ownValue{canary.Hit{Kind: kind, ID: id, Value: v}, start, end, bits})
+				for _, set := range sets {
+					v, id := set.mint(kind, client, name)
+					own.all = append(own.all, ownValue{canary.Hit{Kind: kind, ID: id, Value: v}, start, end, bits})
+				}
 			}
 		}
 		for _, skb := range g.signingKeys(client) {
@@ -277,33 +289,29 @@ func (g *Guard) unshortened(client, path string) string {
 // of the secret: alerts carry no values. Of a long path it is the start.
 func (g *Guard) masked(path string) string {
 	path = path[:min(len(path), 2*maxAlertPath)]
-	for _, h := range g.Minter.Find([]byte(path)) {
+	for _, h := range g.canaries([]byte(path)) {
 		path = regexp.MustCompile("(?i)"+regexp.QuoteMeta(h.Value)).ReplaceAllLiteralString(path, "["+h.ID+"]")
 	}
 	return path
 }
 
-// owns reports whether a fake secret was handed to this client. Only that
-// confirms: a page anyone can make a browser load could carry a secret read
-// elsewhere, and blocking whoever sent it would let an attacker block anyone.
-// A secret minted for another client is still worth an alert: the same
-// attacker may have moved to a new address.
-// The client's ids are minted once and kept: a request may carry a
-// thousand secrets read from other addresses, each to be told apart.
-func (g *Guard) owns(client string, h canary.Hit) bool {
-	if h.Value == "" { // a signed token: checked against this client's keys only
-		return true
-	}
-	return g.ownIDs.get(client, func() map[string]bool {
-		ids := map[string]bool{}
-		for kind, names := range g.names {
-			for _, name := range names {
-				_, id := g.Minter.Mint(kind, client, "", name)
-				ids[string(kind)+":"+id] = true
-			}
-		}
-		return ids
-	})[string(h.Kind)+":"+h.ID]
+// validIDs are the ids of the fake secrets that were handed to this client
+// in this period or the one before. Only those confirm: a page anyone can
+// make a browser load could carry a secret read elsewhere, and blocking
+// whoever sent it would let an attacker block anyone. A secret minted for
+// another client is still worth an alert: the same attacker may have moved
+// to a new address.
+// They are minted once and kept: a request may carry a thousand secrets
+// read from other addresses, each to be told apart.
+func (g *Guard) validIDs(client string) map[string]bool {
+	sets, key := g.valid(client)
+	return g.ownIDs.get(key, func() map[string]bool { return g.idsOf(client, sets) })
+}
+
+// expiredIDs are those handed to it in a period further back: see expired.
+func (g *Guard) expiredIDs(client string) map[string]bool {
+	_, key := g.valid(client)
+	return g.staleIDs.get(key, func() map[string]bool { return g.idsOf(client, g.expired(client)) })
 }
 
 // suspectUnlessSent is the level a trap hit or another client's secret
@@ -376,7 +384,7 @@ func (g *Guard) find(client string, data []byte) []canary.Hit {
 // decoded text holds the same masks as the text as sent, so they are
 // counted once, not once for each reading.
 func (g *Guard) search(client string, data []byte) ([]canary.Hit, int) {
-	hits := append(g.Minter.Find(data), g.signed(client, data)...)
+	hits := append(g.canaries(data), g.signed(client, data)...)
 	hits = append(hits, g.valueSigned(client, data)...)
 	hits = append(hits, g.sealed(client, data)...)
 	hits = append(hits, g.railsSealed(client, data)...)
@@ -384,7 +392,7 @@ func (g *Guard) search(client string, data []byte) ([]canary.Hit, int) {
 	if dec := unescape(data); !bytes.Equal(dec, data) {
 		more, n := g.masks(client, dec)
 		masked, guesses = append(masked, more...), max(guesses, n)
-		hits = append(hits, g.Minter.Find(dec)...)
+		hits = append(hits, g.canaries(dec)...)
 		hits = append(hits, g.signed(client, dec)...)
 		hits = append(hits, g.valueSigned(client, dec)...)
 		hits = append(hits, g.sealed(client, dec)...)

@@ -102,7 +102,7 @@ func TestAProxyLeftOutOfTrustedProxiesCutsNobodyOff(t *testing.T) {
 	admin := l.Addr().String()
 	l.Close()
 	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
-	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", strings.Repeat("k", 40)),
+	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
 		"--alert-log", alerts, "--policy", "block", "--admin", admin)
 
 	_, env := from(t, "203.0.113.20", "http://"+addr+"/.env")
@@ -244,7 +244,7 @@ func TestAMappedAddressInAFlagNamesTheIPv4Peer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := canary.New([]byte(strings.Repeat("k", 40)))
+	m, err := canary.New([]byte(testSecret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestServeWithANamedProxySparesNoOther(t *testing.T) {
 	up := httptest.NewServer(http.NotFoundHandler())
 	defer up.Close()
 	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
-	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", strings.Repeat("k", 40)),
+	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
 		"--alert-log", alerts, "--policy", "block", "--block-suspects", "--trusted-proxies", "10.9.9.9")
 	from(t, "203.0.113.20", "http://"+addr+"/.env")
 	raw, _ := os.ReadFile(alerts)
@@ -293,7 +293,7 @@ func TestServeWithNoProxySparesNone(t *testing.T) {
 	up := httptest.NewServer(http.NotFoundHandler())
 	defer up.Close()
 	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
-	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", strings.Repeat("k", 40)),
+	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
 		"--alert-log", alerts, "--policy", "block", "--block-suspects", "--trusted-proxies", "none")
 	from(t, "203.0.113.20", "http://"+addr+"/.env")
 	raw, _ := os.ReadFile(alerts)
