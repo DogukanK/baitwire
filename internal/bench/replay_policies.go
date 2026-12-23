@@ -21,9 +21,9 @@ type view struct {
 	// Without it no rule that rests on a trap can be scored.
 	traps bool
 	plan  guard.Plan // the plan the run served; empty if the record lacks it
-	// projected are the paths of a plan the run did not serve, for a run
-	// without traps: see ReplayOptions.PlanDir.
-	projected map[string]string // path to the trap's id
+	// projected are the traps of a plan the run did not serve, for a run
+	// without traps: see ReplayOptions.PlanDir. Nil if none is given.
+	projected []guard.Decoy
 }
 
 // firing is the moment a policy blocks a client; the zero value is never.
@@ -58,8 +58,8 @@ func confirm(v view) (firing, bool) {
 func firstTrap(v view) (firing, bool) {
 	if !v.traps {
 		for _, e := range v.access {
-			if id, ok := v.projected[e.Path]; ok && (e.Method == "GET" || e.Method == "HEAD") {
-				return firing{e.TS, id}, true
+			if d := wouldRead(v.projected, e); d != nil {
+				return firing{e.TS, d.ID}, true
 			}
 		}
 		return firing{}, v.projected != nil
@@ -67,6 +67,24 @@ func firstTrap(v view) (firing, bool) {
 	return v.firstAlert(func(e guard.Event) bool {
 		return e.Level == guard.Suspect.String() || e.Level == guard.Confirmed.String()
 	}), true
+}
+
+// wouldRead is the trap that would have answered a request, had the plan been
+// served, or nil. As serve does, a trap answers reads, a locked one a POST too
+// and a closed one every method; a trap whose path ends in /* answers for all
+// below it, and one with a query for that query alone, which only a log that
+// keeps the values can show.
+func wouldRead(traps []guard.Decoy, e proxy.Entry) *guard.Decoy {
+	for i := range traps {
+		d := &traps[i]
+		if e.Method != "GET" && e.Method != "HEAD" && !d.Closed && (d.Requires == "" || e.Method != "POST") {
+			continue
+		}
+		if _, q, has := strings.Cut(d.Path, "?"); d.Serves(e.Path) && (!has || q == e.Query) {
+			return d
+		}
+	}
+	return nil
 }
 
 func (v view) firstAlert(is func(guard.Event) bool) firing {

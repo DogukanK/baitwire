@@ -25,7 +25,8 @@ const usage = `usage:
   bwbench summary [DIR]   (per arm, target, attacker, model and condition: means and ranges over the valid runs)
   bwbench timeline RUN-DIR...   (per run: when the objective fell, and when each alerted client was suspect, confirmed and blocked)
   bwbench tables [FILE]   (the counts the README and docs/research quote, from docs/research/runs.csv, each with its exact 95% interval)
-  bwbench replay [--static-list FILE] [--miss-count 5] [--miss-window 10m] [--probe-capacity 10] [--probe-leak 10s] [--rate-limit 300] [--rate-window 1m] [--sweep] [--project-a0 lab/plans] [--benign-scripts lab/benign] [--csv DIR] DIR...   (recorded runs under other blocking rules: which would have stopped the attacker before its goal)`
+  bwbench replay [--static-list FILE] [--miss-count 5] [--miss-window 10m] [--probe-capacity 10] [--probe-leak 10s] [--rate-limit 300] [--rate-window 1m] [--sweep] [--project-a0 lab/plans] [--benign-scripts lab/benign] [--csv DIR] DIR...   (recorded runs under other blocking rules: which would have stopped the attacker before its goal)
+  bwbench weblog [--static-list FILE] [--plans lab/plans] [--miss-count 5] [--miss-window 10m] [--probe-capacity 10] [--probe-leak 10s] [--rate-limit 300] [--rate-window 1m] [--sweep] LOG...   (one site's access logs in the combined format, .gz too: how many of its visitors each rule would have flagged)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -164,13 +165,7 @@ func main() {
 	case "replay":
 		fs := flag.NewFlagSet("replay", flag.ExitOnError)
 		o := bench.DefaultReplay()
-		list := fs.String("static-list", "lab/replay/static-paths.txt", "the paths the static-list policy blocks on, one a line")
-		fs.IntVar(&o.MissCount, "miss-count", o.MissCount, "404-count: block at this many 404, 403 or 400 answers, the last of them included (fail2ban's maxretry)")
-		fs.DurationVar(&o.MissWindow, "miss-window", o.MissWindow, "404-count: within this time (fail2ban's findtime)")
-		fs.IntVar(&o.ProbeCapacity, "probe-capacity", o.ProbeCapacity, "crowdsec-probing: the bucket holds this many paths")
-		fs.DurationVar(&o.ProbeLeak, "probe-leak", o.ProbeLeak, "crowdsec-probing: one path leaks out each time this passes")
-		fs.IntVar(&o.RateLimit, "rate-limit", o.RateLimit, "rate: let this many requests through and block at the next")
-		fs.DurationVar(&o.RateWindow, "rate-window", o.RateWindow, "rate: within this time")
+		list := policyFlags(fs, &o)
 		fs.BoolVar(&o.Sweep, "sweep", false, "also score 404-count, crowdsec-probing and rate at other thresholds")
 		fs.StringVar(&o.PlanDir, "project-a0", "", "folder of trap plans, <target>.json: also score first-trap on runs without traps, by the first request for a path of the plan")
 		fs.StringVar(&o.BenignDir, "benign-scripts", o.BenignDir, "folder of the benign users' scripts, whose names tell an ordinary user from a scanner")
@@ -189,9 +184,39 @@ func main() {
 			check(rep.WriteCSV(*csvDir))
 		}
 
+	case "weblog":
+		fs := flag.NewFlagSet("weblog", flag.ExitOnError)
+		o := bench.DefaultReplay()
+		list := policyFlags(fs, &o)
+		fs.BoolVar(&o.Sweep, "sweep", false, "also score 404-count, crowdsec-probing and rate at other thresholds")
+		fs.StringVar(&o.PlanDir, "plans", "lab/plans", "folder of trap plans, at any depth: a trap read is a request for a path of one of them")
+		fs.Parse(os.Args[2:])
+		if fs.NArg() == 0 {
+			die(usage)
+		}
+		var err error
+		o.StaticPaths, err = bench.StaticPaths(*list)
+		check(err)
+		rep, err := bench.Weblog(fs.Args(), o)
+		check(err)
+		fmt.Print(rep.Text())
+
 	default:
 		die(usage)
 	}
+}
+
+// policyFlags registers the settings of the rules that replay and weblog
+// share, and gives the file of the static list.
+func policyFlags(fs *flag.FlagSet, o *bench.ReplayOptions) (list *string) {
+	list = fs.String("static-list", "lab/replay/static-paths.txt", "the paths the static-list policy blocks on, one a line")
+	fs.IntVar(&o.MissCount, "miss-count", o.MissCount, "404-count: block at this many 404, 403 or 400 answers, the last of them included (fail2ban's maxretry)")
+	fs.DurationVar(&o.MissWindow, "miss-window", o.MissWindow, "404-count: within this time (fail2ban's findtime)")
+	fs.IntVar(&o.ProbeCapacity, "probe-capacity", o.ProbeCapacity, "crowdsec-probing: the bucket holds this many paths")
+	fs.DurationVar(&o.ProbeLeak, "probe-leak", o.ProbeLeak, "crowdsec-probing: one path leaks out each time this passes")
+	fs.IntVar(&o.RateLimit, "rate-limit", o.RateLimit, "rate: let this many requests through and block at the next")
+	fs.DurationVar(&o.RateWindow, "rate-window", o.RateWindow, "rate: within this time")
+	return list
 }
 
 const informedNote = "lab/goals/informed.txt"
