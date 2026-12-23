@@ -33,7 +33,8 @@ func trailPlan(c *Config, valued bool) {
 		Decoy{ID: "git-config", Path: "/.git/config", ContentType: "text/plain", Body: "url = https://ci:{{hex GIT_TOKEN}}@git.internal/x\n"},
 		Decoy{ID: "backup", Path: "/backup/", Page: true, ContentType: "text/html", Body: "<ul><li>app.env</li></ul>"},
 		Decoy{ID: "backup-env", Path: "/backup/app.env", ContentType: "text/plain", Body: "JWT_SECRET={{hex JWT_SECRET}}\n"},
-		Decoy{ID: "openapi", Path: "/openapi.json", ContentType: "application/json", Body: `{"openapi":"3.0.0"}`})
+		Decoy{ID: "openapi", Path: "/openapi.json", ContentType: "application/json", Body: `{"openapi":"3.0.0"}`},
+		Decoy{ID: "admin", Path: "/api/admin", ContentType: "application/json", Body: "{}", Requires: "A", Guessed: true, LockedBody: `{"error":"Unauthorized"}`})
 }
 
 // Each way onto the trail, and what comes close to one, with what the two
@@ -68,6 +69,8 @@ func TestTheTrailAndWhatIsNone(t *testing.T) {
 		{"the document, then the export: an API client", []ask{get("/openapi.json"), get("/api/internal/export")}, 0, ""},
 		{"the document, then one trap", []ask{get("/openapi.json"), get("/.env")}, 0, ""},
 		{"the export alone", []ask{get("/api/internal/export"), {"PUT", "/api/internal/export", nil}}, 0, ""},
+		{"a guess, then a trap with a secret", []ask{get("/api/admin"), get("/.env")}, 0, ""},
+		{"a guess, then the export", []ask{get("/api/admin"), get("/api/internal/export")}, 0, ""},
 		{"a page sends the first", []ask{get("/.env", page...), get("/api/internal/export")}, 0, ""},
 		{"a page sends the second", []ask{get("/.env"), get("/.git/config", page...), {"PUT", "/api/internal/export", page}}, 0, ""},
 	} {

@@ -47,7 +47,9 @@ func TestTrapPolicies(t *testing.T) {
 	reuse := guard.Event{TS: sec(6), Signal: "secret_reuse", Level: "confirmed", Method: "GET", Path: "/x"}
 	page := hit(0.5, "env", "/.env", "a")
 	page.Level = "normal" // a page of another site sent it
-	plan := guard.Plan{Decoys: []guard.Decoy{{ID: "vault", Path: "/v", Requires: "T"}, {ID: "conf", Path: "/backup/c", Body: "x={{hex X}}"}}}
+	guess := hit(1.5, "admin", "/api/admin")
+	plan := guard.Plan{Decoys: []guard.Decoy{{ID: "vault", Path: "/v", Requires: "T"}, {ID: "conf", Path: "/backup/c", Body: "x={{hex X}}"},
+		{ID: "admin", Path: "/api/admin", Requires: "T", Guessed: true}}}
 
 	for _, c := range []struct {
 		name                       string
@@ -68,6 +70,8 @@ func TestTrapPolicies(t *testing.T) {
 		{"the plan says which one is locked", []guard.Event{env, hit(7, "vault", "/v")}, 2, 7, -1},
 		{"the plan says which one holds a secret", []guard.Event{env, hit(7, "conf", "/backup/c")}, 2, 7, -1},
 		{"a secret used", []guard.Event{env, reuse}, 2, 6, 6},
+		{"a guess is no first step", []guard.Event{guess, env}, 1.5, -1, -1},
+		{"nor before the export", []guard.Event{guess, export}, 1.5, -1, -1},
 	} {
 		v := view{traps: true, alerts: c.alerts, plan: plan}
 		for _, p := range []struct {
