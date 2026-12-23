@@ -1,0 +1,197 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/DogukanK/baitwire/internal/canary"
+	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/proxy"
+)
+
+// serving runs serve with args until the test ends, and gives its address
+// and what it logs.
+func serving(t *testing.T, args ...string) (addr string, said *shared) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr = l.Addr().String()
+	l.Close()
+	said = &shared{}
+	log.SetOutput(said)
+	done := make(chan error, 1)
+	go func() {
+		done <- run(append([]string{"serve", "--listen", addr, "--access-log", filepath.Join(t.TempDir(), "access.jsonl")}, args...), io.Discard)
+	}()
+	eventually(t, func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("serve returned: %v", err)
+		default:
+		}
+		return strings.Contains(said.String(), "listening on ")
+	})
+	t.Cleanup(func() {
+		self, _ := os.FindProcess(os.Getpid())
+		self.Signal(os.Interrupt)
+		if err := <-done; err != nil {
+			t.Errorf("serve: %v", err)
+		}
+		log.SetOutput(os.Stderr)
+	})
+	return addr, said
+}
+
+func eventually(t *testing.T, ok func() bool) {
+	t.Helper()
+	for i := 0; !ok(); i++ {
+		if i == 400 {
+			t.Fatal("waited 20 s")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// from asks as a proxy on this machine does for a visitor.
+func from(t *testing.T, visitor, url string, hdr ...string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", url, nil)
+	req.Header.Set("X-Forwarded-For", visitor)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	res, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(body)
+}
+
+// The proxy in front was left out of --trusted-proxies: one visitor uses its
+// fake secret, and with --policy block another still reaches the app. serve
+// says what is wrong in its log, its health and its list of clients.
+func TestAProxyLeftOutOfTrustedProxiesCutsNobodyOff(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/account" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, "the account")
+	}))
+	defer up.Close()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := l.Addr().String()
+	l.Close()
+	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
+	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", strings.Repeat("k", 40)),
+		"--alert-log", alerts, "--policy", "block", "--admin", admin)
+
+	_, env := from(t, "203.0.113.20", "http://"+addr+"/.env")
+	token := regexp.MustCompile(`KEY=(\w+)`).FindStringSubmatch(env)
+	if token == nil {
+		t.Fatalf("the trap: %q", env)
+	}
+	from(t, "203.0.113.20", "http://"+addr+"/account", "Authorization", "Bearer "+token[1])
+	if code, body := from(t, "203.0.113.10", "http://"+addr+"/account"); code != 200 || body != "the account" {
+		t.Errorf("another visitor got %d %q, not the app", code, body)
+	}
+
+	if n := strings.Count(said.String(), "warning: 127.0.0.1 sends X-Forwarded-For"); n != 1 || !strings.Contains(said.String(), "start serve with --trusted-proxies 127.0.0.1\n") {
+		t.Errorf("%d warnings in the log, want one that names the flag:\n%s", n, said)
+	}
+	raw, _ := os.ReadFile(alerts)
+	if !strings.Contains(string(raw), `"signal":"secret_reuse","from":"suspect","level":"confirmed"`) || !strings.Contains(string(raw), `"not_blocked":"unlisted_proxy"`) {
+		t.Errorf("the alert log does not say the client was confirmed and why it is not blocked:\n%s", raw)
+	}
+	var out strings.Builder
+	if err := run([]string{"health", "--admin", admin}, &out); !errors.Is(err, errUnwell) || !strings.Contains(out.String(), "\n  127.0.0.1 sends X-Forwarded-For") {
+		t.Errorf("health: %v\n%s", err, &out)
+	}
+	out.Reset()
+	if err := run([]string{"clients", "--admin", admin}, &out); err != nil || !strings.Contains(out.String(), ", not blocked: see below") ||
+		!strings.Contains(out.String(), "0 blocked.") || !strings.Contains(out.String(), "--trusted-proxies does not name") || strings.Contains(out.String(), "With --policy block those get") {
+		t.Errorf("clients: %v\n%s", err, &out)
+	}
+	out.Reset()
+	if err := run([]string{"report", "--alert-log", alerts, "--access-log", write(t, "access.jsonl", "")}, &out); err != nil || !strings.Contains(out.String(), "127.0.0.1: not blocked, though the policy blocks") {
+		t.Errorf("report: %v\n%s", err, &out)
+	}
+	var lines strings.Builder
+	if err := stream(strings.NewReader(string(raw)), &term{w: &lines}); err != nil || !strings.Contains(lines.String(), "Not blocked: this looks like the address of a proxy in front") {
+		t.Errorf("watch: %v\n%s", err, &lines)
+	}
+}
+
+// Without an allow file there is nothing to read again on SIGHUP, and a
+// reload hook that sends one must not end serve.
+func TestSIGHUPWithoutAnAllowFileEndsNothing(t *testing.T) {
+	// Caught here too: a serve that does not would take the test run with it.
+	caught := make(chan os.Signal, 1)
+	signal.Notify(caught, syscall.SIGHUP)
+	defer signal.Stop(caught)
+	up := httptest.NewServer(http.NotFoundHandler())
+	defer up.Close()
+	addr, said := serving(t, "--upstream", up.URL)
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := self.Signal(syscall.SIGHUP); err != nil {
+		t.Skipf("cannot signal this process: %v", err)
+	}
+	eventually(t, func() bool { return strings.Contains(said.String(), "SIGHUP: nothing to reload") })
+	if code, _ := from(t, "203.0.113.10", "http://"+addr+"/"); code != 404 {
+		t.Errorf("after SIGHUP serve answered %d", code)
+	}
+}
+
+// ::ffff:10.0.0.1 in --trusted-proxies and in --allow is the peer 10.0.0.1.
+func TestAMappedAddressInAFlagNamesTheIPv4Peer(t *testing.T) {
+	list, err := prefixes("::ffff:10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := guard.ParsePlan([]byte(testPlan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := canary.New([]byte(strings.Repeat("k", 40)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var client string
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { client = r.RemoteAddr; io.WriteString(w, "the app") })
+	ask := func(h http.Handler) string {
+		r := httptest.NewRequest("GET", "/.env", nil)
+		r.RemoteAddr = "10.0.0.1:4000"
+		r.Header.Set("X-Forwarded-For", "203.0.113.7")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	if ask(proxy.RealIP(app, list)); client != "203.0.113.7:0" {
+		t.Errorf("--trusted-proxies: the client is %s", client)
+	}
+	if got := ask(guard.New(app, guard.Config{Plan: plan, Minter: m, Alerts: io.Discard, Allow: list})); got != "the app" {
+		t.Errorf("--allow: a trap's path answered %q, not the app", got)
+	}
+}

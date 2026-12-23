@@ -328,6 +328,15 @@ func serve(args []string) error {
 		defer admin.Close()
 	}
 
+	// Caught from the start, allow file or not: a service manager's reload
+	// hook sends it, and left alone it ends the process.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer func() {
+		signal.Stop(hup)
+		close(hup)
+	}()
+
 	h := proxy.Forward(u)
 	var round *circle   // sensor mode: finds an upstream that is the edge itself
 	var routed []string // the paths an edge sends here: it asks the upstream for each
@@ -441,20 +450,22 @@ func serve(args []string) error {
 			} else {
 				serving += fmt.Sprintf(", %s of %s let through", count(len(s.Entries), "line"), *allowFrom)
 			}
-			hup := make(chan os.Signal, 1)
-			signal.Notify(hup, syscall.SIGHUP)
-			defer signal.Stop(hup)
-			go func() {
-				for range hup {
-					reloaded(g.ReloadAllow())
-				}
-			}()
 		}
 		if admin != nil {
 			adminSrv = &http.Server{Handler: g.Admin(), ReadHeaderTimeout: 10 * time.Second}
 			go adminSrv.Serve(admin)
 		}
 	}
+
+	go func() {
+		for range hup {
+			if g == nil || *allowFrom == "" {
+				log.Print("SIGHUP: nothing to reload, since serve runs without --allow-file. A changed plan or flag takes a restart")
+				continue
+			}
+			reloaded(g.ReloadAllow())
+		}
+	}()
 
 	out, err := appendTo(*accessLog)
 	if err != nil {
@@ -659,22 +670,19 @@ func listenLoopback(addr string) (net.Listener, error) {
 	return l, nil
 }
 
-// prefixes reads a comma-separated list of addresses and CIDR ranges.
+// prefixes reads a comma-separated list of addresses and CIDR ranges. An
+// IPv4 one written as IPv6 is the IPv4 one, which is how requests name it.
 func prefixes(s string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, f := range strings.Split(s, ",") {
 		if f = strings.TrimSpace(f); f == "" {
 			continue
 		}
-		p, err := netip.ParsePrefix(f)
+		p, err := guard.ParseClient(f)
 		if err != nil {
-			a, aerr := netip.ParseAddr(f)
-			if aerr != nil {
-				return nil, fmt.Errorf("%q is neither an address nor a CIDR range", f)
-			}
-			p = netip.PrefixFrom(a, a.BitLen())
+			return nil, err
 		}
-		out = append(out, p.Masked())
+		out = append(out, p)
 	}
 	return out, nil
 }

@@ -77,7 +77,8 @@ Then check the client address: request any page from outside and read the
 access log. If every line names the same address, clients are not told
 apart, and blocking one blocks them all:
 
-- **A proxy's address:** name that proxy in `--trusted-proxies`.
+- **A proxy's address:** name that proxy in `--trusted-proxies`. `serve`
+  logs a warning when it sees [one left out](reference/clients.md#a-proxy-that-is-not-named).
 - **The gateway of baitwire's Docker network** (what
   `docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' myapp`
   prints): Docker hides the address of whoever

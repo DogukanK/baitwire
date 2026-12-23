@@ -119,7 +119,17 @@ a folder where one is already it stops and says so.
    ```
 
    `127.0.0.1:8080` is this machine alone, as behind a web server on the same
-   host; `:8080` listens on every interface. On a machine that is yours
+   host; `:8080` listens on every interface.
+
+   **Behind nginx or Caddy on the same machine, add
+   `--trusted-proxies 127.0.0.1`.** Every request then comes from the web
+   server's address, and this has `serve` read the visitor's own from the
+   `X-Forwarded-For` it sends. Without it every visitor looks like one client:
+   an alert does not say who it was, and `--policy block` can cut them all
+   off for what one of them did. [Deploying](deploy.md#behind-nginx) has the
+   web server's side.
+
+   On a machine that is yours
    alone, add `--admin 127.0.0.1:9091`, the listener that clears one client
    after a false alarm: it has no password.
 

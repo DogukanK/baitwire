@@ -143,7 +143,10 @@ baitwire serve --listen 127.0.0.1:8080 --upstream http://127.0.0.1:3000 \
 
 `127.0.0.1:8080` is reached from this machine alone, as behind your web
 server, and is where `serve` listens when not told; `:8080` listens on every
-interface.
+interface. **Behind nginx or Caddy on the same machine, add
+`--trusted-proxies 127.0.0.1`.** Without it every visitor looks like one
+client, and once `--policy block` is on, what one of them does can cut them
+all off.
 [Getting started](docs/getting-started.md) goes through each step, and
 [deploying](docs/deploy.md) covers Docker, systemd, nginx, Caddy and CDNs, and
 a [sensor mode](docs/deploy.md#sensor-mode-only-the-trap-paths) in which only

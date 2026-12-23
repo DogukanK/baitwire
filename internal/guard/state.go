@@ -402,6 +402,9 @@ type Client struct {
 	// through all the same: an address the allow list names.
 	Blocked bool `json:"blocked"`
 	Allowed bool `json:"allowed,omitempty"`
+	// NotBlocked is why a client that the policy would block is not: see
+	// NotBlockedProxy.
+	NotBlocked string `json:"not_blocked,omitempty"`
 	// Reason is the alert that raised it to this level.
 	Reason *Reason `json:"reason,omitempty"`
 	// FirstAlert is when it left normal. Since then the app answered

@@ -277,7 +277,8 @@ and an internal folder are in many a real robots.txt. What it gives away:
   one that carried such a sign-in, and NTLM, which needs two requests on one
   connection, does not complete.
 - **The real client address.** Behind a proxy that is not named in
-  `--trusted-proxies`, every visitor is one client.
+  `--trusted-proxies`, every visitor is one client. `serve` warns of
+  [most such proxies](reference/clients.md#a-proxy-that-is-not-named).
 - **A decision about what happens when it stops.** baitwire is in the path of
   every request. Either the site stops with it, or the web server in front
   sends requests straight to the app meanwhile, as

@@ -26,6 +26,7 @@ type counts struct {
 	started time.Time
 	// Requests, by who answered them.
 	app, trap, blocked, allowed atomic.Int64
+	unlisted                    atomic.Int64 // those of them from a proxy that --trusted-proxies does not name
 	// passed are the requests for the app passed on from a suspect client
 	// and from a confirmed one: those blocking would have refused.
 	passed    [2]atomic.Int64
@@ -93,7 +94,8 @@ func (h *histogram) observe(d time.Duration) {
 }
 
 // Health is what GET /health answers: whether the proxy, the app behind it
-// and the webhook are in order, as far as the proxy can tell.
+// and the webhook are in order, and whether a proxy in front was left out of
+// --trusted-proxies, as far as the proxy can tell.
 type Health struct {
 	Status   string      `json:"status"` // "ok", or "degraded" with Problems
 	Problems []string    `json:"problems,omitempty"`
@@ -158,6 +160,7 @@ func (g *Guard) Health(ctx context.Context) Health {
 			h.Problems = append(h.Problems, "the last message to the webhook was not delivered: "+k.LastError)
 		}
 	}
+	h.Problems = append(h.Problems, g.unlisted.problems(g.Now(), g.TTL, g.Block)...)
 	if !h.OK() {
 		h.Status = "degraded"
 	}
@@ -251,6 +254,8 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	}{{"app", &n.app}, {"trap", &n.trap}, {"blocked", &n.blocked}, {"allowed", &n.allowed}} {
 		fmt.Fprintf(w, "baitwire_requests_total{handled=%q} %d\n", c.by, c.n.Load())
 	}
+	metric("baitwire_unlisted_proxy_requests_total", "counter", "Requests from a private address that sent X-Forwarded-For or Forwarded, as a proxy in front does, and that --trusted-proxies does not name: every visitor through it is one client.")
+	fmt.Fprintf(w, "baitwire_unlisted_proxy_requests_total %d\n", n.unlisted.Load())
 	metric("baitwire_app_requests_above_normal_total", "counter", "Requests for the app that were passed on from a client above normal, by its level then. --policy block would have refused those of level confirmed, --block-suspects those of both: this is their dry run. What is refused is handled=\"blocked\" above, and not here.")
 	fmt.Fprintf(w, "baitwire_app_requests_above_normal_total{level=\"suspect\"} %d\nbaitwire_app_requests_above_normal_total{level=\"confirmed\"} %d\n", n.passed[0].Load(), n.passed[1].Load())
 	metric("baitwire_app_responses_total", "counter", "The app's answers to forwarded requests, by status class. A 502 is also what the proxy answers when the app gives none.")

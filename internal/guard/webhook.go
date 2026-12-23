@@ -674,6 +674,9 @@ func (w *webhook) note(line []byte) note {
 	if !n.urgent {
 		if why != "" {
 			n.say(".%s", why)
+			if e.NotBlocked != "" {
+				n.say(" %s", WhyNotBlocked(e.NotBlocked))
+			}
 		}
 		return n
 	}
@@ -687,7 +690,9 @@ func (w *webhook) note(line []byte) note {
 		}
 		n.say(" Since its first alert, %s ago, %s.", ago, e.Reach())
 	}
-	if w.blocks {
+	if e.NotBlocked != "" {
+		n.say(" %s", WhyNotBlocked(e.NotBlocked))
+	} else if w.blocks {
 		n.say(" It is blocked from now on.")
 	} else if e.Sensor {
 		n.say(" It is still served: a sensor cannot block. Block it at the edge, or put serve in front of every request and run it with --policy block.")
