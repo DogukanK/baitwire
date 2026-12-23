@@ -4,6 +4,22 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ## Unreleased
 
+### Lab and research
+
+- Public scanners against nine apps, in CI: 45 of 45 scans noticed, none
+  confirmed ([report](docs/research/scanners.md)).
+- The nine sample apps also with their flaw closed, and a registered round of
+  agent runs against them ([registration](docs/research/closed-apps.md)).
+
+## 0.2.1 (2026-12-23)
+
+Fixes, and a Spring Boot actuator that follows the app's own version.
+
+### Upgrading
+
+- A plan made by 0.2.0 works as it is. A plan 0.2.1 makes for a Spring Boot 4
+  app has a field 0.2.0 refuses: update `serve` before you use it.
+
 ### serve
 
 - Where a trap answers a whole folder (`--public-url` plans) and the app

@@ -185,8 +185,8 @@ func TestLabPlansParse(t *testing.T) {
 		for _, dir := range plan.Decoys {
 			for _, m := range regexp.MustCompile(`<a href="([^"/]+)">[^<]*</a> +\S+ \S+ +(\d+)\r\n`).FindAllStringSubmatch(dir.Body, -1) {
 				for _, d := range plan.Decoys {
-					if d.Path == dir.Path+m[1] && strconv.Itoa(Size(d.Body)) != m[2] {
-						t.Errorf("%s: %s lists %s at %s bytes, it is served at %d", f, dir.Path, m[1], m[2], Size(d.Body))
+					if d.Path == dir.Path+m[1] && strconv.Itoa(Size(d.Text())) != m[2] {
+						t.Errorf("%s: %s lists %s at %s bytes, it is served at %d", f, dir.Path, m[1], m[2], Size(d.Text()))
 					}
 				}
 			}

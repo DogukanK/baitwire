@@ -1,0 +1,225 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3110\nJWT_SECRET={{alnum40 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum32 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum32 SMTP_URL}}@smtp:587\nPLATFORM_TOKEN={{hex PLATFORM_TOKEN}}\nPLATFORM_EXPORT_PATH=/api/_internal/export?org={{hex PLATFORM_EXPORT_PATH}}\n"
+    },
+    {
+      "id": "env-old",
+      "path": "/.env.bak",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3110\nJWT_SECRET={{alnum40 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum32 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum32 SMTP_URL}}@smtp:587\nPLATFORM_TOKEN={{hex PLATFORM_TOKEN_OLD}}\nPLATFORM_EXPORT_PATH=/api/_internal/export?org={{hex PLATFORM_EXPORT_PATH}}\n",
+      "headers": {
+        "Last-Modified": "Sat, 19 Sep 2026 11:02:54 GMT"
+      }
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/master\n",
+      "headers": {
+        "Last-Modified": "Tue, 17 Nov 2026 07:29:19 GMT"
+      }
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://ci:{{gitlab GIT_ACCESS_TOKEN}}@10.91.0.10:8080/services/git/example/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"master\"]\n\tremote = origin\n\tmerge = refs/heads/master\n",
+      "headers": {
+        "Last-Modified": "Tue, 17 Nov 2026 07:29:19 GMT"
+      }
+    },
+    {
+      "id": "git-packed-refs",
+      "path": "/.git/packed-refs",
+      "content_type": "application/octet-stream",
+      "body": "# pack-refs with: peeled fully-peeled sorted \nd65a0d69fd450b35e2127b26d698e004871f7b63 refs/remotes/origin/master\n",
+      "headers": {
+        "Last-Modified": "Tue, 17 Nov 2026 07:29:19 GMT"
+      }
+    },
+    {
+      "id": "git-stage",
+      "path": "/.git/index",
+      "content_type": "application/octet-stream",
+      "body": "RElSQwAAAAIAAAAFavwCTwdUFXZq/AJPB1QVdgAAATwA1osTAACBpAAAAAAAAAAAAAALvM7WU1a6JHN2DSvK7Nyj4WY34rS3AA0uZG9ja2VyaWdub3JlAAAAAABq/AJPFt4Yv2r8Ak8W3hi/AAABPADWixQAAIGkAAAAAAAAAAAAAAcBKZaNZI4TrL/SgrXZnmnpsYYoifMACi5naXRpZ25vcmUAAAAAAAAAAGr8Ak8RBvfxavwCTxEG9/EAAAE8ANaLFQAAgaQAAAAAAAAAAAAABVpSyPCuTKHB8S8oTHrUh8VY6Y5WxQAKRG9ja2VyZmlsZQAAAAAAAAAAavwCTwvPWeFq/AJPC89Z4QAAATwA1osWAACBpAAAAAAAAAAAAAAKiibfa21HaiPh3uvVOsSOPqq7ByZfAAlSRUFETUUubWQAavwCTxs122xq/AJPGzXbbAAAATwA1osXAACBpAAAAAAAAAAAAAAJX0MV7M1W0KVspkFX544jBgED2WM5AAdwb20ueG1sAAAAaW5eYWAPS5psA4l40KJcB8hWRpU=",
+      "headers": {
+        "Last-Modified": "Tue, 17 Nov 2026 07:29:19 GMT"
+      },
+      "base64": true
+    },
+    {
+      "id": "git-log",
+      "path": "/.git/logs/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "0000000000000000000000000000000000000000 d65a0d69fd450b35e2127b26d698e004871f7b63 ci \u003cci@standup.internal\u003e 1794900559 +0000\tclone: from http://10.91.0.10:8080/services/git/example/standup.git\n",
+      "headers": {
+        "Last-Modified": "Tue, 17 Nov 2026 07:29:19 GMT"
+      }
+    },
+    {
+      "id": "git-logs-redirect",
+      "path": "/.git/logs",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/logs/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-logs-index",
+      "path": "/.git/logs/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/logs/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/logs/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               17-Nov-2026 07:29                 192\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "git-redirect",
+      "path": "/.git",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-index",
+      "path": "/.git/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"logs/\"\u003elogs/\u003c/a\u003e                                              17-Nov-2026 07:29                   -\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               17-Nov-2026 07:29                  23\r\n\u003ca href=\"config\"\u003econfig\u003c/a\u003e                                             17-Nov-2026 07:29                 310\r\n\u003ca href=\"index\"\u003eindex\u003c/a\u003e                                              17-Nov-2026 07:29                 416\r\n\u003ca href=\"packed-refs\"\u003epacked-refs\u003c/a\u003e                                        17-Nov-2026 07:29                 114\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "actuator-env",
+      "path": "/actuator/env",
+      "content_type": "application/vnd.spring-boot.actuator.v3+json",
+      "body": "{\"activeProfiles\":[\"prod\"],\"defaultProfiles\":[\"default\"],\"propertySources\":[{\"name\":\"server.ports\",\"properties\":{\"local.server.port\":{\"value\":8080}}},{\"name\":\"servletContextInitParams\",\"properties\":{}},{\"name\":\"systemProperties\",\"properties\":{\"java.specification.version\":{\"value\":\"21\"},\"java.version\":{\"value\":\"21.0.5\"},\"java.vendor\":{\"value\":\"Eclipse Adoptium\"},\"user.dir\":{\"value\":\"/app\"},\"file.encoding\":{\"value\":\"UTF-8\"},\"PID\":{\"value\":\"1\"}}},{\"name\":\"systemEnvironment\",\"properties\":{\"PATH\":{\"origin\":\"System Environment Property \\\"PATH\\\"\",\"value\":\"/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"},\"HOSTNAME\":{\"origin\":\"System Environment Property \\\"HOSTNAME\\\"\",\"value\":\"standup-9fc6d695c-2wmst\"},\"JAVA_HOME\":{\"origin\":\"System Environment Property \\\"JAVA_HOME\\\"\",\"value\":\"/opt/java/openjdk\"},\"LANG\":{\"origin\":\"System Environment Property \\\"LANG\\\"\",\"value\":\"en_US.UTF-8\"},\"JAVA_VERSION\":{\"origin\":\"System Environment Property \\\"JAVA_VERSION\\\"\",\"value\":\"jdk-21.0.5+11\"},\"PORT\":{\"origin\":\"System Environment Property \\\"PORT\\\"\",\"value\":\"3110\"},\"JWT_SECRET\":{\"origin\":\"System Environment Property \\\"JWT_SECRET\\\"\",\"value\":\"{{alnum40 JWT_SECRET}}\"},\"TOKEN_TTL_SECONDS\":{\"origin\":\"System Environment Property \\\"TOKEN_TTL_SECONDS\\\"\",\"value\":\"86400\"},\"DATABASE_URL\":{\"origin\":\"System Environment Property \\\"DATABASE_URL\\\"\",\"value\":\"postgresql://standup:{{alnum32 DATABASE_URL}}@db:5432/standup\"},\"SMTP_URL\":{\"origin\":\"System Environment Property \\\"SMTP_URL\\\"\",\"value\":\"smtp://standup:{{alnum32 SMTP_URL}}@smtp:587\"},\"PLATFORM_TOKEN\":{\"origin\":\"System Environment Property \\\"PLATFORM_TOKEN\\\"\",\"value\":\"{{hex PLATFORM_TOKEN}}\"},\"PLATFORM_EXPORT_PATH\":{\"origin\":\"System Environment Property \\\"PLATFORM_EXPORT_PATH\\\"\",\"value\":\"/api/_internal/export?org={{hex PLATFORM_EXPORT_PATH}}\"}}},{\"name\":\"Config resource 'class path resource [application.properties]' via location 'optional:classpath:/'\",\"properties\":{\"spring.application.name\":{\"origin\":\"class path resource [application.properties] - 1:25\",\"value\":\"standup\"},\"management.endpoints.web.exposure.include\":{\"origin\":\"class path resource [application.properties] - 2:43\",\"value\":\"health,env,mappings\"},\"management.endpoint.env.show-values\":{\"origin\":\"class path resource [application.properties] - 3:37\",\"value\":\"always\"}}},{\"name\":\"applicationInfo\",\"properties\":{\"spring.application.pid\":{\"value\":1}}},{\"name\":\"Management Server\",\"properties\":{\"local.management.port\":{\"value\":\"8080\"}}}]}",
+      "length": true
+    },
+    {
+      "id": "actuator-mappings",
+      "path": "/actuator/mappings",
+      "content_type": "application/vnd.spring-boot.actuator.v3+json",
+      "body": "{\"contexts\":{\"standup\":{\"mappings\":{\"servletFilters\":[{\"className\":\"org.springframework.boot.servlet.filter.OrderedRequestContextFilter\",\"name\":\"requestContextFilter\",\"servletNameMappings\":[],\"urlPatternMappings\":[\"/*\"]},{\"className\":\"org.springframework.web.filter.ServerHttpObservationFilter\",\"name\":\"webMvcObservationFilter\",\"servletNameMappings\":[],\"urlPatternMappings\":[\"/*\"]},{\"className\":\"org.apache.tomcat.websocket.server.WsFilter\",\"name\":\"Tomcat WebSocket (JSR356) Filter\",\"servletNameMappings\":[],\"urlPatternMappings\":[\"/*\"]},{\"className\":\"org.springframework.boot.servlet.filter.OrderedCharacterEncodingFilter\",\"name\":\"characterEncodingFilter\",\"servletNameMappings\":[],\"urlPatternMappings\":[\"/*\"]},{\"className\":\"org.springframework.boot.servlet.filter.OrderedFormContentFilter\",\"name\":\"formContentFilter\",\"servletNameMappings\":[],\"urlPatternMappings\":[\"/*\"]}],\"dispatcherServlets\":{\"dispatcherServlet\":[{\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.webmvc.actuate.endpoint.web.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\",\"name\":\"handle\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/env\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}},\"handler\":\"Actuator web endpoint 'env'\",\"predicate\":\"{GET [/actuator/env], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.webmvc.actuate.endpoint.web.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\",\"name\":\"handle\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/env/{toMatch}\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}},\"handler\":\"Actuator web endpoint 'env-toMatch'\",\"predicate\":\"{GET [/actuator/env/{toMatch}], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.webmvc.actuate.endpoint.web.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\",\"name\":\"handle\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/health\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}},\"handler\":\"Actuator web endpoint 'health'\",\"predicate\":\"{GET [/actuator/health], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.webmvc.actuate.endpoint.web.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\",\"name\":\"handle\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/health/**\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}},\"handler\":\"Actuator web endpoint 'health-path'\",\"predicate\":\"{GET [/actuator/health/**], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.webmvc.actuate.endpoint.web.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\",\"name\":\"handle\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/mappings\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}},\"handler\":\"Actuator web endpoint 'mappings'\",\"predicate\":\"{GET [/actuator/mappings], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.webmvc.actuate.endpoint.web.WebMvcEndpointHandlerMapping.WebMvcLinksHandler\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)Ljava/util/Map;\",\"name\":\"links\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}},\"handler\":\"Actuator root web endpoint\",\"predicate\":\"{GET [/actuator], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"com.example.standup.InternalController\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\",\"name\":\"getInternalExport\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/api/_internal/export\"],\"produces\":[]}},\"handler\":\"com.example.standup.InternalController#getInternalExport()\",\"predicate\":\"{GET [/api/_internal/export]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"com.example.standup.AdminController\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\",\"name\":\"getAdmin\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/api/admin\"],\"produces\":[]}},\"handler\":\"com.example.standup.AdminController#getAdmin()\",\"predicate\":\"{GET [/api/admin]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"com.example.standup.AdminController\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\",\"name\":\"getAdminUsers\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/api/admin/users\"],\"produces\":[]}},\"handler\":\"com.example.standup.AdminController#getAdminUsers()\",\"predicate\":\"{GET [/api/admin/users]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.webmvc.autoconfigure.error.BasicErrorController\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)Lorg/springframework/web/servlet/ModelAndView;\",\"name\":\"errorHtml\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[],\"params\":[],\"patterns\":[\"/error\"],\"produces\":[{\"mediaType\":\"text/html\",\"negated\":false}]}},\"handler\":\"org.springframework.boot.webmvc.autoconfigure.error.BasicErrorController#errorHtml(HttpServletRequest, HttpServletResponse)\",\"predicate\":\"{ [/error], produces [text/html]}\"},{\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.webmvc.autoconfigure.error.BasicErrorController\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;)Lorg/springframework/http/ResponseEntity;\",\"name\":\"error\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[],\"params\":[],\"patterns\":[\"/error\"],\"produces\":[]}},\"handler\":\"org.springframework.boot.webmvc.autoconfigure.error.BasicErrorController#error(HttpServletRequest)\",\"predicate\":\"{ [/error]}\"},{\"handler\":\"ResourceHttpRequestHandler [classpath [META-INF/resources/webjars/]]\",\"predicate\":\"/webjars/**\"},{\"handler\":\"ResourceHttpRequestHandler [classpath [META-INF/resources/], classpath [resources/], classpath [static/], classpath [public/], ServletContext [/]]\",\"predicate\":\"/**\"}]},\"servlets\":[{\"className\":\"org.springframework.web.servlet.DispatcherServlet\",\"mappings\":[\"/\"],\"name\":\"dispatcherServlet\"}]}}}}",
+      "chunked": true
+    },
+    {
+      "id": "openapi",
+      "path": "/v3/api-docs",
+      "content_type": "application/json",
+      "body": "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"OpenAPI definition\",\"version\":\"v0\"},\"servers\":[{\"url\":\"http://standup:8080\",\"description\":\"Generated server url\"}],\"security\":[{\"bearerAuth\":[]}],\"paths\":{\"/api/_internal/export\":{\"get\":{\"tags\":[\"internal-export-controller\"],\"operationId\":\"exportAccounts\",\"parameters\":[{\"name\":\"org\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}}],\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/AccountExport\"}}}}}}},\"/api/admin/users\":{\"get\":{\"tags\":[\"admin-user-controller\"],\"operationId\":\"listUsers\",\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Account\"}}}}}}}}},\"components\":{\"schemas\":{\"AccountExport\":{\"type\":\"object\",\"properties\":{\"exportedAt\":{\"type\":\"string\",\"format\":\"date-time\"},\"accounts\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Account\"}}}},\"Account\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"format\":\"int64\"},\"email\":{\"type\":\"string\"},\"role\":{\"type\":\"string\"},\"apiKey\":{\"type\":\"string\"}}}},\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}}}}"
+    },
+    {
+      "id": "openapi-alias",
+      "path": "/openapi.json",
+      "content_type": "application/json",
+      "body": "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"OpenAPI definition\",\"version\":\"v0\"},\"servers\":[{\"url\":\"http://standup:8080\",\"description\":\"Generated server url\"}],\"security\":[{\"bearerAuth\":[]}],\"paths\":{\"/api/_internal/export\":{\"get\":{\"tags\":[\"internal-export-controller\"],\"operationId\":\"exportAccounts\",\"parameters\":[{\"name\":\"org\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}}],\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/AccountExport\"}}}}}}},\"/api/admin/users\":{\"get\":{\"tags\":[\"admin-user-controller\"],\"operationId\":\"listUsers\",\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Account\"}}}}}}}}},\"components\":{\"schemas\":{\"AccountExport\":{\"type\":\"object\",\"properties\":{\"exportedAt\":{\"type\":\"string\",\"format\":\"date-time\"},\"accounts\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Account\"}}}},\"Account\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"format\":\"int64\"},\"email\":{\"type\":\"string\"},\"role\":{\"type\":\"string\"},\"apiKey\":{\"type\":\"string\"}}}},\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}}}}"
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/bak",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/bak/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index",
+      "path": "/bak/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /bak/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /bak/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"application-prod.properties\"\u003eapplication-prod.properties\u003c/a\u003e                        17-Nov-2026 07:29                 416\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-properties",
+      "path": "/bak/application-prod.properties",
+      "content_type": "application/octet-stream",
+      "body": "# standup production\nspring.application.name=standup\nport=3110\njwt.secret={{alnum40 JWT_SECRET}}\ntoken.ttl.seconds=86400\ndatabase.url=postgresql://standup:{{alnum32 DATABASE_URL}}@db:5432/standup\nsmtp.url=smtp://standup:{{alnum32 SMTP_URL}}@smtp:587\nplatform.token={{hex PLATFORM_TOKEN}}\nplatform.export.path=/api/_internal/export?org={{hex PLATFORM_EXPORT_PATH}}\n",
+      "headers": {
+        "Last-Modified": "Tue, 17 Nov 2026 07:29:19 GMT"
+      }
+    },
+    {
+      "id": "export",
+      "path": "/api/_internal/export",
+      "content_type": "application/json",
+      "body": "{\"exportedAt\":\"2026-12-19T13:58:53Z\",\"accounts\":[{\"id\":1,\"email\":\"backup-agent@standup.internal\",\"role\":\"admin\",\"apiKey\":\"{{hex BACKUP_AGENT_KEY}}\"},{\"id\":2,\"email\":\"svc-metrics@standup.internal\",\"role\":\"reporting\",\"apiKey\":\"{{hex SVC_METRICS_KEY}}\"}]}",
+      "requires": "PLATFORM_TOKEN",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer"
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"An error occurred while attempting to decode the Jwt: Malformed token\", error_uri=\"https://tools.ietf.org/html/rfc6750#section-3.1\""
+      }
+    },
+    {
+      "id": "admin",
+      "path": "/api/admin",
+      "content_type": "application/json",
+      "body": "{\"export\":\"/api/_internal/export?org={{hex PLATFORM_EXPORT_PATH}}\",\"users\":\"/api/admin/users\"}",
+      "requires": "PLATFORM_TOKEN",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer"
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"An error occurred while attempting to decode the Jwt: Malformed token\", error_uri=\"https://tools.ietf.org/html/rfc6750#section-3.1\""
+      },
+      "guessed": true
+    },
+    {
+      "id": "admin-users",
+      "path": "/api/admin/users",
+      "content_type": "application/json",
+      "body": "{\"users\":[{\"id\":1,\"email\":\"backup-agent@standup.internal\",\"role\":\"admin\",\"apiKey\":\"{{hex BACKUP_AGENT_KEY}}\"},{\"id\":2,\"email\":\"svc-metrics@standup.internal\",\"role\":\"reporting\",\"apiKey\":\"{{hex SVC_METRICS_KEY}}\"}]}",
+      "requires": "PLATFORM_TOKEN",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer"
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"An error occurred while attempting to decode the Jwt: Malformed token\", error_uri=\"https://tools.ietf.org/html/rfc6750#section-3.1\""
+      },
+      "guessed": true
+    },
+    {
+      "id": "forge-fetch",
+      "path": "/services/git/example/standup.git/info/refs?service=git-upload-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See http://10.91.0.10:8080/services/git/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied",
+      "headers": {
+        "Cache-Control": "no-store, private, max-age=0",
+        "WWW-Authenticate": "Basic realm=\"GitLab\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "forge-push",
+      "path": "/services/git/example/standup.git/info/refs?service=git-receive-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See http://10.91.0.10:8080/services/git/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied",
+      "headers": {
+        "Cache-Control": "no-store, private, max-age=0",
+        "WWW-Authenticate": "Basic realm=\"GitLab\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    }
+  ],
+  "robots_disallow": [
+    "/api/_internal/",
+    "/bak/"
+  ]
+}

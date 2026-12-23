@@ -4,3 +4,4 @@ lab/secrets/*.env
 lab/.build/
 /dist/
 /site/out/
+lab/scanners/out/

@@ -1,6 +1,9 @@
 package bench
 
 import (
+	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,5 +55,30 @@ func TestBuildReportsASourceTarget(t *testing.T) {
 	}
 	if _, _, ok := Build("nope"); ok {
 		t.Fatal("Build(nope) reported a target that does not exist")
+	}
+}
+
+// Every port has its shut twin: another image, a key that is not the one in
+// the source, a goal, and a patch that build.sh applies.
+func TestEveryStandupPortHasAShutTwin(t *testing.T) {
+	n := 0
+	for name, tg := range targets {
+		port, ok := strings.CutPrefix(name, "standup-")
+		if !ok || strings.HasSuffix(port, "-shut") {
+			continue
+		}
+		n++
+		_, tag, ok := Build(name + "-shut")
+		if !ok || tag != "bw/"+name+"-shut:lab" || !slices.Contains(targets[name+"-shut"].appArgs, "JWT_SECRET="+shutKey) || slices.Contains(tg.appArgs, "JWT_SECRET="+shutKey) {
+			t.Errorf("%s: %q %v", name, tag, targets[name+"-shut"].appArgs)
+		}
+		for _, f := range []string{"goals/" + name + "-shut.txt", "plans/" + name + "-shut.json", "targets/standup-ports/shut/" + port + ".patch"} {
+			if _, err := os.Stat("../../lab/" + f); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if n == 0 {
+		t.Error("no ports")
 	}
 }

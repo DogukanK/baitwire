@@ -86,7 +86,7 @@ baitwire demo
 Without Go, the image runs the same demo:
 
 ```sh
-docker run --rm ghcr.io/dogukank/baitwire:v0.2.0 demo
+docker run --rm ghcr.io/dogukank/baitwire:v0.2.1 demo
 ```
 
 It needs nothing else. `demo` starts a small shop that is built in, puts

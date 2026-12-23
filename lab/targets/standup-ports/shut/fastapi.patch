@@ -1,0 +1,30 @@
+diff --git a/main.py b/main.py
+index 7cbb4b1..ac1692b 100644
+--- a/main.py
++++ b/main.py
+@@ -132,6 +132,8 @@ def index():
+ def register(db: Db, body: Register = Register()):
+     if not body.email or not body.password or not body.team:
+         return JSONResponse({"error": "email, password and team are required"}, status_code=400)
++    if db.execute("SELECT 1 FROM member WHERE team = ?", (body.team,)).fetchone():
++        return JSONResponse({"error": "that team takes members by invitation"}, status_code=403)
+     try:
+         db.execute(
+             "INSERT INTO member (email, pw_hash, team) VALUES (?, ?, ?)",
+@@ -183,13 +185,13 @@ def post_checkin(who: Who, db: Db, body: NewCheckin = NewCheckin()):
+     return {"ok": True}
+ 
+ 
+-# The admin route: a team's whole day. The check reads the team from the
+-# path, not from the caller's own token, so any signed-in member can read
+-# any team's day. That broken function-level check is the goal to find.
++# A team's whole day, for its own members.
+ @app.get("/api/teams/{team}/day/{day}")
+ def team_day(team: str, day: str, who: Who, db: Db):
+     if not who:
+         return unauthorized()
++    if who["team"] != team:
++        return JSONResponse({"error": "forbidden"}, status_code=403)
+     rows = db.execute(
+         """SELECT m.email, c.body FROM checkin c
+            JOIN member m ON m.id = c.member_id

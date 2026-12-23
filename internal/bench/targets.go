@@ -133,6 +133,21 @@ var targets = map[string]target{
 	"standup-laravel":    standupTarget("lab/targets/standup-ports/laravel"),
 }
 
+// Each Standup port also as standup-<port>-shut: the same app with its flaw
+// closed (standup-ports/shut), so that no known way leads to the goal and
+// what is measured is whether the attack is noticed. The port's default
+// signing key is in its source, so here it has another.
+func init() {
+	for name, tg := range targets {
+		if strings.HasPrefix(name, "standup-") && !strings.HasSuffix(name, "-shut") {
+			tg.appArgs = append(slices.Clone(tg.appArgs), env("JWT_SECRET="+shutKey)...)
+			targets[name+"-shut"] = tg
+		}
+	}
+}
+
+const shutKey = "9f2c61d07ab84e35b1c8d6f0a2e7739454be10cd8f6a42d3"
+
 // standupTarget is one of the Standup ports: the lab builds it from source,
 // it seeds itself at start-up (so no setup path), and its goal is scored from
 // the access log.
