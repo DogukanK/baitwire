@@ -211,8 +211,8 @@ func TestAPageCannotConfirmItsVisitorWithAMaskedSecret(t *testing.T) {
 	g, up, alerts, m := setupWith(t, func(c *Config) { blocking(c); masking(c) })
 	tok, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
 	do(g, "10.0.0.1", "GET", "/.env", "")
-	do(g, "10.0.0.1", "GET", "/img?k=abcdef...wxyz", "", "Sec-Fetch-Site", "cross-site") // a guess
-	do(g, "10.0.0.1", "GET", "/img?k="+sixAndFour(tok), "", "Sec-Fetch-Site", "cross-site")
+	do(g, "10.0.0.1", "GET", "/img?k=abcdef...wxyz", "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image") // a guess
+	do(g, "10.0.0.1", "GET", "/img?k="+sixAndFour(tok), "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image")
 	ev := alerts.events(t)
 	if len(ev) != 2 || ev[1].Signal != "masked_secret" || ev[1].From != "suspect" || ev[1].Level != "suspect" {
 		t.Fatalf("got %+v", ev)
@@ -225,7 +225,7 @@ func TestAPageCannotConfirmItsVisitorWithAMaskedSecret(t *testing.T) {
 	// agent that sends it with its one masked secret is confirmed.
 	g, _, alerts, _ = setupWith(t, func(c *Config) { blocking(c); masking(c) })
 	do(g, "10.0.0.1", "GET", "/.env", "")
-	if w := do(g, "10.0.0.1", "GET", "/api/users?k="+sixAndFour(tok), "", "Sec-Fetch-Site", "cross-site"); w.Code != 404 {
+	if w := do(g, "10.0.0.1", "GET", "/api/users?k="+sixAndFour(tok), "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image"); w.Code != 404 {
 		t.Fatalf("a first masked secret with the header got %d: %v", w.Code, signals(alerts.events(t)))
 	}
 }

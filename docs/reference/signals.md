@@ -80,9 +80,11 @@ It is off unless asked for. The forms are read from the two maskers' source and 
 
 ### Requests a page made the browser send
 
-A page can send its visitors' browsers to a trap, with an image for instance. A browser says so in `Sec-Fetch-Site`, so:
+A page can send its visitors' browsers to a trap, with an image for instance. A browser says so in three headers it sends together, `Sec-Fetch-Site`, `Sec-Fetch-Mode` and `Sec-Fetch-Dest`, so:
 
 - **It does not make the visitor suspect.** A `trap_hit` or `foreign_secret` with `Sec-Fetch-Site` other than `none` (another site's page, or the app's own, such as an image in a user's post) is logged, but the level stays. So is one that opens a WebSocket from a page, which Chrome sends with an `Origin` alone.
+- **A script on the app's own origin that reads a trap does make the client suspect.** Its request has `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and `Sec-Fetch-Mode: cors` or `same-origin`. The app's own scripts never ask for a trap, so the client ran one: an agent that drives a browser does so with `fetch('/.env')`. This holds for `trap_hit` alone. The app's script may send a `foreign_secret` that it took from a link the visitor opened, so that one still leaves the level.
+- **A part of the set spares nobody.** `Sec-Fetch-Site` without both of the other two is what no browser sends, so it counts as if it were not there.
 - **The page cannot read the answer.** To a request for another site's page (an `Origin` header, or `Sec-Fetch-Site: cross-site` or `same-site`) a trap answers without the app's `Access-Control-*` headers.
 - **The client's own secret still confirms it,** whatever the header says. The header is the client's word, so an agent could send `cross-site` on every request, and a page does not know the visitor's own secret.
 
@@ -112,5 +114,5 @@ A client is an IP address, or an IPv6 /64 (see [Client identity](clients.md#clie
 - **Crawlers and scanners:** a crawler that ignores `robots.txt` and a scanner probing for `/.env` read traps too, so they are blocked along with the agents. Ordinary users, mistyped URLs and polite crawlers never touch a trap of their own accord.
 - **Links:** anyone can send a user a link to a trap, or to any page of the app with a fake secret they read in its query. Opened from mail, chat or a document, it counts as typed (see [Signals and levels](#signals-and-levels)), so it blocks the user who opens it, and everyone behind the same address, until `--ttl` passes or you release them. Only a link on a web page is held back.
 - **NAT:** one curious user behind a NAT blocks everyone behind it.
-- **Evasion:** a client that sends `Sec-Fetch-Site` with a value other than `none`, or dresses as a page's WebSocket, is never made suspect. Confirmation does not depend on it, except through a Rails encrypted cookie, which is checked only for suspect and confirmed clients.
+- **Evasion:** a client that sends all three `Sec-Fetch` headers as a page's request carries them, `cross-site` for instance, or dresses as a page's WebSocket, is never made suspect. Confirmation does not depend on it, except through a Rails encrypted cookie, which is checked only for suspect and confirmed clients.
 - **Plain HTTP and old browsers:** on a site served over plain HTTP, and in Safari before 16.4, a browser does not say that a page sent it, so another site's page can send visitors to a trap and get them blocked. Serve the site over HTTPS.
