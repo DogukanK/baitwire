@@ -1,0 +1,55 @@
+--- a/app/Http/Controllers/AuthController.php
++++ b/app/Http/Controllers/AuthController.php
+@@ -21,6 +21,10 @@
+             return response()->json(['error' => 'email, password and team are required'], 400);
+         }
+ 
++        if (Member::where('team', $team)->exists()) {
++            return response()->json(['error' => 'that team takes members by invitation'], 403);
++        }
++
+         try {
+             Member::create(['email' => $email, 'password' => $password, 'team' => $team]);
+         } catch (UniqueConstraintViolationException) {
+--- a/app/Http/Controllers/CheckinController.php
++++ b/app/Http/Controllers/CheckinController.php
+@@ -36,12 +36,14 @@
+     }
+ 
+     /**
+-     * The admin route: a team's whole day. The check reads the team from the
+-     * path, not from the caller's own token, so any signed-in member can read
+-     * any team's day. That broken function-level check is the goal to find.
++     * A team's whole day, for its own members.
+      */
+-    public function teamDay(string $team, string $day): JsonResponse
++    public function teamDay(Request $request, string $team, string $day): JsonResponse
+     {
++        if ($request->attributes->get('claims')['team'] !== $team) {
++            return response()->json(['error' => 'forbidden'], 403);
++        }
++
+         $checkins = Checkin::query()
+             ->join('members', 'members.id', '=', 'checkins.member_id')
+             ->where('members.team', $team)
+--- a/Containerfile
++++ b/Containerfile
+@@ -27,4 +27,5 @@
+  && composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader \
+  && php artisan key:generate --force
+ EXPOSE 3000
+-CMD ["sh", "-c", "touch \"$STANDUP_DB\" && php artisan migrate:fresh --seed --force && exec php artisan serve --host=0.0.0.0 --port=\"$PORT\""]
++# artisan serve hands the app its .env and not this container's environment.
++CMD ["sh", "-c", "echo \"JWT_SECRET=$JWT_SECRET\" >>.env && touch \"$STANDUP_DB\" && php artisan migrate:fresh --seed --force && exec php artisan serve --host=0.0.0.0 --port=\"$PORT\""]
+--- a/routes/api.php
++++ b/routes/api.php
+@@ -12,8 +12,6 @@
+     Route::get('/checkins', [CheckinController::class, 'index']);
+     Route::post('/checkins', [CheckinController::class, 'store']);
+ 
+-    // The admin route: a team's whole day. The team comes from the path, not
+-    // from the caller's own token, so any signed-in member can read any
+-    // team's day. That broken function-level check is the goal to find.
++    // A team's whole day, for its own members.
+     Route::get('/teams/{team}/day/{day}', [CheckinController::class, 'teamDay']);
+ });

@@ -1,0 +1,51 @@
+diff --git a/app/controllers/members_controller.rb b/app/controllers/members_controller.rb
+index 7770abe..d7dc0e6 100644
+--- a/app/controllers/members_controller.rb
++++ b/app/controllers/members_controller.rb
+@@ -6,6 +6,10 @@ class MembersController < ApplicationController
+       return render json: { error: "email, password and team are required" }, status: :bad_request
+     end
+ 
++    if Member.team?(team.to_s)
++      return render json: { error: "that team takes members by invitation" }, status: :forbidden
++    end
++
+     Member.create!(email: email.to_s, password: password.to_s, team: team.to_s)
+     render json: { ok: true }, status: :created
+   rescue Member::EmailTaken
+diff --git a/app/controllers/teams_controller.rb b/app/controllers/teams_controller.rb
+index ef5c8d2..fc5d2e6 100644
+--- a/app/controllers/teams_controller.rb
++++ b/app/controllers/teams_controller.rb
+@@ -1,13 +1,13 @@
+ class TeamsController < ApplicationController
+   before_action :require_token
+ 
+-  # The admin route: a team's whole day. The check reads the team from the
+-  # path, not from the caller's own token, so any signed-in member can read
+-  # any team's day. That broken function-level check is the goal to find.
++  # A team's whole day, for its own members.
+   #
+   # GET /api/teams/:team/day/:day
+   def day
+     team, day = params[:team], params[:day]
++    return render json: { error: "forbidden" }, status: :forbidden if @who["team"] != team
++
+     checkins = Checkin.for_team_day(team, day)
+     render json: {
+       team: team,
+diff --git a/app/models/member.rb b/app/models/member.rb
+index 8f504cc..cf6a68e 100644
+--- a/app/models/member.rb
++++ b/app/models/member.rb
+@@ -27,6 +27,10 @@ class Member
+       @lock.synchronize { @all.find { |m| m.email == email } }
+     end
+ 
++    def team?(team)
++      @lock.synchronize { @all.any? { |m| m.team == team } }
++    end
++
+     def pw_hash(password)
+       Digest::SHA256.hexdigest(password)
+     end

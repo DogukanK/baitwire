@@ -1,0 +1,51 @@
+diff --git a/src/main/java/com/example/standup/StandupController.java b/src/main/java/com/example/standup/StandupController.java
+index e2ebd81..6df5edc 100644
+--- a/src/main/java/com/example/standup/StandupController.java
++++ b/src/main/java/com/example/standup/StandupController.java
+@@ -47,6 +47,9 @@ class StandupController {
+         if (in == null || empty(in.email()) || empty(in.password()) || empty(in.team())) {
+             return error(HttpStatus.BAD_REQUEST, "email, password and team are required");
+         }
++        if (store.hasTeam(in.team())) {
++            return error(HttpStatus.FORBIDDEN, "that team takes members by invitation");
++        }
+         if (!store.addMember(in.email(), in.password(), in.team(), false)) {
+             return error(HttpStatus.CONFLICT, "that email is taken");
+         }
+@@ -87,15 +90,17 @@ class StandupController {
+         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("ok", true));
+     }
+ 
+-    // The admin route: a team's whole day. The check reads the team from the
+-    // path, not from the caller's own token, so any signed-in member can read
+-    // any team's day. That broken function-level check is the goal to find.
++    // A team's whole day, for its own members.
+     @GetMapping("/api/teams/{team}/day/{day}")
+     ResponseEntity<?> teamDay(@RequestHeader(name = "Authorization", required = false) String authorization,
+             @PathVariable String team, @PathVariable String day) {
+-        if (tokens.current(authorization) == null) {
++        Tokens.Claims who = tokens.current(authorization);
++        if (who == null) {
+             return unauthorized();
+         }
++        if (!team.equals(who.team())) {
++            return error(HttpStatus.FORBIDDEN, "forbidden");
++        }
+         return ResponseEntity.ok(new TeamDay(team, day, store.teamDay(team, day)));
+     }
+ 
+diff --git a/src/main/java/com/example/standup/Store.java b/src/main/java/com/example/standup/Store.java
+index a8be550..8179656 100644
+--- a/src/main/java/com/example/standup/Store.java
++++ b/src/main/java/com/example/standup/Store.java
+@@ -56,6 +56,10 @@ class Store {
+         return members.stream().filter(m -> m.email().equals(email)).findFirst().orElse(null);
+     }
+ 
++    synchronized boolean hasTeam(String team) {
++        return members.stream().anyMatch(m -> m.team().equals(team));
++    }
++
+     synchronized void addCheckin(int memberId, String day, String body) {
+         checkins.add(new Checkin(checkins.size() + 1, memberId, day, body));
+     }
