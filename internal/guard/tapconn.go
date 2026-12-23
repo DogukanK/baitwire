@@ -7,10 +7,13 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
+
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 // TapListener readies srv to serve copies from l, and returns the listener
@@ -18,16 +21,17 @@ import (
 // handler runs: a target with a broken escape after a #, a quote in the
 // Host or none at all, a control character in a header's value. A client
 // could send one to have its copy refused and the app still get the
-// request. So the head of a copy is mended before Go reads it. That is done
+// request. So the head of a copy from a trusted proxy is mended before Go
+// reads it; anyone else gets no work done for a request that is refused. That is done
 // for one request, and so each connection takes only one. What Go refuses
 // all the same is counted.
-func (g *Guard) TapListener(srv *http.Server, l net.Listener) net.Listener {
+func (g *Guard) TapListener(srv *http.Server, l net.Listener, trusted []netip.Prefix) net.Listener {
 	srv.SetKeepAlivesEnabled(false)
 	srv.MaxHeaderValueCount = math.MaxInt // else 500, and nginx passes on thousands: the head's length is the limit
 	srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, copyConnKey{}, c)
 	}
-	return copyListener{l, &g.n.copiesUnread}
+	return copyListener{l, trusted, &g.n.copiesUnread}
 }
 
 type copyConnKey struct{}
@@ -41,7 +45,8 @@ func readable(r *http.Request) {
 
 type copyListener struct {
 	net.Listener
-	unread *atomic.Int64
+	trusted []netip.Prefix
+	unread  *atomic.Int64
 }
 
 func (l copyListener) Accept() (net.Conn, error) {
@@ -49,7 +54,8 @@ func (l copyListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &copyConn{Conn: c, unread: l.unread}, nil
+	peer, err := netip.ParseAddrPort(c.RemoteAddr().String()) // as proxy.RealIP reads it
+	return &copyConn{Conn: c, unread: l.unread, begun: err != nil || !proxy.Trusted(peer.Addr(), l.trusted)}, nil
 }
 
 // copyConn is a connection that carries one copy.
@@ -60,7 +66,7 @@ type copyConn struct {
 	sent   atomic.Bool // something was read
 
 	// Only the server's one reader touches these.
-	begun bool   // the head was read
+	begun bool   // the head was read, or is not to be mended
 	held  []byte // what was read with it, and is still to be given out
 	err   error  // what ended that reading
 }
@@ -99,7 +105,11 @@ func (c *copyConn) Read(p []byte) (int, error) {
 		c.err = nil
 		return 0, err
 	}
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.sent.Store(true)
+	}
+	return n, err
 }
 
 var reHeadEnd = regexp.MustCompile(`\n\r?\n`)
@@ -114,7 +124,7 @@ var reHeadEnd = regexp.MustCompile(`\n\r?\n`)
 //   - a byte that no Host may have is written as an escape, shop"x as
 //     shop%22x. Where there is no Host an empty one is added, and one after
 //     the first is named X-Host;
-//   - an Expect of anything but 100-continue is named X-Expect.
+//   - an Expect of anything but 100-continue is named X-Expect, and a Trailer X-Trailer.
 func mendedHead(head []byte) []byte {
 	lines := bytes.Split(bytes.TrimRight(head, "\r\n"), []byte("\n"))
 	var out bytes.Buffer
@@ -126,9 +136,12 @@ func mendedHead(head []byte) []byte {
 		if !ok {
 			name, value = []byte("_"), name
 		}
-		for i+1 < len(lines) && len(lines[i+1]) > 0 && (lines[i+1][0] == ' ' || lines[i+1][0] == '\t') { // folded, as Go joins it
+		if i+1 < len(lines) && folds(lines[i+1]) { // joined as Go does, in a buffer of its own
+			value = bytes.Clone(bytes.TrimSpace(value))
+		}
+		for i+1 < len(lines) && folds(lines[i+1]) {
 			i++
-			value = append(append(slices.Clip(bytes.TrimSpace(value)), ' '), bytes.TrimSpace(lines[i])...)
+			value = append(append(value, ' '), bytes.TrimSpace(lines[i])...)
 		}
 		name = bytes.Clone(name)
 		for j, b := range name {
@@ -159,6 +172,8 @@ func mendedHead(head []byte) []byte {
 				func(token string) bool { return strings.EqualFold(token, "100-continue") }) {
 				name = []byte("X-Expect")
 			}
+		case "trailer": // Go takes some names in it from nobody
+			name = []byte("X-Trailer")
 		}
 		out.Write(name)
 		out.WriteByte(':')
@@ -217,6 +232,9 @@ func (c *copyConn) CloseWrite() error {
 	}
 	return nil
 }
+
+// folds says whether a line goes on with the header before it.
+func folds(line []byte) bool { return len(line) > 0 && (line[0] == ' ' || line[0] == '\t') }
 
 const alphanumeric = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 

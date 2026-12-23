@@ -957,7 +957,8 @@ An alert and the access log show it mended:
 - In the `Host`, so is every byte Go does not take there: `shop"example` is
   `shop%22example`. A copy with no `Host` has none in its alert, and a second
   `Host` is read as `X-Host`.
-- An `Expect` other than `100-continue` is read as `X-Expect`.
+- An `Expect` other than `100-continue` is read as `X-Expect`, and a
+  `Trailer` as `X-Trailer`.
 - In other headers, a control character is a space, and a byte that no
   header's name may have is `_`.
 

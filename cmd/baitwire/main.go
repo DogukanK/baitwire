@@ -597,7 +597,7 @@ func serve(args []string) error {
 			ReadHeaderTimeout: *headerTimeout,
 		}
 		defer tapSrv.Close()
-		go tapSrv.Serve(g.TapListener(tapSrv, tap))
+		go tapSrv.Serve(g.TapListener(tapSrv, tap, trusted))
 		log.Printf("tap: taking copies of the requests for the app on %s, from %s alone", tap.Addr(), *trustedProxies)
 	}
 	if *sensor {

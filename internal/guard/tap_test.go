@@ -220,8 +220,9 @@ func tapServer(t *testing.T) (g *Guard, addr string, alerts *syncBuf, m *canary.
 		t.Fatal(err)
 	}
 	copies := g.Tap(func(h http.Handler) http.Handler { return proxy.Logged(h, io.Discard, false) })
-	srv := &http.Server{Handler: proxy.Paced(proxy.RealIP(copies, []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}), time.Minute, time.Minute)}
-	go srv.Serve(g.TapListener(srv, l))
+	trusted := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	srv := &http.Server{Handler: proxy.Paced(proxy.RealIP(copies, trusted), time.Minute, time.Minute)}
+	go srv.Serve(g.TapListener(srv, l, trusted))
 	t.Cleanup(func() { srv.Close() })
 	return g, l.Addr().String(), alerts, m
 }
@@ -309,13 +310,22 @@ func TestAHeaderGoRefusesDoesNotHideACopy(t *testing.T) {
 		"the Expect":      {"Host: a\r\nExpect: 100-Continue\r\n", "a"},
 		"many headers":    {"Host: a\r\n" + strings.Repeat("a:b\r\n", 5000), "a"},
 		"a key in Expect": {"Host: a\r\nExpect: KEY\r\n", "a"},
+		"a Trailer":       {"Host: a\r\nTrailer: X-A\r\n", "a"},
+		"Trailer: length": {"Host: a\r\nTransfer-Encoding: chunked\r\nTrailer: Content-Length\r\n", "a"},
+		"Trailer: coding": {"Host: a\r\nTransfer-Encoding: chunked\r\nTrailer: Transfer-Encoding\r\n", "a"},
+		"Trailer: itself": {"Host: a\r\nTransfer-Encoding: chunked\r\ntrailer: trailer\r\n", "a"},
+		"a key in it":     {"Host: a\r\nTransfer-Encoding: chunked\r\nTrailer: Content-Length, KEY\r\n", "a"},
 	} {
 		_, addr, alerts, _ = tapServer(t)
+		body := ""
+		if strings.Contains(c.head, "chunked") {
+			body = "3\r\na=b\r\n0\r\nX-A: 9\r\n\r\n"
+		}
 		auth := "X-Key: KEY\r\n"
 		if strings.Contains(c.head, "KEY") {
 			auth = ""
 		}
-		if code := send(strings.ReplaceAll("GET /orders HTTP/1.1\r\n"+c.head+from+auth+"\r\n", "KEY", secret), 1<<20); code != http.StatusNoContent {
+		if code := send(strings.ReplaceAll("GET /orders HTTP/1.1\r\n"+c.head+from+auth+"\r\n"+body, "KEY", secret), 1<<20); code != http.StatusNoContent {
 			t.Errorf("%s: answered %d", name, code)
 		}
 		if ev := alerts.events(t); len(ev) != 1 || ev[0].Client != "203.0.113.9" || ev[0].Level != "confirmed" || ev[0].Host != c.host {
@@ -384,5 +394,55 @@ func TestTheRestOfAHeadStaysAsItIs(t *testing.T) {
 		if taken := res.StatusCode == http.StatusOK; taken != isHost[b] {
 			t.Errorf("Go takes the byte %#x in a Host: %v, and the tap thinks %v", b, taken, isHost[b])
 		}
+	}
+}
+
+// A head of nothing but folded lines takes no longer than its length: each
+// line is copied once.
+func TestALongFoldedHeaderIsMendedInItsLength(t *testing.T) {
+	const line = " a\n"
+	head := []byte("GET / HTTP/1.1\r\nHost: a\r\nX: b\r\n" + strings.Repeat(line, 1<<20/len(line)) + "\r\n")
+	var got []byte
+	start := time.Now()
+	used := testing.AllocsPerRun(1, func() { got = mendedHead(head) }) // runs it twice
+	if took := time.Since(start) / 2; took > time.Second {
+		t.Errorf("a MiB took %v", took)
+	}
+	if used > 1000 {
+		t.Errorf("a MiB took %.0f allocations", used)
+	}
+	if want := 1<<20/len(line)*2 + len("GET / HTTP/1.1\r\nHost: a\r\nX:b\r\n\r\n"); len(got) != want {
+		t.Errorf("%d bytes, want %d", len(got), want)
+	}
+}
+
+// Whoever is not trusted is refused whatever the head says, so nothing is
+// done to it: Go reads it as it came, or cannot, and that is counted.
+func TestTheHeadOfAnUntrustedPeerIsNotMended(t *testing.T) {
+	g, _, _, _, _ := tapped(t, nil)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := g.Tap(func(h http.Handler) http.Handler { return h })
+	trusted := []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
+	srv := &http.Server{Handler: proxy.RealIP(copies, trusted)}
+	go srv.Serve(g.TapListener(srv, l, trusted))
+	defer srv.Close()
+	for host, want := range map[string]int{"a": http.StatusForbidden, "a\"b": http.StatusBadRequest} {
+		conn := dialTap(t, l.Addr().String())
+		io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+host+"\r\n\r\n")
+		if res, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil || res.StatusCode != want {
+			t.Errorf("Host %s: %v %v, want %d", host, res, err, want)
+		}
+	}
+	for range 500 {
+		if g.n.copiesUnread.Load() == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if refused, unread := g.n.copiesRefused.Load(), g.n.copiesUnread.Load(); refused != 1 || unread != 1 {
+		t.Errorf("counted %d refused, %d unreadable", refused, unread)
 	}
 }

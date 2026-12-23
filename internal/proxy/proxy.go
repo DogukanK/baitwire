@@ -473,6 +473,12 @@ func (w *warnings) warn(u Unlisted) {
 	log.Printf("warning: %s", u)
 }
 
+// Trusted says whether one of the trusted ranges holds an address.
+func Trusted(a netip.Addr, trusted []netip.Prefix) bool {
+	a = a.WithZone("").Unmap() // no prefix holds an address with a zone
+	return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
 // RealIP gives a request that came through one of the trusted proxies the
 // address of the client that proxy forwarded it for: the rightmost
 // X-Forwarded-For entry that is not itself trusted. Anyone can write that
@@ -481,10 +487,7 @@ func (w *warnings) warn(u Unlisted) {
 // and looks like a proxy all the same is logged once, and its requests are
 // marked: see Unlisted.
 func RealIP(h http.Handler, trusted []netip.Prefix) http.Handler {
-	isTrusted := func(a netip.Addr) bool {
-		a = a.WithZone("").Unmap() // no prefix holds an address with a zone
-		return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(a) })
-	}
+	isTrusted := func(a netip.Addr) bool { return Trusted(a, trusted) }
 	var warned warnings
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
