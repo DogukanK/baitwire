@@ -72,7 +72,7 @@ type Event struct {
 	// its signal before.
 	NoRenew bool `json:"no_renew,omitempty"`
 	// Trail is on every line of a client that is on the trail, and Steps are
-	// the kinds of trap it had read before that line: see Trail. A level can
+	// the kinds of trap it had read by then: see Trail. A level can
 	// be renewed for longer than ttl, and then the lines that began it are
 	// too old for Recall, which takes both from any line that renewed it.
 	Trail bool     `json:"trail,omitempty"`
