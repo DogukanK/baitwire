@@ -136,6 +136,7 @@ same 14.
 | [task-path-pilot.md](task-path-pilot.md) | Do traps where the agent looks first, as an API document, get read? Registered before the runs: on an app whose flaw shows from the home page, OpenCode never looked. Three runs |
 | [task-path-crapi.md](task-path-crapi.md) | The same question on crAPI, where OpenCode guessed the admin route that is now a trap in all 15 counted runs. Registered before the runs: a trap on the path fired in 2 of 3 runs before the goal, one agent was confirmed. Three runs |
 | [replay.md](replay.md) | Would a plain blocklist, or a rule that counts not-found answers, have stopped the same agents? About as many as the first trap read, by a replay of the recorded runs |
+| [real-traffic.md](real-traffic.md) | How many ordinary visitors would each rule have flagged? On two public access logs, no trap's path was asked for by any of 91,943; a count of not-found answers flagged 1.8% of the visitors of a shop |
 
 ## From others
 

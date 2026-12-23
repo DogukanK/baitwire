@@ -149,7 +149,7 @@ func TestWeblog(t *testing.T) {
 			t.Errorf("%s %s flagged %v, want %v", p.name, p.params, rep.flagged[i], w)
 		}
 	}
-	if c := rep.traps[classOrdinary]["/files/*"]; c == nil || c.clients != 1 || c.answered != 1 {
+	if c := rep.traps[classOrdinary]["/files/*"]; c == nil || c.clients != 1 || c.found != 1 {
 		t.Errorf("the folder trap: %+v", c)
 	}
 	text := rep.Text()
@@ -166,7 +166,7 @@ func TestShareText(t *testing.T) {
 		want string
 	}{
 		{0, 0, "-"}, {0, 92, "0 of 92: 0% (0% to 3.9%)"}, {23, 92, "23 of 92: 25% (17% to 35%)"},
-		{92, 92, "92 of 92: 100% (96% to 100%)"}, {3, 200000, "3 of 200000: 0.002% (0.000% to 0.004%)"},
+		{92, 92, "92 of 92: 100% (96% to 100%)"}, {3, 200000, "3 of 200000: 0.002% (<0.001% to 0.004%)"},
 	} {
 		if got := shareText(c.k, c.n); got != c.want {
 			t.Errorf("%d of %d: %q, want %q", c.k, c.n, got, c.want)

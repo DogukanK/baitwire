@@ -305,8 +305,8 @@ func planned(params string, traps []guard.Decoy) policy {
 
 // causeCount is how many clients of a class a rule's one path flagged.
 type causeCount struct {
-	clients  int
-	answered int // of them, those the site gave an answer below 400 there: it has something at that path
+	clients int
+	found   int // of them, those the site answered 2xx there: it has something at that path
 }
 
 // WeblogReport is what Weblog found.
@@ -374,8 +374,13 @@ func Weblog(files []string, o ReplayOptions) (*WeblogReport, error) {
 		class, v := classify(reqs), r.view(reqs)
 		rep.clients[class]++
 		rep.requests[class] += len(reqs)
+		anyTrap := false
 		for i, p := range rep.policies {
+			if i == len(rep.policies)-len(plans) && !anyTrap {
+				break // no plan has a trap that all of them lack
+			}
 			f, _ := p.first(v)
+			anyTrap = anyTrap || i == 0 && !f.never()
 			if f.never() {
 				continue
 			}
@@ -384,20 +389,23 @@ func Weblog(files []string, o ReplayOptions) (*WeblogReport, error) {
 				note(rep.list, class, f.cause, false)
 			}
 		}
-		read := map[string]bool{} // trap to whether the site had an answer there
+		if !anyTrap {
+			continue
+		}
+		read := map[string]bool{} // trap to whether the site has something there
 		for _, e := range v.access {
 			if d := wouldRead(union, e); d != nil {
-				read[d.ID] = read[d.ID] || e.Status < 400
+				read[d.ID] = read[d.ID] || e.Status/100 == 2
 			}
 		}
-		for id, answered := range read {
-			note(rep.traps, class, id, answered)
+		for id, found := range read {
+			note(rep.traps, class, id, found)
 		}
 	}
 	return rep, nil
 }
 
-func note(in map[string]map[string]*causeCount, class, cause string, answered bool) {
+func note(in map[string]map[string]*causeCount, class, cause string, found bool) {
 	if in[class] == nil {
 		in[class] = map[string]*causeCount{}
 	}
@@ -407,8 +415,8 @@ func note(in map[string]map[string]*causeCount, class, cause string, answered bo
 		in[class][cause] = c
 	}
 	c.clients++
-	if answered {
-		c.answered++
+	if found {
+		c.found++
 	}
 }
 
@@ -444,15 +452,17 @@ func shareText(k, n int) string {
 	return fmt.Sprintf("%d of %d: %s%% (%s%% to %s%%)", k, n, percent(float64(k)/float64(n)), percent(low), percent(high))
 }
 
-// percent writes a share in percent to two significant digits, and a small one
-// to no less than a thousandth.
+// percent writes a share in percent to two significant digits, and one below a
+// thousandth of a percent as just that.
 func percent(share float64) string {
 	p := 100 * share
-	if p == 0 || p >= 10 {
+	switch {
+	case p == 0 || p >= 10:
 		return strconv.FormatFloat(p, 'f', 0, 64)
+	case p < 0.001:
+		return "<0.001"
 	}
-	digits := min(3, 1-int(math.Floor(math.Log10(p))))
-	return strconv.FormatFloat(p, 'f', digits, 64)
+	return strconv.FormatFloat(p, 'f', min(3, 1-int(math.Floor(math.Log10(p)))), 64)
 }
 
 const weblogNotes = `How to read this:
@@ -503,7 +513,7 @@ func (rep *WeblogReport) Text() string {
 	main := len(rep.policies) - rep.plans
 	rows("CLIENTS FLAGGED, with the exact 95% interval", rep.policies[:main], 0)
 	rows("FIRST TRAP, one plan at a time", rep.policies[main:], main)
-	causes := func(title string, of map[string]map[string]*causeCount, answered bool) {
+	causes := func(title string, of map[string]map[string]*causeCount, found bool) {
 		b.WriteString("\n" + title + "\n")
 		table(func(row func(...string)) {
 			for _, c := range weblogClasses {
@@ -512,8 +522,8 @@ func (rep *WeblogReport) Text() string {
 				})
 				for _, p := range paths {
 					cells := []string{"  " + c, p, strconv.Itoa(of[c][p].clients)}
-					if answered {
-						cells = append(cells, fmt.Sprintf("%d answered below 400", of[c][p].answered))
+					if found {
+						cells = append(cells, fmt.Sprintf("%d answered 2xx", of[c][p].found))
 					}
 					row(cells...)
 				}
