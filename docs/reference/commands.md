@@ -158,10 +158,10 @@ The costliest bodies need several searches: as sent, with their escapes decoded,
 
 When it is used up, a body goes to the app as any other and is not searched, or not in every way. `baitwire_bodies_unsearched_total` in the [metrics](admin.md#metrics) counts it, and an alert for such a request has [`body_unsearched`](logs.md#alert-log). The URL and headers are always searched. So that a flood hides little beside itself:
 
-- **One client gets a quarter of the budget at most.** Every visitor behind [a proxy that is not named](clients.md#a-proxy-that-is-not-named) is one client here too.
+- **A body of up to 4 KiB is always searched,** also when nothing is left. That is how a secret is mostly sent, and such a body is cheap: well under a millisecond, whatever is in it. A quarter of the budget is kept for these; past it they are searched on credit. Only a compressed one that comes to more than 4 KiB unpacked waits for time like a large one, and is read as sent until then.
+- **One client gets a quarter of the budget when time is short.** While there is time to spare it may have more, and is searched like any other. Every visitor behind [a proxy that is not named](clients.md#a-proxy-that-is-not-named) is one client here too.
 - **A quarter is kept for clients above normal,** which read a trap. Nobody else can use it, whatever they send.
-- **A quarter is kept for bodies of up to 4 KiB,** which is how a secret is mostly sent.
-- **A client above normal is named** when its body was not searched whole: the alert log gets a line with signal [`body_unsearched`](signals.md#signals-and-levels). Its level stays as it is, and the app gets the body.
+- **Who may be hiding something is named.** Where a body was not searched whole and its client had used up its own share, or is above normal, the alert log gets a line with signal [`body_unsearched`](signals.md#signals-and-levels), one a minute for each client at most. The client's level stays as it is, and the app gets the body.
 
 Measured on 12 December 2026, the table while the machine had other work, so an idle one does better. `go test -bench . ./internal/guard` measures it on yours.
 

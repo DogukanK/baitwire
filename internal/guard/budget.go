@@ -13,11 +13,16 @@ import (
 // at a steady rate and is saved up for a burst.
 //
 // What is saved up lies in three pools, so that a flood hides little beside
-// itself: half is for any body, a quarter for small ones, which is how a
-// secret is mostly sent, and a quarter for clients above normal, which read
-// a trap. The last two take from the first when their own is used up, and
-// nobody else takes from theirs. And no client gets more than a quarter of
-// the whole, whatever it sends.
+// itself: half is for any body, a quarter for small ones, and a quarter for
+// clients above normal, which read a trap. The last two take from the first
+// when their own is used up, and nobody else takes from theirs.
+//
+// Small ones are read even when there is no time left, on credit: that is
+// how a secret is mostly sent, and one costs less to search than the
+// request around it. So nobody can flood first and then send a secret in
+// one unseen. And when the first pool runs short, no client gets more than
+// a quarter of the whole. While it does not, a client's own use is no
+// reason to look away.
 //
 // The time is the clock's, which on a busy machine is more than the CPU's:
 // the search then gives way sooner.
@@ -39,12 +44,21 @@ type spending struct {
 	at   time.Time
 }
 
-// The pools, and who a body is searched for: bySmall is a small body of a
-// client at level normal, byAbove any body of one above it.
+// The pools.
 const (
-	byAny = iota
-	bySmall
-	byAbove
+	byAny   = iota
+	bySmall // for what is no longer than smallBody
+	byAbove // for clients above normal
+)
+
+// cut says why a body was not searched, or not in every way; where both
+// were met, the client's own share, which names somebody, counts.
+type cut int
+
+const (
+	notCut   cut = iota
+	cutPool      // there was no time left
+	cutShare     // little was left, and this client had used up its share
 )
 
 const (
@@ -52,7 +66,8 @@ const (
 	// way. The costliest of bench_test.go's bodies take about that, and an
 	// ordinary one a fifth: what was not used is given back.
 	searchCost = 100 * time.Nanosecond
-	// smallBody is a body as a login or an API call sends one.
+	// smallBody is a body as a login or an API call sends one. Reading it
+	// takes well under a millisecond, whatever is in it.
 	smallBody = 4 << 10
 	// share is the part of the budget one client may have: one in four.
 	share = 4
@@ -105,34 +120,39 @@ func (b *budget) fill() time.Time {
 	return now
 }
 
-// take sets time aside for reading n bytes of a client's body, or says that
-// there is none. Call what it returns when they are read.
-func (b *budget) take(client string, who, n int) (done func(), ok bool) {
+// take sets time aside for reading n bytes of a client's body, above saying
+// that it is above normal, or says why it does not. Call what it returns
+// when they are read; it is nil where they are not to be.
+func (b *budget) take(client string, above bool, n int) (done func(), why cut) {
 	if b.rate <= 0 {
-		return func() {}, true
+		return func() {}, notCut
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	start, aside, most := b.fill(), time.Duration(n)*searchCost, b.most()/share
-	level := 0
-	if who == byAbove { // apart: a flood from clients at level normal must not fill the slot of one that is not
-		level = 1
+	level, pool := 0, byAny
+	if above { // apart: a flood from clients at level normal must not fill the slot of one that is not
+		level, pool = 1, byAbove
+	}
+	small := n <= smallBody
+	if small {
+		pool = bySmall
 	}
 	s := &b.spent[level][maphash.String(b.seed, client)%clientSlots]
 	back := func(now time.Time) {
 		s.used, s.at = max(0, s.used-time.Duration(b.rate/share*float64(max(0, now.Sub(s.at))))), now
 	}
-	if back(start); s.used+aside > most {
-		return nil, false
+	back(start)
+	if short := b.left[byAny]-aside < b.holds(byAny)/2; short && !small && s.used+aside > most {
+		return nil, cutShare
 	}
-	pool := who
-	if b.left[pool] < aside {
+	if b.left[pool] < aside && b.left[byAny] >= aside {
 		pool = byAny
 	}
-	if b.left[pool] < aside {
-		return nil, false
+	if b.left[pool] < aside && !small {
+		return nil, cutPool
 	}
-	b.left[pool] -= aside
+	b.left[pool] = max(-b.holds(pool), b.left[pool]-aside)
 	s.used += aside
 	return func() {
 		b.mu.Lock()
@@ -144,5 +164,5 @@ func (b *budget) take(client string, who, n int) (done func(), ok bool) {
 		b.left[pool] = min(b.holds(pool), max(-b.holds(pool), b.left[pool]+aside-took))
 		back(now)
 		s.used = min(2*most, max(0, s.used-aside+took))
-	}, true
+	}, notCut
 }

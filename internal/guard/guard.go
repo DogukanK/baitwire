@@ -326,7 +326,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	head := headText(r)
-	seen, cut := g.find(client, head), false
+	seen, unsearched := g.find(client, head), false
 	if d != nil {
 		if r.Method == http.MethodPost { // only the locked endpoint takes a body, and a slow one may not hold it open
 			http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -337,7 +337,9 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			body, _ := io.ReadAll(io.LimitReader(r.Body, int64(limit)))
 			var found []canary.Hit
-			if found, cut = g.findBody(client, r.Header.Get("Content-Encoding"), body); cut {
+			var why cut
+			if found, why = g.findBody(client, r.Header.Get("Content-Encoding"), body); why != notCut {
+				unsearched = true
 				g.n.unsearched.Add(1)
 			}
 			seen = append(seen, found...)
@@ -352,8 +354,8 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rc.SetReadDeadline(time.Time{}) // a profile trap's hold must not end with it
 			}
 		}
-		g.reuse(client, r, seen, cut)
-		g.serve(w, r, par, client, d, seen, cut)
+		g.reuse(client, r, seen, unsearched)
+		g.serve(w, r, par, client, d, seen, unsearched)
 		return
 	}
 
