@@ -428,7 +428,7 @@ func (s *setup) traps() error {
 	}
 	if n := len(s.plan.RobotsDisallow); n > 0 {
 		t.say("")
-		t.say("  robots.txt gets %d more lines, the breadcrumbs. A crawler that obeys it stays away", n)
+		t.say("  robots.txt gets %d more %s, the breadcrumbs. A crawler that obeys it stays away", n, plural(n, "line", "lines"))
 		t.say("  from the traps; whatever reads it as a map is led to them:")
 		for _, r := range s.plan.RobotsDisallow {
 			t.say("    Disallow: %s", r)
