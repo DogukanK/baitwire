@@ -372,4 +372,5 @@ profiles pass the same fingerprint tests in `internal/check`. They have met
 OpenCode alone, in one or two runs each on a small sample app, and [none of
 them was
 read](research/opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen).
+Next.js, the newest, has met no agent.
 The numbers are in the [results](research/README.md#results).

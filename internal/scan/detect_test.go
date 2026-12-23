@@ -52,7 +52,7 @@ func TestAStackShowsInItsOwnBuildFile(t *testing.T) {
 // to run, and the long list of what scan knows comes after the way on.
 func TestTheWayOnComesFirst(t *testing.T) {
 	for dep, want := range map[string]string{
-		`{"dependencies":{"next":"16"}}`:               "This looks like Next.js, which has no profile of its own yet. Run again with --stack generic.\n",
+		`{"dependencies":{"next":"16"}}`:               "",
 		`{"devDependencies":{"nuxt":"4"}}`:             "This looks like Nuxt, which has no profile of its own yet. Run again with --stack generic.\n",
 		`{"dependencies":{"@remix-run/react":"2"}}`:    "This looks like Remix, which has no profile of its own yet. Run again with --stack generic.\n",
 		`{"dependencies":{"next-themes":"1"}}`:         "no profile fits this project. Run again with --stack generic, which fits any app.\n",
@@ -69,9 +69,10 @@ func TestTheWayOnComesFirst(t *testing.T) {
 // workspaces go, less those the workspaces leave out; those with a profile
 // come first.
 func TestAppsDeepInAMonorepo(t *testing.T) {
-	const express, next = `{"dependencies":{"express":"5"}}`, `{"dependencies":{"next":"16"}}`
+	const express, nuxt = `{"dependencies":{"express":"5"}}`, `{"dependencies":{"nuxt":"4"}}`
 	files := map[string]string{
-		"apps/web/package.json":                    next,
+		"apps/web/package.json":                    nuxt,
+		"apps/shop/package.json":                   `{"dependencies":{"next":"16"}}`,
 		"apps/api/package.json":                    `{"name":"proxy"}`,
 		"apps/api/v2/package.json":                 `{"dependencies":{"@nestjs/platform-express":"11"}}`,
 		"a/b/c/d/package.json":                     express,
@@ -80,7 +81,7 @@ func TestAppsDeepInAMonorepo(t *testing.T) {
 		"packages/x/old/package.json":              express,
 		"apps/api/v2/test/fixture-app/go/setup.py": "setup(install_requires=['flask'])\n",
 	}
-	want := []App{{Dir: "packages/x/old", Stack: "node-express"}, {Dir: "apps/api/v2", Stack: "node-express"}, {Dir: "a/b/c/d", Stack: "node-express"}, {Dir: "apps/web", Stack: "generic", Framework: "Next.js"}}
+	want := []App{{Dir: "packages/x/old", Stack: "node-express"}, {Dir: "apps/api/v2", Stack: "node-express"}, {Dir: "a/b/c/d", Stack: "node-express"}, {Dir: "apps/shop", Stack: "node-nextjs"}, {Dir: "apps/web", Stack: "generic", Framework: "Nuxt"}}
 	byDir := func(a, b App) int { return strings.Compare(a.Dir, b.Dir) }
 	check := func(name string, want []App) {
 		t.Helper()
@@ -106,7 +107,7 @@ func TestAppsDeepInAMonorepo(t *testing.T) {
 	files["pnpm-workspace.yaml"] = "packages:\n  # the apps\n  - 'apps/*'\n\n  - \"packages/**\"\n  - '!**/old'\ncatalog:\n  - nothing\n"
 	check("pnpm's file", slices.Clone(want))
 
-	if _, err := Inspect(tree(t, files), ""); err == nil || !strings.Contains(err.Error(), "--dir") || !strings.Contains(err.Error(), "apps/web (Next.js: add --stack generic)") {
+	if _, err := Inspect(tree(t, files), ""); err == nil || !strings.Contains(err.Error(), "--dir") || !strings.Contains(err.Error(), "apps/web (Nuxt: add --stack generic)") {
 		t.Errorf("the apps are not named with what to run: %v", err)
 	}
 }

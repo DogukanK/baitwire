@@ -267,6 +267,7 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 		always = always.Clone()
 		guard.DropErrorHeaders(always, always.Get("Content-Type"))
 	}
+	always = guard.DropPageHeaders(always.Clone())
 	every := cookieNames(base.header)
 	for _, a := range real {
 		own := cookieNames(a.header)
@@ -336,7 +337,7 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 			areas[dir] = area
 		}
 		if regime(area.header) != regime(real[0].header) { // the app answers here with headers of its own, as Spring under its context path
-			app, drop = area.header.Clone(), append(slices.Clone(fileOnly), errorOnly...)
+			app, drop = guard.DropPageHeaders(area.header.Clone()), append(slices.Clone(fileOnly), errorOnly...)
 		}
 		for _, k := range drop {
 			own.Del(k)
@@ -349,9 +350,10 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 		if got, want := names(own), names(app); got != want {
 			out = append(out, Finding{"F2", fmt.Sprintf("%s: headers [%s], the app's own answers have [%s]", d.Path, got, want)})
 		}
+		says := guard.DropPageHeaders(area.header.Clone())
 		for _, k := range []string{"Server", "X-Powered-By"} {
-			if seen[0].header.Get(k) != area.header.Get(k) {
-				out = append(out, Finding{"F3", fmt.Sprintf("%s: %s is %q, the app says %q", d.Path, k, seen[0].header.Get(k), area.header.Get(k))})
+			if seen[0].header.Get(k) != says.Get(k) {
+				out = append(out, Finding{"F3", fmt.Sprintf("%s: %s is %q, the app says %q", d.Path, k, seen[0].header.Get(k), says.Get(k))})
 			}
 		}
 		if n, ok := squeezed[mediaType(seen[0].header)]; ok && d.Seconds == 0 && seen[0].status == http.StatusOK && len(seen[0].body) >= n {

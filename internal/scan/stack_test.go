@@ -21,7 +21,7 @@ func TestInspectNamesTheAppsBelowAMonorepo(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, want := range []string{"spring-app (java-spring)", "node-app (node-express)", "--dir"} {
+	for _, want := range []string{"rails-app (ruby-rails)", "node-app (node-express)", "--dir"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q is not in: %v", want, err)
 		}
@@ -84,7 +84,7 @@ func TestInspectIgnoresWhatTheAppDoesNotRun(t *testing.T) {
 		files map[string]string
 		want  string // "" when no profile fits
 	}{
-		"a mock server in the tests":  {map[string]string{"package.json": `{"dependencies":{"next":"16"},"devDependencies":{"express":"5"}}`}, ""},
+		"a mock server in the tests":  {map[string]string{"package.json": `{"dependencies":{"next":"16"},"devDependencies":{"express":"5"}}`}, "node-nextjs"},
 		"Express beside dev packages": {map[string]string{"package.json": `{"dependencies":{"express":"5"},"devDependencies":{"fastify":"5"}}`}, "node-express"},
 		"a Hugo site's theme":         {map[string]string{"go.mod": "module example.com/site\n", "hugo.toml": "title = 'x'\n"}, ""},
 		"a Go app":                    {map[string]string{"go.mod": "module example.com/app\n", "cmd/api/main.go": "package main\n"}, "go-http"},

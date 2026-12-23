@@ -34,7 +34,7 @@ have met one agent, OpenCode, in one or two runs each on a small sample app,
 and [no trap was
 read](opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen):
 **Fastify, FastAPI, Django, Laravel, Go, Rails and ASP.NET Core.** So whether
-these traps draw an agent is not known.
+these traps draw an agent is not known. **Next.js** is new, and has met none.
 
 [lab/targets/standup-ports](../../lab/targets/standup-ports/README.md)
 has the same small app in each of them, insecure on purpose, with a script

@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -160,6 +162,39 @@ func TestACutBodyOfASuspectIsAnAlert(t *testing.T) {
 		t.Errorf("got %+v", e)
 	}
 	if len(up.bodies) != 1 {
+		t.Errorf("the app got %d bodies", len(up.bodies))
+	}
+}
+
+// The line for a body that was left out says what every alert says of its
+// request, and a client --observe-only names is let through before and after.
+func TestACutBodyOfAnObservedClient(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "observe.txt")
+	if err := os.WriteFile(file, []byte("10.0.0.0/24 # the office\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	g, up, alerts, _ := setupWith(t, func(c *Config) {
+		c.SearchBudget, c.Block, c.BlockSuspects, c.ObserveFile, c.Instance = 0.5, true, true, file, "front-1"
+	})
+	if _, err := g.ReloadObserve(); err != nil {
+		t.Fatal(err)
+	}
+	g.search.now = func() time.Time { return now }
+	do(g, "10.0.0.1", "GET", "/.env", "")
+	spend(t, g.search, true)
+	for range 2 {
+		if w := do(g, "10.0.0.1", "POST", "/api/x", strings.Repeat("x ", 32<<10), "User-Agent", "curl/8"); w.Code != http.StatusOK {
+			t.Errorf("the observed client got %d", w.Code)
+		}
+	}
+	ev := alerts.events(t)
+	e := ev[len(ev)-1]
+	if len(ev) != 2 || e.Signal != "body_unsearched" || e.Level != "suspect" || e.NotBlocked != NotBlockedObserve || !e.NoRenew ||
+		e.Addr != "10.0.0.1" || e.UA != "curl/8" || e.Host != "example.com" || e.Instance != "front-1" {
+		t.Errorf("got %+v", ev)
+	}
+	if len(up.bodies) != 2 {
 		t.Errorf("the app got %d bodies", len(up.bodies))
 	}
 }
