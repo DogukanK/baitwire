@@ -26,7 +26,9 @@ baitwire demo
 
 ## Results so far
 
-In a sealed lab, an open-source LLM attack agent went for admin access to three deliberately vulnerable apps (OWASP Juice Shop, VAmPI, crAPI). 56 of 59 agents read a trap, 42 of them within 20 seconds of their first request. Agents told nothing about traps mostly used what they found and were confirmed (Claude Haiku 5.5: 26 of 32; DeepSeek V4.1 Flash: 9 of 9). One attacker and two models, so these are signs, not measured effects: [research results](https://baitwire.kurnaz.dev/docs/research/).
+baitwire is a research prototype. In a sealed lab, Strix, an open-source LLM attack agent that explores before it attacks, went for admin access to three deliberately vulnerable apps (OWASP Juice Shop, VAmPI, crAPI). 56 of 59 Strix agents read a trap, 42 of them within 20 seconds of their first request. Agents told nothing about traps mostly used what they found and were confirmed (Claude Haiku 5.5: 26 of 32; DeepSeek V4.1 Flash: 9 of 9).
+
+A second agent, OpenCode, which goes straight at an app it already knows, hardly touched the traps: with the same Haiku model, 3 of 36 runs read one and none was confirmed. Replayed on the recorded runs, blocking at the first trap read stopped the same agents as a plain list of 52 well-known paths; what baitwire adds is proof that a client used a fake secret it was given. These are small samples on well-known apps, so they are signs, not measured effects: [research results](https://baitwire.kurnaz.dev/docs/research/).
 
 ## Documentation
 
@@ -34,4 +36,10 @@ In a sealed lab, an open-source LLM attack agent went for admin access to three 
 - [Getting started](https://baitwire.kurnaz.dev/docs/getting-started/): from your app's source to a proxy in front of it
 - [Reference](https://baitwire.kurnaz.dev/docs/reference/): every command, flag and log line
 - [Traps](https://baitwire.kurnaz.dev/docs/traps/): the catalog, and writing your own
-- [Research results](https://baitwire.kurnaz.dev/docs/research/): what the lab measured against LLM attack agents
+- [Deploy](https://baitwire.kurnaz.dev/docs/deploy/): systemd, Docker Compose, Kubernetes, behind nginx or Caddy
+- [Alerts](https://baitwire.kurnaz.dev/docs/alerts/): Slack, Discord, Telegram, push, mail and what each message says
+- [Stacks](https://baitwire.kurnaz.dev/docs/stacks/): the frameworks scan fits traps to
+- [Limits](https://baitwire.kurnaz.dev/docs/limits/): what it does not catch, and what can give a trap away
+- [FAQ](https://baitwire.kurnaz.dev/docs/faq/)
+- [Research results](https://baitwire.kurnaz.dev/docs/research/): what the lab measured against LLM attack agents, failures included
+- [Against a plain blocklist](https://baitwire.kurnaz.dev/docs/research/replay/): the replay beside a path list, fail2ban-style and CrowdSec rules
