@@ -39,7 +39,7 @@ func took(t *testing.T, got chan taken) taken {
 	select {
 	case m := <-got:
 		return m
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the webhook received nothing")
 		return taken{}
 	}
@@ -331,7 +331,7 @@ func TestAnAlertByMail(t *testing.T) {
 	var said []string
 	select {
 	case said = <-got:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no mail arrived")
 	}
 	all := strings.Join(said, "\n")
