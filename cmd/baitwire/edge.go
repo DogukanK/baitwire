@@ -645,6 +645,7 @@ const circleHeader = "X-Loop-Check"
 // answered 508 and logged.
 type circle struct {
 	keys [][]byte
+	edge bool         // the edge has a secret, and so is known
 	base string       // the path of the upstream's URL, without a slash at its end
 	seen atomic.Bool  // a request came back
 	live atomic.Bool  // serve has started: one that comes back now is logged
@@ -657,12 +658,13 @@ type circle struct {
 // is part of the app itself, as a Next.js proxy.ts, can then tell serve's own
 // requests and leave them to the app.
 func newCircle(upstream *url.URL, secrets ...[]byte) *circle {
-	if len(secrets) == 0 {
+	edge := len(secrets) > 0
+	if !edge {
 		b := make([]byte, 32)
 		rand.Read(b)
 		secrets = [][]byte{b}
 	}
-	return &circle{keys: secrets, base: strings.TrimSuffix(upstream.EscapedPath(), "/")}
+	return &circle{keys: secrets, edge: edge, base: strings.TrimSuffix(upstream.EscapedPath(), "/")}
 }
 
 // markLasts is how many seconds a mark counts, before and after its time: the
@@ -740,9 +742,17 @@ func sentPath(r *http.Request) string {
 	return r.URL.EscapedPath()
 }
 
-// out marks what serve passes on to its upstream.
-func (c *circle) out(next http.Handler) http.Handler {
+// out marks what serve passes on to its upstream. Where the edge has a secret,
+// that is only what came through it: an app that is its own edge reads some
+// paths in ways serve does not, as /.env.rsc for /.env, and would send such a
+// request back under another client's address. Whoever comes past the edge gets
+// unknown, the app's not-found answer as serve learned it.
+func (c *circle) out(next, unknown http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c.edge && !proxy.FromTrusted(r) {
+			unknown.ServeHTTP(w, r)
+			return
+		}
 		r = r.Clone(r.Context()) // the mark is for the upstream: the request serve logs and searches has none
 		r.Header.Set(circleHeader, c.mark(r.Method, c.base+sentPath(r), time.Now()))
 		next.ServeHTTP(w, r)
@@ -941,7 +951,8 @@ func nextEdge(w io.Writer, made, to, client string, held map[string]int, paths [
 		"secret serve has, which is not in this file: without it every request",
 		"is the app's. serve is reached at the address below and runs with",
 		"  --sensor --edge-secret baitwire-edge-secret",
-		"and with the app itself as its --upstream.",
+		"and with the app itself as its --upstream. Only this app is meant to reach",
+		"serve: let no one else, where you can.",
 		"",
 		"THE CLIENT'S ADDRESS is what clientAddress() below finds, by --client-ip,",
 		"and serve believes it. Choose what whoever is in front of the app writes",

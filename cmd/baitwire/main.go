@@ -412,14 +412,14 @@ func serve(args []string) error {
 	}()
 
 	h := proxy.Forward(u)
+	var g *guard.Guard
 	var round *circle   // sensor mode: finds an upstream that is the edge itself
 	var routed []string // the paths an edge sends here: it asks the upstream for each
 	if *sensor {
 		round = newCircle(u, edgeSecrets...)
-		h = round.out(h)
+		h = round.out(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.NotFound(w, r) }))
 	}
 	serving := "no plan, so no traps"
-	var g *guard.Guard
 	var learnOn func(context.Context) // where the app could not be learned yet: goes on asking it
 	var alerts io.Writer
 	if *planFile != "" {

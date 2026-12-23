@@ -1112,7 +1112,10 @@ baitwire serve --sensor --edge-secret baitwire-edge-secret --upstream https://sh
   client, and its `X-Forwarded-Host` is the `Host` the app is asked for.
 - **Without it, or with a wrong one,** a request is named by the address it
   came from, and a made-up `X-Forwarded-For` gains nothing. It still gets the
-  trap, as any client does.
+  trap, as any client does. With `--sensor` it gets nothing else: any other
+  path answers as the app answers one it does not have, and the app is not
+  asked. Only the edge is meant to reach `serve`, so close its port to everyone
+  else where your edge has addresses to allow.
 - **Either is enough.** With `--trusted-proxies` as well, a request from an
   address there is believed without the secret. So where the secret has to
   hold, leave out any address that others can send through, `127.0.0.1`

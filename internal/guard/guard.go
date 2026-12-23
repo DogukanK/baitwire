@@ -956,6 +956,20 @@ func (g *Guard) block(w http.ResponseWriter, r *http.Request, par *Parity, clien
 		io.Copy(io.Discard, r.Body)
 		s.end()
 	}
+	g.unknown(w, r, par)
+}
+
+// NotFound gives the same answer in the app's place, to a request that the
+// guard passed on and that must not reach the app.
+func (g *Guard) NotFound(w http.ResponseWriter, r *http.Request) {
+	if r.Body != nil && !strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
+		io.Copy(io.Discard, r.Body) // searched as it is read
+	}
+	g.unknown(w, r, g.parity.Load())
+}
+
+// unknown writes the app's not-found answer, as serve learned it.
+func (g *Guard) unknown(w http.ResponseWriter, r *http.Request, par *Parity) {
 	status, body, ctype := http.StatusNotFound, []byte("404 page not found\n"), "text/plain; charset=utf-8"
 	if par != nil {
 		status, body, ctype = par.NotFoundStatus, par.notFound(r.Method, par.echoBase+r.URL.EscapedPath(), r.URL.RawQuery), par.NotFoundType

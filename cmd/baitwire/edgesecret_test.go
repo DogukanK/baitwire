@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -537,6 +539,67 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	}
 	if c := out["post"].Calls[0]; c.Method != "POST" || c.Body != "key=abc" {
 		t.Errorf("a POST to a trap: %+v", c)
+	}
+}
+
+// An app that is its own edge, as a Next.js one is, takes more spellings for a
+// trap's path than serve does and sends them back with the secret and an
+// address of its own finding. So what comes past the edge never reaches it: it
+// gets the app's not-found answer, and no alert.
+func TestWhoComesPastTheEdgeDoesNotReachTheApp(t *testing.T) {
+	const notFound = "<h1>this app has no such page</h1>"
+	var asked locked
+	var at atomic.Pointer[string]
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serve := at.Load(); serve != nil && r.Header.Get("User-Agent") == "test" {
+			fmt.Fprintln(&asked, r.RequestURI)
+			if strings.Contains(r.RequestURI, ".env") { // as proxy.ts, which finds an address the client wrote
+				req, _ := http.NewRequest("GET", "http://"+*serve+"/.env", nil)
+				req.Header.Set("X-Baitwire-Edge", edgeKey)
+				req.Header.Set("X-Forwarded-For", "198.51.100.77")
+				if res, err := http.DefaultClient.Do(req); err == nil {
+					res.Body.Close()
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, notFound)
+	}))
+	t.Cleanup(app.Close)
+	dir := t.TempDir()
+	addr, _ := serving(t, "--upstream", app.URL, "--sensor", "--plan", write(t, "plan.json", edgePlan), "--secret-file", write(t, "secret", testSecret),
+		"--alert-log", filepath.Join(dir, "alerts.jsonl"), "--edge-secret", write(t, "edge", edgeKey))
+	at.Store(&addr)
+	raw := func(target string, headers ...string) string {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(20 * time.Second))
+		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: x\r\nUser-Agent: test\r\nX-Forwarded-For: 198.51.100.77\r\nConnection: close\r\n%s\r\n", target, strings.Join(headers, ""))
+		b, _ := io.ReadAll(c)
+		return string(b)
+	}
+	for _, target := range []string{"/.env.rsc", "/_next/data/x/.env.json", "/.env#x", "/./.env", "/x/%2e%2e/.env", "/%2eenv", "/page"} {
+		if got := raw(target); !strings.HasPrefix(got, "HTTP/1.1 404 ") || !strings.HasSuffix(got, notFound) {
+			t.Errorf("%s:\n%s", target, got)
+		}
+	}
+	if got := raw("/.env"); !strings.Contains(got, "KEY=") {
+		t.Errorf("a trap, past the edge:\n%s", got)
+	}
+	if s := asked.String(); s != "" {
+		t.Errorf("the app was asked for\n%s", s)
+	}
+	alerts, _ := os.ReadFile(filepath.Join(dir, "alerts.jsonl"))
+	if n := strings.Count(string(alerts), "\n"); n != 1 || !strings.Contains(string(alerts), `"client":"127.0.0.1"`) || strings.Contains(string(alerts), "198.51.100.77") {
+		t.Errorf("%d alerts:\n%s", n, alerts)
+	}
+	raw("/page", "X-Baitwire-Edge: "+edgeKey+"\r\n") // through the edge it does
+	if s := asked.String(); s != "/page\n" {
+		t.Errorf("through the edge the app was asked for %q", s)
 	}
 }
 

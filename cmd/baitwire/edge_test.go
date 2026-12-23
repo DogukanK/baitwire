@@ -756,7 +756,7 @@ func TestASensorMarksOnlyWhatItPassesOn(t *testing.T) {
 		t.Fatal("two serves have one mark")
 	}
 	var passed string
-	next := c.out(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { passed = r.Header.Get(circleHeader) }))
+	next := c.out(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { passed = r.Header.Get(circleHeader) }), nil)
 	in := httptest.NewRequest(http.MethodGet, "/x", nil)
 	next.ServeHTTP(httptest.NewRecorder(), in)
 	if !c.own(passed, "GET", "/x", now) || in.Header.Get(circleHeader) != "" {
