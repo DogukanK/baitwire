@@ -993,13 +993,15 @@ func nextEdge(w io.Writer, made, to, client string, held map[string]int, paths [
 		fmt.Fprintf(w, "const SHAPES = %s.map((shape) => new RegExp(shape));\n", js(shapes))
 		routed = "(" + routed + " || SHAPES.some((shape) => shape.test(path)))"
 	}
-	wait := "NO_ANSWER"
+	wait, query, hold, late := "NO_ANSWER", "search", "", ""
 	if len(held) > 0 {
 		fmt.Fprintln(w, "// Traps that are held before they answer: the seconds, where the request asks for none.")
 		fmt.Fprintf(w, "const HELD = new Map<string, number>(Object.entries(%s));\n", js(held))
-		wait += " + held(path, search)"
+		fmt.Fprintf(w, "const LONGEST = %d;\n", nextHold)
+		wait, query, hold = "NO_ANSWER + hold", "query", "  const { hold, query } = held(path, search);\n"
+		late = "    if (hold > 0 && late.signal.aborted) {\n      return new Response(null, { status: 504 }); // serve has it: the app's answer would show that this path is a trap\n    }\n"
 	}
-	fmt.Fprint(w, strings.NewReplacer("ROUTED", routed, "CLIENT", client, "WAIT", wait).Replace(nextBody))
+	fmt.Fprint(w, strings.NewReplacer("ROUTED", routed, "CLIENT", client, "WAIT", wait, "QUERY", query, "HOLD", hold, "LATE", late).Replace(nextBody))
 	if len(held) > 0 {
 		fmt.Fprint(w, nextHeld)
 	}
@@ -1011,21 +1013,35 @@ func nextEdge(w io.Writer, made, to, client string, held map[string]int, paths [
 // that its answer comes before Node's fetch gives up, after 300.
 const nextHold = 285
 
-// nextHeld is how much longer proxy.ts waits for a trap that is held.
-var nextHeld = `// How long serve holds this one, in milliseconds.
-function held(path: string, search: string): number {
+// nextHeld is how much longer proxy.ts waits for a trap that is held. It
+// reads the query as Guard.serve does, with strconv.ParseInt.
+var nextHeld = `// How long serve holds this one, in milliseconds, and the query to ask it with.
+// serve takes a whole number above 0 that fits in 64 bits, from the first
+// seconds of the query, and else holds it as planned.
+function held(path: string, search: string): { hold: number; query: string } {
   const planned = HELD.get(path);
   if (planned === undefined) {
-    return 0;
+    return { hold: 0, query: search };
   }
-  const asked = parseInt(new URLSearchParams(search).get("seconds") ?? "", 10);
-  return Math.min(asked > 0 ? asked : planned, ` + strconv.Itoa(nextHold) + `) * 1000;
+  const params = new URLSearchParams(search);
+  const text = params.get("seconds") ?? "";
+  const asked = /^[+-]?[0-9]+$/.test(text) ? BigInt(text.replace("+", "")) : BigInt(0);
+  if (asked <= BigInt(0) || asked > BigInt("9223372036854775807")) {
+    return { hold: planned * 1000, query: search };
+  }
+  if (asked <= BigInt(LONGEST)) {
+    return { hold: Number(asked) * 1000, query: search };
+  }
+  params.set("seconds", String(LONGEST)); // fetch would give up before serve answers
+  return { hold: LONGEST * 1000, query: "?" + params };
 }
 
 `
 
 // nextBody is the rest of proxy.ts, with ROUTED for the test of a path,
-// CLIENT for nextClient and WAIT for how long an answer may take to begin.
+// CLIENT for nextClient, WAIT for how long an answer may take to begin, HOLD
+// for what works that out, QUERY for the query sent on and LATE for what a
+// held trap answers when that time is over.
 var nextBody = `// Of one connection, or set anew by fetch, which refuses some of them.
 const NOT_SENT = new Set([
   "connection", "content-length", "expect", "host", "keep-alive", "proxy-connection",
@@ -1076,11 +1092,11 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
   const read = request.method === "GET" || request.method === "HEAD";
   const away = (sent: boolean) => (read || !sent ? null : new Response(null, { status: 502 }));
   const late = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+HOLD  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const body = read ? undefined : await request.arrayBuffer();
     timer = setTimeout(() => late.abort(), WAIT);
-    const answer = await fetch(BAITWIRE + path + search, {
+    const answer = await fetch(BAITWIRE + path + QUERY, {
       method: request.method,
       headers,
       body,
@@ -1103,7 +1119,7 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
     }
     return new Response(answer.body, { status: answer.status, headers: sent });
   } catch (error) { // it may quote a header, so it is not logged
-    const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
+LATE    const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
     return away(!NOT_REACHED.has(String(code)));
   } finally {
     clearTimeout(timer);

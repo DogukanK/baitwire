@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -329,9 +330,22 @@ const later = globalThis.setTimeout, waited = [];
 globalThis.setTimeout = (f, ms) => (waited.push(ms), later(f, 1));
 await run("silent", "silent", "/.env");
 await run("silent, a POST", "silent", "/api/internal/export", { method: "POST", body: "key=abc" });
+out.short = { got: waited.join(), calls: [] };
+const asks = ["seconds=1e9", "seconds=10abc", "seconds=%205", "seconds=-1", "seconds=0", "seconds=0x10", "seconds=1_0", "seconds=9223372036854775808", "seconds=" + "9".repeat(400),
+  "seconds=", "seconds=x&seconds=5", "SECONDS=5", "seconds=7&seconds=99", "seconds=%2B8", "seconds=285", "seconds=286&a=b%20c&seconds=1", "seconds=9223372036854775807"];
+const holds = [];
+for (const q of asks) {
+  waited.length = 0;
+  await run("silent, " + q, "silent", "/debug/pprof/profile?" + q);
+  holds.push([q, waited[0], out["silent, " + q].got, out["silent, " + q].calls[0].url.split("?")[1]]);
+  delete out["silent, " + q];
+}
+out.holds = { got: JSON.stringify(holds), calls: [] };
+waited.length = 0;
+await run("silent, other", "silent", "/.env?seconds=99");
 await run("silent, held", "silent", "/debug/pprof/profile");
-await run("silent, held for less", "silent", "/debug/pprof/profile?seconds=5");
-await run("silent, held for long", "silent", "/debug/pprof/profile?seconds=99999999999");
+await run("silent, held, a POST", "silent", "/debug/pprof/profile", { method: "POST", body: "x" });
+await run("held, away", "refused", "/debug/pprof/profile");
 globalThis.setTimeout = later;
 out.waited = { got: waited.join(), calls: [] };
 for (const status of [404, 500, 502, 503, 504]) await run("status " + status, status, "/.env");
@@ -453,7 +467,8 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		"odd headers": {"200 TRAP W/1", 1},
 		"away":        {"NEXT", 1}, "away, a POST": {"NEXT", 1}, "cut": {"NEXT", 1}, "cut, a POST": {"502  null", 1},
 		"no answer": {"NEXT", 1}, "no answer, a POST": {"502  null", 1}, "an app's 502, a POST": {"502 TRAP W/1", 1},
-		"silent": {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "silent, held": {"NEXT", 1}, "waited": {"10000,10000,40000,15000,295000", 0},
+		"silent": {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "short": {"10000,10000", 0},
+		"silent, other": {"NEXT", 1}, "silent, held": {"504  null", 1}, "silent, held, a POST": {"504  null", 1}, "held, away": {"NEXT", 1}, "waited": {"10000,40000,40000,40000", 0},
 		"its mark for another path": {"200 TRAP W/1", 1}, "its mark for another method": {"200 TRAP W/1", 1}, "an old mark": {"200 TRAP W/1", 1}, "a mark from ahead": {"200 TRAP W/1", 1},
 		"serve asks for a trap": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0},
 		"status 404": {"404 TRAP W/1", 1}, "status 500": {"500 TRAP W/1", 1},
@@ -470,6 +485,34 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	}
 	if c := out["trap"].Calls[0]; c != (call{"GET", "https://traps.shop.example/.env?a=b", "manual", "", "203.0.113.9", "shop.example", "https", edgeKey, "identity", "1", ""}) {
 		t.Errorf("a trap was asked for as %+v", c)
+	}
+	// proxy.ts waits for a held trap as long as serve holds it: the same
+	// queries are put to the rule in Guard.serve. A hold it cannot wait out is
+	// asked of serve shorter, and no late one shows the app's answer.
+	var holds [][4]any
+	if err := json.Unmarshal([]byte(out["holds"].Got), &holds); err != nil || len(holds) != 17 {
+		t.Fatalf("%v: %s", err, out["holds"].Got)
+	}
+	shorter := 0
+	for _, h := range holds {
+		asked, sent := h[0].(string), h[3].(string)
+		q, _ := url.ParseQuery(sent)
+		sec, err := strconv.ParseInt(q.Get("seconds"), 10, 64)
+		if sec <= 0 || err != nil {
+			sec = 30
+		}
+		if h[1].(float64) != float64(sec+10)*1000 || sec > nextHold || h[2] != "504  null" {
+			t.Errorf("%s: waited %v ms, sent %s, which serve holds for %d s, answered %v", asked, h[1], sent, sec, h[2])
+		}
+		if sent != asked {
+			shorter++
+			if q.Get("seconds") != "285" || len(q["seconds"]) != 1 || strings.Contains(asked, "a=b") && q.Get("a") != "b c" {
+				t.Errorf("%s was sent as %s", asked, sent)
+			}
+		}
+	}
+	if shorter != 2 {
+		t.Errorf("%d holds were made shorter, want 2", shorter)
 	}
 	// The secret vouches for one address from a source the operator named, or for none.
 	for name, want := range map[string]string{

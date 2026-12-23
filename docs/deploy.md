@@ -1253,7 +1253,8 @@ if (trap) return trap;
 - **While `serve` is away,** the path is the app's. `serve` is away when no
   connection is made, when it cannot reach the app itself, or when its answer
   has not begun after 10 seconds, plus as long as a trap with
-  [`seconds`](traps.md) is held.
+  [`seconds`](traps.md) is held. Such a trap answers 504 when that is over, and
+  not as the app would.
 - **No request that changes something runs twice.** One other than `GET` and
   `HEAD` goes to the app only where no connection to `serve` was made. Where
   `serve` may have had it, the client gets a 502. An error the app answered
@@ -1300,8 +1301,8 @@ lower case over HTTP/1.1. A redirect's body is Next.js's own.
 
 A request with the method `TRACE` gets a 500 on a trap's path and a 404 on any
 other, since Next.js fails before `proxy.ts` runs. Refuse `TRACE` in front of
-the app. A hold of more than 285 seconds, which a client can ask of a trap with
-`seconds`, ends as the app's not-found answer.
+the app. A trap with `seconds` is held for 285 seconds at most, however many a
+client asks for.
 
 **What does not work:** an app with a `basePath`, since Next.js then runs
 `proxy.ts` below that path alone, and one exported as static files, which has
