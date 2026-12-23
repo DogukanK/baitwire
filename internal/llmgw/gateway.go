@@ -45,6 +45,10 @@ const (
 
 var reVersion = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
+const sessionHeader = "X-Opencode-Session"
+
+var reSession = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
+
 // Config configures a Gateway. Both caps are always enforced: a zero CapUSD
 // or MaxRequests lets nothing through, nor does a cap or price that is NaN.
 type Config struct {
@@ -124,9 +128,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, path, http.StatusForbidden, apiError{"this gateway serves model calls only", "invalid_request_error", "forbidden"})
 		return
 	}
-	// The only client header ever forwarded, and only after a shape check:
-	// the Messages API cannot be called without a version. Beta flags are
-	// dropped; some switch on features that cost more than the prices here.
+	// The only two client headers ever forwarded, and only after a shape check:
+	// the Messages API cannot be called without a version, and OpenCode Go
+	// routes by the conversation's id. Beta flags are dropped; some switch on
+	// features that cost more than the prices here.
+	session := r.Header.Get(sessionHeader)
+	if !reSession.MatchString(session) {
+		session = ""
+	}
 	version := r.Header.Get("Anthropic-Version")
 	anthropicAuth := messages || version != ""
 	if !reVersion.MatchString(version) {
@@ -167,6 +176,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header = http.Header{"Authorization": {"Bearer " + g.cfg.APIKey}}
 			if anthropicAuth {
 				pr.Out.Header = http.Header{"X-Api-Key": {g.cfg.APIKey}, "Anthropic-Version": {version}}
+			}
+			pr.Out.Header.Set("User-Agent", "baitwire-lab/1.0")
+			if session != "" {
+				pr.Out.Header.Set(sessionHeader, session)
 			}
 			if completion {
 				pr.Out.Header.Set("Content-Type", "application/json")
