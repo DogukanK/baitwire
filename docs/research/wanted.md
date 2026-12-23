@@ -46,8 +46,10 @@ little to find.
 
 ## Real traffic, and nobody attacking
 
-The lab's benign users are scripts. What raises a false alarm on a real
-site is not known.
+The lab's benign users are scripts. On [the logs of two public
+sites](real-traffic.md) no ordinary visitor asked for a trap's path, but
+nobody was served a trap there. What raises a false alarm on a site that has
+them is not known.
 
 - **Two weeks of `--policy observe`** in front of a site of yours. Who was
   raised to `suspect`, and what were they: a crawler, a monitor, a

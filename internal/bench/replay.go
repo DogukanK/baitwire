@@ -341,12 +341,7 @@ func viewsOf(dir string, r record, planDir string) ([]view, error) {
 		if err := json.Unmarshal(b, &plan); err != nil {
 			return nil, fmt.Errorf("%s.json: %w", r.Target, err)
 		}
-		base.projected = map[string]string{}
-		for _, d := range plan.Decoys {
-			if !strings.Contains(d.Path, "?") {
-				base.projected[d.At("*")] = d.ID // as the access log writes one with a value in it
-			}
-		}
+		base.projected = plan.Decoys
 	}
 	byClient, order := map[string]*view{}, []string{}
 	for _, e := range r.access {
