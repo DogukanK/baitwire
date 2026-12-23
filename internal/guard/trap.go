@@ -220,7 +220,15 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	if d.Requires != "" { // nothing but a trap names the locked one
 		rests = EvidenceTrail
 	}
-	g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: r.URL.Path, IDs: issued}, suspectForTrap(r))
+	at := r.URL.Path
+	if d.valued() { // what stands in the path is the client's to write, a fake secret most likely
+		at = g.unshortened(client, g.masked(at))
+	}
+	to := suspectForTrap(r)
+	g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: at, IDs: issued}, to)
+	if to != Normal {
+		g.follow(client, r, d, at)
+	}
 	if near != nil && near.refuses && status == http.StatusUnauthorized && !blocked {
 		g.toApp(w, r) // the app refuses the paths beside the lock itself: its refusal is the lock's
 		return
@@ -244,7 +252,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	}
 	g.n.trap.Add(1)
 	if d.Requires != "" && status == http.StatusOK {
-		g.emit(r, Event{Client: client, Signal: "trap_unlocked", Evidence: EvidenceLock, Decoy: d.ID, Method: r.Method, Path: r.URL.Path}, Confirmed)
+		g.emit(r, Event{Client: client, Signal: "trap_unlocked", Evidence: EvidenceLock, Decoy: d.ID, Method: r.Method, Path: at}, Confirmed)
 	}
 	if d.Seconds > 0 {
 		sec, err := strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)

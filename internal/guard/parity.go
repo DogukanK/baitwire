@@ -443,7 +443,7 @@ func (p *Parity) LearnPlan(ctx context.Context, upstream *url.URL, c *http.Clien
 	root := strings.Join(slices.Sorted(maps.Keys(p.local(p.rootHeader))), ",")
 	asked := map[string]*http.Response{} // by directory
 	for _, d := range plan.Decoys {
-		trap, _, _ := strings.Cut(d.Path, "?")
+		trap, _, _ := strings.Cut(d.Sample(), "?")
 		dir := path.Dir(strings.TrimSuffix(trap, "/"))
 		r := asked[dir]
 		if r == nil {

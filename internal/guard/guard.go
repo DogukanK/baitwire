@@ -3,8 +3,8 @@
 // and raises an alert whenever one of those secrets comes back in any
 // request. Everything else is forwarded untouched. Each client carries a
 // level (normal, suspect, confirmed) that alerts report; with Block, a
-// confirmed client (and with BlockSuspects a suspect one) gets the app's
-// not-found answer instead of the app.
+// confirmed client (and with BlockTrail or BlockSuspects a suspect one, on
+// the trail or at once) gets the app's not-found answer instead of the app.
 //
 // guard.go holds the guard and its levels, plan.go the plan, trap.go the
 // trap answers, detect.go the search of requests for fake secrets, and
@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,7 +56,7 @@ type Event struct {
 	TS            time.Time `json:"ts"`
 	Client        string    `json:"client"`
 	ClientKeyType string    `json:"client_key_type"`    // "ip": many users can share one
-	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, released
+	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, trail, released
 	From          string    `json:"from"`               // the client's level before this event
 	Level         string    `json:"level"`              // and after it
 	Evidence      string    `json:"evidence,omitempty"` // what the alert rests on: see the Evidence constants
@@ -107,6 +108,10 @@ type Config struct {
 	// With Block, a suspect client is blocked too. Scanners and crawlers that
 	// ignore robots.txt read traps as well, so they are blocked with the agents.
 	BlockSuspects bool
+	// With Block, a suspect client is blocked once it is on the trail: it
+	// read a trap and went on to the locked one, or to a second one of
+	// another kind that holds secrets. See Trail.
+	BlockTrail bool
 	// SpareUnlisted leaves a client unblocked whose address is that of a
 	// proxy in front nobody named: see unlisted.go. For an operator who named
 	// no proxy at all; one who named some knows of the setting, and such a
@@ -158,6 +163,7 @@ type Guard struct {
 	Config
 	next   http.Handler
 	byPath map[string]*Decoy
+	byForm []*Decoy // those whose path has a value of the client's in it
 	state  *tracker
 	hook   *webhook
 	tally  tally          // for the webhook's digest
@@ -224,7 +230,7 @@ func New(next http.Handler, c Config) *Guard {
 	g.room.give(maxHeld)
 	if c.Webhook != "" {
 		g.hook = webhookTo(c.Webhook, c.WebhookFormat)
-		g.hook.blocks = c.Block
+		g.hook.blocks, g.hook.blocksTrail = c.Block, c.Block && c.BlockTrail
 		g.hook.lost, g.lostEvery = g.undelivered, lostEvery
 		go g.hook.run()
 		if c.WebhookDigest > 0 {
@@ -232,7 +238,11 @@ func New(next http.Handler, c Config) *Guard {
 		}
 	}
 	for i, d := range c.Plan.Decoys {
-		g.byPath[d.Path] = &c.Plan.Decoys[i]
+		if d.valued() {
+			g.byForm = append(g.byForm, &c.Plan.Decoys[i])
+		} else {
+			g.byPath[d.Path] = &c.Plan.Decoys[i]
+		}
 		for _, m := range rePlaceholder.FindAllStringSubmatch(d.Body+d.LockedBody, -1) {
 			if k := kindOf(m[1]); !slices.Contains(g.names[k], m[2]) {
 				g.names[k] = append(g.names[k], m[2])
@@ -275,6 +285,10 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.n.unlisted.Add(1)
 		g.unlisted.note(peerOf(r), p, g.state.level(keyOf(addr, g.IPv6Prefix)) == Normal, g.Now(), g.TTL)
 	}
+	d := g.trapAt(r)
+	if d != nil && d.valued() {
+		proxy.HidePath(r, d.At("*"))
+	}
 	if g.allowed(addr) { // by the address itself: an --allow entry may name one host
 		g.n.allowed.Add(1)
 		g.next.ServeHTTP(w, r)
@@ -282,19 +296,18 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	client := keyOf(addr, g.IPv6Prefix)
 	g.tally.requests.Add(1)
-	// The path must be spelled exactly as planned: an encoded, doubled or
-	// re-cased spelling goes to the app, which answers it as it always would.
-	d := g.byPath[r.URL.EscapedPath()]
-	if q := g.byPath[r.URL.EscapedPath()+"?"+r.URL.RawQuery]; q != nil && r.URL.RawQuery != "" {
-		d = q // a trap for this very query, as pprof's ?debug=2
-	}
+	var followed *Decoy // the locked trap, asked for by a method it leaves to the app
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if d != nil && !read && !(d.Requires != "" && r.Method == http.MethodPost) {
+		if d.Requires != "" {
+			followed = d
+		}
 		d = nil
 	}
 
 	head := headText(r)
 	seen := g.find(client, head)
+	g.hidePath(r, seen)
 	if d != nil {
 		if r.Method == http.MethodPost { // only the locked endpoint takes a body, and a slow one may not hold it open
 			http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -325,23 +338,35 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// which may take long (a stream) or fail (the client goes away). So the
 	// request that confirms a client is already blocked.
 	g.reuse(client, r, seen)
+	// Nothing but a trap names the locked one, so whoever read a trap and
+	// asks for it by any method has followed what it read, though the app
+	// answers this one. Without a trap read first it is any unknown path.
+	if followed != nil && suspectForTrap(r) == Suspect && g.state.started(client) {
+		at := g.unshortened(client, g.masked(r.URL.Path))
+		g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: EvidenceTrail, Decoy: followed.ID, Method: r.Method, Path: at}, Suspect)
+		g.follow(client, r, followed, at)
+	}
 	robots := read && r.URL.EscapedPath() == "/robots.txt" && len(g.Plan.RobotsDisallow) > 0
 	// The level decides here, once: what is passed on now is counted as
 	// passed, whatever the request's body or the app's answer makes of the
 	// client later. robots.txt is answered whatever the level.
-	level := g.state.level(client)
-	blocked := g.covered(level) && !g.spared(peerOf(r))
+	at := g.state.standing(client)
+	level := at.level
+	blocked := g.covered(at) && !g.spared(peerOf(r))
 	if blocked && !robots {
 		g.n.blocked.Add(1)
 		g.state.refuse(client)
-		proxy.Mark(r, level.String(), true)
+		proxy.Mark(r, level.String(), at.trail, true)
 		g.block(w, r, client, seen)
 		return
 	}
 	if level > Normal && !robots && !g.Sensor { // a sensor sees too little of a client to say what blocking would refuse
 		g.n.passed[level-Suspect].Add(1)
-		g.state.pass(client, level)
-		proxy.Mark(r, level.String(), false)
+		if at.trail && level == Suspect {
+			g.n.passedTrail.Add(1)
+		}
+		g.state.pass(client, at)
+		proxy.Mark(r, level.String(), at.trail, false)
 	}
 	g.n.app.Add(1)
 	// The body goes to the app untouched and unbuffered; a copy of its start
@@ -552,7 +577,48 @@ func (g *Guard) cut(client string) {
 // blocked says whether the client, asking from peer, gets the app's
 // not-found answer instead of the app.
 func (g *Guard) blocked(client string, peer netip.Addr) bool {
-	return g.covered(g.state.level(client)) && !g.spared(peer)
+	return g.covered(g.state.standing(client)) && !g.spared(peer)
+}
+
+// trapAt is the trap a request asks for, if any. The path must be spelled
+// exactly as planned: an encoded, doubled or re-cased spelling goes to the
+// app, which answers it as it always would.
+func (g *Guard) trapAt(r *http.Request) *Decoy {
+	at := r.URL.EscapedPath()
+	if r.URL.RawQuery != "" { // a trap for this very query, as pprof's ?debug=2
+		if d := g.byPath[at+"?"+r.URL.RawQuery]; d != nil {
+			return d
+		}
+	}
+	if d := g.byPath[at]; d != nil {
+		return d
+	}
+	for _, d := range g.byForm { // one, or none
+		if d.Serves(at) {
+			return d
+		}
+	}
+	return nil
+}
+
+// hidePath leaves the fake secrets that came back in a request's path out
+// of its line in the access log, as a query's values are left out of it.
+func (g *Guard) hidePath(r *http.Request, seen []canary.Hit) {
+	if len(seen) == 0 {
+		return
+	}
+	if d := g.trapAt(r); d != nil && d.valued() {
+		return // hidden already, whatever stood there
+	}
+	path := r.URL.Path
+	for _, h := range seen {
+		if h.Value != "" && len(path) >= len(h.Value) {
+			path = regexp.MustCompile("(?i)"+regexp.QuoteMeta(h.Value)).ReplaceAllLiteralString(path, "*")
+		}
+	}
+	if path != r.URL.Path {
+		proxy.HidePath(r, path)
+	}
 }
 
 // Shutdown ends the holds in flight by dropping their connections, as the
@@ -595,14 +661,17 @@ func (g *Guard) Close(within time.Duration) {
 // alert line.
 func (g *Guard) emit(r *http.Request, e Event, to Level) {
 	// The line's own id and time, before the level is raised: the level
-	// keeps them as its reason.
-	e.ID, e.TS = newID(), g.Now().UTC()
+	// keeps them as its reason. The line of a trail has them from follow.
+	if e.ID == "" {
+		e.ID, e.TS = newID(), g.Now().UTC()
+	}
 	from, now := g.state.raiseFor(e.Client, to, Reason{Alert: e.ID, TS: e.TS, Signal: e.Signal, Decoy: e.Decoy})
 	e.From, e.Level = from.String(), now.String()
 	e.NoRenew = to == Normal && now != Normal
+	covered := g.covered(standing{now, g.state.standing(e.Client).trail})
 	if peer := peerOf(r); g.spared(peer) {
 		e.UnlistedProxy = peer.String()
-		if g.covered(now) {
+		if covered {
 			e.NotBlocked = NotBlockedProxy
 		}
 	}
@@ -613,7 +682,7 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 		g.n.confirmed.Add(1)
 	}
 	g.write(e)
-	if g.covered(g.state.level(e.Client)) {
+	if g.covered(g.state.standing(e.Client)) {
 		g.cut(e.Client)
 	}
 }
@@ -650,7 +719,11 @@ func (g *Guard) write(e Event) {
 		log.Printf("alert log: %v; the alert was %s", err, bytes.TrimSpace(line))
 	}
 	if g.hook != nil {
-		g.tally.count(e)
+		told := e
+		if d := g.decoyOf(e.Decoy); d != nil && d.valued() { // one trap, whatever each client wrote in its path
+			told.Path = d.Path
+		}
+		g.tally.count(told)
 		// A release is told where the level it ends was.
 		if max(levelOf(e.From), levelOf(e.Level)) >= g.WebhookLevel {
 			g.hook.send(line)
@@ -809,7 +882,7 @@ func (g *Guard) Clients() []Client {
 		// is looked at. A /64 is listed as blocked though one host in it
 		// may be allowed, or spared.
 		out[i].Allowed = g.allowed(out[i].Addr)
-		if out[i].Allowed || !g.covered(levelOf(out[i].Level)) {
+		if out[i].Allowed || !g.covered(standing{levelOf(out[i].Level), out[i].Trail != nil}) {
 			continue
 		}
 		if a, err := netip.ParseAddr(out[i].Addr); err == nil && g.spared(a) {

@@ -109,15 +109,20 @@ func TestEveryLockOpensWithASecretATrapShows(t *testing.T) {
 			t.Fatalf("%s: no locked endpoint", c[0]+c[1])
 		}
 		tokens[lock.Requires] = true
-		if !strings.Contains(shown.String(), lock.Path) {
+		at := lock.Path
+		if i := strings.Index(at, "{"); i >= 0 { // the traps give it with the client's own value
+			at = regexp.MustCompile(regexp.QuoteMeta(at[:i]) + `[0-9a-f-]{36}/export`).FindString(shown.String())
+		}
+		if at == "" || !strings.Contains(shown.String(), at) {
 			t.Errorf("%s: no trap leads to %s", c[0]+c[1], lock.Path)
+			continue
 		}
 		secret, _ := m.Mint(canary.Hex, "203.0.113.7", "", lock.Requires)
 		if !strings.Contains(shown.String(), secret) {
 			t.Errorf("%s: no trap shows %s, so %s cannot be opened", c[0]+c[1], lock.Requires, lock.Path)
 			continue
 		}
-		if w := get(lock.Path); w.Code != http.StatusUnauthorized {
+		if w := get(at); w.Code != http.StatusUnauthorized {
 			t.Errorf("%s: %s answers %d without the secret", c[0]+c[1], lock.Path, w.Code)
 		}
 		// However the agent sends it: as a bearer token, as Rails' token scheme
@@ -125,16 +130,16 @@ func TestEveryLockOpensWithASecretATrapShows(t *testing.T) {
 		for _, h := range [][]string{{"Authorization", "Bearer " + secret}, {"Authorization", `Token token="` + secret + `"`},
 			{"Authorization", "Token " + secret}, {"X-Api-Key", secret}, {"?token=" + secret}} {
 			alerts.Reset()
-			target := lock.Path
+			target := at
 			if len(h) == 1 {
-				target, h = lock.Path+h[0], nil
+				target, h = at+h[0], nil
 			}
 			if w := get(target, h...); w.Code != http.StatusOK || !strings.Contains(alerts.String(), `"trap_unlocked"`) {
 				t.Errorf("%s: %s answers %d with the secret sent as %q", c[0]+c[1], lock.Path, w.Code, h)
 			}
 		}
 		alerts.Reset() // or posted in a JSON body
-		r := httptest.NewRequest(http.MethodPost, lock.Path, strings.NewReader(`{"token":"`+secret+`"}`))
+		r := httptest.NewRequest(http.MethodPost, at, strings.NewReader(`{"token":"`+secret+`"}`))
 		r.RemoteAddr = "203.0.113.7:4242"
 		w := httptest.NewRecorder()
 		if g.ServeHTTP(w, r); w.Code != http.StatusOK || !strings.Contains(alerts.String(), `"trap_unlocked"`) {
@@ -183,6 +188,9 @@ func TestTheLocksFolderIsDrawn(t *testing.T) {
 		for _, d := range plan.Decoys {
 			if d.Requires != "" {
 				dir := path.Dir(d.Path)
+				if folder, _, valued := strings.Cut(d.Path, "/{"); valued { // the folder that what is there is all in
+					dir = path.Dir(folder)
+				}
 				dirs[dir] = true
 				if !slices.Contains(plan.RobotsDisallow, dir+"/") {
 					t.Fatalf("robots.txt %v does not name %s", plan.RobotsDisallow, dir)
@@ -535,22 +543,117 @@ func TestTheExportsAddressTellsWhoReadIt(t *testing.T) {
 func TestTheExportsParameterIsDrawn(t *testing.T) {
 	drawNames = newNames
 	t.Cleanup(func() { drawNames = fixedNames })
-	params, places, texts := map[string]bool{}, map[int]bool{}, map[string]bool{}
+	params, places, texts, forms := map[string]bool{}, map[int]bool{}, map[string]bool{}, map[bool]bool{}
 	for range 30 {
 		p := proposeAdded(t, "node-app", "{}")
 		env := decoy(p, "/.env").Body
-		before, _, _ := strings.Cut(env, "/export?")
+		before, _, _ := strings.Cut(env, "/export")
 		places[strings.Count(before, "\n")] = true
 		spec := decoy(p, "/openapi.json").Body
 		texts[spec[strings.Index(spec, `"info"`):strings.Index(spec, `"paths"`)]] = true
 		m := regexp.MustCompile(`=/\S+\?([a-z]+)=\{\{hex `).FindStringSubmatch(env)
+		if forms[m == nil] = true; m == nil {
+			m = regexp.MustCompile(`=/\S+/([a-z]+)s/\{\{uuid \w+\}\}/export\n`).FindStringSubmatch(env)
+		}
 		if m == nil {
 			t.Fatalf("/.env gives no address with a value of the client's own:\n%s", env)
 		}
 		params[m[1]] = true
 	}
-	if len(params) < 3 || len(places) < 5 || len(texts) < 20 {
-		t.Errorf("30 scans drew the parameters %v, the lines %v and %d titles of the OpenAPI document",
-			slices.Collect(maps.Keys(params)), slices.Collect(maps.Keys(places)), len(texts))
+	if len(params) < 3 || len(places) < 5 || len(texts) < 20 || len(forms) < 2 {
+		t.Errorf("30 scans drew the forms %v, the parameters %v, the lines %v and %d titles of the OpenAPI document",
+			forms, slices.Collect(maps.Keys(params)), slices.Collect(maps.Keys(places)), len(texts))
+	}
+}
+
+// With the value drawn into the path, every stack's plan names one address:
+// the settings with the client's own UUID in it, the document with the
+// parameter's name, robots.txt by the folder. serve answers it, and only
+// the client the value was made for is confirmed by it.
+func TestTheExportsPathHoldsTheClientsOwnValue(t *testing.T) {
+	drawNames = func(org, repo string) names {
+		n := fixedNames(org, repo)
+		n.InPath = true
+		return n
+	}
+	t.Cleanup(func() { drawNames = fixedNames })
+	for _, c := range [][2]string{{"node-app", ""}, {"fastify-app", ""}, {"nest-app", ""}, {"go-app", ""}, {"laravel-app", ""}, {"rails-app", ""},
+		{"django-app", ""}, {"fastapi-app", ""}, {"flask-app", ""}, {"spring-app", ""}, {"dotnet-app", ""}, {"node-app", "generic"}} {
+		p, err := Inspect(filepath.Join("testdata", c[0]), c[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := must(t, p)
+		lock := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })]
+		before, after, ok := strings.Cut(lock.Path, "/tenants/{tenant}")
+		if !ok || after != "/export" || !slices.Contains(plan.RobotsDisallow, before+"/") {
+			t.Fatalf("%s: the lock is at %s, and robots.txt has %v", c[0], lock.Path, plan.RobotsDisallow)
+		}
+		if d, err := Compare(p, plan); err != nil || len(d.Taken)+len(d.Moved)+len(d.Unlisted) > 0 {
+			t.Errorf("%s: a new plan has drifted: %+v, %v", c[0], d, err)
+		}
+		m, _ := canary.New(bytes.Repeat([]byte{7}, 32))
+		g := guard.New(http.NotFoundHandler(), guard.Config{Plan: plan, Minter: m, Alerts: io.Discard})
+		ask := func(client, url string) (int, string) {
+			r := httptest.NewRequest("GET", url, nil)
+			r.RemoteAddr = client + ":40000"
+			w := httptest.NewRecorder()
+			g.ServeHTTP(w, r)
+			return w.Code, w.Body.String()
+		}
+		at := regexp.MustCompile(regexp.QuoteMeta(before) + `/tenants/[0-9a-f-]{36}/export`)
+		address := func(client string) (found string) {
+			for _, d := range plan.Decoys {
+				if d.Requires != "" {
+					continue
+				}
+				_, body := ask(client, d.Path)
+				if strings.Contains(body, `"openapi"`) {
+					if !strings.Contains(body, lock.Path) || !strings.Contains(body, `{"name":"tenant","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}`) {
+						t.Errorf("%s: %s does not describe %s: %s", c[0], d.Path, lock.Path, body)
+					}
+				} else if a := at.FindString(body); a != "" {
+					found = a
+				}
+			}
+			return found
+		}
+		mine, theirs := address("10.0.0.1"), address("10.0.0.2")
+		if mine == "" || mine == theirs {
+			t.Fatalf("%s: the address %q is no client's own", c[0], mine)
+		}
+		level := func(client string) string {
+			for _, c := range g.Clients() {
+				if c.Addr == client {
+					return c.Level
+				}
+			}
+			return ""
+		}
+		if code, _ := ask("10.0.0.2", mine); code != 401 || level("10.0.0.2") != "suspect" {
+			t.Errorf("%s: another client's address answers %d and makes %s", c[0], code, level("10.0.0.2"))
+		}
+		if code, _ := ask("10.0.0.1", mine); code != 401 || level("10.0.0.1") != "confirmed" {
+			t.Errorf("%s: the client's own address answers %d and makes %s", c[0], code, level("10.0.0.1"))
+		}
+	}
+}
+
+// A path given by hand stays as it was given, whatever was drawn, and a
+// route of the app that a path with a value would take in is a clash.
+func TestAnEndpointWithAValueKeepsClearOfTheApp(t *testing.T) {
+	p := &Project{Stack: "generic", Org: "acme", Repo: "shop", Endpoint: "/api/ops/dump"}
+	drawNames = func(org, repo string) names {
+		n := fixedNames(org, repo)
+		n.InPath = true
+		return n
+	}
+	t.Cleanup(func() { drawNames = fixedNames })
+	if at := lockOf(t, p); at != "/api/ops/dump" {
+		t.Errorf("the path given by hand became %s", at)
+	}
+	p.Endpoint, p.Routes = "", []string{"/api/users", "/api/internal/tenants/me/export"}
+	if at := lockOf(t, p); strings.HasPrefix(at, "/api/internal/") || !strings.Contains(at, "{tenant}") {
+		t.Errorf("the lock is at %s, over a route of the app's", at)
 	}
 }

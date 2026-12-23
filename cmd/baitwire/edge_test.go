@@ -102,6 +102,42 @@ func TestEdgeWritesAnExactLocationForEachPathInNginx(t *testing.T) {
 	}
 }
 
+// A trap with a value of the client's in its path is routed by the folder
+// that value stands in, in each edge's own form: serve passes on to the app
+// what is no trap there.
+func TestEdgeRoutesTheFolderOfAPathWithAValue(t *testing.T) {
+	plan := strings.Replace(edgePlan, `"path":"/api/internal/export",`, `"path":"/api/internal/tenants/{tenant}/export",`, 1)
+	for _, c := range []struct {
+		args       []string
+		want, none string
+	}{
+		{[]string{"paths"}, "/.env\n/api/internal/export\n/api/internal/tenants/*\n", "{"},
+		{[]string{"nginx"}, "\nlocation ^~ /api/internal/tenants/ {\n", "/*"},
+		{[]string{"nginx"}, "\nlocation = /api/internal/tenants {\n", "{tenant}"},
+		{[]string{"worker", "--to", "https://t.example"}, `const FOLDERS = ["/api/internal/tenants/"];`, "{tenant}"},
+		{[]string{"worker", "--to", "https://t.example"}, "if (!(TRAPS.has(url.pathname) || FOLDERS.some((folder) => url.pathname.startsWith(folder)))) {", "{tenant}"},
+		{[]string{"ingress", "--host", "shop.example"}, "- path: \"/api/internal/tenants\"\n            pathType: Prefix\n", "/*"},
+		{[]string{"httproute", "--host", "shop.example", "--gateway", "web"}, "type: PathPrefix\n            value: \"/api/internal/tenants\"\n", "/*"},
+		{[]string{"helm"}, `    - "/api/internal/tenants/*"`, "{tenant}"},
+	} {
+		out, err := edge(t, plan, append([]string{"--for"}, c.args...)...)
+		if err != nil || !strings.Contains(out, c.want) || strings.Contains(out, c.none) {
+			t.Errorf("%v: %v, want %q and no %q in\n%s", c.args, err, c.want, c.none, out)
+		}
+	}
+	out, err := edge(t, plan, "--for", "caddy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := regexp.MustCompile(regexp.MustCompile("matches\\(r\"(.*)\"\\)`").FindStringSubmatch(out)[1])
+	for uri, want := range map[string]bool{"/api/internal/tenants/a-1/export": true, "/api/internal/tenants/a-1/export?x=1": true, "/.env": true,
+		"/api/internal/tenants": false, "/api/internal/other": false, "/x?next=/api/internal/tenants/a/export": false} {
+		if sent.MatchString(uri) != want {
+			t.Errorf("caddy: %q routed: %v, want %v", uri, !want, want)
+		}
+	}
+}
+
 func TestEdgeWritesOneMatcherForCaddy(t *testing.T) {
 	out, err := edge(t, edgePlan, "--for", "caddy", "--to", "127.0.0.1:9000")
 	if err != nil {

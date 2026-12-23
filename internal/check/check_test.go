@@ -723,3 +723,30 @@ func TestFingerprintLearnsNoCompressionFromAChunkedOrIdentityAnswer(t *testing.T
 		}
 	}
 }
+
+// A trap with a value in its path is asked for with one, as a client would,
+// and named as the plan has it.
+func TestGatesAskForAPathWithAValue(t *testing.T) {
+	lock := `{"id":"export","path":"/api/tenants/{tenant}/export","content_type":"application/json","body":"{}","requires":"KEY","locked_body":"{}"}`
+	for _, served := range []bool{false, true} {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "{") {
+				t.Errorf("the app was asked for %s", r.URL.Path)
+			}
+			if served && strings.HasPrefix(r.URL.Path, "/api/tenants/") && strings.HasSuffix(r.URL.Path, "/export") {
+				io.WriteString(w, "the app's own export")
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		found := gates(t, plan(t, envDecoy+","+lock, ""), up)
+		if !served && len(found) != 0 || served && (len(found) != 1 || !strings.Contains(found[0].Detail, "trap /api/tenants/{tenant}/export: the app answers it itself")) {
+			t.Errorf("served %v: %+v", served, found)
+		}
+		u, _ := url.Parse(up.URL)
+		if hidden, err := Hidden(context.Background(), plan(t, lock, ""), u, up.Client()); err != nil || len(hidden) != 0 {
+			t.Errorf("hidden %v, %v", hidden, err)
+		}
+		up.Close()
+	}
+}

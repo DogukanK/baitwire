@@ -80,9 +80,13 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", *planFile, err)
 		}
-		for _, d := range plan.Decoys {
-			at, _, _ := strings.Cut(d.Path, "?")
+		for i := range plan.Decoys {
+			d := &plan.Decoys[i]
+			at, _, _ := strings.Cut(d.At("*"), "?") // a value in it is so in the access log
 			r.traps[at] = true
+			if at != d.At("") {
+				r.valued = append(r.valued, d)
+			}
 			if d.Requires != "" {
 				r.locked[d.ID] = true
 			}
@@ -246,13 +250,17 @@ func (r *report) spared() (notes []string) {
 		notes = append(notes, "serve ran as a sensor: it saw the requests for the trap paths alone. What else a client asked of the app is in the log of the edge in front.")
 	}
 	for i, policy := range []string{
-		"--block-suspects refuses those too, and with them whoever shares the address",
+		"--block-from suspect refuses those too, and with them whoever shares the address",
 		"--policy block gives those its not-found answer",
 	} {
 		if n := r.passed[i]; n > 0 {
 			notes = append(notes, fmt.Sprintf("the app was passed %s of %s that %s %s at the time: %s.", count(n, "request"), count(len(r.passedOf[i]), "client"),
 				plural(len(r.passedOf[i]), "was", "were"), [2]string{"suspect", "confirmed"}[i], policy))
 		}
+	}
+	if n := r.passedTrail; n > 0 {
+		notes = append(notes, fmt.Sprintf("%s of those, of %s, came once the client was on the trail, from one trap on to the next: --block-from trail refuses these, and not the rest a suspect sent.",
+			count(n, "request"), count(len(r.passedTrailOf), "client")))
 	}
 	if r.refused > 0 {
 		notes = append(notes, fmt.Sprintf("%s of %s got the not-found answer in the app's place: %s blocked.", count(r.refused, "request"), count(len(r.refusedOf), "client"),
@@ -429,6 +437,7 @@ type report struct {
 	order   []string
 	traps   map[string]bool // paths that are traps, from the plan and from the alerts
 	locked  map[string]bool // ids of traps behind a lock
+	valued  []*guard.Decoy  // the plan's traps with a value of the client's in their path
 	alerts  int
 	skipped int
 	newer   int    // lines of a schema above the one this report reads
@@ -444,10 +453,13 @@ type report struct {
 	ended     bool     // the proxy is gone: nothing to release a client from
 	// What serve marked on requests for the app: those passed on from a
 	// suspect client and from a confirmed one, those refused, and whose.
-	passed    [2]int
-	passedOf  [2]map[string]bool
-	refused   int
-	refusedOf map[string]bool
+	passed   [2]int
+	passedOf [2]map[string]bool
+	// passedTrail are those of passed[0] whose client was on the trail
+	passedTrail   int
+	passedTrailOf map[string]bool
+	refused       int
+	refusedOf     map[string]bool
 	// What the page says of the logs as a whole.
 	from, to time.Time       // the first and the last line of either log
 	requests int             // lines of the access log, traps included
@@ -494,6 +506,8 @@ type incident struct {
 	// and while it was confirmed, and those refused, as serve marked them.
 	// unmarked counts, by the times alone, those of logs that have no marks.
 	passed, unmarked [2]int
+	passedTrail      int
+	trail            time.Time // when it was put on the trail, since its last release
 	refused          int
 }
 
@@ -572,11 +586,21 @@ func (r *report) alert(line []byte) {
 	if rank := map[string]int{"suspect": 1, "confirmed": 2}; e.Signal == "released" || rank[e.Level] > rank[in.peak] || in.peak == "" {
 		in.peak = e.Level
 	}
+	switch e.Signal {
+	case guard.SignalTrail:
+		in.trail = e.TS
+	case "released":
+		in.trail = time.Time{}
+	}
 	if e.Level == "confirmed" && in.confirmed.IsZero() {
 		in.confirmed = e.TS
 	}
 	if e.Decoy != "" {
-		r.traps[e.Path] = true
+		// The access log has * where a trap's path holds a value: the
+		// alert has the id of a fake secret there, or what else was sent.
+		if at := anID.ReplaceAllString(e.Path, "*"); at != e.Path || !r.trapAt(at) {
+			r.traps[at] = true
+		}
 	}
 }
 
@@ -630,7 +654,7 @@ func (r *report) request(line []byte) {
 	if e.UA != "" && !slices.Contains(in.agents, e.UA) && len(in.agents) < 4 {
 		in.agents = append(in.agents, e.UA)
 	}
-	if r.traps[e.Path] {
+	if r.trapAt(e.Path) {
 		in.traps++
 		return
 	}
@@ -646,6 +670,13 @@ func (r *report) request(line []byte) {
 		}
 		r.passedOf[i][in.client] = true
 		in.passed[i]++
+		if i == 0 && e.Trail {
+			if r.passedTrail++; r.passedTrailOf == nil {
+				r.passedTrailOf = map[string]bool{}
+			}
+			r.passedTrailOf[in.client] = true
+			in.passedTrail++
+		}
 	}
 	// The level serve wrote on the line decides, where there is one: the
 	// request that confirms a client is logged a moment before its alert.
@@ -694,6 +725,12 @@ func (r *report) request(line []byte) {
 	default:
 		p.other[sort]++
 	}
+}
+
+// trapAt says whether a path of the access log is a trap's: also one with
+// a value in it, in a log that keeps values.
+func (r *report) trapAt(path string) bool {
+	return r.traps[path] || slices.ContainsFunc(r.valued, func(d *guard.Decoy) bool { return d.Serves(path) })
 }
 
 // of is the client of the report that an address belongs to, if any: the
@@ -845,6 +882,11 @@ func did(e guard.Event) (what, on string) {
 	switch e.Signal {
 	case "trap_hit":
 		return "read the trap " + e.Path, ""
+	case guard.SignalTrail:
+		if e.Rests() == guard.EvidenceTrail {
+			return "went on from a trap to the locked one, " + e.Path, ""
+		}
+		return "went on to a second trap, " + e.Path, ""
 	case "trap_unlocked":
 		return "opened the locked trap " + e.Path + " with its fake token", ""
 	case "secret_reuse":
@@ -914,7 +956,7 @@ func (r *report) detail(in *incident, logged bool) {
 	for i := 0; i < len(in.events); {
 		e := in.events[i]
 		issued.note(e)
-		if e.From != e.Level || e.Signal == "released" {
+		if e.From != e.Level || e.Signal == "released" || e.Signal == guard.SignalTrail {
 			what, on := did(e)
 			if e.Signal == "secret_reuse" || e.Signal == "masked_secret" {
 				if g, ok := issued.soonest(e); ok {
@@ -928,13 +970,17 @@ func (r *report) detail(in *incident, logged bool) {
 			if e.Signal == "masked_secret" {
 				t.say("            its tools hide a secret from its model: an agent, not a person or a scanner")
 			}
-			t.say("            %s %s %s", t.shade(e.From), t.arrow(), t.shade(e.Level))
+			if e.Signal == guard.SignalTrail {
+				t.say("            %s, on the trail", t.shade(e.Level))
+			} else {
+				t.say("            %s %s %s", t.shade(e.From), t.arrow(), t.shade(e.Level))
+			}
 			i++
 			continue
 		}
 		// Alerts that change no level are told together.
 		j, paths, counts := i, []string{}, map[string]int{}
-		for ; j < len(in.events) && in.events[j].From == in.events[j].Level && in.events[j].Signal != "released"; j++ {
+		for ; j < len(in.events) && in.events[j].From == in.events[j].Level && in.events[j].Signal != "released" && in.events[j].Signal != guard.SignalTrail; j++ {
 			x := in.events[j]
 			issued.note(x)
 			counts[x.Signal] += 1 + x.Skipped
@@ -1090,14 +1136,16 @@ func (r *report) answered(in *incident, day time.Time) {
 type looked struct {
 	in      *incident
 	traps   int
-	trail   bool
+	trail   bool // went for a locked trap
+	second  bool // went on to a second trap that holds secrets
 	foreign bool // sent a fake secret that another client was given
 	latest  time.Time
 }
 
 // ranked orders the suspects for reading, those that went for a locked trap
 // first: nothing but a trap names that path, so asking for it is the best
-// sign short of a secret sent back.
+// sign short of a secret sent back. Then those that went on from one trap to
+// a second.
 func (r *report) ranked(suspects []*incident) []looked {
 	var ls []looked
 	for _, in := range suspects {
@@ -1109,6 +1157,7 @@ func (r *report) ranked(suspects []*incident) []looked {
 			}
 			l.foreign = l.foreign || e.Signal == "foreign_secret"
 			l.trail = l.trail || r.locked[e.Decoy]
+			l.second = l.second || e.Signal == guard.SignalTrail
 			l.latest = e.TS
 		}
 		ls = append(ls, l)
@@ -1116,6 +1165,12 @@ func (r *report) ranked(suspects []*incident) []looked {
 	slices.SortStableFunc(ls, func(a, b looked) int {
 		if a.trail != b.trail {
 			if a.trail {
+				return -1
+			}
+			return 1
+		}
+		if a.second != b.second {
+			if a.second {
 				return -1
 			}
 			return 1
@@ -1144,6 +1199,8 @@ func (r *report) table(suspects []*incident) {
 		}
 		if l.trail {
 			what += "; went for the locked trap, which only a trap names: look at it as at a confirmed one"
+		} else if l.second {
+			what += "; on the trail: it went on from one trap to a second that holds secrets"
 		}
 		rows = append(rows, [2]string{l.in.client, what})
 	}

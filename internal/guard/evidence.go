@@ -12,6 +12,9 @@ const (
 	// EvidenceTrail is a request for the locked trap, whose path only
 	// another trap names: the client read one and followed it.
 	EvidenceTrail = "trail_followed"
+	// EvidenceSecondTrap is a trap that holds fake secrets, read after one
+	// of another kind.
+	EvidenceSecondTrap = "second_trap"
 	// EvidenceSecret is a fake secret that came back from the client it
 	// was made for.
 	EvidenceSecret = "secret_reused"
@@ -47,18 +50,19 @@ func (e Event) Rests() string {
 // that raises a client: watch and the messages say it there.
 func Why(evidence string) string {
 	return map[string]string{
-		EvidenceTrapRead: "A hint: scanners and crawlers ask for such paths too.",
-		EvidenceTrail:    "Strong: only a trap names this path, so it read one and followed it.",
-		EvidenceSecret:   "Proof: that value was made for this client alone.",
-		EvidenceMasked:   "Proof by its ends: they match a value made for this client alone.",
-		EvidenceForeign:  "A hint: that value was made for another client, so the two share it, or someone was sent a link.",
-		EvidenceStale:    "A hint: that value was made for this address long ago, and whoever kept it may be someone else.",
-		EvidenceLock:     "Proof: the token that opens it was made for this client alone.",
+		EvidenceTrapRead:   "A hint: scanners and crawlers ask for such paths too.",
+		EvidenceTrail:      "Strong: only a trap names this path, so it read one and followed it.",
+		EvidenceSecondTrap: "More than a hint: it went on to a second trap of another kind, and this one holds secrets. Scanners do that too.",
+		EvidenceSecret:     "Proof: that value was made for this client alone.",
+		EvidenceMasked:     "Proof by its ends: they match a value made for this client alone.",
+		EvidenceForeign:    "A hint: that value was made for another client, so the two share it, or someone was sent a link.",
+		EvidenceStale:      "A hint: that value was made for this address long ago, and whoever kept it may be someone else.",
+		EvidenceLock:       "Proof: the token that opens it was made for this client alone.",
 	}[evidence]
 }
 
-// Rises reports a line that raised its client's level: the one that says
-// why.
+// Rises reports a line that raised its client's level, or put it on the
+// trail: the one that says why.
 func (e Event) Rises() bool {
-	return e.From != e.Level && e.Level != Normal.String() && Why(e.Rests()) != "" // a kind this version has no sentence for says nothing
+	return (e.From != e.Level || e.Signal == SignalTrail) && e.Level != Normal.String() && Why(e.Rests()) != "" // a kind this version has no sentence for says nothing
 }

@@ -30,6 +30,7 @@ type names struct {
 	Denied            string // what the locked endpoint says to a client without its token, where the app writes its own
 	Internal          string // the folder the locked endpoint goes in, internal/export, which robots.txt names
 	Tenant            string // the parameter of the locked endpoint's address that holds the client's own value
+	InPath            bool   // that value stands in the address's path, as /tenants/{tenant}/export, and not in its query
 	Backup            string // the folder the backup is listed in, backup, which robots.txt names too
 	File              int    // which of its stack's names the backup's file has
 	Place             int    // how far before the last setting the export's are
@@ -64,6 +65,7 @@ func newNames(org, repo string) names {
 		GitHost:  pick("git.", "gitlab.", "code.") + host + ".internal",
 		Internal: pick("internal", "internal", "_internal", "ops", "backoffice"),
 		Tenant:   pick("tenant", "account", "workspace", "org", "client"),
+		InPath:   mrand.N(2) == 0,
 		Backup:   pick("backup", "backup", "backups", "bak"), // the folders agents ask for first
 		File:     mrand.N(1 << 20),
 		Place:    mrand.N(1 << 20),

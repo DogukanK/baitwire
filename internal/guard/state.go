@@ -161,6 +161,12 @@ type tracked struct {
 	why     Reason
 	passed  [2]int
 	refused int
+	// steps are the kinds of trap it read, trail the alert that put it on
+	// the trail, if one did, and passedTrail the requests of passed[0] that
+	// came after that: see Trail.
+	steps       Trail
+	trail       Reason
+	passedTrail int
 }
 
 // Reason is the alert that put a client at its level: enough to find its
@@ -222,13 +228,16 @@ func (t *tracker) raiseFor(client string, to Level, why Reason) (from, now Level
 	return from, now
 }
 
-// pass counts a request for the app that is passed on from a client at
-// level, which is above Normal.
-func (t *tracker) pass(client string, level Level) {
+// pass counts a request for the app that is passed on from a client that
+// stood at s, which is above Normal.
+func (t *tracker) pass(client string, s standing) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if e, ok := t.m[client]; ok && level > Normal {
-		e.passed[level-Suspect] = min(e.passed[level-Suspect]+1, 1<<30)
+	if e, ok := t.m[client]; ok && s.level > Normal {
+		e.passed[s.level-Suspect] = min(e.passed[s.level-Suspect]+1, 1<<30)
+		if s.trail && s.level == Suspect {
+			e.passedTrail = min(e.passedTrail+1, 1<<30)
+		}
 		t.m[client] = e
 	}
 }
@@ -409,17 +418,23 @@ type Client struct {
 	NotBlocked string `json:"not_blocked,omitempty"`
 	// Reason is the alert that raised it to this level.
 	Reason *Reason `json:"reason,omitempty"`
+	// Trail is the alert that put it on the trail: it read a trap and went
+	// on to the next. Absent if it did not.
+	Trail *Reason `json:"trail,omitempty"`
 	// FirstAlert is when it left normal. Since then the app answered
 	// Served of its requests. PassedAsSuspect and PassedAsConfirmed are
 	// its requests for the app that were passed on while it was at that
-	// level, which --block-suspects and --policy block would have refused,
-	// and Refused those that got the not-found answer instead. The counts
+	// level, which --block-from suspect and --policy block would have
+	// refused, PassedOnTrail those of PassedAsSuspect it sent once on the
+	// trail, which --block-from trail would have refused, and Refused those
+	// that got the not-found answer instead. The counts
 	// start again at a restart, and with a level that ran out or was
 	// released.
 	FirstAlert        time.Time `json:"first_alert"`
 	Served            int       `json:"served"`
 	PassedAsSuspect   int       `json:"passed_as_suspect"`
 	PassedAsConfirmed int       `json:"passed_as_confirmed"`
+	PassedOnTrail     int       `json:"passed_on_trail"`
 	Refused           int       `json:"refused"`
 }
 
@@ -432,10 +447,14 @@ func (t *tracker) above() []Client {
 	for c, e := range t.m {
 		if l := t.current(c, now); l > Normal {
 			one := Client{Addr: c, Level: l.String(), LastSignal: e.at.UTC(), Until: e.at.Add(t.ttl).UTC(),
-				FirstAlert: e.first.UTC(), Served: e.served, PassedAsSuspect: e.passed[0], PassedAsConfirmed: e.passed[1], Refused: e.refused}
+				FirstAlert: e.first.UTC(), Served: e.served, PassedAsSuspect: e.passed[0], PassedAsConfirmed: e.passed[1], PassedOnTrail: e.passedTrail, Refused: e.refused}
 			if e.why.Signal != "" {
 				why := e.why
 				one.Reason = &why
+			}
+			if e.trail.Signal != "" {
+				trail := e.trail
+				one.Trail = &trail
 			}
 			out = append(out, one)
 		}

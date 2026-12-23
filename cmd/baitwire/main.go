@@ -35,7 +35,8 @@ const usage = `usage:
                  [--plan FILE --secret-file FILE --alert-log PATH [--ttl DURATION] [--keep-levels]
                   [--secret-period DURATION] [--previous-secret FILE]
                   [--webhook URL|@FILE [--webhook-format FORMAT] [--webhook-level LEVEL] [--webhook-digest DURATION]]
-                  [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
+                  [--policy observe|block [--block-from confirmed|trail|suspect | --block-suspects]]
+                  [--detect-masked] [--sensor]
                   [--allow CIDRS] [--allow-file FILE] [--ipv6-prefix BITS]
                   [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
   baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict | --allow-unjudged]
@@ -243,7 +244,7 @@ func serve(args []string) error {
 	listenAddr := fs.String("listen", defaultListen, "address to listen on: the default is reached from this machine alone, :8080 from every interface")
 	upstream := fs.String("upstream", "", "URL of the application to protect")
 	accessLog := fs.String("access-log", "-", "access log path, or - for stdout")
-	logQueryValues := fs.Bool("log-query-values", false, "the access log keeps the values in a query string, tokens among them; without it, it keeps the names and writes * for each value")
+	logQueryValues := fs.Bool("log-query-values", false, "the access log keeps the values in a query string, tokens among them, and a fake secret in a path; without it, it keeps the names and writes * for each value")
 	planFile := fs.String("plan", "", "trap plan; without it every request is simply forwarded")
 	secretFile := fs.String("secret-file", "", "deployment secret, at least 32 bytes, mode 0600, or 0640 for a group that runs baitwire (with --plan)")
 	secretPeriod := fs.Duration("secret-period", guard.DefaultSecretPeriod, "how long a client is handed the same fake secrets, at least 168h, a week: one confirms its client in that period and the next, and is only logged after that; 0 for fake secrets that never change (with --plan)")
@@ -259,7 +260,8 @@ func serve(args []string) error {
 	tlsCert := fs.String("tls-cert", "", "certificate file, to serve HTTPS (with --tls-key)")
 	tlsKey := fs.String("tls-key", "", "private key file (with --tls-cert)")
 	policy := fs.String("policy", "observe", "what a confirmed client gets: observe (the app, as before) or block (the app's not-found answer; traps still answer) (with --plan)")
-	blockSuspects := fs.Bool("block-suspects", false, "with --policy block, also block a client that read a trap but has not used a secret yet; crawlers that ignore robots.txt and scanners are blocked too")
+	blockFrom := fs.String("block-from", "", "block a client from here on: confirmed (it sent back a fake secret it was given: what --policy block does alone), trail (also once it read a trap and went on to the export endpoint, or to a second trap of another kind that holds secrets) or suspect (also from its first trap read; crawlers that ignore robots.txt and scanners are blocked too). It turns --policy block on (with --plan)")
+	blockSuspects := fs.Bool("block-suspects", false, "with --policy block, the same as --block-from suspect")
 	detectMasked := fs.Bool("detect-masked", false, "also confirm a client that read a trap and sends back a fake secret of its own with the middle hidden, as abcdef...wxyz: what an agent sends whose tools mask secrets before its model sees them (with --plan)")
 	allow := fs.String("allow", "", "comma-separated addresses or CIDR ranges that go straight to the app, such as your own scanners (with --plan)")
 	allowFrom := fs.String("allow-file", "", "a file of more such clients, a line each with a note, which baitwire allow adds to: read at start, when serve is sent SIGHUP and when baitwire allow asks (with --plan)")
@@ -299,8 +301,22 @@ func serve(args []string) error {
 	if *policy != "observe" && *policy != "block" {
 		return fmt.Errorf("--policy is observe or block, got %q", *policy)
 	}
-	if *sensor && (*policy == "block" || *blockSuspects) {
-		return errors.New("--sensor means only the trap paths come through serve, and a client's other requests go straight to the app: there is nothing here to block. Leave --policy block and --block-suspects out, or put serve in front of every request")
+	switch *blockFrom {
+	case "", "confirmed", "trail", "suspect":
+	default:
+		return fmt.Errorf("--block-from is confirmed, trail or suspect, got %q", *blockFrom)
+	}
+	if *sensor && (*policy == "block" || *blockSuspects || *blockFrom != "") {
+		return errors.New("--sensor means only the trap paths come through serve, and a client's other requests go straight to the app: there is nothing here to block. Leave --policy block, --block-from and --block-suspects out, or put serve in front of every request")
+	}
+	if *blockFrom != "" {
+		if *policy != "block" && given(fs, "policy") {
+			return fmt.Errorf("--policy %s blocks nobody, and --block-from says from where on to block: give one of them", *policy)
+		}
+		if *blockSuspects && *blockFrom != "suspect" {
+			return fmt.Errorf("--block-suspects is --block-from suspect, and --block-from is %s: give one of them", *blockFrom)
+		}
+		*policy, *blockSuspects = "block", *blockFrom == "suspect"
 	}
 	if *blockSuspects && *policy != "block" {
 		return errors.New("--block-suspects needs --policy block")
@@ -319,7 +335,7 @@ func serve(args []string) error {
 		var orphans []string
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-suspects", "detect-masked", "allow", "allow-file", "ipv6-prefix", "admin", "public-url", "sensor":
+			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-from", "block-suspects", "detect-masked", "allow", "allow-file", "ipv6-prefix", "admin", "public-url", "sensor":
 				orphans = append(orphans, "--"+f.Name)
 			}
 		})
@@ -447,18 +463,20 @@ func serve(args []string) error {
 			}
 		}
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: learn(u, as, plan),
-			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0 && !noProxy, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
+			Block: *policy == "block", BlockSuspects: *blockSuspects, BlockTrail: *blockFrom == "trail", SpareUnlisted: len(trusted) == 0 && !noProxy, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, Version: version()})
 		h = g
 		serving = fmt.Sprintf("%d traps, policy %s", len(plan.Decoys), *policy)
 		if *sensor {
 			serving = fmt.Sprintf("%d traps, sensor mode: only the trap paths are expected here, so a fake secret sent to the app is not seen", len(plan.Decoys))
-			if routed = trapPaths(plan); len(routed) == 0 {
+			if routed = samplePaths(plan); len(routed) == 0 {
 				return fmt.Errorf("%s has no trap: an edge would send a sensor nothing", *planFile)
 			}
 		}
 		if *blockSuspects {
 			serving += ", suspects too"
+		} else if *blockFrom == "trail" {
+			serving += ", from the trail on"
 		}
 		if *keepLevels {
 			unknown, newer, err := recall(g, *alertLog, time.Now().Add(-*ttl))
@@ -466,7 +484,11 @@ func serve(args []string) error {
 				return fmt.Errorf("--keep-levels: %w", err)
 			}
 			suspect, confirmed := g.Recalled()
-			serving += fmt.Sprintf(", %d confirmed and %d suspect from the alert log", confirmed, suspect)
+			serving += fmt.Sprintf(", %d confirmed and %d suspect", confirmed, suspect)
+			if n := g.OnTrail(); n > 0 {
+				serving += fmt.Sprintf(" (%d of them on the trail)", n)
+			}
+			serving += " from the alert log"
 			if unknown > 0 { // a block that would hold nobody must not pass for one
 				serving += fmt.Sprintf(" (%s of it left out: with --ipv6-prefix %d no client is named so)", count(unknown, "line"), *ipv6Prefix)
 			}

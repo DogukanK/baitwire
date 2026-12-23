@@ -33,6 +33,7 @@ type Kind string
 
 const (
 	Hex      Kind = "hex"        // 32 lower-case hex characters
+	UUID     Kind = "uuid"       // a random UUID, version 4, in lower case
 	AWSKeyID Kind = "aws_key_id" // AKIA plus 16 characters of A-Z2-7
 	// 32 bytes as padded standard base64, 44 characters: the shape of a key
 	// such as Laravel's APP_KEY after "base64:". The bytes are the key.
@@ -163,7 +164,7 @@ var shapes = slices.Sorted(maps.Keys(shaped))
 
 // sizes are in bytes. The AWS shape leaves room for 10 bytes in all, so a
 // forged key id passes by chance once in 2^40 tries; a hex canary once in
-// 2^80, one of 20 letters and digits once in 2^72, the shaped ones once in
+// 2^80, a UUID, which has six bits of its own, once in 2^74, one of 20 letters and digits once in 2^72, the shaped ones once in
 // 2^72 or more, but Hugging Face's once in 2^48, and a base64 key, which must
 // be 32 bytes, once in 2^208.
 func sizes(k Kind) (nonce, tag int) {
@@ -174,7 +175,7 @@ func sizes(k Kind) (nonce, tag int) {
 		return 6, 26
 	case AWSSecret:
 		return 6, 24
-	case Hex:
+	case Hex, UUID:
 		return 6, 10
 	case Hex64, URLSafe43:
 		return 6, 26
@@ -197,13 +198,43 @@ func (m *Minter) mac(parts ...string) []byte {
 
 func (m *Minter) tag(k Kind, nonce []byte) []byte {
 	_, n := sizes(k)
-	return m.mac("tag", string(k), string(nonce))[:n]
+	t := m.mac("tag", string(k), string(nonce))[:n]
+	if k == UUID {
+		versioned(t)
+	}
+	return t
+}
+
+// versioned sets the bits of a UUID's tag, which starts at its seventh
+// byte, that say it is a random one: version 4, and the variant.
+func versioned(tag []byte) {
+	tag[0] = tag[0]&0x0f | 0x40
+	tag[2] = tag[2]&0x3f | 0x80
+}
+
+// dashes are where a UUID has them.
+var dashes = [...]int{8, 13, 18, 23}
+
+const uuidLen = 36
+
+// isUUID reports whether b, of uuidLen bytes, is written as a UUID.
+func isUUID(b []byte) bool {
+	for i, c := range b {
+		if i == dashes[0] || i == dashes[1] || i == dashes[2] || i == dashes[3] {
+			if c != '-' {
+				return false
+			}
+		} else if !isHex[c] {
+			return false
+		}
+	}
+	return true
 }
 
 // tagPrefix is the start of every tag's MAC input for a kind, written once.
 var tagPrefix = func() map[Kind][]byte {
 	out := map[Kind][]byte{}
-	for _, k := range slices.Concat(Generic, []Kind{AWSKeyID, Base64Key, AWSSecret}, shapes) {
+	for _, k := range slices.Concat(Generic, []Kind{UUID, AWSKeyID, Base64Key, AWSSecret}, shapes) {
 		var b []byte
 		for _, p := range []string{"tag", string(k)} {
 			b = binary.BigEndian.AppendUint64(b, uint64(len(p)))
@@ -237,6 +268,9 @@ func (m *Minter) MintIn(period string, kind Kind, client, decoy, name string) (v
 		switch kind {
 		case Hex, Hex64:
 			return hex.EncodeToString(raw), id
+		case UUID:
+			h := hex.EncodeToString(raw)
+			return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], id
 		case URLSafe43:
 			return base64.RawURLEncoding.EncodeToString(raw), id
 		case Alnum20, Alnum24, Alnum32, Alnum40, Alnum48:
@@ -270,7 +304,7 @@ func (m *Minter) MintIn(period string, kind Kind, client, decoy, name string) (v
 // tells a canary by its ends alone can count on no more.
 func Ends(k Kind) (start, end, bits int) {
 	switch k {
-	case Hex, Hex64:
+	case Hex, Hex64, UUID: // a dash carries none, but eight characters come before the first
 		return 0, 0, 4
 	case URLSafe43, Alnum20, Alnum24, Alnum32, Alnum40, Alnum48:
 		return 0, 0, 5
@@ -343,6 +377,22 @@ func (s *macState) verify(k Kind, token []byte) (Hit, bool) {
 			return Hit{}, false
 		}
 		size, err = hex.Decode(s.raw[:], token)
+	case UUID:
+		if len(token) != uuidLen {
+			return Hit{}, false
+		}
+		var plain [32]byte
+		n := 0
+		for _, c := range token {
+			if c != '-' {
+				plain[n%len(plain)] = c
+				n++
+			}
+		}
+		if n != len(plain) {
+			return Hit{}, false
+		}
+		size, err = hex.Decode(s.raw[:], plain[:])
 	default: // letters and digits, or the canary in a shaped key
 		size, err = base64.RawURLEncoding.Decode(s.raw[:], token)
 	}
@@ -351,11 +401,15 @@ func (s *macState) verify(k Kind, token []byte) (Hit, bool) {
 	}
 	s.h.Write(tagPrefix[k])
 	s.write(s.raw[:n])
-	if !hmac.Equal(s.raw[n:size], s.h.Sum(s.sum[:0])[:t]) {
+	want := s.h.Sum(s.sum[:0])[:t]
+	if k == UUID {
+		versioned(want)
+	}
+	if !hmac.Equal(s.raw[n:size], want) {
 		return Hit{}, false
 	}
 	value := string(token)
-	if k == Hex || k == Hex64 {
+	if k == Hex || k == Hex64 || k == UUID {
 		value = strings.ToLower(value)
 	}
 	return Hit{k, hex.EncodeToString(s.raw[:n]), value}, true
@@ -364,7 +418,8 @@ func (s *macState) verify(k Kind, token []byte) (Hit, bool) {
 // Find returns every canary of this deployment in data, each once. A canary
 // is only looked for as a whole token: a maximal run of its alphabet with
 // exactly its length, or for hex up to four of them end to end, the way a
-// 128-character key such as Rails' secret_key_base is served. Longer
+// 128-character key such as Rails' secret_key_base is served, or a UUID's
+// five with a dash between them. Longer
 // identifiers are skipped unverified, except that "/" is in the base64
 // alphabet: a base64 canary may also start right after a slash, and one
 // without padding end right before one, as in a URL path. A shaped key is
@@ -408,6 +463,8 @@ func (m *Minter) Find(data []byte) []Hit {
 			}
 		} else if n == 34 && data[s] == 'A' && data[s+1] == 'C' { // a Twilio account's id
 			add(Hex, data[s+2:e])
+		} else if u := s + uuidLen; n == 8 && u <= len(data) && isUUID(data[s:u]) && (u == len(data) || !isHex[data[u]]) {
+			add(UUID, data[s:u])
 		}
 	})
 	runs(data, isUpperAlnum, func(s, e int) {

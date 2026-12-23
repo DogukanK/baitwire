@@ -169,6 +169,9 @@ func edgeCmd(args []string, stdout io.Writer) error {
 		// all. Nor is one with a percent sign: the plan has the path as it is
 		// sent, and nginx and Caddy match it decoded.
 		for _, p := range paths {
+			if folder, ok := folderOf(p); ok {
+				p = folder
+			}
 			if i := special(p); i >= 0 {
 				return fmt.Errorf("the trap path %q has a character that a %s configuration does not take as a plain part of a path (%q): take the trap out of the plan, or write its route by hand", p, *kind, p[i])
 			}
@@ -236,14 +239,37 @@ func cmdWord(s string) string {
 
 // trapPaths are the paths serve answers itself with this plan, in order:
 // each trap's, without the query some are for, and robots.txt where the
-// plan adds to it.
+// plan adds to it. Of a trap with a value of the client's in its path it is
+// the folder that value stands in, and all below it, as /api/tenants/*:
+// not every edge takes a pattern in a path, and what serve has no trap for
+// it passes on to the app.
 func trapPaths(plan *guard.Plan) []string {
+	return pathsOf(plan, func(d guard.Decoy) string {
+		if folder, _, valued := strings.Cut(d.Path, "{"); valued {
+			return folder + "*"
+		}
+		return d.Path
+	})
+}
+
+// samplePaths are trapPaths as a client asks for them.
+func samplePaths(plan *guard.Plan) []string {
+	return pathsOf(plan, func(d guard.Decoy) string { return d.Sample() })
+}
+
+// folderOf is the folder that a path of trapPaths names with all below it,
+// with the slash at its end; ok is false for a path that is one.
+func folderOf(p string) (folder string, ok bool) {
+	return strings.TrimSuffix(p, "*"), strings.HasSuffix(p, "/*")
+}
+
+func pathsOf(plan *guard.Plan, path func(guard.Decoy) string) []string {
 	var paths []string
 	if len(plan.RobotsDisallow) > 0 {
 		paths = append(paths, "/robots.txt")
 	}
 	for _, d := range plan.Decoys {
-		p, _, _ := strings.Cut(d.Path, "?")
+		p, _, _ := strings.Cut(path(d), "?")
 		paths = append(paths, p)
 	}
 	slices.Sort(paths)
@@ -284,15 +310,21 @@ func nginxEdge(w io.Writer, made, to, app string, paths []string) {
 	// location that is proxied with a redirect of its own, where the app
 	// would say it has no such thing: that path goes to serve too, which
 	// passes on to the app what is no trap.
+	// It does so for a folder, too.
 	routed := slices.Clone(paths)
 	for _, p := range paths {
+		p, _ = folderOf(p)
 		if bare := strings.TrimSuffix(p, "/"); bare != p && bare != "" && !slices.Contains(routed, bare) {
 			routed = append(routed, bare)
 		}
 	}
 	slices.Sort(routed)
 	for _, p := range routed {
-		fmt.Fprintf(w, "location = %s {\n", p)
+		match := "= " + p
+		if folder, ok := folderOf(p); ok { // before the patterns of the site's own, as an exact one is
+			match = "^~ " + folder
+		}
+		fmt.Fprintf(w, "location %s {\n", match)
 		fmt.Fprintf(w, "    proxy_pass http://%s;\n", to)
 		fmt.Fprintln(w, "    proxy_http_version 1.1;")
 		fmt.Fprintln(w, "    proxy_set_header Host $host;")
@@ -351,7 +383,11 @@ func caddyEdge(w io.Writer, made, to, app string, paths []string) {
 	// the site's to answer, as it is behind nginx.
 	alts := make([]string, len(paths))
 	for i, p := range paths {
-		alts[i] = regexp.QuoteMeta(p) // a path has no quote, backtick or brace: edge refused those
+		folder, ok := folderOf(p)
+		alts[i] = regexp.QuoteMeta(folder) // a path has no quote, backtick or brace: edge refused those
+		if ok {
+			alts[i] += "[^?]*"
+		}
 	}
 	fmt.Fprintln(w, "@baitwire expression `{http.request.orig_uri}.matches(r\"^(?:"+strings.Join(alts, "|")+")(?:[?].*)?$\")`")
 	fmt.Fprintln(w, "handle @baitwire {")
@@ -465,9 +501,25 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
 		"",
 		"Tried in workerd on one machine, and not on Cloudflare: the deploy guide",
 		"says what to check there before you rely on it.")
-	list, _ := json.MarshalIndent(paths, "", "  ")
+	var exact, below []string
+	for _, p := range paths {
+		if folder, ok := folderOf(p); ok {
+			below = append(below, folder)
+		} else {
+			exact = append(exact, p)
+		}
+	}
+	list, _ := json.MarshalIndent(exact, "", "  ")
 	fmt.Fprintf(w, "const BAITWIRE = %q;\n", to)
 	fmt.Fprintf(w, "const TRAPS = new Set(%s);\n", list)
+	routes := "TRAPS.has(url.pathname)"
+	if below != nil {
+		folders, _ := json.Marshal(below)
+		fmt.Fprintln(w, "// And everything below these: a trap there has a value of the client's own in")
+		fmt.Fprintln(w, "// its path. baitwire passes what is no trap on to your origin.")
+		fmt.Fprintf(w, "const FOLDERS = %s;\n", folders)
+		routes = "(" + routes + " || FOLDERS.some((folder) => url.pathname.startsWith(folder)))"
+	}
 	fmt.Fprintln(w, "// What Cloudflare, or a tunnel, answers when it found no baitwire to connect")
 	fmt.Fprintln(w, "// to. Not 504 or 524: those say baitwire was reached and took long, as a")
 	fmt.Fprintln(w, "// held trap may, and that request is not your origin's.")
@@ -476,7 +528,7 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
 	fmt.Fprint(w, `export default {
   async fetch(request) {
     const url = new URL(request.url);
-    if (!TRAPS.has(url.pathname)) {
+    if (!`+routes+`) {
       return fetch(request); // to your origin, as before
     }
     // The same request, to baitwire: its method, headers and body.
@@ -550,6 +602,16 @@ func notRouted(p string) string {
 	return ""
 }
 
+// kubePath is a path of trapPaths as a route's match has it, and the kind of
+// match: a folder is a prefix, in the API's own word for it, which both
+// match by whole parts.
+func kubePath(p, prefix string) (at, kind string) {
+	if folder, ok := folderOf(p); ok {
+		return strings.TrimSuffix(folder, "/"), prefix
+	}
+	return p, "Exact"
+}
+
 // Traefik orders the rules of Ingresses by their length, where the Ingress
 // API has an exact path come before a prefix: its rule for the prefix /
 // under a host is longer than its rule for the exact path /.env. This
@@ -612,8 +674,9 @@ func ingressEdge(w io.Writer, made, service string, port int, host, class, tls s
 	fmt.Fprintln(w, "      http:")
 	fmt.Fprintln(w, "        paths:")
 	for _, p := range paths {
-		fmt.Fprintf(w, "          - path: %s\n", yamlString(p))
-		fmt.Fprintln(w, "            pathType: Exact")
+		at, kind := kubePath(p, "Prefix")
+		fmt.Fprintf(w, "          - path: %s\n", yamlString(at))
+		fmt.Fprintf(w, "            pathType: %s\n", kind)
 		fmt.Fprintln(w, "            backend:")
 		fmt.Fprintln(w, "              service:")
 		fmt.Fprintf(w, "                name: %s\n", yamlString(service))
@@ -656,8 +719,9 @@ func httpRouteEdge(w io.Writer, made, service string, port int, host, namespace,
 		fmt.Fprintln(w, "    - matches:")
 		for _, p := range paths[:n] {
 			fmt.Fprintln(w, "        - path:")
-			fmt.Fprintln(w, "            type: Exact")
-			fmt.Fprintf(w, "            value: %s\n", yamlString(p))
+			at, kind := kubePath(p, "PathPrefix")
+			fmt.Fprintf(w, "            type: %s\n", kind)
+			fmt.Fprintf(w, "            value: %s\n", yamlString(at))
 		}
 		fmt.Fprintln(w, "      backendRefs:")
 		fmt.Fprintf(w, "        - name: %s\n", yamlString(service))

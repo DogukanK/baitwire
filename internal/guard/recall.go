@@ -24,6 +24,10 @@ import (
 // that names a client this guard does not know as one, as an IPv6 prefix
 // wider than IPv6Prefix: no request would ever match it.
 //
+// The trap reads among the lines are followed as they were when they were
+// written, so that a client is on the trail again, or as near to it as it
+// was: see Trail.
+//
 // A line of a proxy nobody named (UnlistedProxy) also has that one peer
 // spared again, as it was.
 //
@@ -57,8 +61,19 @@ func (g *Guard) Recall(line []byte) (known bool) {
 		g.state.forget(client, e.TS)
 		g.unlisted.forget(client, g.IPv6Prefix)
 	case !e.NoRenew:
-		taken := g.state.recall(client, levelOf(e.Level), e.TS, Reason{Alert: shortOf(e.ID), TS: e.TS.UTC(), Signal: signalOf(e.Signal), Decoy: g.decoyID(e.Decoy)},
-			levelOf(e.Level) > levelOf(e.From))
+		d := g.decoyOf(e.Decoy)
+		why := Reason{Alert: shortOf(e.ID), TS: e.TS.UTC(), Signal: signalOf(e.Signal)}
+		if d != nil {
+			why.Decoy = d.ID
+		}
+		taken := g.state.recall(client, levelOf(e.Level), e.TS, why, levelOf(e.Level) > levelOf(e.From))
+		switch {
+		case !taken:
+		case e.Signal == SignalTrail:
+			g.state.onTrail(client, why)
+		case e.Signal == "trap_hit" && d != nil:
+			g.state.follow(client, d, why)
+		}
 		// A peer that was spared stays so: its client is above normal now, so
 		// the header it sends next would come too late to spare it.
 		if a, err := netip.ParseAddr(e.Proxy); taken && err == nil && proxy.Near(a) && keyOf(e.Proxy, g.IPv6Prefix) == client {
@@ -97,15 +112,15 @@ func isClient(s string, bits int) bool {
 // serve did not write it, and the table may hold a million clients: what
 // it keeps of a line is a string of this program's own, or a short copy.
 
-// decoyID is the plan's own copy of a trap's id, or "" for one the plan
-// does not have.
-func (g *Guard) decoyID(id string) string {
+// decoyOf is the plan's trap of that id, or nil for one the plan does not
+// have.
+func (g *Guard) decoyOf(id string) *Decoy {
 	for i := range g.Plan.Decoys {
 		if g.Plan.Decoys[i].ID == id {
-			return g.Plan.Decoys[i].ID
+			return &g.Plan.Decoys[i]
 		}
 	}
-	return ""
+	return nil
 }
 
 // signalOf is this program's own copy of a signal's name, or "other" for

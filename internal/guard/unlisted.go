@@ -145,7 +145,7 @@ func (g *Guard) spared(peer netip.Addr) bool {
 	return g.SpareUnlisted && g.unlisted.early(peer, g.Now(), g.TTL)
 }
 
-// covered says whether the policy blocks a client at that level.
-func (g *Guard) covered(level Level) bool {
-	return g.Block && (level == Confirmed || g.BlockSuspects && level == Suspect)
+// covered says whether the policy blocks a client that stands there.
+func (g *Guard) covered(s standing) bool {
+	return g.Block && (s.level == Confirmed || s.level == Suspect && (g.BlockSuspects || g.BlockTrail && s.trail))
 }

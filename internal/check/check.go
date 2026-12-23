@@ -5,6 +5,7 @@ package check
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -83,7 +84,7 @@ func ask(ctx context.Context, c *http.Client, base *url.URL, method, path, accep
 // happens in ParsePlan.
 func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client) ([]Finding, error) {
 	var out []Finding
-	probe := func(gate, what, method, p string) error {
+	probe := func(gate, what, method, name, p string) error { // name is p as the plan writes it
 		p, query, _ := strings.Cut(p, "?") // a trap for one query: its sibling is asked the same query
 		dir, slash := path.Dir(strings.TrimSuffix(p, "/")), ""
 		if strings.HasSuffix(p, "/") {
@@ -130,24 +131,25 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 			if method != http.MethodGet {
 				what = method + " to " + what
 			}
-			out = append(out, Finding{gate, fmt.Sprintf("%s %s: the app answers it itself (%d, %d bytes), not as it answers paths that do not exist", what, p+query, a.status, len(a.body))})
+			out = append(out, Finding{gate, fmt.Sprintf("%s %s: the app answers it itself (%d, %d bytes), not as it answers paths that do not exist", what, name, a.status, len(a.body))})
 		}
 		return nil
 	}
 	for _, d := range p.Decoys {
-		if err := probe("G2", "trap", http.MethodGet, d.Path); err != nil {
+		at := d.Sample()
+		if err := probe("G2", "trap", http.MethodGet, d.Path, at); err != nil {
 			return nil, err
 		}
 		// serve answers a POST on a locked endpoint too, where Express, Fastify,
 		// gin and Rails answer GET on a POST-only route with their plain 404.
 		if d.Requires != "" && !named(out, "G2", d.Path) {
-			if err := probe("G2", "trap", http.MethodPost, d.Path); err != nil {
+			if err := probe("G2", "trap", http.MethodPost, d.Path, at); err != nil {
 				return nil, err
 			}
 		}
 	}
 	for _, r := range p.RobotsDisallow {
-		if err := probe("G3", "robots entry", http.MethodGet, r); err != nil {
+		if err := probe("G3", "robots entry", http.MethodGet, r, r); err != nil {
 			return nil, err
 		}
 	}
@@ -162,12 +164,13 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 // as an app behind a login does, and it may answer a real one the same.
 func Hidden(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client) ([]string, error) {
 	var paths, out []string
+	asked := map[string]string{} // the path to ask for in place of one with a {name} in it
 	for _, d := range p.Decoys {
-		paths = append(paths, d.Path)
+		paths, asked[d.Path] = append(paths, d.Path), d.Sample()
 	}
 	beside := map[string]int{}
 	for _, full := range append(paths, p.RobotsDisallow...) {
-		bare, _, _ := strings.Cut(full, "?")
+		bare, _, _ := strings.Cut(cmp.Or(asked[full], full), "?")
 		dir := path.Dir(strings.TrimSuffix(bare, "/"))
 		if beside[dir] == 0 {
 			a, err := get(ctx, c, upstream, path.Join(dir, strings.Repeat("w", 24)))

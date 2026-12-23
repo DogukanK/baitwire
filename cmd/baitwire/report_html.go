@@ -434,6 +434,8 @@ func leading(in *incident) text {
 		return text{code(in.client), say(" was confirmed: it sent back a fake secret that was made for it alone.")}
 	case foreign:
 		return text{code(in.client), say(" sent a fake secret that another client was given.")}
+	case !in.trail.IsZero():
+		return text{code(in.client), say(" read " + count(len(traps), "trap") + ", went on from one to the next, and sent no fake secret back.")}
 	case stale:
 		return text{code(in.client), say(" sent back a fake secret that has expired: it was made for this address long ago.")}
 	case len(traps) > 0:
@@ -518,6 +520,13 @@ func (m *moment) words(issued handed) {
 	case "trap_hit":
 		m.Class = "bait"
 		m.What = text{say("Read the trap "), code(e.Path)}
+	case guard.SignalTrail:
+		m.Class = "level"
+		m.What = text{say("Went on from a trap to a second one, "), code(e.Path)}
+		if e.Rests() == guard.EvidenceTrail {
+			m.What = text{say("Went on from a trap to the locked one, "), code(e.Path)}
+		}
+		m.Note = "On the trail. " + guard.Why(e.Rests())
 	case "trap_unlocked":
 		m.What = text{say("Opened the locked trap "), code(e.Path), say(" with its fake token")}
 	case "secret_reuse", "masked_secret":
@@ -635,7 +644,7 @@ func shownAnswers(p *phase, day time.Time) *answersShown {
 	return a
 }
 
-// blocking says what --policy block and --block-suspects kept from the app
+// blocking says what --policy block and --block-from kept from the app
 // or would have, of one client: from serve's marks on the requests, or,
 // where the logs are from before those, from the times of its alerts, and
 // then by says so.
@@ -654,8 +663,11 @@ func (r *report) blocking(in *incident) (out []string, by string) {
 	if passed[1] > 0 {
 		out = append(out, fmt.Sprintf("--policy block would have refused %s, sent once it was confirmed.", count(passed[1], "request")))
 	}
+	if n := in.passedTrail; n > 0 {
+		out = append(out, fmt.Sprintf("--block-from trail would have refused %s, sent once it had gone on from one trap to the next.", count(n, "request")))
+	}
 	if passed[0] > 0 {
-		out = append(out, fmt.Sprintf("--block-suspects would have refused %s, sent while it was a suspect, and would do so to whoever shares its address.", count(passed[0], "request")))
+		out = append(out, fmt.Sprintf("--block-from suspect would have refused %s, sent while it was a suspect, and would do so to whoever shares its address.", count(passed[0], "request")))
 	}
 	return out, by
 }

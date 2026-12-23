@@ -93,18 +93,20 @@ func FormatOf(addr string) string {
 // send by the hundred, cannot crowd it out or use up a chat service's rate
 // limit before it.
 type webhook struct {
-	url     string
-	format  string
-	blocks  bool    // the proxy blocks a confirmed client: a message says what becomes of it
-	mail    *mailer // for FormatEmail
-	queue   chan []byte
-	urgent  chan []byte // lines that raise a client to confirmed
-	client  *http.Client
-	dropped atomic.Int64
-	pace    time.Duration // least time between two lines that are not urgent; zero for none
-	retry   time.Duration // wait before a line is tried again, if the endpoint does not say
-	mu      sync.Mutex
-	told    map[string]time.Time // when each client's signal last made a chat message
+	url    string
+	format string
+	blocks bool // the proxy blocks a confirmed client: a message says what becomes of it
+	// blocksTrail says that it blocks a client on the trail too
+	blocksTrail bool
+	mail        *mailer // for FormatEmail
+	queue       chan []byte
+	urgent      chan []byte // lines that raise a client to confirmed
+	client      *http.Client
+	dropped     atomic.Int64
+	pace        time.Duration // least time between two lines that are not urgent; zero for none
+	retry       time.Duration // wait before a line is tried again, if the endpoint does not say
+	mu          sync.Mutex
+	told        map[string]time.Time // when each client's signal last made a chat message
 
 	// What Health and the metrics tell of the deliveries.
 	delivered, failed atomic.Int64
@@ -736,6 +738,7 @@ func (w *webhook) note(line []byte) note {
 		"foreign_secret": "sent back a fake secret given to another client",
 		"stale_secret":   "sent back a fake secret its address was given long ago, which has expired",
 		"trap_unlocked":  "opened the locked endpoint with its fake secret",
+		SignalTrail:      "went on from a trap it had read to another",
 		"released":       "was released by the operator",
 	}[e.Signal]
 	if what == "" {
@@ -765,6 +768,8 @@ func (w *webhook) note(line []byte) note {
 			n.say(".%s", why)
 			if e.NotBlocked != "" {
 				n.say(" %s", WhyNotBlocked(e.NotBlocked))
+			} else if e.Signal == SignalTrail && w.blocksTrail {
+				n.say(" It is blocked from now on.")
 			}
 		}
 		return n
