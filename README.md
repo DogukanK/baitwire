@@ -192,6 +192,7 @@ of these:
 | Java, Kotlin | Spring Boot |
 | Ruby | Rails |
 | C# | ASP.NET Core |
+| Next.js, Nuxt, Remix | the common traps, with `--stack generic`. No profile of their own yet |
 | anything else | the traps every stack has, with `--stack generic` |
 
 Every profile behind this table has been run against a real app of its

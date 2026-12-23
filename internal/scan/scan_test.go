@@ -273,8 +273,8 @@ func TestAWalkPastTheLimitIsPartial(t *testing.T) {
 	if p := inspect(t, "node-app"); p.Partial {
 		t.Fatal("a small project is read whole")
 	}
-	defer func(n int) { maxFiles = n }(maxFiles)
-	maxFiles = 2
+	defer func(n int) { MaxFiles = n }(MaxFiles)
+	MaxFiles = 1
 	if p := inspect(t, "node-app"); !p.Partial {
 		t.Fatal("the walk stopped at the limit without saying so")
 	}

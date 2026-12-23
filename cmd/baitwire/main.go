@@ -37,10 +37,11 @@ const usage = `usage:
                   [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
                   [--allow CIDRS] [--allow-file FILE] [--ipv6-prefix BITS]
                   [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
-  baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict]
+  baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict | --allow-unjudged]
   baitwire scan --dir PROJECT [--plan-out FILE] [--secret-out FILE] [--stack PROFILE] [--add FILE]... [--public-url URL]
-                [--against PLAN]
-  baitwire init
+                [--endpoint PATH] [--allow-partial] [--against PLAN]
+  baitwire init [--dir PROJECT | --no-source] [--stack PROFILE] [--public-url URL] [--upstream URL] [--endpoint PATH]
+                [--behind-proxy no|nginx|caddy|other] [--yes]
   baitwire report [--alert-log PATH] [--access-log PATH] [--plan FILE] [--ipv6-prefix BITS] [--allow-file FILE]
                   [--client ADDR [--export md|json [--show-address]]]
                   [--html FILE [--redact [--show-address]]]
@@ -59,8 +60,9 @@ const usage = `usage:
 // errFindings means a check ran and found something; the findings are already printed.
 var errFindings = errors.New("the plan did not pass")
 
-// errUnjudged means check --strict found nothing, and could not see every
-// trap's path either; the note that names them is already printed.
+// errUnjudged means check found nothing, and could not see any trap's path
+// either, or with --strict not every one; the note that names them is
+// already printed.
 var errUnjudged = errors.New("some traps could not be judged")
 
 // errNoCommand means baitwire was run with nothing after its name.
@@ -755,12 +757,16 @@ func checkCmd(args []string, stdout io.Writer) error {
 	served := fs.String("served", "", "URL of a running baitwire serving this plan; adds the fingerprint test")
 	publicURL := fs.String("public-url", "", "URL clients reach the app at, if its host is not the upstream's, as serve's --public-url: the app is asked with that Host and scheme")
 	strict := fs.Bool("strict", false, "end with status 3 when some traps could not be judged, as behind a login, where without it only a note says so: for a script that must not go on then")
+	unjudged := fs.Bool("allow-unjudged", false, "end with status 0 also when none of the traps could be judged, once you have compared their paths with your routes yourself")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
 	u, err := upstreamURL(*upstream)
 	if err != nil {
 		return err
+	}
+	if *strict && *unjudged {
+		return errors.New("--strict and --allow-unjudged ask for opposite things: give one of them")
 	}
 	if *planFile == "" {
 		return errors.New("--plan is required: the plan that scan wrote, baitwire-plan.json unless you named another")
@@ -835,9 +841,13 @@ func checkCmd(args []string, stdout io.Writer) error {
 		if n < all {
 			fmt.Fprintf(stdout, "could not judge: %d of the %d paths, named in the note above; nothing was found on the others (%s)\n", n, all, checked)
 		} else {
-			fmt.Fprintf(stdout, "could not judge: any of the %d paths, named in the note above (%s)\n", all, checked)
+			why := ""
+			if !*unjudged {
+				why = ". So nothing was checked, and the status is 3; --allow-unjudged ends with 0 once you have compared them yourself"
+			}
+			fmt.Fprintf(stdout, "could not judge: any of the %d paths, named in the note above (%s)%s\n", all, checked, why)
 		}
-		if *strict {
+		if *strict || n >= all && !*unjudged {
 			return errUnjudged
 		}
 		return nil

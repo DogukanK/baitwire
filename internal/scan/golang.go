@@ -55,20 +55,29 @@ func (in *inspection) goModule() {
 }
 
 func (in *inspection) goSource(path, text string) {
-	for _, m := range reGoEnv.FindAllStringSubmatch(text, -1) {
-		in.fromSource = append(in.fromSource, m[1]+m[2])
-	}
-	for _, m := range reGoDefault.FindAllStringSubmatch(text, -1) {
-		in.settings = append(in.settings, Var{m[1] + m[4] + m[5], m[2] + m[3] + m[6]})
-	}
-	for _, m := range reGoIfUnset.FindAllStringSubmatch(text, -1) {
-		if m[2] == m[4] && m[1] == m[5] {
-			in.settings = append(in.settings, Var{m[3], m[6]})
+	getenv, lookup, tag := has(text, "os.Getenv("), has(text, "os.LookupEnv("), has(text, "env:\"", "envconfig:\"")
+	if getenv || lookup || tag {
+		for _, m := range reGoEnv.FindAllStringSubmatch(text, -1) {
+			in.fromSource = append(in.fromSource, m[1]+m[2])
 		}
 	}
-	for _, m := range reGoIfEmpty.FindAllStringSubmatch(text, -1) {
-		if m[1] == m[3] && m[1] == m[4] {
-			in.settings = append(in.settings, Var{m[2], m[5]})
+	if tag || getenv && has(text, "cmp.Or(") {
+		for _, m := range reGoDefault.FindAllStringSubmatch(text, -1) {
+			in.settings = append(in.settings, Var{m[1] + m[4] + m[5], m[2] + m[3] + m[6]})
+		}
+	}
+	if lookup {
+		for _, m := range reGoIfUnset.FindAllStringSubmatch(text, -1) {
+			if m[2] == m[4] && m[1] == m[5] {
+				in.settings = append(in.settings, Var{m[3], m[6]})
+			}
+		}
+	}
+	if getenv {
+		for _, m := range reGoIfEmpty.FindAllStringSubmatch(text, -1) {
+			if m[1] == m[3] && m[1] == m[4] {
+				in.settings = append(in.settings, Var{m[2], m[5]})
+			}
 		}
 	}
 	for _, m := range reGoRoute.FindAllStringSubmatch(text, -1) {
@@ -81,7 +90,10 @@ func (in *inspection) goSource(path, text string) {
 	for _, m := range reGoGroup.FindAllStringSubmatch(text, -1) {
 		in.mount(m[1])
 	}
-	in.HasPprof = in.HasPprof || rePprof.MatchString(text)
+	in.HasPprof = in.HasPprof || has(text, "pprof", "middleware.Profiler(") && rePprof.MatchString(text)
+	if !has(text, "func main()") {
+		return
+	}
 	if serves := reGoServes.MatchString(text); reGoMain.MatchString(text) && (in.goMain.file == "" || !in.goMain.serves && serves) {
 		rel, _ := filepath.Rel(in.dir, path)
 		in.goMain = goMain{filepath.ToSlash(rel), serves}

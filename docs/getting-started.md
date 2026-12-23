@@ -46,16 +46,23 @@ what to do with it:
 
 1. **Your app.** Where its source is, which stack it is if `init` cannot
    tell, and the address your users type. It reads the source as `scan` does:
-   it runs no code and opens no `.env`.
+   it runs no code and opens no `.env`. If you have only the app's URL and not
+   its source, answer `url`: you get the traps that fit any app.
 2. **The trap plan.** It writes the plan and the secret, and shows each trap
    with what it passes for.
 3. **Check.** It asks your running app for every trap path, so that no trap
    sits on a page the app serves.
 4. **How it runs.** Alert only (`observe`, the default) or `block`; the
-   address to listen on; and whether `serve` runs with its admin listener,
+   address to listen on; whether nginx, Caddy or another proxy on this
+   machine passes requests to baitwire; and whether `serve` runs with its admin listener,
    which clears one client's level after a false alarm. That listener has no
    password: say yes on a machine that is yours alone, and no where other
    people have an account.
+
+   Say which proxy it is, if there is one: `init` then starts `serve` with
+   `--trusted-proxies` and the address it comes from, and shows the lines nginx or Caddy needs.
+   Without that every visitor looks like one client, and `block` could cut
+   them all off.
 5. **Watch a trap fire.** The one to say yes to. `init` starts a throwaway
    copy of the proxy on a loopback port and plays the attacker against it,
    so you see a trap fire before anything is deployed:
@@ -80,7 +87,17 @@ what to do with it:
 Then run `./baitwire-serve.sh`, and go on to [what happens
 then](#what-happens-then). `baitwire rehearse --upstream
 http://127.0.0.1:3000`, in the same folder, plays step 5 again later, for you
-or for someone you want to show. What each step asks, and how `init` behaves
+or for someone you want to show.
+
+Every question has a flag that answers it, and `--yes` takes the default for
+the rest, for a script:
+
+```sh
+baitwire init --dir ~/src/myapp --upstream http://127.0.0.1:3000 \
+  --public-url https://shop.example --behind-proxy nginx --yes
+```
+
+What each step asks, and how `init` behaves
 in a pipe or in CI, is in the [reference](reference/commands.md#init).
 
 ## By hand
@@ -138,7 +155,7 @@ http://127.0.0.1:3000` plays the attacker against a throwaway copy.
 
 **Stacks:** Express, NestJS, Fastify, Flask, FastAPI, Django, Laravel, Go,
 Spring Boot, Rails and ASP.NET Core are recognised from their dependency
-files; `--stack generic` fits anything else. [Supported stacks](stacks.md)
+files; `--stack generic` fits anything else, also Next.js, Nuxt and Remix. [Supported stacks](stacks.md)
 has what is read and served for each. You can
 [add traps of your own](traps.md#adding-your-own-traps) with `--add`.
 
