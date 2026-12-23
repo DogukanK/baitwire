@@ -1,5 +1,5 @@
 // Analytics for baitwire.kurnaz.dev, the landing page and the docs.
-// Same tools as kurnaz.dev. Page views plus three named clicks (getting started, source, copying a
+// Vercel Analytics and PostHog. Page views plus three named clicks (getting started, source, copying a
 // code block): no autocapture, no session recording, and the part of the URL after "#" is never sent.
 (function () {
   "use strict";
@@ -24,14 +24,6 @@
     window.si("beforeSend", strip);
     load("/_vercel/insights/script.js");
     load("/_vercel/speed-insights/script.js");
-  }
-
-  if (d.ga) {
-    window.dataLayer = window.dataLayer || [];
-    window.gtag = function () { window.dataLayer.push(arguments); };
-    window.gtag("js", new Date());
-    window.gtag("config", d.ga, { page_location: page, page_path: location.pathname });
-    load("https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(d.ga));
   }
 
   if (d.phKey && d.phHost) {
@@ -71,7 +63,6 @@
   var send = function (name) {
     var props = { page_path: location.pathname };
     if (window.va) window.va("event", { name: name, data: props });
-    if (window.gtag) window.gtag("event", name, props);
     if (window.posthog && window.posthog.capture) window.posthog.capture(name, props);
   };
   document.addEventListener("click", function (e) {

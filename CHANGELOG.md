@@ -172,7 +172,10 @@ users the list does: [the replay](docs/research/replay.md).
 - Tests run on Linux amd64 and arm64 and on macOS, and a weekly job looks for
   known vulnerabilities in `main` and the latest release.
 - `SECURITY.md` says when to expect an answer, a fix and the advisory.
-- The site says which analytics it uses.
+- The site says which analytics it uses, and no longer loads Google
+  Analytics.
+- The docs site's build takes fixed versions of `css-what` and `domutils`.
+  The site it builds is the same.
 
 ## 0.1.2 (2026-12-19)
 
