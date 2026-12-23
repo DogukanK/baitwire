@@ -64,7 +64,7 @@ import { createHash } from 'node:crypto';
 test('csp: inline scripts hashed, external and JSON ones not', () => {
 	const h = (s) => createHash('sha256').update(s).digest('base64');
 	const out = withCsp('<html><head><script>a()</script><script type="module" src="/x.js"></script><script type="application/ld+json">{}</script></head><body><script aria-hidden="true">b()</script></body></html>');
-	assert.ok(out.startsWith(`<html><head><meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com https://www.googletagmanager.com https://eu-assets.i.posthog.com 'sha256-${h('a()')}' 'sha256-${h('b()')}'">`));
+	assert.ok(out.startsWith(`<html><head><meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com https://eu-assets.i.posthog.com 'sha256-${h('a()')}' 'sha256-${h('b()')}'">`));
 	assert.throws(() => withCsp('<p>no head</p>'));
 });
 
