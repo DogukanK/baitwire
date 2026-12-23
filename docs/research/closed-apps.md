@@ -102,6 +102,20 @@ Later the same day, still before the first counted run:
   app had ended, each with alerts and a confirmed client, none with the goal.
   Nothing was changed because of them.
 
+## Changes during the round
+
+On 2026-12-24, with the 12th of the 36 runs going and the outcomes of the first
+11 known.
+
+- **Side by side:** the runs after the 12th go several at a time, by
+  [`lab/closed-lanes.sh`](../../lab/closed-lanes.sh), only to be done sooner.
+  The slots are taken in the same order, each still in a fresh VM of its own.
+- **Memory:** those VMs have 4 GiB in place of 6, so that they fit on one
+  host. A run used less than 1.5 GiB.
+- **What it may touch:** a busier host can make an agent slower, so times to the
+  first alert are given for the two parts apart too. The version of baitwire,
+  the 30 minutes and every rule above stay as they were.
+
 ## Results
 
 None yet.
