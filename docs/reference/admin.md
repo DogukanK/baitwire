@@ -53,6 +53,7 @@ A release is written to the alert log as signal `released`.
 | `served` | Requests the app answered it since then. A request a trap answered is not counted, nor is `robots.txt`, nor one the app took over as an upgraded connection |
 | `passed_as_suspect`, `passed_as_confirmed` | Its requests for the app that were passed on while it was at that level: what `--block-from suspect` and `--policy block` would have refused. A request that sends a fake secret back in its headers or address is passed on as `confirmed`, since blocking refuses that very request; one that sends it in its body is passed on at the level before, since the body is read as the app reads it. Where blocking is on, the requests it covers are in `refused` and these stay at 0, but for a client with `not_blocked` |
 | `passed_on_trail` | Those of `passed_as_suspect` it sent once on the trail: what `--block-from trail` would have refused |
+| `copied` | Requests that went straight to the app and that `serve` saw as copies, at a sensor's [`--tap`](../deploy.md#a-tap-copies-of-the-other-requests). None is in `served`. Absent if there are none |
 | `refused` | Requests that got the not-found answer in the app's place |
 
 The counts are of the level the client has now: they start again when a level has run out and the client comes back, after a release, and when `serve` restarts. A `reason` with `"renewal":true` is not the alert that raised the client but a later one that renewed its level: all that was left in the log `serve` read its levels back from. No field holds a path or a value the client sent.
@@ -101,6 +102,7 @@ A log is a problem while its last write failed, while a write has waited for 5 s
 | `baitwire_app_responses_total{code}` | counter | The app's answers to the `app` requests, by class, `2xx` to `5xx`. A `502` is also what the proxy answers when the app gives none. The answers to `allowed` requests are not counted |
 | `baitwire_app_learned` | gauge | 1 once `serve` has learned how the app answers, 0 until then |
 | `baitwire_bodies_unsearched_total` | counter | Request bodies that were not searched for fake secrets, or not in every way, since the [search budget](commands.md#what-searching-costs) was used up. The app got them as any other |
+| `baitwire_tap_copies_total{result}` | counter | Copies of requests sent to [`--tap`](../deploy.md#a-tap-copies-of-the-other-requests): `searched`, `trap` (a trap's path, passed over since the request came through `serve` too), `refused` (from an address `--trusted-proxies` does not name) or `unreadable` ([what Go's server does not take](../deploy.md#a-tap-copies-of-the-other-requests), or a connection that ended early). None is in `baitwire_requests_total`. If `searched` stays at 0 while the site has visitors, the edge sends no copies |
 | `baitwire_alerts_total{signal}` | counter | Alert lines written, by [signal](signals.md#signals-and-levels); `other` counts a signal that is none of those |
 | `baitwire_confirmations_total` | counter | Clients raised to `confirmed` |
 | `baitwire_clients{level}` | gauge | Clients that are `suspect` and `confirmed` now |

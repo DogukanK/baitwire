@@ -1261,6 +1261,34 @@ func TestStoppingWithAStreamOpenIsNoFailure(t *testing.T) {
 		t.Errorf("status %d", got)
 	}
 
+	// One server that a request holds open does not keep another taking new
+	// ones: they stop at the same time, whichever is named first.
+	stuckIn := make(chan struct{})
+	stuck := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(stuckIn)
+		io.ReadAll(r.Body)
+	})}
+	free := &http.Server{}
+	sl, _ := net.Listen("tcp", "127.0.0.1:0")
+	fl, _ := net.Listen("tcp", "127.0.0.1:0")
+	go stuck.Serve(sl)
+	freed := make(chan time.Time, 1)
+	go func() { free.Serve(fl); freed <- time.Now() }()
+	conn, err := net.Dial("tcp", sl.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1000\r\n\r\nabc")
+	<-stuckIn
+	start = time.Now()
+	if err := drain(2*time.Second, free, stuck, nil); err != nil {
+		t.Errorf("stopping with a request stuck: %v", err)
+	}
+	if took := (<-freed).Sub(start); took > time.Second {
+		t.Errorf("the free server went on for %v", took)
+	}
+
 	// With nothing in flight it does not wait.
 	idle := &http.Server{}
 	il, _ := net.Listen("tcp", "127.0.0.1:0")

@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -249,7 +251,9 @@ func (r *report) unread() (notes []string) {
 // whose request for the app was passed on, and whether it was refused. A
 // serve from before those marks wrote none, and then nothing is said.
 func (r *report) spared() (notes []string) {
-	if r.sensor {
+	if r.tap {
+		notes = append(notes, "serve ran as a sensor with --tap: it saw the requests for the trap paths, and copies of the others while the tap ran. What the app answered those is in the log of the edge in front, and so is a request the edge answered itself or made no copy of.")
+	} else if r.sensor {
 		notes = append(notes, "serve ran as a sensor: it saw the requests for the trap paths alone. What else a client asked of the app is in the log of the edge in front.")
 	}
 	for i, policy := range []string{
@@ -276,7 +280,7 @@ func (r *report) spared() (notes []string) {
 // write the app took: a check, or a scanner that only looks, sends none.
 func (r *report) paced(in *incident) (pace, bool) {
 	for _, ph := range in.phases {
-		if ph.writes+ph.redirected > 0 {
+		if ph.writes+ph.redirected+ph.sent > 0 {
 			return pace{}, false
 		}
 	}
@@ -308,7 +312,9 @@ func (r *report) scheduled(suspects []*incident, let []guard.Allowed, file strin
 		if p.others > 0 {
 			what += "; read " + count(p.others, "other trap")
 		}
-		if other := in.requests - in.traps; logged && other > 0 {
+		if other := in.requests - in.traps; logged && in.copies > 0 {
+			what += "; sent " + count(other, "other request") + ", no write among the copies the tap saw"
+		} else if logged && other > 0 {
 			what += "; sent " + count(other, "other request") + ", no write the app took"
 		} else if logged && in.sensor {
 			what += "; what else it asked of the app is in the edge's log"
@@ -448,6 +454,7 @@ type report struct {
 	piped   string // the file that holds standard input, if a log was read from it
 	one     bool   // both logs are one file: what is no line of serve's is counted once
 	sensor  bool   // a line of the access log is a sensor's
+	tap     bool   // and one is a copy its tap was sent
 	// unblocked are the clients an alert says blocking spared as a proxy
 	// nobody named, observed those --observe-only named, five at most of each
 	unblocked, observed []string
@@ -501,6 +508,7 @@ type incident struct {
 	confirmed time.Time // its first confirmation
 	requests  int
 	sensor    bool // a line of its is a sensor's: the log holds its requests for the trap paths alone
+	copies    int  // requests seen as copies: see proxy.Entry.Tap
 	traps     int  // requests for a trap's path
 	first     proxy.Entry
 	last      time.Time
@@ -525,6 +533,8 @@ type phase struct {
 	n           int
 	writes      int // write requests the app accepted (2xx)
 	redirected  int // write requests it answered with a redirect: see guard.Wrote
+	copies      int // requests seen as copies: what the app answered them is not known
+	sent        int // write requests among those
 	first, last time.Time
 	rows        map[row]int // what the app answered, by kind of request
 	kinds       [2]int      // how many of those kinds are reads, and how many writes
@@ -545,12 +555,26 @@ const maxRows = 2000
 // the rows a visit is read for first. guard.Wrote is the rule, the same one
 // serve counts by on the line that confirms a client.
 func wrote(method string, status int) bool {
+	if status == notSeen { // the app may have accepted it
+		status = http.StatusOK
+	}
 	return guard.Wrote(method, status) != guard.TookNothing
 }
 
 type row struct {
 	method, path string
 	status       int
+}
+
+// notSeen is the status of a request that was seen as a copy alone.
+const notSeen = -1
+
+// answer is a row's status for reading.
+func (k row) answer() string {
+	if k.status == notSeen {
+		return "answer not seen"
+	}
+	return strconv.Itoa(k.status)
 }
 
 func (r *report) alert(line []byte) {
@@ -657,7 +681,7 @@ func (r *report) request(line []byte) {
 		}
 		return
 	}
-	r.sensor = r.sensor || e.Sensor
+	r.sensor, r.tap = r.sensor || e.Sensor, r.tap || e.Tap
 	r.seen(e.TS)
 	r.requests++
 	in := r.of(e.Client)
@@ -679,7 +703,7 @@ func (r *report) request(line []byte) {
 	if e.UA != "" && !slices.Contains(in.agents, e.UA) && len(in.agents) < 4 {
 		in.agents = append(in.agents, e.UA)
 	}
-	if r.trapAt(e.Path) {
+	if !e.Tap && r.trapAt(e.Path) { // a copy whose path reads as a trap's is of a request the app got
 		in.traps++
 		return
 	}
@@ -717,7 +741,7 @@ func (r *report) request(line []byte) {
 	default:
 		i = 2
 	}
-	if i > 0 && e.Level == "" && !e.Blocked && e.Path != "/robots.txt" { // blocking lets robots.txt through
+	if i > 0 && e.Level == "" && !e.Blocked && !e.Tap && e.Path != "/robots.txt" { // blocking lets robots.txt through
 		in.unmarked[i-1]++
 	}
 	p := &in.phases[i]
@@ -725,6 +749,17 @@ func (r *report) request(line []byte) {
 		p.first, p.rows, p.refused = e.TS, map[row]int{}, map[int]int{}
 	}
 	p.last = e.TS
+	if e.Tap {
+		in.copies++
+		p.copies++
+		if wrote(e.Method, notSeen) {
+			p.sent++
+			p.keep(e, notSeen, 1)
+		} else {
+			p.keep(e, notSeen, 0)
+		}
+		return
+	}
 	if e.Status >= 400 {
 		p.refused[e.Status]++
 		if e.Blocked {
@@ -741,7 +776,12 @@ func (r *report) request(line []byte) {
 		sort = 1
 		p.redirected++
 	}
-	switch k := (row{e.Method, shape(e.Path), e.Status}); {
+	p.keep(e, e.Status, sort)
+}
+
+// keep counts a request under its kind, among the reads (0) or the writes (1).
+func (p *phase) keep(e proxy.Entry, status, sort int) {
+	switch k := (row{e.Method, shape(e.Path), status}); {
 	case p.rows[k] > 0:
 		p.rows[k]++
 	case p.kinds[sort] < maxRows:
@@ -904,6 +944,10 @@ func refusals(no map[int]int) (refused []string) {
 // did says what an alert reports, as a clause after the client, and the
 // request it was on where that is not already in the clause.
 func did(e guard.Event) (what, on string) {
+	at := "on " + e.Method + " " + e.Path
+	if e.Tap {
+		at += ", seen as a copy"
+	}
 	switch e.Signal {
 	case "trap_hit":
 		return "read the trap " + e.Path, ""
@@ -915,23 +959,23 @@ func did(e guard.Event) (what, on string) {
 	case "trap_unlocked":
 		return "opened the locked trap " + e.Path + " with its fake token", ""
 	case "secret_reuse":
-		return "sent back a fake secret made for it alone", "on " + e.Method + " " + e.Path
+		return "sent back a fake secret made for it alone", at
 	case "masked_secret":
 		as := ""
 		if len(e.MaskForms) > 0 {
 			as = " as " + strings.Join(e.MaskForms, ", ")
 		}
-		return "sent back a fake secret made for it alone, its middle masked" + as, "on " + e.Method + " " + e.Path
+		return "sent back a fake secret made for it alone, its middle masked" + as, at
 	case "foreign_secret":
-		return "sent a fake secret that another client was given", "on " + e.Method + " " + e.Path
+		return "sent a fake secret that another client was given", at
 	case "stale_secret":
-		return "sent back a fake secret that has expired, made for this address long ago", "on " + e.Method + " " + e.Path
+		return "sent back a fake secret that has expired, made for this address long ago", at
 	case "body_unsearched":
-		return "sent a body that was not searched whole, since the search budget was used up", "on " + e.Method + " " + e.Path
+		return "sent a body that was not searched whole, since the search budget was used up", at
 	case "released":
 		return "was released through the admin listener", ""
 	}
-	return e.Signal, "on " + e.Method + " " + e.Path
+	return e.Signal, at
 }
 
 // handed is where and when each fake secret, by its id, was first given to
@@ -1122,9 +1166,16 @@ func (r *report) answered(in *incident, day time.Time) {
 		return
 	}
 	t.say("")
-	t.say("  What the app answered it, traps left out (%s in all, %d of them for traps, %s):",
+	told := "What the app answered it"
+	if in.copies > 0 {
+		told = "What it asked of the app"
+	}
+	t.say("  %s, traps left out (%s in all, %d of them for traps, %s):", told,
 		count(in.requests, "request"), in.traps, within(in.last.Sub(in.first.TS)))
-	if in.sensor {
+	if in.sensor && r.tap {
+		t.say("    serve ran as a sensor with --tap: the other requests were seen as copies, without what the")
+		t.say("    app answered. That is in the log of the edge in front, under its address.")
+	} else if in.sensor {
 		t.say("    serve ran as a sensor: only the trap paths came through it, so this is not all the")
 		t.say("    client asked of the app. The rest is in the log of the edge in front, under its address.")
 	}
@@ -1143,19 +1194,23 @@ func (r *report) answered(in *incident, day time.Time) {
 		t.say("    %-18s %s, %s", name, count(p.n, "request"), when)
 		top, more, below := p.answers()
 		refused := refusals(p.refused)
+		answeredIt := " that it answered"
+		if p.copies > 0 { // not known of those
+			answeredIt = ""
+		}
 		for _, k := range top {
-			t.say("      %5d  %-6s %s  %d", k.n, k.method, k.path, k.status)
+			t.say("      %5d  %-6s %s  %s", k.n, k.method, k.path, k.answer())
 		}
 		if more > 0 {
-			t.say("             and %d more kinds of request that it answered", more)
+			t.say("             and %d more kinds of request%s", more, answeredIt)
 		}
 		if p.other[0] > 0 {
-			t.say("             and %d more that it answered, of kinds past the %d this report keeps apart", p.other[0], maxRows)
+			t.say("             and %d more%s, of kinds past the %d this report keeps apart", p.other[0], answeredIt, maxRows)
 		}
 		if len(refused) > 0 {
 			t.say("             and refused %s", strings.Join(refused, ", "))
 		}
-		if p.writes+p.redirected > 0 {
+		if p.writes+p.redirected+p.sent > 0 {
 			// What the app answered, not what it did: a 2xx to a POST says
 			// it accepted the request, and only its own records say what
 			// changed. A redirect is what a saved form gets and what a
@@ -1168,9 +1223,13 @@ func (r *report) answered(in *incident, day time.Time) {
 			if p.redirected > 0 {
 				t.say("             %s %s it answered with a redirect, as a saved form is and as a login page does.", t.paint(yellow, "!"), ofThese(p.redirected))
 			}
+			if p.sent > 0 {
+				t.say("             %s %s seen as %s: a POST, PUT, PATCH, DELETE or the like.", t.paint(yellow, "!"), ofThese(p.sent), plural(p.sent, "a copy", "copies"))
+				t.say("               Read those first, in the edge's log and the app's own audit log: the answer is not known here.")
+			}
 			// Every one of them, also those the rows above had no room for.
 			for _, k := range below {
-				t.say("      %5d  %-6s %s  %d", k.n, k.method, k.path, k.status)
+				t.say("      %5d  %-6s %s  %s", k.n, k.method, k.path, k.answer())
 			}
 			if p.other[1] > 0 {
 				t.say("             and %d more of them, of kinds past the %d this report keeps apart", p.other[1], maxRows)

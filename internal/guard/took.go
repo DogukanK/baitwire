@@ -49,6 +49,13 @@ func (e Event) Reach() string {
 	if e.Since.IsZero() {
 		return ""
 	}
+	if e.Copied > 0 { // with a tap: more than that, and still not the app's answers
+		s := fmt.Sprintf("baitwire saw copies of %d of its requests for the app", e.Copied)
+		if e.Copied == 1 {
+			s = "baitwire saw a copy of 1 of its requests for the app"
+		}
+		return s + ", and not what the app answered: that is in the log of the edge in front"
+	}
 	if e.Sensor { // its counts are of the few requests that came through it
 		return "baitwire saw only its requests for the trap paths, as a sensor does: what it asked of the app is in the log of the edge in front"
 	}

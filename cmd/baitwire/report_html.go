@@ -132,6 +132,7 @@ type moment struct {
 type chip struct{ ID, From string }
 
 type answersShown struct {
+	Title      string
 	Requests   string
 	When       string
 	Rows       []answerRow
@@ -140,13 +141,14 @@ type answersShown struct {
 	Blocked    string
 	Writes     string
 	Redirected string
+	Sent       string
 	MoreWrites string
 }
 
 type answerRow struct {
 	N            int
 	Method, Path string
-	Status       int
+	Status       string
 	Wrote        bool
 }
 
@@ -591,6 +593,8 @@ func (r *report) bands(in *incident, moments []*moment, day time.Time, logged bo
 		case !logged:
 		case p.n > 0:
 			b.App = shownAnswers(p, day)
+		case in.sensor && r.tap:
+			b.NoApp = "Nothing: the tap saw no copy of a request from it in this stretch."
 		case in.sensor:
 			b.NoApp = "Not known: serve ran as a sensor and saw the trap paths alone. The log of the edge in front has the rest."
 		default:
@@ -626,12 +630,15 @@ func (m *moment) finish(day time.Time) {
 
 func shownAnswers(p *phase, day time.Time) *answersShown {
 	a := &answersShown{Requests: count(p.n, "request"), When: "at " + stamp(p.first.UTC(), day)}
+	if a.Title = "What the app answered"; p.copies > 0 {
+		a.Title = "What it asked of the app"
+	}
 	if p.last.Sub(p.first) >= time.Second {
 		a.When = stamp(p.first.UTC(), day) + " to " + stamp(p.last.UTC(), day)
 	}
 	top, more, below := p.answers()
 	for _, k := range slices.Concat(top, below) {
-		a.Rows = append(a.Rows, answerRow{k.n, brief(k.method), brief(k.path), k.status, wrote(k.method, k.status)})
+		a.Rows = append(a.Rows, answerRow{k.n, brief(k.method), brief(k.path), k.answer(), wrote(k.method, k.status)})
 	}
 	if more -= len(below); more > 0 {
 		a.More = fmt.Sprintf("and %s of read", count(more, "more kind"))
@@ -650,6 +657,9 @@ func shownAnswers(p *phase, day time.Time) *answersShown {
 	}
 	if p.redirected > 0 {
 		a.Redirected = fmt.Sprintf("It answered %s with a redirect, as a saved form is and as a login page does.", count(p.redirected, "write request"))
+	}
+	if p.sent > 0 {
+		a.Sent = fmt.Sprintf("%s seen as %s. Read %s first, in the edge's log and the app's own audit log: what the app answered is not known here.", count(p.sent, "write request"), plural(p.sent, "a copy", "copies"), plural(p.sent, "it", "them"))
 	}
 	if n := p.other[1]; n > 0 {
 		a.MoreWrites = fmt.Sprintf("%s %s of kinds past the %d kept apart.", count(n, "more write"), plural(n, "is", "are"), maxRows)

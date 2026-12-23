@@ -155,6 +155,8 @@ type tracked struct {
 	// confirmation tells.
 	first                      time.Time
 	served, writes, redirected int
+	// copies are its requests the tap saw a copy of since then.
+	copies int
 	// why is the alert that last raised the client's level. passed are
 	// its requests for the app that were passed on while it was suspect
 	// and while it was confirmed, which blocking would have refused, and
@@ -359,12 +361,23 @@ func (t *tracker) answered(client string, took Took) {
 }
 
 // story is when a client above Normal was first raised, and what the app
-// has answered it since.
-func (t *tracker) story(client string) (first time.Time, served, writes, redirected int) {
+// has answered it since, and how many copies the tap saw.
+func (t *tracker) story(client string) (first time.Time, served, writes, redirected, copies int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.m[client]
-	return e.first.UTC(), e.served, e.writes, e.redirected
+	return e.first.UTC(), e.served, e.writes, e.redirected, e.copies
+}
+
+// copied counts a request of a client above Normal that the tap saw a copy
+// of: what the app answered it is not known.
+func (t *tracker) copied(client string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, ok := t.m[client]; ok && t.current(client, t.now()) > Normal {
+		e.copies = min(e.copies+1, 1<<30)
+		t.m[client] = e
+	}
 }
 
 // guessed adds n to the masked secrets a client above Normal sent that
@@ -457,6 +470,9 @@ type Client struct {
 	PassedAsConfirmed int       `json:"passed_as_confirmed"`
 	PassedOnTrail     int       `json:"passed_on_trail"`
 	Refused           int       `json:"refused"`
+	// Copied are its requests that went straight to the app and were seen
+	// as copies, by a sensor's tap. None of them is in Served.
+	Copied int `json:"copied,omitempty"`
 }
 
 // above lists the clients above Normal, most recent signal first.
@@ -468,7 +484,7 @@ func (t *tracker) above() []Client {
 	for c, e := range t.m {
 		if l := t.current(c, now); l > Normal {
 			one := Client{Addr: c, Level: l.String(), LastSignal: e.at.UTC(), Until: e.at.Add(t.ttl).UTC(),
-				FirstAlert: e.first.UTC(), Served: e.served, PassedAsSuspect: e.passed[0], PassedAsConfirmed: e.passed[1], PassedOnTrail: e.passedTrail, Refused: e.refused, ValueUsedBy: e.usedBy}
+				FirstAlert: e.first.UTC(), Served: e.served, PassedAsSuspect: e.passed[0], PassedAsConfirmed: e.passed[1], PassedOnTrail: e.passedTrail, Refused: e.refused, Copied: e.copies, ValueUsedBy: e.usedBy}
 			if e.why.Signal != "" {
 				why := e.why
 				one.Reason = &why

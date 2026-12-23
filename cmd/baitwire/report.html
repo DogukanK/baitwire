@@ -115,7 +115,7 @@
 {{- end}}
 {{- with .App}}
 <div class="app">
-<h4>What the app answered</h4>
+<h4>{{.Title}}</h4>
 <p>{{.Requests}}, {{.When}}, traps left out</p>
 {{- if .Rows}}
 <table>
@@ -135,6 +135,9 @@
 {{- end}}
 {{- if .Writes}}
 <p class="writes">{{.Writes}}</p>
+{{- end}}
+{{- if .Sent}}
+<p class="writes">{{.Sent}}</p>
 {{- end}}
 {{- if .Redirected}}
 <p>{{.Redirected}}</p>

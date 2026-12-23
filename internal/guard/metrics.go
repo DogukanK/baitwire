@@ -40,6 +40,10 @@ type counts struct {
 	// unsearched are the bodies the search had no time for, or not for
 	// every way it reads one: see budget.
 	unsearched atomic.Int64
+	// The copies the tap was sent: those searched, those of a trap's path,
+	// which came through serve too, and those from a peer not trusted, and those
+	// Go's server could not read.
+	copies, copiesOfTraps, copiesRefused, copiesUnread atomic.Int64
 }
 
 // alertSignals are the alert signals, in the order their counts are told; a
@@ -318,6 +322,8 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	fmt.Fprintf(w, "baitwire_app_learned %d\n", learned)
 	metric("baitwire_bodies_unsearched_total", "counter", "Request bodies that were not searched for fake secrets, or not in every way, since --search-budget was used up. They went to the app as any other.")
 	fmt.Fprintf(w, "baitwire_bodies_unsearched_total %d\n", n.unsearched.Load())
+	metric("baitwire_tap_copies_total", "counter", "Copies of requests sent to --tap, by what became of them: searched for fake secrets, passed over as a trap's, since that request came through serve too, refused, since --trusted-proxies does not name who sent them, or unreadable, no request as the server takes one. None is in baitwire_requests_total.")
+	fmt.Fprintf(w, "baitwire_tap_copies_total{result=\"searched\"} %d\nbaitwire_tap_copies_total{result=\"trap\"} %d\nbaitwire_tap_copies_total{result=\"refused\"} %d\nbaitwire_tap_copies_total{result=\"unreadable\"} %d\n", n.copies.Load(), n.copiesOfTraps.Load(), n.copiesRefused.Load(), n.copiesUnread.Load())
 	metric("baitwire_alerts_total", "counter", "Alert lines written, by signal.")
 	for i, s := range alertSignals {
 		fmt.Fprintf(w, "baitwire_alerts_total{signal=%q} %d\n", s, n.alerts[i].Load())

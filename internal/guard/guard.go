@@ -116,6 +116,12 @@ type Event struct {
 	// client's requests for the trap paths alone, so its counts above say
 	// nothing of what the client asked of the app.
 	Sensor bool `json:"sensor,omitempty"`
+	// Tap marks what a copy of a request showed, which the edge in front
+	// sent to the tap: the request itself went straight to the app. Copied,
+	// beside Since, is how many copies of the client's requests were seen
+	// from its first alert on, this one included.
+	Tap    bool `json:"tap,omitempty"`
+	Copied int  `json:"copied,omitempty"`
 }
 
 type Config struct {
@@ -798,8 +804,9 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 		e.Addr = peer.String()
 	}
 	e.UA, e.Host = g.said(e.Client, r.UserAgent()), g.said(e.Client, r.Host)
+	e.Tap = isCopy(r)
 	if from == Suspect && now == Confirmed {
-		e.Since, e.Served, e.Writes, e.Redirected = g.state.story(e.Client)
+		e.Since, e.Served, e.Writes, e.Redirected, e.Copied = g.state.story(e.Client)
 	}
 	if from != Confirmed && now == Confirmed {
 		g.n.confirmed.Add(1)

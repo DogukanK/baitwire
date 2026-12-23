@@ -739,7 +739,9 @@ flowchart LR
 - **A fake secret used against the app.** `serve` reads a secret only in a
   request that reaches it, and those are the trap paths. A key from the
   trap `.env` that is sent to your login, your API or your database is not
-  seen. What still confirms a client is a secret sent to a trap path: the
+  seen. [A tap](#a-tap-copies-of-the-other-requests) closes this for the
+  login and the API, with copies of the other requests. Without one, what
+  still confirms a client is a secret sent to a trap path: the
   fake key opens the trap behind the lock, and that request comes through
   `serve`. When tried, the key sent to a page of the app raised nothing,
   and the same key at the locked trap confirmed the client.
@@ -748,8 +750,8 @@ flowchart LR
   not come its way. Block at the edge, by the address an alert names, if
   you must. Nor is there a count of what blocking would have refused:
   `clients` and `report` leave it out.
-- **What else the client did.** The access log holds its requests for the
-  trap paths and no other, and so does [`report`](reference/commands.md#report). The
+- **What else the client did.** Without [a tap](#a-tap-copies-of-the-other-requests),
+  the access log holds its requests for the trap paths and no other, and so does [`report`](reference/commands.md#report). The
   rest is in the edge's own log, under the same address. Each line of the
   access log and each alert has `"sensor":true`. `report` then says that
   the logs are not all the client asked, and a message about a confirmed
@@ -848,6 +850,130 @@ Tried with nginx 1.31 and Caddy 2.11 in front of a static site: `check
 route taken out, Caddy as a single-page app's server, and `serve` started
 with the edge as its upstream, also one that routes by `Host`. With a CDN in front of the edge, the edge must
 find the client's address [as above](#behind-cloudflare-or-another-cdn).
+
+### A tap: copies of the other requests
+
+With `--tap`, `serve` listens on a second address for copies of the
+requests the edge sends straight to the app. The app still gets and answers
+each request itself.
+
+**What it adds:**
+
+- **A fake secret used against the app confirms its client,** in a header,
+  the query, a cookie, the path or the first MiB of the body, within
+  [`--search-budget`](reference/commands.md#what-searching-costs). The
+  alert has `"tap":true`.
+- **The client's other requests are in the access log,** with `"tap":true`
+  and the status `0`. [`report`](reference/commands.md#report) lists them as
+  `answer not seen`, and [`clients`](reference/commands.md#clients) counts
+  them apart.
+
+**What it still cannot do:** block, since the app has the request before
+`serve` has read the copy; tell what the app answered; or see a request the
+edge makes no copy of.
+
+**The copies hold passwords and cookies,** and the tap takes them as plain
+HTTP: keep them on one machine or a private network. Only addresses in
+`--trusted-proxies` may send them. Any other gets a 403 and is counted in
+`baitwire_tap_copies_total{result="refused"}`.
+
+**With nginx,** add `--tap` to both commands:
+
+```sh
+baitwire serve --sensor --tap 127.0.0.1:8091 --trusted-proxies 127.0.0.1 --upstream http://127.0.0.1:3000 \
+  --plan baitwire-plan.json --secret-file baitwire-secret --alert-log alerts.jsonl --access-log access.jsonl
+baitwire edge --for nginx --app 127.0.0.1:3000 --tap 127.0.0.1:8091 > /etc/nginx/baitwire.conf
+```
+
+The piece sets nginx's
+[`mirror`](https://nginx.org/en/docs/http/ngx_http_mirror_module.html) for
+the `server` block and turns it off for the trap paths. To check it, read a
+trap from outside, send its fake key to a page of the app, and look for the
+alert.
+
+- `--tap` takes an address, not a name: nginx would need a `resolver`.
+- A `location` with a `mirror` of its own needs `mirror baitwire.tap;` too.
+- A request nginx answers with `return`, or refuses by a login or an address
+  rule, is not copied.
+- The piece turns `proxy_cache` off for the copies and the trap paths: a
+  cached trap answer would hand one client's fake secrets to the next.
+
+> [!WARNING]
+> A `rewrite` in the `server` block, outside any `location`, also runs on
+> the copy, whose path is `baitwire.tap`, with no slash before it. One that
+> takes every path sends the copy to the app as a second request, body and
+> all, and the tap sees nothing:
+>
+> ```nginx
+> if (!-e $request_filename) { rewrite ^(.*)$ /index.php?q=$1 last; }   # takes the copy too
+> if (!-e $request_filename) { rewrite ^(/.*)$ /index.php?q=$1 last; }  # paths alone
+> ```
+>
+> Write the pattern with the slash, `^(/.*)$` or `^/`.
+
+**What it costs in nginx:**
+
+- **A request's body is read whole before the app gets any of it,** and
+  `proxy_request_buffering off` has no effect. For a path that streams
+  uploads, write `mirror off;` in its `location`: its requests are then not
+  seen.
+- **A slow tap holds up the next request on the same keepalive connection,**
+  not the answer before it. The piece gives up after 250 ms without a
+  connection and after 1 s without an answer.
+- **Each copy is one more request for nginx to send.** While `serve` is away,
+  nginx logs an error for each.
+
+Median times with nginx 1.30, a small Flask app and one keepalive connection:
+
+| Request | Without | With |
+|---|---|---|
+| A file nginx serves | 0.63 ms | 0.74 ms |
+| A page of the app | 2.28 ms | 2.14 ms |
+| A login POST | 2.56 ms | 2.66 ms |
+| A 1 MB POST | 5.71 ms | 8.61 ms |
+
+With `serve` stopped, pages were not slowed. With `serve` frozen, each
+further request on a connection waited 1 s.
+
+**Other edges:**
+
+| Edge | `edge --tap` |
+|---|---|
+| HTTPRoute | Writes a `RequestMirror` filter in the piece's head, to add to each rule of the app's own route. The controller must support it. `--trusted-proxies` must hold the Gateway pods' own addresses: Envoy adds its own to `X-Forwarded-For` of a copy, and else passes for the client |
+| Caddy | Refused: no mirror directive without a plugin |
+| Worker, Ingress, Helm chart | Refused: not supported yet |
+
+A mirror you set up yourself, as with ingress-nginx or Traefik, must keep
+the method, path, query, headers and body, put the client's address in
+`X-Forwarded-For`, and send from a trusted address. A copy of a trap path is
+passed over. Neither controller was tried.
+
+**What a copy looks like in the logs.** Go's server refuses some requests
+that an edge passes on, so the tap mends a copy's head before Go reads it.
+An alert and the access log show it mended:
+
+- In the target, `#`, a `%` that begins no escape, a space and a control
+  character are written as escapes.
+- In the `Host`, so is every byte Go does not take there: `shop"example` is
+  `shop%22example`. A copy with no `Host` has none in its alert, and a second
+  `Host` is read as `X-Host`.
+- An `Expect` other than `100-continue` is read as `X-Expect`, and a
+  `Trailer` as `X-Trailer`.
+- In other headers, a control character is a space, and a byte that no
+  header's name may have is `_`.
+
+Envoy may add `-shadow` to the host of a copy, by its version and settings:
+`shop.example-shadow` in an alert is then `shop.example`.
+
+**What the tap may still miss** is a request whose method or protocol version
+Go does not know, whose lengths contradict each other, whose target is a
+whole URL with a host Go cannot parse, or whose head is over 1 MiB, if your
+edge passes one on. These count in
+`baitwire_tap_copies_total{result="unreadable"}`: look at the edge's log when
+it rises.
+
+Tried with nginx 1.24 and 1.30, and with Envoy Gateway 1.10 outside a cluster, with
+its `Backend` objects in place of Services.
 
 ### On Kubernetes: the ingress controller as the edge
 

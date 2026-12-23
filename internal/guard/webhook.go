@@ -819,6 +819,9 @@ func (w *webhook) note(line []byte) note {
 	// of it now, and where the rest is.
 	n.say(".%s", why)
 	told()
+	if e.Tap {
+		n.say(" The request went straight to the app, and baitwire read a copy of it.")
+	}
 	if !e.Since.IsZero() {
 		ago := "a moment"
 		if d := e.TS.Sub(e.Since); d >= time.Second {

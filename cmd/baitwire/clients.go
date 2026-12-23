@@ -60,6 +60,9 @@ func clientsCmd(args []string, stdout io.Writer) error {
 		case c.Served > 0:
 			state = "served " + count(c.Served, "request")
 		}
+		if c.Copied > 0 { // by a sensor's tap: serve passed none of these on
+			state += "; " + count(c.Copied, "request") + " seen as " + plural(c.Copied, "a copy", "copies")
+		}
 		for j, n := range [3]int{c.PassedAsSuspect, c.PassedAsConfirmed, c.PassedOnTrail} {
 			if n > 0 && c.NotBlocked == "" { // the policy is on for that one, and spares it
 				passed[j], passedOf[j] = passed[j]+n, passedOf[j]+1

@@ -781,6 +781,13 @@ func (c *capture) next() {
 	c.taken = 0
 }
 
+// over says whether no more of the body will be searched than is held now.
+func (c *capture) over() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.told
+}
+
 // held is what the copy has of the body so far, and how far into the body
 // that goes. It is not a copy: hold only adds past its end.
 func (c *capture) held() ([]byte, int) {
