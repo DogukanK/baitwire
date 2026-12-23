@@ -60,7 +60,7 @@ what to do with it:
    people have an account.
 
    Say which proxy it is, if there is one: `init` then starts `serve` with
-   `--trusted-proxies 127.0.0.1` and shows the lines nginx or Caddy needs.
+   `--trusted-proxies` and the address it comes from, and shows the lines nginx or Caddy needs.
    Without that every visitor looks like one client, and `block` could cut
    them all off.
 5. **Watch a trap fire.** The one to say yes to. `init` starts a throwaway

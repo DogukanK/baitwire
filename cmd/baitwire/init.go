@@ -45,6 +45,7 @@ type setup struct {
 	hookFormat string // its format, where the address does not say
 	hookAll    bool   // every alert goes there, not only confirmations and a daily count
 	proxy      string // what passes requests to baitwire on this machine: no, nginx, caddy or other
+	proxyAt    string // the address that proxy connects from
 	given      answers
 
 	// For play alone. The demo sets them: its app is the built-in one, and
@@ -738,6 +739,10 @@ func (s *setup) mode() error {
 			t.warn("%q is not an address such as 127.0.0.1:8080, or :8080 for every interface.", s.listen)
 			continue
 		}
+		if s.proxyAt, err = proxyFrom(s.listen); err != nil {
+			t.warn("%v. Give an address such as 127.0.0.1:%s.", err, port)
+			continue
+		}
 		if a, err := netip.ParseAddr(host); host == "" || err == nil && a.IsUnspecified() {
 			t.note("that is every network interface: whoever can reach this machine reaches")
 			t.say("    the app and the traps through baitwire. Right for a server; on your own")
@@ -904,26 +909,49 @@ func (s *setup) serveArgs() []string {
 		args = append(args, "--public-url", s.public.String())
 	}
 	if s.proxy != "" && s.proxy != "no" {
-		args = append(args, "--trusted-proxies", s.proxyAddr())
+		args = append(args, "--trusted-proxies", s.proxyAt)
 	}
 	return args
 }
 
-// proxyAddr is the address a proxy on this machine connects from: the
-// loopback one of the kind baitwire listens on.
-func (s *setup) proxyAddr() string {
-	host, _, _ := net.SplitHostPort(s.listen)
-	if a, err := netip.ParseAddr(host); err == nil && a.Is6() && a.IsLoopback() {
-		return "::1"
+// proxyFrom is the address a proxy on this machine connects from to a serve
+// that listens on listen. To one of the machine's own addresses that is the
+// same address, not the loopback one. Where serve listens on every
+// interface, front has the proxy use 127.0.0.1.
+func proxyFrom(listen string) (string, error) {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", err
 	}
-	return "127.0.0.1"
+	if host == "" {
+		return "127.0.0.1", nil
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil { // a name: serve listens on its first IPv4 address, or its first where it has none
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		found, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil || len(found) == 0 {
+			return "", fmt.Errorf("the name %q has no address I can find from here, so serve could not listen on it", host)
+		}
+		a = found[max(0, slices.IndexFunc(found, func(x netip.Addr) bool { return x.Unmap().Is4() }))]
+	}
+	switch a = a.Unmap(); {
+	case a.IsUnspecified(), a.Is4() && a.IsLoopback(): // the kernel connects from 127.0.0.1 to all of 127.0.0.0/8
+		return "127.0.0.1", nil
+	}
+	return a.WithZone("").String(), nil
 }
 
 // front prints what the proxy in front needs in its own configuration.
 func (s *setup) front() {
 	t := s.t
 	host, port, _ := net.SplitHostPort(s.listen)
-	if a, err := netip.ParseAddr(host); host == "" || err == nil && a.IsUnspecified() {
+	every := host == ""
+	if a, err := netip.ParseAddr(host); err == nil && a.IsUnspecified() {
+		every = true
+	}
+	if every {
 		host = "127.0.0.1"
 	}
 	to, site := net.JoinHostPort(host, port), "shop.example"
@@ -947,6 +975,11 @@ func (s *setup) front() {
 	}
 	for _, l := range lines {
 		t.say("    %s", l)
+	}
+	t.say("  serve trusts the proxy at %s, the address it comes from this way.", s.proxyAt)
+	if every {
+		t.say("  baitwire listens on every address of this machine: have the proxy use 127.0.0.1, as")
+		t.say("  here. Over another one it comes from that one, which --trusted-proxies must name.")
 	}
 	t.say("  More on it, as with a CDN in front: %s", docsPage("deploy"))
 	t.say("")

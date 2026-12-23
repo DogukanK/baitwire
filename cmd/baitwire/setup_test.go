@@ -244,20 +244,43 @@ func TestTheDefaultPortIsTheStacks(t *testing.T) {
 	}
 }
 
-// serve hears of a proxy on this machine from the loopback address of the
-// kind it listens on.
+// A proxy on this machine connects to one of its own addresses from that
+// same address, and to the loopback ones from theirs.
 func TestTheProxyOnThisMachineIsTrusted(t *testing.T) {
-	u, _ := upstreamURL("http://127.0.0.1:3000")
-	for _, c := range [][3]string{{"nginx", "127.0.0.1:8080", "127.0.0.1"}, {"other", "[::1]:8080", "::1"}, {"caddy", ":8080", "127.0.0.1"}, {"no", ":8080", ""}, {"", ":8080", ""}} {
-		s := &setup{proxy: c[0], listen: c[1], upstream: u}
-		args := s.serveArgs()
-		i := slices.Index(args, "--trusted-proxies")
-		if got := ""; i >= 0 {
-			if got = args[i+1]; got != c[2] {
-				t.Errorf("%v: %s", c, got)
-			}
-		} else if c[2] != "" {
-			t.Errorf("%v: no --trusted-proxies", c)
+	for listen, want := range map[string]string{
+		"127.0.0.1:8080": "127.0.0.1", "127.0.0.2:8080": "127.0.0.1", "[::1]:8080": "::1", "localhost:8080": "127.0.0.1",
+		":8080": "127.0.0.1", "0.0.0.0:8080": "127.0.0.1", "[::]:8080": "127.0.0.1",
+		"10.0.0.5:8080": "10.0.0.5", "[2001:db8::5]:8080": "2001:db8::5", "[::ffff:10.0.0.5]:8080": "10.0.0.5",
+	} {
+		got, err := proxyFrom(listen)
+		if err != nil || got != want {
+			t.Errorf("%s: %q, %v, want %q", listen, got, err, want)
+		}
+		if _, err := prefixes(got); err != nil {
+			t.Errorf("%s: serve does not take %q: %v", listen, got, err)
+		}
+	}
+	if got, err := proxyFrom("no-such-host.invalid:8080"); err == nil {
+		t.Errorf("a name with no address: %q", got)
+	}
+
+	for _, c := range []struct{ listen, proxy, trusted, block string }{
+		{"10.0.0.5:8080", "nginx", " --trusted-proxies 10.0.0.5", "proxy_pass http://10.0.0.5:8080;"},
+		{"[2001:db8::5]:8080", "caddy", " --trusted-proxies 2001:db8::5", "reverse_proxy [2001:db8::5]:8080"},
+		{"0.0.0.0:8080", "nginx", " --trusted-proxies 127.0.0.1", "have the proxy use 127.0.0.1"},
+		{"10.0.0.5:8080", "no", "", ""},
+	} {
+		dir := t.TempDir()
+		out, err := initWith(t, nodeApp, "", filepath.Join(dir, "plan.json"), filepath.Join(dir, "secret"), closedPort(t), "skip", "observe", "no-such-host.invalid:8080", c.listen, c.proxy)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", c, err, out)
+		}
+		script, _ := os.ReadFile(filepath.Join(dir, "baitwire-serve.sh"))
+		if !strings.Contains(string(script), c.trusted) || c.trusted == "" && strings.Contains(string(script), "--trusted-proxies") {
+			t.Errorf("%v: the script:\n%s", c, script)
+		}
+		if !strings.Contains(out, c.block) || !strings.Contains(out, `the name "no-such-host.invalid" has no address`) {
+			t.Errorf("%v: init does not say what the proxy needs, or takes a name with no address:\n%s", c, out)
 		}
 	}
 }
