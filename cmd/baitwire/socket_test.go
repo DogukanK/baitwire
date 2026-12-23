@@ -49,6 +49,21 @@ func socketDir(t *testing.T) string {
 	return dir
 }
 
+// answerOn serves on l until the function it returns is called. That one
+// waits for http.Serve to return: http.Serve closes l as well, and of two
+// Closes at once the second returns while the first may still hold the lock.
+func answerOn(l net.Listener) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		http.Serve(l, http.NotFoundHandler())
+	}()
+	return func() {
+		l.Close()
+		<-done
+	}
+}
+
 // serve --admin unix:PATH, end to end: the socket is for serve's user and
 // its group whatever the process's umask is, the commands that ask the
 // admin listener reach it there, the site's port has none of it, and the
@@ -240,7 +255,7 @@ func TestTheAdminSocketsPath(t *testing.T) {
 		t.Errorf("the socket: %v, %v", fi, err)
 	}
 	// While it is held, a second serve does not take it, and it goes on answering.
-	go http.Serve(l, http.NotFoundHandler())
+	stop := answerOn(l)
 	if l2, err := listenAdmin("unix:" + left); err == nil || !strings.Contains(err.Error(), "another serve holds its lock") {
 		t.Errorf("a second serve at the same path: %v, %v", l2, err)
 	}
@@ -249,7 +264,7 @@ func TestTheAdminSocketsPath(t *testing.T) {
 	} else {
 		c.Close()
 	}
-	l.Close()
+	stop()
 	if _, err := os.Lstat(left); !os.IsNotExist(err) {
 		t.Errorf("the socket after it was closed: %v", err)
 	}
@@ -428,13 +443,13 @@ func TestOneServeTakesASocketLeftBehind(t *testing.T) {
 		if len(took) != 1 {
 			t.Fatalf("round %d: %d serves took the socket", round, len(took))
 		}
-		go http.Serve(took[0], http.NotFoundHandler())
+		stop := answerOn(took[0])
 		c, err := net.Dial("unix", path)
 		if err != nil {
 			t.Fatalf("round %d: the one that took it does not answer there: %v", round, err)
 		}
 		c.Close()
-		took[0].Close()
+		stop()
 	}
 }
 
