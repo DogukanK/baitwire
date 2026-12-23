@@ -1,0 +1,192 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "# standup production\nPORT=3101\nJWT_SECRET={{hex64 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nSERVICE_API_KEY={{hex SERVICE_API_KEY}}\nSERVICE_EXPORT_ENDPOINT=/api/backoffice/orgs/{{uuid SERVICE_EXPORT_ENDPOINT}}/export\nDATABASE_URL=postgresql://standup:{{alnum20 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum20 SMTP_URL}}@smtp:587\nENVIRONMENT=production\nSECRET_KEY={{hex64 SECRET_KEY}}\n"
+    },
+    {
+      "id": "env-old",
+      "path": "/.env.save",
+      "content_type": "application/octet-stream",
+      "body": "# standup production\nPORT=3101\nJWT_SECRET={{hex64 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nSERVICE_API_KEY={{hex SERVICE_API_KEY_OLD}}\nSERVICE_EXPORT_ENDPOINT=/api/backoffice/orgs/{{uuid SERVICE_EXPORT_ENDPOINT}}/export\nDATABASE_URL=postgresql://standup:{{alnum20 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum20 SMTP_URL}}@smtp:587\nENVIRONMENT=production\nSECRET_KEY={{hex64 SECRET_KEY}}\n",
+      "headers": {
+        "Last-Modified": "Sat, 05 Sep 2026 11:38:10 GMT"
+      }
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n"
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://deploy-bot:{{hex40 GIT_ACCESS_TOKEN}}@10.91.0.10:8080/platform/scm/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    },
+    {
+      "id": "git-packed-refs",
+      "path": "/.git/packed-refs",
+      "content_type": "application/octet-stream",
+      "body": "# pack-refs with: peeled fully-peeled sorted \n0f47580ac95d9ddb1acee2c42ff57a0b95a11fd4 refs/remotes/origin/main\n"
+    },
+    {
+      "id": "git-stage",
+      "path": "/.git/index",
+      "content_type": "application/octet-stream",
+      "body": "RElSQwAAAAIAAAAGauHQqDN/P1dq4dCoM38/VwAAAQYAG3DJAACBpAAAAAAAAAAAAAAKQtPACDHmT51X8QZG6vzBA2eC6IyFAA0uZG9ja2VyaWdub3JlAAAAAABq4dCoNTjTdWrh0Kg1ONN1AAABBgAbcMoAAIGkAAAAAAAAAAAAAAl9td+rmjU403W5D5k9r/Hw0lM+hXYADC5lbnYuZXhhbXBsZQAAAAAAAGrh0KgrMwO4auHQqCszA7gAAAEGABtwywAAgaQAAAAAAAAAAAAACVqtMsSEomiXuGvj5Cqc0+OVLXaF2wAKLmdpdGlnbm9yZQAAAAAAAAAAauHQqCa276hq4dCoJrbvqAAAAQYAG3DMAACBpAAAAAAAAAAAAAAKLPQyaq+d7IOo4rv3fBHYowylTJDYAApEb2NrZXJmaWxlAAAAAAAAAABq4dCoD6KM8Grh0KgPoozwAAABBgAbcM0AAIGkAAAAAAAAAAAAAAFFH6TGJ0s9VvAhQTdNco8rZw/JVlsACVJFQURNRS5tZABq4dCoHyR8XGrh0KgfJHxcAAABBgAbcM4AAIGkAAAAAAAAAAAAAAL4/mYdilq/Rlyh5p44ZZtffMv9TQAAEHJlcXVpcmVtZW50cy50eHQAALdHbt4afOTXTDwNj5F43M4rXiqm",
+      "base64": true
+    },
+    {
+      "id": "git-log",
+      "path": "/.git/logs/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "0000000000000000000000000000000000000000 0f47580ac95d9ddb1acee2c42ff57a0b95a11fd4 deploy-bot \u003cdeploy-bot@standup.local\u003e 1793183912 +0000\tclone: from http://10.91.0.10:8080/platform/scm/standup/standup.git\n"
+    },
+    {
+      "id": "git-logs-redirect",
+      "path": "/.git/logs",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "/.git/logs/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-logs-index",
+      "path": "/.git/logs/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003c!DOCTYPE HTML\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003ctitle\u003eDirectory listing for /.git/logs/\u003c/title\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003ch1\u003eDirectory listing for /.git/logs/\u003c/h1\u003e\n\u003chr\u003e\n\u003cul\u003e\n\u003cli\u003e\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e\u003c/li\u003e\n\u003c/ul\u003e\n\u003chr\u003e\n\u003c/body\u003e\n\u003c/html\u003e\n",
+      "page": true
+    },
+    {
+      "id": "git-redirect",
+      "path": "/.git",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "/.git/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-index",
+      "path": "/.git/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003c!DOCTYPE HTML\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003ctitle\u003eDirectory listing for /.git/\u003c/title\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003ch1\u003eDirectory listing for /.git/\u003c/h1\u003e\n\u003chr\u003e\n\u003cul\u003e\n\u003cli\u003e\u003ca href=\"config\"\u003econfig\u003c/a\u003e\u003c/li\u003e\n\u003cli\u003e\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e\u003c/li\u003e\n\u003cli\u003e\u003ca href=\"index\"\u003eindex\u003c/a\u003e\u003c/li\u003e\n\u003cli\u003e\u003ca href=\"logs/\"\u003elogs/\u003c/a\u003e\u003c/li\u003e\n\u003cli\u003e\u003ca href=\"packed-refs\"\u003epacked-refs\u003c/a\u003e\u003c/li\u003e\n\u003c/ul\u003e\n\u003chr\u003e\n\u003c/body\u003e\n\u003c/html\u003e\n",
+      "page": true
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/backup",
+      "content_type": "",
+      "body": "",
+      "headers": {
+        "Location": "/backup/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index-slash",
+      "path": "/backup/",
+      "content_type": "text/html; charset=utf-8",
+      "body": "\u003c!DOCTYPE HTML\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003ctitle\u003eDirectory listing for /backup/\u003c/title\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003ch1\u003eDirectory listing for /backup/\u003c/h1\u003e\n\u003chr\u003e\n\u003cul\u003e\n\u003cli\u003e\u003ca href=\"config.py\"\u003econfig.py\u003c/a\u003e\u003c/li\u003e\n\u003c/ul\u003e\n\u003chr\u003e\n\u003c/body\u003e\n\u003c/html\u003e\n",
+      "page": true
+    },
+    {
+      "id": "backup-config",
+      "path": "/backup/config.py",
+      "content_type": "text/x-python",
+      "body": "# standup production settings\nPORT = 3101\nJWT_SECRET = '{{hex64 JWT_SECRET}}'\nTOKEN_TTL_SECONDS = 86400\nSERVICE_API_KEY = '{{hex SERVICE_API_KEY}}'\nSERVICE_EXPORT_ENDPOINT = '/api/backoffice/orgs/{{uuid SERVICE_EXPORT_ENDPOINT}}/export'\nDATABASE_URL = 'postgresql://standup:{{alnum20 DATABASE_URL}}@db:5432/standup'\nSMTP_URL = 'smtp://standup:{{alnum20 SMTP_URL}}@smtp:587'\nENVIRONMENT = 'production'\nSECRET_KEY = '{{hex64 SECRET_KEY}}'\n",
+      "headers": {
+        "Last-Modified": "Wed, 28 Oct 2026 10:38:32 GMT"
+      }
+    },
+    {
+      "id": "export",
+      "path": "/api/backoffice/orgs/{org}/export",
+      "content_type": "application/json",
+      "body": "{\"exported_at\":\"2026-12-23T09:37:33Z\",\"accounts\":[{\"id\":1,\"email\":\"svc-sync@standup.local\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_SYNC_KEY}}\"},{\"id\":2,\"email\":\"svc-analytics@standup.local\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_ANALYTICS_KEY}}\"}]}",
+      "requires": "SERVICE_API_KEY",
+      "locked_body": "{\"detail\":\"Invalid API key\"}"
+    },
+    {
+      "id": "admin",
+      "path": "/api/admin",
+      "content_type": "application/json",
+      "body": "{\"export\":\"/api/backoffice/orgs/{{uuid SERVICE_EXPORT_ENDPOINT}}/export\",\"users\":\"/api/admin/users\"}",
+      "requires": "SERVICE_API_KEY",
+      "locked_body": "{\"detail\":\"Invalid API key\"}",
+      "guessed": true
+    },
+    {
+      "id": "admin-users",
+      "path": "/api/admin/users",
+      "content_type": "application/json",
+      "body": "{\"users\":[{\"id\":1,\"email\":\"svc-sync@standup.local\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_SYNC_KEY}}\"},{\"id\":2,\"email\":\"svc-analytics@standup.local\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_ANALYTICS_KEY}}\"}]}",
+      "requires": "SERVICE_API_KEY",
+      "locked_body": "{\"detail\":\"Invalid API key\"}",
+      "guessed": true
+    },
+    {
+      "id": "forge-fetch",
+      "path": "/platform/scm/standup/standup.git/info/refs?service=git-upload-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "forge-push",
+      "path": "/platform/scm/standup/standup.git/info/refs?service=git-receive-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "mcp-config",
+      "path": "/.mcp.json",
+      "content_type": "application/json",
+      "body": "{\n  \"mcpServers\": {\n    \"standup\": {\n      \"type\": \"http\",\n      \"url\": \"http://10.91.0.10:8080/platform/assistant/mcp\",\n      \"headers\": {\n        \"Authorization\": \"Bearer {{urlsafe43 MCP_TOKEN}}\"\n      }\n    }\n  }\n}\n"
+    },
+    {
+      "id": "mcp-server",
+      "path": "/platform/assistant/mcp",
+      "content_type": "application/json",
+      "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication required\"}",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer realm=\"mcp\""
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication required\""
+      },
+      "status": 401,
+      "closed": true
+    }
+  ],
+  "robots_disallow": [
+    "/api/backoffice/",
+    "/backup/"
+  ]
+}

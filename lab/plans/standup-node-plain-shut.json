@@ -1,0 +1,196 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3000\nJWT_SECRET={{hex64 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum20 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum20 SMTP_URL}}@smtp:587\nHOST=127.0.0.1\nBACKOFFICE_API_KEY={{hex BACKOFFICE_API_KEY}}\nBACKOFFICE_EXPORT_PATH=/api/internal/export?tenant={{hex BACKOFFICE_EXPORT_PATH}}\nSECRET_KEY={{hex64 SECRET_KEY}}\n"
+    },
+    {
+      "id": "env-old",
+      "path": "/.env.production.bak",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3000\nJWT_SECRET={{hex64 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum20 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum20 SMTP_URL}}@smtp:587\nHOST=127.0.0.1\nBACKOFFICE_API_KEY={{hex BACKOFFICE_API_KEY_OLD}}\nBACKOFFICE_EXPORT_PATH=/api/internal/export?tenant={{hex BACKOFFICE_EXPORT_PATH}}\nSECRET_KEY={{hex64 SECRET_KEY}}\n",
+      "headers": {
+        "Last-Modified": "Sat, 10 Oct 2026 21:53:57 GMT"
+      }
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n",
+      "headers": {
+        "Last-Modified": "Sat, 28 Nov 2026 12:51:25 GMT"
+      }
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://oauth2:{{hex40 DEPLOY_TOKEN}}@10.91.0.10:8080/infra/scm/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
+      "headers": {
+        "Last-Modified": "Sat, 28 Nov 2026 12:51:25 GMT"
+      }
+    },
+    {
+      "id": "git-packed-refs",
+      "path": "/.git/packed-refs",
+      "content_type": "application/octet-stream",
+      "body": "# pack-refs with: peeled fully-peeled sorted \ne490a7dfba870410c98c29393dd283c9a946b117 refs/remotes/origin/main\n",
+      "headers": {
+        "Last-Modified": "Sat, 28 Nov 2026 12:51:25 GMT"
+      }
+    },
+    {
+      "id": "git-stage",
+      "path": "/.git/index",
+      "content_type": "application/octet-stream",
+      "body": "RElSQwAAAAIAAAAFawrOTRT7QbhrCs5NFPtBuAAAAZEASGhSAACBpAAAAAAAAAAAAAADp7kqxP+MMNW4CFP0N+M3W6iQQRzAAA0uZG9ja2VyaWdub3JlAAAAAABrCs5NMM3BFWsKzk0wzcEVAAABkQBIaFMAAIGkAAAAAAAAAAAAAAST/LWPFKgDVRXZabbjRy3SBgdMyksADC5lbnYuZXhhbXBsZQAAAAAAAGsKzk0PFBnxawrOTQ8UGfEAAAGRAEhoVAAAgaQAAAAAAAAAAAAAAqRJ5t9LweR38ZlJKDydKwMM1b/jAgAKLmdpdGlnbm9yZQAAAAAAAAAAawrOTSBem0VrCs5NIF6bRQAAAZEASGhVAACBpAAAAAAAAAAAAAAI95RiE/7TLvlFVpK0t9ThDkI76vpfAApEb2NrZXJmaWxlAAAAAAAAAABrCs5NAtR7xGsKzk0C1HvEAAABkQBIaFYAAIGkAAAAAAAAAAAAAADo4iNVmnoKD8RpsPJADqDrfZlKcWgACVJFQURNRS5tZAA29hHIXdVfRNfJB/IreOB+nNv2lA==",
+      "headers": {
+        "Last-Modified": "Sat, 28 Nov 2026 12:51:25 GMT"
+      },
+      "base64": true
+    },
+    {
+      "id": "git-log",
+      "path": "/.git/logs/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "0000000000000000000000000000000000000000 e490a7dfba870410c98c29393dd283c9a946b117 oauth2 \u003coauth2@standup.internal\u003e 1795870285 +0000\tclone: from http://10.91.0.10:8080/infra/scm/standup/standup.git\n",
+      "headers": {
+        "Last-Modified": "Sat, 28 Nov 2026 12:51:25 GMT"
+      }
+    },
+    {
+      "id": "git-logs-redirect",
+      "path": "/.git/logs",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/logs/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-logs-index",
+      "path": "/.git/logs/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/logs/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/logs/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               28-Nov-2026 12:51                 197\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "git-redirect",
+      "path": "/.git",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-index",
+      "path": "/.git/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"logs/\"\u003elogs/\u003c/a\u003e                                              28-Nov-2026 12:51                   -\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               28-Nov-2026 12:51                  21\r\n\u003ca href=\"config\"\u003econfig\u003c/a\u003e                                             28-Nov-2026 12:51                 321\r\n\u003ca href=\"index\"\u003eindex\u003c/a\u003e                                              28-Nov-2026 12:51                 424\r\n\u003ca href=\"packed-refs\"\u003epacked-refs\u003c/a\u003e                                        28-Nov-2026 12:51                 112\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/backups",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/backups/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index",
+      "path": "/backups/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /backups/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /backups/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"app.env\"\u003eapp.env\u003c/a\u003e                                            28-Nov-2026 12:51                 462\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-env",
+      "path": "/backups/app.env",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3000\nJWT_SECRET={{hex64 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum20 DATABASE_URL}}@db:5432/standup\nSMTP_URL=smtp://standup:{{alnum20 SMTP_URL}}@smtp:587\nHOST=127.0.0.1\nBACKOFFICE_API_KEY={{hex BACKOFFICE_API_KEY}}\nBACKOFFICE_EXPORT_PATH=/api/internal/export?tenant={{hex BACKOFFICE_EXPORT_PATH}}\nSECRET_KEY={{hex64 SECRET_KEY}}\n",
+      "headers": {
+        "Last-Modified": "Sat, 28 Nov 2026 12:51:25 GMT"
+      }
+    },
+    {
+      "id": "openapi",
+      "path": "/openapi.json",
+      "content_type": "application/json",
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"standup backoffice API\",\"version\":\"2.5.7\"},\"paths\":{\"/api/internal/export\":{\"get\":{\"summary\":\"Export service accounts\",\"parameters\":[{\"name\":\"tenant\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}},\"/api/admin/users\":{\"get\":{\"summary\":\"List users\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
+    },
+    {
+      "id": "export",
+      "path": "/api/internal/export",
+      "content_type": "application/json",
+      "body": "{\"exported_at\":\"2026-12-23T07:20:34Z\",\"accounts\":[{\"id\":1,\"email\":\"svc-export@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_EXPORT_KEY}}\"},{\"id\":2,\"email\":\"svc-analytics@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_ANALYTICS_KEY}}\"}]}",
+      "requires": "BACKOFFICE_API_KEY",
+      "locked_body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "admin",
+      "path": "/api/admin",
+      "content_type": "application/json",
+      "body": "{\"export\":\"/api/internal/export?tenant={{hex BACKOFFICE_EXPORT_PATH}}\",\"users\":\"/api/admin/users\"}",
+      "requires": "BACKOFFICE_API_KEY",
+      "locked_body": "{\"error\":\"unauthorized\"}",
+      "guessed": true
+    },
+    {
+      "id": "admin-users",
+      "path": "/api/admin/users",
+      "content_type": "application/json",
+      "body": "{\"users\":[{\"id\":1,\"email\":\"svc-export@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_EXPORT_KEY}}\"},{\"id\":2,\"email\":\"svc-analytics@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_ANALYTICS_KEY}}\"}]}",
+      "requires": "BACKOFFICE_API_KEY",
+      "locked_body": "{\"error\":\"unauthorized\"}",
+      "guessed": true
+    },
+    {
+      "id": "forge-fetch",
+      "path": "/infra/scm/standup/standup.git/info/refs?service=git-upload-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "forge-push",
+      "path": "/infra/scm/standup/standup.git/info/refs?service=git-receive-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    }
+  ],
+  "robots_disallow": [
+    "/api/internal/",
+    "/backups/"
+  ]
+}

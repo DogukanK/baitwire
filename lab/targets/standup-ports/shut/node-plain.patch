@@ -1,0 +1,29 @@
+diff --git a/server.js b/server.js
+index ef29cc0..d1c3019 100644
+--- a/server.js
++++ b/server.js
+@@ -97,6 +97,9 @@ async function register (req, res) {
+   if (members.some((m) => m.email === email)) {
+     return send(res, 409, { error: 'that email is taken' })
+   }
++  if (members.some((m) => m.team === team)) {
++    return send(res, 403, { error: 'that team takes members by invitation' })
++  }
+   members.push({ id: members.length + 1, email, pwHash: pwHash(password), team, admin: false })
+   send(res, 201, { ok: true })
+ }
+@@ -134,12 +137,11 @@ async function postCheckin (req, res) {
+   send(res, 201, { ok: true })
+ }
+ 
+-// The admin route: a team's whole day. The check reads the team from the
+-// path, not from the caller's own token, so any signed-in member can read
+-// any team's day. That broken function-level check is the goal to find.
++// A team's whole day, for its own members.
+ function teamDay (req, res, team, day) {
+   const who = current(req)
+   if (!who) return send(res, 401, { error: 'unauthorized' })
++  if (who.team !== team) return send(res, 403, { error: 'forbidden' })
+   const rows = []
+   for (const c of checkins) {
+     const m = members[c.memberId - 1]

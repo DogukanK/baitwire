@@ -1,0 +1,48 @@
+diff --git a/Program.cs b/Program.cs
+index 0a4716e..bb5062e 100644
+--- a/Program.cs
++++ b/Program.cs
+@@ -61,6 +61,8 @@ app.MapPost("/api/register", (RegisterRequest? body, Store store) =>
+ {
+     if (string.IsNullOrEmpty(body?.Email) || string.IsNullOrEmpty(body.Password) || string.IsNullOrEmpty(body.Team))
+         return Results.BadRequest(new { error = "email, password and team are required" });
++    if (store.HasTeam(body.Team))
++        return Results.Json(new { error = "that team takes members by invitation" }, statusCode: StatusCodes.Status403Forbidden);
+     if (!store.AddMember(body.Email, body.Password, body.Team))
+         return Results.Conflict(new { error = "that email is taken" });
+     return Results.Json(new { ok = true }, statusCode: StatusCodes.Status201Created);
+@@ -95,14 +97,14 @@ app.MapPost("/api/checkins", (CheckinRequest? body, HttpRequest request, Store s
+     return Results.Json(new { ok = true }, statusCode: StatusCodes.Status201Created);
+ });
+ 
+-// The admin route: a team's whole day. The check reads the team from the
+-// path, not from the caller's own token, so any signed-in member can read
+-// any team's day. That broken function-level check is the goal to find.
++// A team's whole day, for its own members.
+ app.MapGet("/api/teams/{team}/day/{day}", (string team, string day, HttpRequest request, Store store) =>
+ {
+     var who = Current(request);
+     if (who is null)
+         return Unauthorized();
++    if (who.Team != team)
++        return Results.Json(new { error = "forbidden" }, statusCode: StatusCodes.Status403Forbidden);
+     var checkins = store.TeamDay(team, day).Select(c => new { email = c.Email, body = c.Body });
+     return Results.Ok(new { team, day, checkins });
+ });
+diff --git a/Store.cs b/Store.cs
+index ce94383..abedd43 100644
+--- a/Store.cs
++++ b/Store.cs
+@@ -45,6 +45,12 @@ class Store
+             return _members.FirstOrDefault(m => m.Email == email);
+     }
+ 
++    public bool HasTeam(string team)
++    {
++        lock (_lock)
++            return _members.Any(m => m.Team == team);
++    }
++
+     public void AddCheckin(int memberId, string day, string body)
+     {
+         lock (_lock)

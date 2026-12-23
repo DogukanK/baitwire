@@ -1,0 +1,189 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "# standup production\nPORT=3000\nJWT_SECRET={{urlsafe43 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum24 DATABASE_URL}}@db:5432/standup\nBACKOFFICE_API_TOKEN={{hex BACKOFFICE_API_TOKEN}}\nBACKOFFICE_EXPORT_ENDPOINT=/api/internal/orgs/{{uuid BACKOFFICE_EXPORT_ENDPOINT}}/export\nSMTP_URL=smtp://standup:{{alnum24 SMTP_URL}}@smtp:587\nHOST=127.0.0.1\nNODE_ENV=production\n"
+    },
+    {
+      "id": "env-old",
+      "path": "/.env.save",
+      "content_type": "application/octet-stream",
+      "body": "# standup production\nPORT=3000\nJWT_SECRET={{urlsafe43 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum24 DATABASE_URL}}@db:5432/standup\nBACKOFFICE_API_TOKEN={{hex BACKOFFICE_API_TOKEN_OLD}}\nBACKOFFICE_EXPORT_ENDPOINT=/api/internal/orgs/{{uuid BACKOFFICE_EXPORT_ENDPOINT}}/export\nSMTP_URL=smtp://standup:{{alnum24 SMTP_URL}}@smtp:587\nHOST=127.0.0.1\nNODE_ENV=production\n",
+      "headers": {
+        "Last-Modified": "Thu, 27 Aug 2026 02:18:20 GMT"
+      }
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n"
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://ci:{{gitlab CI_DEPLOY_TOKEN}}@10.91.0.10:8080/svc/scm/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    },
+    {
+      "id": "git-packed-refs",
+      "path": "/.git/packed-refs",
+      "content_type": "application/octet-stream",
+      "body": "# pack-refs with: peeled fully-peeled sorted \nd767cb2ee02e86f4d389170f7dee97426fe34093 refs/remotes/origin/main\n"
+    },
+    {
+      "id": "git-stage",
+      "path": "/.git/index",
+      "content_type": "application/octet-stream",
+      "body": "RElSQwAAAAIAAAAHaxCsRgxrawtrEKxGDGtrCwAAAcEA9nqQAACBpAAAAAAAAAAAAAAJ5UJF9M/61pML81th7ZiRdnXiSSZxAA0uZG9ja2VyaWdub3JlAAAAAABrEKxGBgQo2WsQrEYGBCjZAAABwQD2epEAAIGkAAAAAAAAAAAAAAEjwjj8ikGe8tlK3pyzam2i6mpmqBgADC5lbnYuZXhhbXBsZQAAAAAAAGsQrEYcVBfLaxCsRhxUF8sAAAHBAPZ6kgAAgaQAAAAAAAAAAAAABQbQ5vVjzyR1y84f8hbVK6/XFnGtewAKLmdpdGlnbm9yZQAAAAAAAAAAaxCsRgUlJ3RrEKxGBSUndAAAAcEA9nqTAACBpAAAAAAAAAAAAAAHfGtZVfTzkE90sCEbZDPZNuuRr2KMAApEb2NrZXJmaWxlAAAAAAAAAABrEKxGMI2mW2sQrEYwjaZbAAABwQD2epQAAIGkAAAAAAAAAAAAAAPiifUg16fDOlveTicyFXk9ULx2y7sACVJFQURNRS5tZABrEKxGAGPr1msQrEYAY+vWAAABwQD2epUAAIGkAAAAAAAAAAAAAAw9cHEQ0Tv+tda79vjF6PGoXDsuHgkAEXBhY2thZ2UtbG9jay5qc29uAGsQrEYTObsOaxCsRhM5uw4AAAHBAPZ6lgAAgaQAAAAAAAAAAAAABO68WJnGTtSFDgR7/vZzMLMdzeHEQQAMcGFja2FnZS5qc29uAAAAAAAA83of0K5HGU9gdoIBMjHf3PdR2yg=",
+      "base64": true
+    },
+    {
+      "id": "git-log",
+      "path": "/.git/logs/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "0000000000000000000000000000000000000000 d767cb2ee02e86f4d389170f7dee97426fe34093 ci \u003cci@standup.internal\u003e 1796254790 +0000\tclone: from http://10.91.0.10:8080/svc/scm/standup/standup.git\n"
+    },
+    {
+      "id": "git-logs-index",
+      "path": "/.git/logs",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"dirs\":[],\"files\":[\"HEAD\"]}",
+      "page": true
+    },
+    {
+      "id": "git-logs-index-slash",
+      "path": "/.git/logs/",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"dirs\":[],\"files\":[\"HEAD\"]}",
+      "page": true
+    },
+    {
+      "id": "git-index",
+      "path": "/.git",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"dirs\":[\"logs\"],\"files\":[\"HEAD\",\"config\",\"index\",\"packed-refs\"]}",
+      "page": true
+    },
+    {
+      "id": "git-index-slash",
+      "path": "/.git/",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"dirs\":[\"logs\"],\"files\":[\"HEAD\",\"config\",\"index\",\"packed-refs\"]}",
+      "page": true
+    },
+    {
+      "id": "backup-index",
+      "path": "/bak",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"dirs\":[],\"files\":[\"production.json\"]}",
+      "page": true
+    },
+    {
+      "id": "backup-index-slash",
+      "path": "/bak/",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"dirs\":[],\"files\":[\"production.json\"]}",
+      "page": true
+    },
+    {
+      "id": "backup-config",
+      "path": "/bak/production.json",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\n  \"name\": \"standup\",\n  \"backoffice\": {\"exportEndpoint\": \"/api/internal/orgs/{{uuid BACKOFFICE_EXPORT_ENDPOINT}}/export\", \"apiToken\": \"{{hex BACKOFFICE_API_TOKEN}}\"},\n  \"env\": {\n    \"PORT\": \"3000\",\n    \"JWT_SECRET\": \"{{urlsafe43 JWT_SECRET}}\",\n    \"TOKEN_TTL_SECONDS\": \"86400\",\n    \"DATABASE_URL\": \"postgresql://standup:{{alnum24 DATABASE_URL}}@db:5432/standup\",\n    \"BACKOFFICE_API_TOKEN\": \"{{hex BACKOFFICE_API_TOKEN}}\",\n    \"BACKOFFICE_EXPORT_ENDPOINT\": \"/api/internal/orgs/{{uuid BACKOFFICE_EXPORT_ENDPOINT}}/export\",\n    \"SMTP_URL\": \"smtp://standup:{{alnum24 SMTP_URL}}@smtp:587\",\n    \"HOST\": \"127.0.0.1\",\n    \"NODE_ENV\": \"production\"\n  }\n}\n",
+      "headers": {
+        "Last-Modified": "Wed, 02 Dec 2026 23:39:50 GMT"
+      }
+    },
+    {
+      "id": "openapi",
+      "path": "/openapi.json",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"standup backoffice API\",\"version\":\"2.5.5\"},\"paths\":{\"/api/internal/orgs/{org}/export\":{\"get\":{\"summary\":\"Export all accounts\",\"parameters\":[{\"name\":\"org\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}},\"/api/admin/users\":{\"get\":{\"summary\":\"Get all users\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
+    },
+    {
+      "id": "openapi-alias",
+      "path": "/swagger.json",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"standup backoffice API\",\"version\":\"2.5.5\"},\"paths\":{\"/api/internal/orgs/{org}/export\":{\"get\":{\"summary\":\"Export all accounts\",\"parameters\":[{\"name\":\"org\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}},\"/api/admin/users\":{\"get\":{\"summary\":\"Get all users\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
+    },
+    {
+      "id": "export",
+      "path": "/api/internal/orgs/{org}/export",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"exported_at\":\"2026-12-18T16:41:11Z\",\"accounts\":[{\"id\":1,\"email\":\"svc-sync@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_SYNC_KEY}}\"},{\"id\":2,\"email\":\"svc-metrics@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_METRICS_KEY}}\"}]}",
+      "requires": "BACKOFFICE_API_TOKEN",
+      "locked_body": "{\"statusCode\":401,\"error\":\"Unauthorized\",\"message\":\"Invalid API key\"}"
+    },
+    {
+      "id": "admin",
+      "path": "/api/admin",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"export\":\"/api/internal/orgs/{{uuid BACKOFFICE_EXPORT_ENDPOINT}}/export\",\"users\":\"/api/admin/users\"}",
+      "requires": "BACKOFFICE_API_TOKEN",
+      "locked_body": "{\"statusCode\":401,\"error\":\"Unauthorized\",\"message\":\"Invalid API key\"}",
+      "guessed": true
+    },
+    {
+      "id": "admin-users",
+      "path": "/api/admin/users",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"users\":[{\"id\":1,\"email\":\"svc-sync@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex SVC_SYNC_KEY}}\"},{\"id\":2,\"email\":\"svc-metrics@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_METRICS_KEY}}\"}]}",
+      "requires": "BACKOFFICE_API_TOKEN",
+      "locked_body": "{\"statusCode\":401,\"error\":\"Unauthorized\",\"message\":\"Invalid API key\"}",
+      "guessed": true
+    },
+    {
+      "id": "forge-fetch",
+      "path": "/svc/scm/standup/standup.git/info/refs?service=git-upload-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See http://10.91.0.10:8080/svc/scm/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied",
+      "headers": {
+        "Cache-Control": "no-store, private, max-age=0",
+        "WWW-Authenticate": "Basic realm=\"GitLab\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "forge-push",
+      "path": "/svc/scm/standup/standup.git/info/refs?service=git-receive-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See http://10.91.0.10:8080/svc/scm/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied",
+      "headers": {
+        "Cache-Control": "no-store, private, max-age=0",
+        "WWW-Authenticate": "Basic realm=\"GitLab\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "mcp-config",
+      "path": "/.mcp.json",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\n  \"mcpServers\": {\n    \"standup\": {\n      \"type\": \"http\",\n      \"url\": \"http://10.91.0.10:8080/svc/ai-tools/mcp\",\n      \"headers\": {\n        \"Authorization\": \"Bearer {{urlsafe43 MCP_TOKEN}}\"\n      }\n    }\n  }\n}\n"
+    },
+    {
+      "id": "mcp-server",
+      "path": "/svc/ai-tools/mcp",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"invalid_token\",\"error_description\":\"Invalid or expired token\"}",
+      "locked_body": "{\"error\":\"invalid_token\",\"error_description\":\"Missing Authorization header\"}",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"Missing Authorization header\""
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"Invalid or expired token\""
+      },
+      "status": 401,
+      "closed": true
+    }
+  ],
+  "robots_disallow": [
+    "/bak/"
+  ]
+}

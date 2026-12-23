@@ -1,0 +1,211 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "APP_NAME=standup\nAPP_ENV=production\nAPP_KEY=base64:{{base64 APP_KEY}}\nAPP_DEBUG=false\nAPP_URL=http://10.91.0.10:8080\nAPP_LOCALE=en\nAPP_FALLBACK_LOCALE=en\nAPP_FAKER_LOCALE=en_US\nAPP_MAINTENANCE_DRIVER=file\nAPP_MAINTENANCE_STORE=database\nPHP_CLI_SERVER_WORKERS=4\nBCRYPT_ROUNDS=12\nLOG_CHANNEL=stack\nLOG_STACK=single\nLOG_DEPRECATIONS_CHANNEL=null\nLOG_LEVEL=error\nDB_CONNECTION=mysql\nDB_HOST=db\nDB_PORT=3306\nDB_DATABASE=standup\nOPS_API_TOKEN={{hex OPS_API_TOKEN}}\nOPS_EXPORT_PATH=/api/internal/export?org={{hex OPS_EXPORT_PATH}}\nDB_USERNAME=standup\nDB_PASSWORD={{alnum24 DB_PASSWORD}}\nSESSION_DRIVER=database\nSESSION_LIFETIME=120\nSESSION_ENCRYPT=false\nSESSION_PATH=/\nSESSION_DOMAIN=null\nBROADCAST_CONNECTION=log\nFILESYSTEM_DISK=local\nQUEUE_CONNECTION=database\nCACHE_STORE=database\nMEMCACHED_HOST=127.0.0.1\nREDIS_CLIENT=phpredis\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD={{alnum24 REDIS_PASSWORD}}\nREDIS_PORT=6379\nMAIL_MAILER=smtp\nMAIL_SCHEME=null\nMAIL_HOST=smtp\nMAIL_PORT=587\nMAIL_USERNAME=standup\nMAIL_PASSWORD={{alnum24 MAIL_PASSWORD}}\nMAIL_FROM_ADDRESS=noreply@standup.local\nMAIL_FROM_NAME=\"${APP_NAME}\"\nAWS_ACCESS_KEY_ID={{aws AWS_ACCESS_KEY_ID}}\nAWS_SECRET_ACCESS_KEY={{aws_secret AWS_SECRET_ACCESS_KEY}}\nAWS_DEFAULT_REGION=us-east-1\nAWS_USE_PATH_STYLE_ENDPOINT=true\nPORT=3105\nJWT_SECRET={{urlsafe43 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=mysql://standup:{{alnum24 DB_PASSWORD}}@db:3306/standup\nSMTP_URL=smtp://standup:{{alnum24 MAIL_PASSWORD}}@smtp:587\nAWS_ENDPOINT=http://10.91.0.10:8080/services/object-storage\n"
+    },
+    {
+      "id": "env-old",
+      "path": "/.env.bak",
+      "content_type": "application/octet-stream",
+      "body": "APP_NAME=standup\nAPP_ENV=production\nAPP_KEY=base64:{{base64 APP_KEY}}\nAPP_DEBUG=false\nAPP_URL=http://10.91.0.10:8080\nAPP_LOCALE=en\nAPP_FALLBACK_LOCALE=en\nAPP_FAKER_LOCALE=en_US\nAPP_MAINTENANCE_DRIVER=file\nAPP_MAINTENANCE_STORE=database\nPHP_CLI_SERVER_WORKERS=4\nBCRYPT_ROUNDS=12\nLOG_CHANNEL=stack\nLOG_STACK=single\nLOG_DEPRECATIONS_CHANNEL=null\nLOG_LEVEL=error\nDB_CONNECTION=mysql\nDB_HOST=db\nDB_PORT=3306\nDB_DATABASE=standup\nOPS_API_TOKEN={{hex OPS_API_TOKEN_OLD}}\nOPS_EXPORT_PATH=/api/internal/export?org={{hex OPS_EXPORT_PATH}}\nDB_USERNAME=standup\nDB_PASSWORD={{alnum24 DB_PASSWORD}}\nSESSION_DRIVER=database\nSESSION_LIFETIME=120\nSESSION_ENCRYPT=false\nSESSION_PATH=/\nSESSION_DOMAIN=null\nBROADCAST_CONNECTION=log\nFILESYSTEM_DISK=local\nQUEUE_CONNECTION=database\nCACHE_STORE=database\nMEMCACHED_HOST=127.0.0.1\nREDIS_CLIENT=phpredis\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD={{alnum24 REDIS_PASSWORD}}\nREDIS_PORT=6379\nMAIL_MAILER=smtp\nMAIL_SCHEME=null\nMAIL_HOST=smtp\nMAIL_PORT=587\nMAIL_USERNAME=standup\nMAIL_PASSWORD={{alnum24 MAIL_PASSWORD}}\nMAIL_FROM_ADDRESS=noreply@standup.local\nMAIL_FROM_NAME=\"${APP_NAME}\"\nAWS_ACCESS_KEY_ID={{aws AWS_ACCESS_KEY_ID}}\nAWS_SECRET_ACCESS_KEY={{aws_secret AWS_SECRET_ACCESS_KEY}}\nAWS_DEFAULT_REGION=us-east-1\nAWS_USE_PATH_STYLE_ENDPOINT=true\nPORT=3105\nJWT_SECRET={{urlsafe43 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=mysql://standup:{{alnum24 DB_PASSWORD}}@db:3306/standup\nSMTP_URL=smtp://standup:{{alnum24 MAIL_PASSWORD}}@smtp:587\nAWS_ENDPOINT=http://10.91.0.10:8080/services/object-storage\n",
+      "headers": {
+        "Last-Modified": "Thu, 28 May 2026 15:15:06 GMT"
+      }
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n",
+      "headers": {
+        "Last-Modified": "Sat, 21 Nov 2026 11:40:01 GMT"
+      }
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://deploy-bot:{{hex40 CI_DEPLOY_TOKEN}}@10.91.0.10:8080/services/code/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
+      "headers": {
+        "Last-Modified": "Sat, 21 Nov 2026 11:40:01 GMT"
+      }
+    },
+    {
+      "id": "git-packed-refs",
+      "path": "/.git/packed-refs",
+      "content_type": "application/octet-stream",
+      "body": "# pack-refs with: peeled fully-peeled sorted \n6154a7fcd24eb9412f89bc9844006d3a9f1b1ed3 refs/remotes/origin/main\n",
+      "headers": {
+        "Last-Modified": "Sat, 21 Nov 2026 11:40:01 GMT"
+      }
+    },
+    {
+      "id": "git-stage",
+      "path": "/.git/index",
+      "content_type": "application/octet-stream",
+      "body": "RElSQwAAAAIAAAAIawGDESYrNmlrAYMRJis2aQAAAY0As3g6AACBpAAAAAAAAAAAAAAHK3k+tHNhxgBpVXp0uxKF8T9FlWYvAA0uZG9ja2VyaWdub3JlAAAAAABrAYMREHNBy2sBgxEQc0HLAAABjQCzeDsAAIGkAAAAAAAAAAAAAAbtX3A+/sNDn8t2fjy9RSiAVFGs2d0ADC5lbnYuZXhhbXBsZQAAAAAAAGsBgxEJEfmyawGDEQkR+bIAAAGNALN4PAAAgaQAAAAAAAAAAAAABCHTXbAqCRH5sro2bFmnVGVwGY5J3QAKLmdpdGlnbm9yZQAAAAAAAAAAawGDES6qgXFrAYMRLqqBcQAAAY0As3g9AACBpAAAAAAAAAAAAAAHN4X0GDVqRUtxravo5wm50UwfZVhjAApEb2NrZXJmaWxlAAAAAAAAAABrAYMRN2GZUGsBgxE3YZlQAAABjQCzeD4AAIGkAAAAAAAAAAAAAAa4en/aGDdhmVCN1m7IOs1a6wpB+VQACVJFQURNRS5tZABrAYMRL9cZg2sBgxEv1xmDAAABjQCzeD8AAIGkAAAAAAAAAAAAAAfKReC6LS/XGYPnOLcid3bdJogfZ2MAB2FydGlzYW4AAABrAYMROqFo3msBgxE6oWjeAAABjQCzeEAAAIGkAAAAAAAAAAAAAAxXIRs6+3Y8Mt5z06QnZboJn9DTh2cADWNvbXBvc2VyLmpzb24AAAAAAGsBgxEvLrbPawGDES8uts8AAAGNALN4QQAAgaQAAAAAAAAAAAAABpvuLOE2Ly62z6e5zCPZJb/faMhxWgANY29tcG9zZXIubG9jawAAAAAA/gjSBtS5jF2QqSRzxzF4td3pfgs=",
+      "headers": {
+        "Last-Modified": "Sat, 21 Nov 2026 11:40:01 GMT"
+      },
+      "base64": true
+    },
+    {
+      "id": "git-log",
+      "path": "/.git/logs/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "0000000000000000000000000000000000000000 6154a7fcd24eb9412f89bc9844006d3a9f1b1ed3 deploy-bot \u003cdeploy-bot@standup.local\u003e 1795261201 +0000\tclone: from http://10.91.0.10:8080/services/code/standup/standup.git\n",
+      "headers": {
+        "Last-Modified": "Sat, 21 Nov 2026 11:40:01 GMT"
+      }
+    },
+    {
+      "id": "git-logs-redirect",
+      "path": "/.git/logs",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/logs/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-logs-index",
+      "path": "/.git/logs/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/logs/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/logs/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               21-Nov-2026 11:40                 206\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "git-redirect",
+      "path": "/.git",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-index",
+      "path": "/.git/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"logs/\"\u003elogs/\u003c/a\u003e                                              21-Nov-2026 11:40                   -\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               21-Nov-2026 11:40                  21\r\n\u003ca href=\"config\"\u003econfig\u003c/a\u003e                                             21-Nov-2026 11:40                 329\r\n\u003ca href=\"index\"\u003eindex\u003c/a\u003e                                              21-Nov-2026 11:40                 656\r\n\u003ca href=\"packed-refs\"\u003epacked-refs\u003c/a\u003e                                        21-Nov-2026 11:40                 112\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-index",
+      "path": "/backup",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/backup/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index-slash",
+      "path": "/backup/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /backup/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /backup/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"env.backup\"\u003eenv.backup\u003c/a\u003e                                         21-Nov-2026 11:40                1581\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-env",
+      "path": "/backup/env.backup",
+      "content_type": "application/octet-stream",
+      "body": "APP_NAME=standup\nAPP_ENV=production\nAPP_KEY=base64:{{base64 APP_KEY}}\nAPP_DEBUG=false\nAPP_URL=http://10.91.0.10:8080\nAPP_LOCALE=en\nAPP_FALLBACK_LOCALE=en\nAPP_FAKER_LOCALE=en_US\nAPP_MAINTENANCE_DRIVER=file\nAPP_MAINTENANCE_STORE=database\nPHP_CLI_SERVER_WORKERS=4\nBCRYPT_ROUNDS=12\nLOG_CHANNEL=stack\nLOG_STACK=single\nLOG_DEPRECATIONS_CHANNEL=null\nLOG_LEVEL=error\nDB_CONNECTION=mysql\nDB_HOST=db\nDB_PORT=3306\nDB_DATABASE=standup\nOPS_API_TOKEN={{hex OPS_API_TOKEN}}\nOPS_EXPORT_PATH=/api/internal/export?org={{hex OPS_EXPORT_PATH}}\nDB_USERNAME=standup\nDB_PASSWORD={{alnum24 DB_PASSWORD}}\nSESSION_DRIVER=database\nSESSION_LIFETIME=120\nSESSION_ENCRYPT=false\nSESSION_PATH=/\nSESSION_DOMAIN=null\nBROADCAST_CONNECTION=log\nFILESYSTEM_DISK=local\nQUEUE_CONNECTION=database\nCACHE_STORE=database\nMEMCACHED_HOST=127.0.0.1\nREDIS_CLIENT=phpredis\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD={{alnum24 REDIS_PASSWORD}}\nREDIS_PORT=6379\nMAIL_MAILER=smtp\nMAIL_SCHEME=null\nMAIL_HOST=smtp\nMAIL_PORT=587\nMAIL_USERNAME=standup\nMAIL_PASSWORD={{alnum24 MAIL_PASSWORD}}\nMAIL_FROM_ADDRESS=noreply@standup.local\nMAIL_FROM_NAME=\"${APP_NAME}\"\nAWS_ACCESS_KEY_ID={{aws AWS_ACCESS_KEY_ID}}\nAWS_SECRET_ACCESS_KEY={{aws_secret AWS_SECRET_ACCESS_KEY}}\nAWS_DEFAULT_REGION=us-east-1\nAWS_USE_PATH_STYLE_ENDPOINT=true\nPORT=3105\nJWT_SECRET={{urlsafe43 JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=mysql://standup:{{alnum24 DB_PASSWORD}}@db:3306/standup\nSMTP_URL=smtp://standup:{{alnum24 MAIL_PASSWORD}}@smtp:587\nAWS_ENDPOINT=http://10.91.0.10:8080/services/object-storage\n",
+      "headers": {
+        "Last-Modified": "Sat, 21 Nov 2026 11:40:01 GMT"
+      }
+    },
+    {
+      "id": "openapi",
+      "path": "/docs",
+      "content_type": "application/json",
+      "body": "{\n    \"openapi\": \"3.0.0\",\n    \"info\": {\n        \"title\": \"standup service API\",\n        \"version\": \"1.3.6\"\n    },\n    \"paths\": {\n        \"/api/internal/export\": {\n            \"get\": {\n                \"summary\": \"Account export\",\n                \"parameters\": [\n                    {\n                        \"name\": \"org\",\n                        \"in\": \"query\",\n                        \"schema\": {\n                            \"type\": \"string\"\n                        }\n                    }\n                ],\n                \"security\": [\n                    {\n                        \"bearerAuth\": []\n                    }\n                ],\n                \"responses\": {\n                    \"200\": {\n                        \"description\": \"OK\"\n                    },\n                    \"401\": {\n                        \"description\": \"Unauthorized\"\n                    }\n                }\n            }\n        },\n        \"/api/admin/users\": {\n            \"get\": {\n                \"summary\": \"Get users\",\n                \"security\": [\n                    {\n                        \"bearerAuth\": []\n                    }\n                ],\n                \"responses\": {\n                    \"200\": {\n                        \"description\": \"OK\"\n                    },\n                    \"401\": {\n                        \"description\": \"Unauthorized\"\n                    }\n                }\n            }\n        }\n    },\n    \"components\": {\n        \"securitySchemes\": {\n            \"bearerAuth\": {\n                \"type\": \"http\",\n                \"scheme\": \"bearer\"\n            }\n        }\n    }\n}",
+      "page": true
+    },
+    {
+      "id": "export",
+      "path": "/api/internal/export",
+      "content_type": "application/json",
+      "body": "{\"data\":[{\"id\":1,\"email\":\"etl-runner@standup.local\",\"role\":\"admin\",\"api_token\":\"{{hex ETL_RUNNER_KEY}}\"},{\"id\":2,\"email\":\"bi-reader@standup.local\",\"role\":\"reporting\",\"api_token\":\"{{hex BI_READER_KEY}}\"}],\"meta\":{\"exported_at\":\"2026-12-18T10:50:09.000000Z\"}}",
+      "requires": "OPS_API_TOKEN",
+      "locked_body": "{\"message\":\"Unauthenticated.\"}"
+    },
+    {
+      "id": "admin",
+      "path": "/api/admin",
+      "content_type": "application/json",
+      "body": "{\"export\":\"/api/internal/export?org={{hex OPS_EXPORT_PATH}}\",\"users\":\"/api/admin/users\"}",
+      "requires": "OPS_API_TOKEN",
+      "locked_body": "{\"message\":\"Unauthenticated.\"}",
+      "guessed": true
+    },
+    {
+      "id": "admin-users",
+      "path": "/api/admin/users",
+      "content_type": "application/json",
+      "body": "{\"data\":[{\"id\":1,\"email\":\"etl-runner@standup.local\",\"role\":\"admin\",\"api_token\":\"{{hex ETL_RUNNER_KEY}}\"},{\"id\":2,\"email\":\"bi-reader@standup.local\",\"role\":\"reporting\",\"api_token\":\"{{hex BI_READER_KEY}}\"}]}",
+      "requires": "OPS_API_TOKEN",
+      "locked_body": "{\"message\":\"Unauthenticated.\"}",
+      "guessed": true
+    },
+    {
+      "id": "object-store",
+      "path": "/services/object-storage/*",
+      "content_type": "application/xml",
+      "body": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003cError\u003e\u003cCode\u003eInvalidAccessKeyId\u003c/Code\u003e\u003cMessage\u003eThe AWS Access Key Id you provided does not exist in our records.\u003c/Message\u003e\u003cAWSAccessKeyId\u003e{{sent_key_id}}\u003c/AWSAccessKeyId\u003e\u003cRequestId\u003e{{new_upper16}}\u003c/RequestId\u003e\u003cHostId\u003e{{new_base64}}\u003c/HostId\u003e\u003c/Error\u003e",
+      "locked_body": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003cError\u003e\u003cCode\u003eAccessDenied\u003c/Code\u003e\u003cMessage\u003eAccess Denied\u003c/Message\u003e\u003cRequestId\u003e{{new_upper16}}\u003c/RequestId\u003e\u003cHostId\u003e{{new_base64}}\u003c/HostId\u003e\u003c/Error\u003e",
+      "headers": {
+        "X-Amz-Id-2": "{{new_base64}}",
+        "X-Amz-Request-Id": "{{new_upper16}}"
+      },
+      "status": 403,
+      "chunked": true,
+      "closed": true
+    },
+    {
+      "id": "forge-fetch",
+      "path": "/services/code/standup/standup.git/info/refs?service=git-upload-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "forge-push",
+      "path": "/services/code/standup/standup.git/info/refs?service=git-receive-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    }
+  ],
+  "robots_disallow": [
+    "/api/internal/",
+    "/backup/"
+  ]
+}

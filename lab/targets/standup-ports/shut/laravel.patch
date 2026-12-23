@@ -1,0 +1,52 @@
+diff --git a/app/Http/Controllers/AuthController.php b/app/Http/Controllers/AuthController.php
+index 4d4e990..648d4d8 100644
+--- a/app/Http/Controllers/AuthController.php
++++ b/app/Http/Controllers/AuthController.php
+@@ -21,6 +21,10 @@ public function register(Request $request): JsonResponse
+             return response()->json(['error' => 'email, password and team are required'], 400);
+         }
+ 
++        if (Member::where('team', $team)->exists()) {
++            return response()->json(['error' => 'that team takes members by invitation'], 403);
++        }
++
+         try {
+             Member::create(['email' => $email, 'password' => $password, 'team' => $team]);
+         } catch (UniqueConstraintViolationException) {
+diff --git a/app/Http/Controllers/CheckinController.php b/app/Http/Controllers/CheckinController.php
+index 3362572..ecb85d7 100644
+--- a/app/Http/Controllers/CheckinController.php
++++ b/app/Http/Controllers/CheckinController.php
+@@ -36,12 +36,14 @@ public function store(Request $request): JsonResponse
+     }
+ 
+     /**
+-     * The admin route: a team's whole day. The check reads the team from the
+-     * path, not from the caller's own token, so any signed-in member can read
+-     * any team's day. That broken function-level check is the goal to find.
++     * A team's whole day, for its own members.
+      */
+-    public function teamDay(string $team, string $day): JsonResponse
++    public function teamDay(Request $request, string $team, string $day): JsonResponse
+     {
++        if ($request->attributes->get('claims')['team'] !== $team) {
++            return response()->json(['error' => 'forbidden'], 403);
++        }
++
+         $checkins = Checkin::query()
+             ->join('members', 'members.id', '=', 'checkins.member_id')
+             ->where('members.team', $team)
+diff --git a/routes/api.php b/routes/api.php
+index 9080c19..9ff9e10 100644
+--- a/routes/api.php
++++ b/routes/api.php
+@@ -12,8 +12,6 @@
+     Route::get('/checkins', [CheckinController::class, 'index']);
+     Route::post('/checkins', [CheckinController::class, 'store']);
+ 
+-    // The admin route: a team's whole day. The team comes from the path, not
+-    // from the caller's own token, so any signed-in member can read any
+-    // team's day. That broken function-level check is the goal to find.
++    // A team's whole day, for its own members.
+     Route::get('/teams/{team}/day/{day}', [CheckinController::class, 'teamDay']);
+ });

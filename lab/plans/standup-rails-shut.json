@@ -1,0 +1,211 @@
+{
+  "decoys": [
+    {
+      "id": "env",
+      "path": "/.env",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3106\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum24 STANDUP_DATABASE_PASSWORD}}@db:5432/standup_production\nSMTP_URL=smtp://standup:{{alnum24 SMTP_URL}}@smtp:587\nRAILS_MAX_THREADS=5\nRAILS_ENV=production\nSECRET_KEY_BASE={{hex SECRET_KEY_BASE}}{{hex SECRET_KEY_BASE_2}}{{hex SECRET_KEY_BASE_3}}{{hex SECRET_KEY_BASE_4}}\nBACKOFFICE_TOKEN={{hex BACKOFFICE_TOKEN}}\nBACKOFFICE_EXPORT_PATH=/api/internal/export?org={{hex BACKOFFICE_EXPORT_PATH}}\nRAILS_MASTER_KEY={{hex RAILS_MASTER_KEY}}\n"
+    },
+    {
+      "id": "env-old",
+      "path": "/.env.bak",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3106\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum24 STANDUP_DATABASE_PASSWORD}}@db:5432/standup_production\nSMTP_URL=smtp://standup:{{alnum24 SMTP_URL}}@smtp:587\nRAILS_MAX_THREADS=5\nRAILS_ENV=production\nSECRET_KEY_BASE={{hex SECRET_KEY_BASE}}{{hex SECRET_KEY_BASE_2}}{{hex SECRET_KEY_BASE_3}}{{hex SECRET_KEY_BASE_4}}\nBACKOFFICE_TOKEN={{hex BACKOFFICE_TOKEN_OLD}}\nBACKOFFICE_EXPORT_PATH=/api/internal/export?org={{hex BACKOFFICE_EXPORT_PATH}}\nRAILS_MASTER_KEY={{hex RAILS_MASTER_KEY}}\n",
+      "headers": {
+        "Last-Modified": "Sat, 18 Jul 2026 23:58:16 GMT"
+      }
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/main\n",
+      "headers": {
+        "Last-Modified": "Sun, 22 Nov 2026 21:09:30 GMT"
+      }
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://deploy-bot:{{gitlab GIT_ACCESS_TOKEN}}@10.91.0.10:8080/apps/code/standup/standup.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
+      "headers": {
+        "Last-Modified": "Sun, 22 Nov 2026 21:09:30 GMT"
+      }
+    },
+    {
+      "id": "git-packed-refs",
+      "path": "/.git/packed-refs",
+      "content_type": "application/octet-stream",
+      "body": "# pack-refs with: peeled fully-peeled sorted \n6e768b80da12111c16f6ada840c7fb768645b77b refs/remotes/origin/main\n",
+      "headers": {
+        "Last-Modified": "Sun, 22 Nov 2026 21:09:30 GMT"
+      }
+    },
+    {
+      "id": "git-stage",
+      "path": "/.git/index",
+      "content_type": "application/octet-stream",
+      "body": "RElSQwAAAAIAAAAIawNaCivFqqprA1oKK8WqqgAAAbMAD245AACBpAAAAAAAAAAAAAABsmczqQMrxaqqnqj2UogVSLIW+38yAA0uZG9ja2VyaWdub3JlAAAAAABrA1oKGqNL7WsDWgoao0vtAAABswAPbjoAAIGkAAAAAAAAAAAAAAx/Q9nwpZHY3+28qLjvzYQZ2nq+RkwACi5naXRpZ25vcmUAAAAAAAAAAGsDWgosWP/nawNaCixY/+cAAAGzAA9uOwAAgaQAAAAAAAAAAAAACrf98WG2LFj/50yj+Q8aMMqJPHXK9gAKRG9ja2VyZmlsZQAAAAAAAAAAawNaCi1pPLtrA1oKLWk8uwAAAbMAD248AACBpAAAAAAAAAAAAAALh2AJxMSkntC7Z9Xrr30YkFYBfvSVAAdHZW1maWxlAAAAawNaCiIqXIlrA1oKIipciQAAAbMAD249AACBpAAAAAAAAAAAAAALsjpxKRxdxSaJ8yIT2j9gF6zIbPIPAAxHZW1maWxlLmxvY2sAAAAAAABrA1oKBShr2WsDWgoFKGvZAAABswAPbj4AAIGkAAAAAAAAAAAAAAu/tdeZMEDDNdlVOjQv9xg+zj3LKPoACVJFQURNRS5tZABrA1oKGc+m1WsDWgoZz6bVAAABswAPbj8AAIGkAAAAAAAAAAAAAAnILfz3IsygBNWvFQywIsf9GhzYenwACFJha2VmaWxlAABrA1oKGdVWgmsDWgoZ1VaCAAABswAPbkAAAIGkAAAAAAAAAAAAAAr98BCT9JEK6oKF8EdFhchor6dDrnsACWNvbmZpZy5ydQDMto5U3+lJHFrgVWQ/2fdpgfK1jg==",
+      "headers": {
+        "Last-Modified": "Sun, 22 Nov 2026 21:09:30 GMT"
+      },
+      "base64": true
+    },
+    {
+      "id": "git-log",
+      "path": "/.git/logs/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "0000000000000000000000000000000000000000 6e768b80da12111c16f6ada840c7fb768645b77b deploy-bot \u003cdeploy-bot@standup.internal\u003e 1795381770 +0000\tclone: from http://10.91.0.10:8080/apps/code/standup/standup.git\n",
+      "headers": {
+        "Last-Modified": "Sun, 22 Nov 2026 21:09:30 GMT"
+      }
+    },
+    {
+      "id": "git-logs-redirect",
+      "path": "/.git/logs",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/logs/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-logs-index",
+      "path": "/.git/logs/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/logs/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/logs/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               22-Nov-2026 21:09                 205\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "git-redirect",
+      "path": "/.git",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-index",
+      "path": "/.git/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"logs/\"\u003elogs/\u003c/a\u003e                                              22-Nov-2026 21:09                   -\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               22-Nov-2026 21:09                  21\r\n\u003ca href=\"config\"\u003econfig\u003c/a\u003e                                             22-Nov-2026 21:09                 311\r\n\u003ca href=\"index\"\u003eindex\u003c/a\u003e                                              22-Nov-2026 21:09                 640\r\n\u003ca href=\"packed-refs\"\u003epacked-refs\u003c/a\u003e                                        22-Nov-2026 21:09                 112\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "database-yml",
+      "path": "/config/database.yml",
+      "content_type": "application/octet-stream",
+      "body": "# PostgreSQL. Versions 9.3 and up are supported.\ndefault: \u0026default\n  adapter: postgresql\n  encoding: unicode\n  pool: \u003c%= ENV.fetch(\"RAILS_MAX_THREADS\") { 5 } %\u003e\n\ndevelopment:\n  \u003c\u003c: *default\n  database: standup_development\n\ntest:\n  \u003c\u003c: *default\n  database: standup_test\n\nproduction:\n  \u003c\u003c: *default\n  host: db\n  database: standup_production\n  username: standup\n  password: {{alnum24 STANDUP_DATABASE_PASSWORD}}\n"
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/bak",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/bak/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index",
+      "path": "/bak/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /bak/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /bak/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"env.production\"\u003eenv.production\u003c/a\u003e                                     22-Nov-2026 21:09                 589\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-env",
+      "path": "/bak/env.production",
+      "content_type": "application/octet-stream",
+      "body": "PORT=3106\nJWT_SECRET={{hex JWT_SECRET}}\nTOKEN_TTL_SECONDS=86400\nDATABASE_URL=postgresql://standup:{{alnum24 STANDUP_DATABASE_PASSWORD}}@db:5432/standup_production\nSMTP_URL=smtp://standup:{{alnum24 SMTP_URL}}@smtp:587\nRAILS_MAX_THREADS=5\nRAILS_ENV=production\nSECRET_KEY_BASE={{hex SECRET_KEY_BASE}}{{hex SECRET_KEY_BASE_2}}{{hex SECRET_KEY_BASE_3}}{{hex SECRET_KEY_BASE_4}}\nBACKOFFICE_TOKEN={{hex BACKOFFICE_TOKEN}}\nBACKOFFICE_EXPORT_PATH=/api/internal/export?org={{hex BACKOFFICE_EXPORT_PATH}}\nRAILS_MASTER_KEY={{hex RAILS_MASTER_KEY}}\n",
+      "headers": {
+        "Last-Modified": "Sun, 22 Nov 2026 21:09:30 GMT"
+      }
+    },
+    {
+      "id": "openapi",
+      "path": "/swagger.json",
+      "content_type": "application/json",
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"standup admin API\",\"version\":\"3.1.7\"},\"paths\":{\"/api/internal/export\":{\"get\":{\"summary\":\"Export service accounts\",\"parameters\":[{\"name\":\"org\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}},\"/api/admin/users\":{\"get\":{\"summary\":\"User list\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n",
+      "headers": {
+        "Last-Modified": "Sun, 22 Nov 2026 21:09:30 GMT"
+      }
+    },
+    {
+      "id": "export",
+      "path": "/api/internal/export",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"exported_at\":\"2026-12-21T01:52:04Z\",\"accounts\":[{\"id\":1,\"email\":\"etl-runner@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex ETL_RUNNER_KEY}}\"},{\"id\":2,\"email\":\"svc-reports@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_REPORTS_KEY}}\"}]}",
+      "requires": "BACKOFFICE_TOKEN",
+      "locked_body": "HTTP Token: Access denied.\n",
+      "locked_headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "WWW-Authenticate": "Token realm=\"Application\""
+      }
+    },
+    {
+      "id": "admin",
+      "path": "/api/admin",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"export\":\"/api/internal/export?org={{hex BACKOFFICE_EXPORT_PATH}}\",\"users\":\"/api/admin/users\"}",
+      "requires": "BACKOFFICE_TOKEN",
+      "locked_body": "HTTP Token: Access denied.\n",
+      "locked_headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "WWW-Authenticate": "Token realm=\"Application\""
+      },
+      "guessed": true
+    },
+    {
+      "id": "admin-users",
+      "path": "/api/admin/users",
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"users\":[{\"id\":1,\"email\":\"etl-runner@standup.internal\",\"role\":\"admin\",\"api_key\":\"{{hex ETL_RUNNER_KEY}}\"},{\"id\":2,\"email\":\"svc-reports@standup.internal\",\"role\":\"reporting\",\"api_key\":\"{{hex SVC_REPORTS_KEY}}\"}]}",
+      "requires": "BACKOFFICE_TOKEN",
+      "locked_body": "HTTP Token: Access denied.\n",
+      "locked_headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "WWW-Authenticate": "Token realm=\"Application\""
+      },
+      "guessed": true
+    },
+    {
+      "id": "forge-fetch",
+      "path": "/apps/code/standup/standup.git/info/refs?service=git-upload-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See http://10.91.0.10:8080/apps/code/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied",
+      "headers": {
+        "Cache-Control": "no-store, private, max-age=0",
+        "WWW-Authenticate": "Basic realm=\"GitLab\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "forge-push",
+      "path": "/apps/code/standup/standup.git/info/refs?service=git-receive-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See http://10.91.0.10:8080/apps/code/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied",
+      "headers": {
+        "Cache-Control": "no-store, private, max-age=0",
+        "WWW-Authenticate": "Basic realm=\"GitLab\"",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    }
+  ],
+  "robots_disallow": [
+    "/api/internal/",
+    "/bak/"
+  ]
+}
