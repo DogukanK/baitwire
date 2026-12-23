@@ -41,7 +41,7 @@ Behind a proxy that `--trusted-proxies` does not name, every visitor has the pro
 
 Anyone in your own network can write the header too, so the exception is narrow:
 
-- **Only without `--trusted-proxies`.** Once you name any proxy, another address that sends the header is warned of, and blocked like any client.
+- **Only without `--trusted-proxies`.** Once you name any proxy, another address that sends the header is warned of, and blocked like any client. With no proxy in front, say so with `--trusted-proxies none`: then no address is spared, and the warning stays.
 - **Only for an address that sent the header while its client was `normal`,** as a real proxy does from its first request. A client already above normal gets nothing by it, until it is [released](commands.md#clients) or its level runs out. An alert on such an address holds it as `unlisted_proxy`, so with [`--keep-levels`](signals.md#levels-across-a-restart) it is spared after a restart too.
 - **Only for that exact address,** also over IPv6, where the rest of its /64 is blocked.
 

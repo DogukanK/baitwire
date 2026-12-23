@@ -252,7 +252,7 @@ func serve(args []string) error {
 	webhookDigest := fs.Duration("webhook-digest", 0, "the webhook is also sent a count of the alerts this often, as 24h: it says what a quiet channel left out, and that the proxy is up (with --webhook)")
 	ttl := fs.Duration("ttl", 24*time.Hour, "how long a client stays suspect or confirmed after its last signal")
 	keepLevels := fs.Bool("keep-levels", false, "at start, give each client the level the alert log says it has: without it every client is normal again after a restart, a blocked one too (with --alert-log FILE)")
-	trustedProxies := fs.String("trusted-proxies", "", "comma-separated addresses or CIDR ranges of proxies in front whose X-Forwarded-For names the client")
+	trustedProxies := fs.String("trusted-proxies", "", "comma-separated addresses or CIDR ranges of proxies in front whose X-Forwarded-For names the client, or none for no proxy in front")
 	tlsCert := fs.String("tls-cert", "", "certificate file, to serve HTTPS (with --tls-key)")
 	tlsKey := fs.String("tls-key", "", "private key file (with --tls-cert)")
 	policy := fs.String("policy", "observe", "what a confirmed client gets: observe (the app, as before) or block (the app's not-found answer; traps still answer) (with --plan)")
@@ -283,9 +283,14 @@ func serve(args []string) error {
 	if (*tlsCert == "") != (*tlsKey == "") {
 		return errors.New("--tls-cert and --tls-key go together")
 	}
-	trusted, err := prefixes(*trustedProxies)
-	if err != nil {
-		return fmt.Errorf("--trusted-proxies: %w", err)
+	// none says there is no proxy in front: no peer is believed, as with the
+	// flag left out, and none is spared for looking like a proxy either.
+	noProxy := strings.TrimSpace(*trustedProxies) == "none"
+	var trusted []netip.Prefix
+	if !noProxy {
+		if trusted, err = prefixes(*trustedProxies); err != nil {
+			return fmt.Errorf("--trusted-proxies: %w", err)
+		}
 	}
 
 	if *policy != "observe" && *policy != "block" {
@@ -423,7 +428,7 @@ func serve(args []string) error {
 			}
 		}
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: learn(u, as, plan),
-			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
+			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0 && !noProxy, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, Version: version()})
 		h = g
 		serving = fmt.Sprintf("%d traps, policy %s", len(plan.Decoys), *policy)
@@ -538,7 +543,7 @@ func serve(args []string) error {
 	if !given(fs, "listen") {
 		log.Print(loopbackOnly)
 	}
-	if *policy == "block" && len(trusted) == 0 {
+	if *policy == "block" && len(trusted) == 0 && !noProxy {
 		log.Print(blockSpares)
 	}
 	if round != nil {
@@ -636,7 +641,7 @@ const loopbackOnly = "--listen was not given, so only this machine reaches " + d
 
 // blockSpares is said at start where blocking leaves a proxy nobody named
 // alone, and so whoever passes for one: see guard.Config's SpareUnlisted.
-const blockSpares = "--policy block without --trusted-proxies: a client on a private network that sends X-Forwarded-For from its first request is not blocked, since it may be a proxy in front with every visitor behind it. Its alerts still go out. If you have a proxy in front, name it with --trusted-proxies, and this ends"
+const blockSpares = "--policy block without --trusted-proxies: a client on a private network that sends X-Forwarded-For from its first request is not blocked, since it may be a proxy in front with every visitor behind it. Its alerts still go out. If you have a proxy in front, name it with --trusted-proxies, and this ends. If you have none, --trusted-proxies none ends it too"
 
 // given reports whether the command line set the flag.
 func given(fs *flag.FlagSet, name string) (set bool) {

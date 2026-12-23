@@ -293,7 +293,8 @@ and an internal folder are in many a real robots.txt. What it gives away:
   that sends `X-Forwarded-For` from its first request is not blocked, since
   it may be a proxy in front with every visitor behind it. Its alerts still
   go out and name it. Name your proxy, and such a client is blocked like any
-  other. `serve` says so at start.
+  other. With no proxy in front, `--trusted-proxies none` says so, and such a
+  client is blocked too. `serve` says so at start.
 - **A decision about what happens when it stops.** baitwire is in the path of
   every request. Either the site stops with it, or the web server in front
   sends requests straight to the app meanwhile, as
