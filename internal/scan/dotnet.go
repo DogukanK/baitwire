@@ -91,7 +91,7 @@ func (in *inspection) csSource(text string) {
 		in.settings = append(in.settings, Var{strings.ReplaceAll(m[1]+m[2], ":", "__"), m[3] + m[4]})
 	}
 	in.asp.prefixedBy = append(in.asp.prefixedBy, reAspPrefixed.FindAllStringSubmatch(text, -1)...)
-	for _, c := range classes(text) {
+	for _, c := range classes(text, ".cs") {
 		in.asp.prefixers[c.name] = in.asp.prefixers[c.name] || strings.Contains(c.body, "CombineAttributeRouteModel")
 		x := controller{class: c, parent: first(reCsParent, c.body)}
 		for _, m := range reAspAttr.FindAllStringSubmatch(c.above, -1) {

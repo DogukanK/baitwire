@@ -101,13 +101,13 @@ func (in *inspection) springExposure(_, text string) {
 	}
 }
 
-func (in *inspection) javaSource(text string) {
+func (in *inspection) javaSource(ext, text string) {
 	if has(text, "System.getenv(", "${") {
 		for _, m := range reJavaEnv.FindAllStringSubmatch(text, -1) {
 			in.fromSource = append(in.fromSource, m[1]+m[2])
 		}
 	}
-	for _, c := range classesWith(text, "Mapping") {
+	for _, c := range classesWith(text, ext, "Mapping") {
 		base := ""
 		for _, m := range reSpringMapping.FindAllStringSubmatch(c.above, -1) {
 			base = springPaths(m[1])[0] // the class's own @RequestMapping

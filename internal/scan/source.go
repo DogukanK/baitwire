@@ -103,7 +103,7 @@ func (in *inspection) source(path, text string) {
 		in.csSource(text)
 		return
 	case ext == ".java" || ext == ".kt":
-		in.javaSource(text)
+		in.javaSource(ext, text)
 		return
 	case in.Stack == "node-nextjs":
 		in.nextSource(path, text)

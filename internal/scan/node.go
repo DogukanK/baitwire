@@ -154,7 +154,7 @@ type nestApp struct {
 type nestRoute struct{ version, path string }
 
 func (in *inspection) nestSource(text string) {
-	for _, c := range classesWith(text, "@Controller") {
+	for _, c := range classesWith(text, ".ts", "@Controller") {
 		if m := reNestCtrl.FindStringSubmatch(c.above); m != nil {
 			version := first(reNestVersion, m[0])
 			for _, r := range reNestRoute.FindAllStringSubmatch(c.body, -1) {
