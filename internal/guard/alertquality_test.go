@@ -342,6 +342,17 @@ func TestObserveOnlyAlertsAndNeverBlocks(t *testing.T) {
 			}
 		}
 	}
+	// Under a policy that blocks nobody the alert says it too: what bans from
+	// the log has nothing else to go by.
+	watching, _, logged, _ := setupWith(t, func(c *Config) { c.ObserveFile = file })
+	if _, err := watching.ReloadObserve(); err != nil {
+		t.Fatal(err)
+	}
+	do(watching, "198.51.100.7", "GET", "/.env", "")
+	do(watching, "203.0.113.5", "GET", "/.env", "")
+	if ev := logged.events(t); ev[0].NotBlocked != NotBlockedObserve || ev[1].NotBlocked != "" {
+		t.Errorf("with policy observe: %+v", ev)
+	}
 	// A file that cannot be read changes nothing; a range taken out does.
 	for _, bad := range []string{"198.51.100.0/24\nnonsense\n", "0.0.0.0/0\n"} {
 		put(bad)

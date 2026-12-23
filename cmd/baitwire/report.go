@@ -178,7 +178,7 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 		t.note("%s", n)
 	}
 	if len(r.observed) > 0 {
-		t.note("%s: not blocked, though the policy blocks a client at that level: serve's --observe-only named the address.", legible(strings.Join(r.observed, ", ")))
+		t.note("%s: never blocked, since serve's --observe-only named the address.", legible(strings.Join(r.observed, ", ")))
 	}
 	if len(r.unblocked) > 0 {
 		t.note("%s: not blocked, though the policy blocks a client at that level. It looks like the address of a proxy in front that --trusted-proxies did not name, so every visitor through it was this one client: what follows of it may be the doing of many.",

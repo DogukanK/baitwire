@@ -84,7 +84,8 @@ type Event struct {
 	// its signal before.
 	NoRenew bool `json:"no_renew,omitempty"`
 	// NotBlocked is why the client is let through though the policy blocks
-	// one at its level: NotBlockedProxy or NotBlockedObserve.
+	// one at its level: NotBlockedProxy or NotBlockedObserve. The second is
+	// there above Normal whatever the policy: the operator said it.
 	NotBlocked string `json:"not_blocked,omitempty"`
 	// UnlistedProxy is the exact address of a peer that blocking spares, or
 	// would, as a proxy nobody named, whatever the policy and the level are
@@ -626,7 +627,7 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 	if g.passesForProxy(peer) {
 		e.UnlistedProxy = peer.String()
 	}
-	if g.covered(now) {
+	if g.covered(now) || now > Normal && g.observed(peer) { // the latter also under a policy that blocks nobody: what bans from the log goes by it
 		e.NotBlocked = g.notBlocked(peer)
 	}
 	if peer.IsValid() {

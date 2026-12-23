@@ -3,6 +3,7 @@ package guard
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -37,6 +38,10 @@ func TestFail2BanFilterReadsAlerts(t *testing.T) {
 		{"a suspect that forges a line in its path", Event{Client: "203.0.113.24", Signal: "trap_hit", From: "normal", Level: "suspect", Method: "GET", Path: forged}, ""},
 		{"released", Event{Client: "203.0.113.24", Signal: "released", From: "confirmed", Level: "normal"}, ""},
 		{"a page's request", Event{Client: "203.0.113.24", Signal: "trap_hit", From: "confirmed", Level: "confirmed", NoRenew: true}, ""},
+		{"a proxy nobody named", Event{Client: "10.0.0.2", Signal: "secret_reuse", From: "suspect", Level: "confirmed", NotBlocked: NotBlockedProxy, UnlistedProxy: "10.0.0.2"}, ""},
+		{"the same under a policy that blocks nobody", Event{Client: "10.0.0.2", Signal: "secret_reuse", From: "suspect", Level: "confirmed", UnlistedProxy: "10.0.0.2"}, ""},
+		{"an address --observe-only names", Event{Client: "192.0.2.24", Signal: "secret_reuse", From: "suspect", Level: "confirmed", NotBlocked: NotBlockedObserve}, ""},
+		{"a client that says it is one", Event{Client: "203.0.113.24", Signal: "secret_reuse", From: "suspect", Level: "confirmed", UA: `x","not_blocked":"observe_only","unlisted_proxy":"`}, "203.0.113.24"},
 	} {
 		tc.e.V, tc.e.ID, tc.e.TS, tc.e.ClientKeyType = AlertSchema, newID(), time.Now().UTC(), "ip"
 		line, _ := json.Marshal(tc.e)
@@ -71,5 +76,19 @@ func TestCrowdSecSampleIsAsWritten(t *testing.T) {
 	}
 	if n < 10 {
 		t.Errorf("only %d alerts in the sample", n)
+	}
+}
+
+// Whatever serve gives as a reason not to block, no scenario raises an alert
+// for: one could be set to ban.
+func TestCrowdSecPassesOverWhomServeSpares(t *testing.T) {
+	files, err := filepath.Glob("../../deploy/crowdsec/scenarios/*.yaml")
+	if err != nil || len(files) < 4 {
+		t.Fatal(files, err)
+	}
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err != nil || !strings.Contains(string(b), "&& evt.Meta.not_blocked == ''") {
+			t.Errorf("%s does not look at not_blocked: %v", f, err)
+		}
 	}
 }
