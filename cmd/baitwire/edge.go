@@ -652,7 +652,7 @@ type circle struct {
 	said atomic.Int64 // when one was last logged, in seconds
 }
 
-// The mark is the time and an HMAC of the time, the method and the path: an
+// The mark is the time and an HMAC of the time, the method, the path and the query: an
 // app that shows a client the headers it got gives away no more than that very
 // request, for a minute. With edge secrets the HMAC is under them: an edge that
 // is part of the app itself, as a Next.js proxy.ts, can then tell serve's own
@@ -673,17 +673,17 @@ const markLasts = 60
 
 // mark is what a request passed on at now carries: one mark for each secret,
 // since an edge may still have the old one.
-func (c *circle) mark(method, path string, now time.Time) string {
+func (c *circle) mark(method, path, query string, now time.Time) string {
 	marks := make([]string, len(c.keys))
 	for i, key := range c.keys {
-		marks[i] = markOf(key, strconv.FormatInt(now.Unix(), 10), method, path)
+		marks[i] = markOf(key, strconv.FormatInt(now.Unix(), 10), method, path, query)
 	}
 	return strings.Join(marks, ",")
 }
 
-func markOf(key []byte, at, method, path string) string {
+func markOf(key []byte, at, method, path, query string) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte(at + "|" + method + "|" + resolved(path)))
+	m.Write([]byte(at + "|" + method + "|" + resolved(path) + "?" + plainQuery(query)))
 	return at + "." + hex.EncodeToString(m.Sum(nil))
 }
 
@@ -691,7 +691,7 @@ var reMarks = regexp.MustCompile(`^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f
 
 // own says whether marks are of a request like this one that serve passed on
 // lately. The edge may have taken the upstream's own path off it.
-func (c *circle) own(marks, method, path string, now time.Time) bool {
+func (c *circle) own(marks, method, path, query string, now time.Time) bool {
 	if !reMarks.MatchString(marks) {
 		return false
 	}
@@ -702,7 +702,7 @@ func (c *circle) own(marks, method, path string, now time.Time) bool {
 		}
 		for _, key := range c.keys {
 			for _, p := range []string{path, c.base + path} {
-				if hmac.Equal([]byte(mark), []byte(markOf(key, at, method, p))) {
+				if hmac.Equal([]byte(mark), []byte(markOf(key, at, method, p, query))) {
 					return true
 				}
 			}
@@ -734,6 +734,41 @@ func resolved(path string) string {
 	return strings.Join(out, "/")
 }
 
+var reReplaced = regexp.MustCompile(`(?:%EF%BF%BD)+`)
+
+// plainQuery is a query as JavaScript's URLSearchParams writes it, which is
+// how Next.js passes one on: ?a as a=, and each character spelled one way.
+// Next.js takes _rsc off, its own. Bytes that are no UTF-8 become one
+// replacement character: the two count them differently.
+func plainQuery(query string) string {
+	var out []string
+	word := func(s string) string {
+		var b []byte
+		for i := 0; i < len(s); i++ {
+			if s[i] == '%' && i+2 < len(s) {
+				if v, err := hex.DecodeString(s[i+1 : i+3]); err == nil {
+					b, i = append(b, v...), i+2
+					continue
+				}
+			}
+			if s[i] == '+' {
+				b = append(b, ' ')
+				continue
+			}
+			b = append(b, s[i])
+		}
+		s = url.QueryEscape(strings.ToValidUTF8(string(b), "\uFFFD"))
+		return strings.NewReplacer("%2A", "*", "~", "%7E").Replace(s)
+	}
+	for pair := range strings.SplitSeq(query, "&") {
+		name, value, _ := strings.Cut(pair, "=")
+		if name = word(name); pair != "" && name != "_rsc" {
+			out = append(out, name+"="+word(value))
+		}
+	}
+	return reReplaced.ReplaceAllString(strings.Join(out, "&"), "%EF%BF%BD")
+}
+
 // sentPath is the path of a request as it was sent, as proxy.Forward sends it on.
 func sentPath(r *http.Request) string {
 	if sent, _, _ := strings.Cut(r.RequestURI, "?"); strings.HasPrefix(sent, "/") {
@@ -754,7 +789,7 @@ func (c *circle) out(next, unknown http.Handler) http.Handler {
 			return
 		}
 		r = r.Clone(r.Context()) // the mark is for the upstream: the request serve logs and searches has none
-		r.Header.Set(circleHeader, c.mark(r.Method, c.base+sentPath(r), time.Now()))
+		r.Header.Set(circleHeader, c.mark(r.Method, c.base+sentPath(r), r.URL.RawQuery, time.Now()))
 		next.ServeHTTP(w, r)
 	})
 }
@@ -762,7 +797,7 @@ func (c *circle) out(next, unknown http.Handler) http.Handler {
 // wrap answers a marked request itself: it is no client's.
 func (c *circle) wrap(next http.Handler, upstream *url.URL) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if marks := r.Header.Get(circleHeader); marks == "" || !c.own(marks, r.Method, sentPath(r), time.Now()) {
+		if marks := r.Header.Get(circleHeader); marks == "" || !c.own(marks, r.Method, sentPath(r), r.URL.RawQuery, time.Now()) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -783,7 +818,7 @@ func (c *circle) ask(cl *http.Client, upstream *url.URL, paths []string) (back b
 		if e != nil {
 			continue
 		}
-		req.Header.Set(circleHeader, c.mark(req.Method, req.URL.EscapedPath(), time.Now()))
+		req.Header.Set(circleHeader, c.mark(req.Method, req.URL.EscapedPath(), req.URL.RawQuery, time.Now()))
 		resp, e := cl.Do(req)
 		if e != nil {
 			if err == nil {
@@ -1075,7 +1110,7 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
   if (!secret || !ROUTED) {
     return null;
   }
-  if (await asksTheApp(request, path, secret)) {
+  if (await asksTheApp(request, path, search, secret)) {
     return null;
   }
   // The same request, to baitwire, but for who sent it: the client may have
@@ -1152,23 +1187,26 @@ function oneAddress(found: string | null | undefined): string | null {
 }
 
 // serve asks the app too, as for its robots.txt, and marks each request with
-// the time and an HMAC under the secret of the time, the method and the path.
-// That request is the app's: sent back to serve, it would go round. During a
+// the time and an HMAC under the secret of the time, the method, the path and
+// the query. That request is the app's: sent back to serve, it would go round. During a
 // rotation there are two marks. Anything else is not looked at.
-async function asksTheApp(request: NextRequest, path: string, secret: string): Promise<boolean> {
+async function asksTheApp(request: NextRequest, path: string, search: string, secret: string): Promise<boolean> {
   const marks = request.headers.get("x-loop-check") ?? "";
   if (!/^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$/.test(marks)) {
     return false;
   }
   const text = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const params = new URLSearchParams(search);
+  params.delete("_rsc");
+  const query = String(params).replace(/(?:%EF%BF%BD)+/g, "%EF%BF%BD"); // as serve writes it
   for (const mark of marks.split(",")) {
     const [at, hex] = mark.split(".");
     if (Math.abs(Date.now() / 1000 - Number(at)) > ` + strconv.Itoa(markLasts) + `) {
       continue;
     }
     const mac = Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${request.method}|${path}`" + `))) {
+    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${request.method}|${path}?${query}`" + `))) {
       return true;
     }
   }

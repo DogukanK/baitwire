@@ -1228,8 +1228,8 @@ default, since `serve` believes the address it gives.
 4. Run `serve` with `--sensor` and `--edge-secret`, on a machine of yours the
    app can reach over HTTPS. Its `--upstream` is the app's public address:
    `proxy.ts` tells `serve`'s own requests by an HMAC in `X-Loop-Check` and
-   leaves them to the app. The HMAC is of the time, the method and the path,
-   and counts for a minute: the clocks of both machines must agree to that.
+   leaves them to the app. The HMAC is of the time, the method, the path and
+   the query, and counts for a minute: the clocks of both machines must agree to that.
 5. Check it. `--upstream` must be the app without the traps, as a build of it
    on your machine with `BAITWIRE_EDGE_SECRET` not set:
 

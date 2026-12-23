@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -311,6 +312,15 @@ async function run(name, answers, path, init = {}, more = {}) {
   out[name] = { got: res === "NEXT" ? res : res.status + " " + (await res.text()) + " " + (res.headers.get("location") ?? res.headers.get("etag")), calls: [...calls] };
 }
 const { BAITWIRE_EDGE_SECRET: secret, MARKS } = process.env;
+for (const [query, mark] of JSON.parse(process.env.QUERIES)) {
+  await run("query", "ok", "/robots.txt" + query, {}, { "X-Loop-Check": mark });
+  const as = String(new URLSearchParams(query.slice(1))); // as Next.js passes it on, and as serve signs that
+  if (out.query.got !== "NEXT") (out.queries ??= { got: "", calls: [] }).got += query + " ";
+  await run("query", "ok", "/.env" + (as && "?" + as), {}, { "X-Loop-Check": mark });
+  if (out.query.got === "NEXT") (out.queries ??= { got: "", calls: [] }).got += "another path " + query + " ";
+}
+delete out.query;
+out.queries ??= { got: "", calls: [] };
 const [mine, both, other, elsewhere, posted, old, ahead] = MARKS.split(";");
 await run("trap", "ok", "/.env?a=b");
 await run("page", "ok", "/cart");
@@ -432,15 +442,30 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	// The marks are serve's own: what it puts on a request and what proxy.ts makes of it are held together here.
 	up, now := &url.URL{Scheme: "http", Host: "app"}, time.Now()
 	key := newCircle(up, []byte(edgeKey))
-	marks := []string{key.mark("GET", "/robots.txt", now), newCircle(up, []byte(oldEdgeKey), []byte(edgeKey)).mark("GET", "/robots.txt", now),
-		newCircle(up, []byte(oldEdgeKey)).mark("GET", "/robots.txt", now), key.mark("GET", "/.env", now), key.mark("POST", "/robots.txt", now),
-		key.mark("GET", "/robots.txt", now.Add(-90*time.Second)), key.mark("GET", "/robots.txt", now.Add(90*time.Second))}
+	marks := []string{key.mark("GET", "/robots.txt", "", now), newCircle(up, []byte(oldEdgeKey), []byte(edgeKey)).mark("GET", "/robots.txt", "", now),
+		newCircle(up, []byte(oldEdgeKey)).mark("GET", "/robots.txt", "", now), key.mark("GET", "/.env", "", now), key.mark("POST", "/robots.txt", "", now),
+		key.mark("GET", "/robots.txt", "", now.Add(-90*time.Second)), key.mark("GET", "/robots.txt", "", now.Add(90*time.Second))}
 	if strings.Contains(strings.Join(marks, ""), edgeKey) {
 		t.Fatal("a mark holds the secret")
 	}
 	cmd := exec.Command(node, "harness.mjs")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "BAITWIRE_EDGE_SECRET="+edgeKey+"\n", "MARKS="+strings.Join(marks, ";"))
+	var signed [][2]string
+	queries := []string{"", "?", "?a", "?a=", "?a&b", "?a=b&&c", "?=x", "?a=1&a=2", "?_rsc=1x2&a=b", "?a=%7e~*'()!", "?a+b=c%20d+e", "?a=%", "?a=%4", "?a=%zz%41", "?a;b=c", "?%61=%2F/%3f?",
+		"?a=%ff%fe", "?a=%e2%82", "?a=%e2%82x%e2", "?a=%ed%a0%80", "?a=%f0%9f%98%80%f0%9f", "?a=%ef%bf%bd%ff", "?%ef%bb%bfa=%ef%bb%bf", "?a=%00%0a", "?a=b=c", "?a={}|^\\\"<>"}
+	random := rand.New(rand.NewPCG(1, 2))
+	for range 400 {
+		q := []byte("?")
+		for range 1 + random.IntN(12) {
+			q = append(q, []string{"%", "&", "=", "+", "a", "_rsc", "~", "*", ";", fmt.Sprintf("%%%02x", random.IntN(256)), fmt.Sprintf("%%%02X", 0x80+random.IntN(128))}[random.IntN(11)]...)
+		}
+		queries = append(queries, string(q))
+	}
+	for _, q := range queries {
+		signed = append(signed, [2]string{q, key.mark("GET", "/robots.txt", strings.TrimPrefix(q, "?"), now)})
+	}
+	asked, _ := json.Marshal(signed)
+	cmd.Env = append(os.Environ(), "QUERIES="+string(asked), "BAITWIRE_EDGE_SECRET="+edgeKey+"\n", "MARKS="+strings.Join(marks, ";"))
 	raw, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -470,7 +495,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		"silent":               {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "short": {"10000,10000", 0},
 		"silent, other": {"NEXT", 1}, "silent, held": {"504  null", 1}, "silent, held, a POST": {"504  null", 1}, "held, away": {"NEXT", 1}, "waited": {"10000,40000,40000,40000,40000", 0},
 		"its mark for another path": {"200 TRAP W/1", 1}, "its mark for another method": {"200 TRAP W/1", 1}, "an old mark": {"200 TRAP W/1", 1}, "a mark from ahead": {"200 TRAP W/1", 1},
-		"serve asks for a trap": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0},
+		"serve asks for a trap": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0}, "queries": {"", 0},
 		"status 404": {"404 TRAP W/1", 1}, "status 500": {"500 TRAP W/1", 1},
 		"status 502": {"NEXT", 1}, "status 503": {"NEXT", 1}, "status 504": {"NEXT", 1}, "held, a front's 504": {"NEXT", 1},
 		"serve asks": {"NEXT", 0}, "serve asks, rotated": {"NEXT", 0}, "another serve": {"200 TRAP W/1", 1}, "a guess": {"200 TRAP W/1", 1},
@@ -701,7 +726,7 @@ func TestServeSaysThatTheAppMayHaveAnotherSecret(t *testing.T) {
 	}
 	up, now := &url.URL{Scheme: "http", Host: "app"}, time.Now()
 	a, b := newCircle(up, []byte(edgeKey)), newCircle(up, []byte(edgeKey))
-	if !b.own(a.mark("GET", "/x", now), "GET", "/x", now) { // two instances with one secret know each other's requests
+	if !b.own(a.mark("GET", "/x", "", now), "GET", "/x", "", now) { // two instances with one secret know each other's requests
 		t.Error("another instance does not know the mark")
 	}
 }

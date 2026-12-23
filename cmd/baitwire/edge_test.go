@@ -752,14 +752,14 @@ func TestASensorMarksOnlyWhatItPassesOn(t *testing.T) {
 	up, _ := url.Parse("http://app.internal:3000")
 	c := newCircle(up)
 	now := time.Now()
-	if other := newCircle(up); other.own(c.mark("GET", "/x", now), "GET", "/x", now) {
+	if other := newCircle(up); other.own(c.mark("GET", "/x", "", now), "GET", "/x", "", now) {
 		t.Fatal("two serves have one mark")
 	}
 	var passed string
 	next := c.out(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { passed = r.Header.Get(circleHeader) }), nil)
 	in := httptest.NewRequest(http.MethodGet, "/x", nil)
 	next.ServeHTTP(httptest.NewRecorder(), in)
-	if !c.own(passed, "GET", "/x", now) || in.Header.Get(circleHeader) != "" {
+	if !c.own(passed, "GET", "/x", "", now) || in.Header.Get(circleHeader) != "" {
 		t.Errorf("passed on with %q, kept %q", passed, in.Header.Get(circleHeader))
 	}
 	reached := false
@@ -786,21 +786,24 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 	up, _ := url.Parse("http://app.internal:3000/shop/")
 	now := time.Now()
 	c := newCircle(up, []byte(edgeKey), []byte(oldEdgeKey))
-	mark := c.mark("GET", "/shop/x", now)
+	mark := c.mark("GET", "/shop/x", "", now)
 	after := now.Add(90 * time.Second)
 	for name, ok := range map[string]bool{
-		"itself":                      c.own(mark, "GET", "/shop/x", now),
-		"without the upstream's path": c.own(mark, "GET", "/x", now),
-		"half a minute on":            c.own(mark, "GET", "/x", now.Add(30*time.Second)),
-		"spelled with dots":           c.own(c.mark("GET", `/shop/y/%2E./.\x`, now), "GET", "/shop/x", now),
-		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", now),
-		"not another path":            !c.own(mark, "GET", "/.env", now),
-		"not another method":          !c.own(mark, "POST", "/x", now),
-		"not later":                   !c.own(mark, "GET", "/x", after),
-		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:75], "GET", "/x", after),
-		"not three":                   !c.own(mark+","+mark[:75], "GET", "/x", now),
-		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", now),
-		"not cut":                     !c.own(mark[:74], "GET", "/x", now),
+		"itself":                      c.own(mark, "GET", "/shop/x", "", now),
+		"without the upstream's path": c.own(mark, "GET", "/x", "", now),
+		"half a minute on":            c.own(mark, "GET", "/x", "", now.Add(30*time.Second)),
+		"spelled with dots":           c.own(c.mark("GET", `/shop/y/%2E./.\x`, "", now), "GET", "/shop/x", "", now),
+		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", "", now),
+		"with its query":              c.own(c.mark("GET", "/shop/x", "a&b=%7e", now), "GET", "/x", "a=&b=~", now),
+		"not another query":           !c.own(mark, "GET", "/x", "service=git-upload-pack", now),
+		"not the query in the path":   !c.own(c.mark("GET", "/shop/x", "a=b", now), "GET", "/x%3Fa=b", "", now),
+		"not another path":            !c.own(mark, "GET", "/.env", "", now),
+		"not another method":          !c.own(mark, "POST", "/x", "", now),
+		"not later":                   !c.own(mark, "GET", "/x", "", after),
+		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:75], "GET", "/x", "", after),
+		"not three":                   !c.own(mark+","+mark[:75], "GET", "/x", "", now),
+		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", "", now),
+		"not cut":                     !c.own(mark[:74], "GET", "/x", "", now),
 	} {
 		if !ok {
 			t.Error(name)
