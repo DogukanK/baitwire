@@ -7,8 +7,8 @@ authors:
     given-names: Doğukan
 repository-code: "https://github.com/DogukanK/baitwire"
 url: "https://baitwire.kurnaz.dev"
-version: 0.1.2
-date-released: 2026-12-19
+version: 0.2.0
+date-released: 2026-12-23
 license: Apache-2.0
 abstract: >-
   baitwire is a passive reverse proxy for web applications. It answers the
