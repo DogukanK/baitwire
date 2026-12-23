@@ -71,7 +71,7 @@ func moved(t *testing.T, server, env string, files map[string]string) string {
 func TestCompareNamesWhereTheAppMoved(t *testing.T) {
 	drew := drawNames
 	drawNames = func(org, repo string) names {
-		n := newNames(org, repo)
+		n := bothEntries(org, repo)
 		n.Backup, n.Internal, n.File, n.InPath = "backup", "internal", 0, false
 		return n
 	}
