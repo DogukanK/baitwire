@@ -32,8 +32,7 @@ endpoint and the admin users, at the one or two names the stack's tools use:
 
 **No trap lists your app's routes.** An API document and Spring Boot's
 `/actuator/mappings` go to whoever asks, so scan writes into them only the
-locked traps, routes it makes up, and what every app of the framework has.
-A made-up route has no word that a route of yours has. What they do show is
+locked traps and what every app of the framework has. What they do show is
 the prefix your API is under, such as `/api/v1`, as the locked traps stand there.
 
 Given the site's address with `--public-url`, a plan also has services on
@@ -133,7 +132,6 @@ and the export's path always ends in `/export`; see
 - **The older `.env`'s name and date,** and the commit the `.git` files name.
 - **The robots.txt lines:** both, or one of the two, each at a place among
   your app's own rules.
-- **The made-up routes** in Spring Boot's `/actuator/mappings`.
 - **Where the export's settings stand** among the app's own, and how many
   lines the settings file has.
 - **The form of the app's own secrets and passwords:** drawn once per plan,

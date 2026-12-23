@@ -3,7 +3,6 @@ package scan
 import (
 	"bytes"
 	"encoding/json"
-	mrand "math/rand/v2"
 	"path"
 	"slices"
 	"strings"
@@ -39,40 +38,12 @@ type (
 // handler is a route as a controller's annotation has it.
 type handler struct{ method, route string }
 
-// besides are what the made-up routes of the mappings are for.
-var besides = []string{"activity", "attachments", "bookmarks", "comments", "contacts", "documents", "feedback", "messages", "notes",
-	"notifications", "preferences", "reminders", "reports", "subscriptions", "surveys", "tags", "tickets", "uploads"}
-
-// beside makes up the routes of a few resources under the API, drawn once
-// per plan. None has a word that a route or a mount of the app has: the
-// listing goes to whoever asks, and tells nothing of the app's own routes.
-func (w *proposal) beside(api string) []handler {
-	taken := map[string]bool{}
-	for _, r := range slices.Concat(w.routes, w.mounts) {
-		for s := range strings.SplitSeq(strings.ToLower(r), "/") {
-			taken[s] = true
-		}
-	}
-	free := slices.DeleteFunc(slices.Clone(besides), func(s string) bool { return taken[s] })
-	draw := mrand.New(mrand.NewPCG(w.d.Beside, 0))
-	draw.Shuffle(len(free), func(i, j int) { free[i], free[j] = free[j], free[i] })
-	var out []handler
-	for _, name := range free[:min(len(free), 3+draw.IntN(3))] {
-		all, one := api+"/"+name, api+"/"+name+"/{id}"
-		out = append(out, handler{"GET", all})
-		for _, h := range []handler{{"GET", one}, {"POST", all}, {"PUT", one}, {"DELETE", one}} {
-			if draw.IntN(3) > 0 {
-				out = append(out, h)
-			}
-		}
-	}
-	return out
-}
-
 // mappings is what the actuator lists of the dispatcher servlet: the locked
-// traps, made-up routes beside them, and what every Spring Boot app has. No
-// route of the app's own is in it: an attacker would have the app's real
-// map from it. The controllers' names are made up from the routes.
+// traps and what every Spring Boot app has. No route of the app's own is in
+// it: an attacker would have the app's real map from it. Nor is one made up:
+// the app's 404 there would give the listing away, and a trap there could
+// stand on a route that scan did not read. The controllers' names are made up
+// from the routes.
 func (w *proposal) mappings() (string, error) {
 	below := func(p string) string { return strings.TrimPrefix(p, w.d.Context) } // a pattern has no context path
 	// The admin routes' mount may have a service's name before it, which
@@ -81,7 +52,7 @@ func (w *proposal) mappings() (string, error) {
 	if w.d.AdminListed {
 		api = below(w.mount)
 	}
-	own := w.beside(api)
+	var own []handler
 	if dir := path.Dir(api); reVersion.MatchString(path.Base(api)) && dir != "/" {
 		api = dir // the export may be under /api beside /api/v2
 	}
@@ -95,6 +66,9 @@ func (w *proposal) mappings() (string, error) {
 	var all []mapping
 	const media = "application/vnd.spring-boot.actuator."
 	for _, name := range []string{"env", "health", "info", "mappings"} {
+		if name == "info" && w.p.HasActuator { // the app's own, which exposes health alone where no setting names more
+			continue
+		}
 		at := "/actuator/" + name
 		m := newMapping("Actuator web endpoint '"+name+"'", "org.springframework.boot.actuate.endpoint.web.servlet.AbstractWebMvcEndpointHandlerMapping.OperationHandler",
 			"handle", "(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;", "GET", at)

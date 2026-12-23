@@ -22,6 +22,9 @@ users the list does: [the replay](docs/research/replay.md).
 - `check` ends with status 3 when it could judge no path, and `scan` with
   status 2 past its file limit. A folder that lists both `next` and another
   stack's framework now asks which one to use.
+- A Spring Boot plan made with a build of `main` before this release may name
+  routes in `/actuator/mappings` that no trap answers. `scan --against` lists
+  them as `missing`: scan again into a new file.
 - If you copied the CrowdSec or Fail2Ban files, copy them again.
 
 ### serve
@@ -80,7 +83,10 @@ users the list does: [the replay](docs/research/replay.md).
 
 - Plan fields: `closed`, for a trap that answers every method with a
   refusal and takes no key, whose path may end in `/*` for a whole folder
-  (`check` asks inside it and `edge` routes it); `guessed`, for a locked
+  (`check` asks inside it and `edge` routes it), and which never passes the
+  client's request to the app, also when the app's answer beside it is a
+  failure: it gives that answer, compressed as the app sent it, or its own
+  refusal; `guessed`, for a locked
   endpoint an attacker may guess, whose read is no step on the trail; and
   `base64`, for a body that is not text. `{{hex40 NAME}}` is a fake secret
   in the form of Gitea's access token.
@@ -119,8 +125,9 @@ users the list does: [the replay](docs/research/replay.md).
   traps too, and the document, which goes to whoever asks, names neither
   them nor the service.
 - `/.git/logs/HEAD`, `/.git/packed-refs` and `/.git/index`, one older copy of
-  `.env` with a retired token, and Spring Boot's `/actuator/mappings`. No
-  trap lists a route of your app.
+  `.env` with a retired token, and Spring Boot's `/actuator/mappings`,
+  which names the locked traps and what every Spring Boot app has. No trap
+  lists a route of your app.
 - Some plans name one folder in robots.txt, not two.
 
 ### init

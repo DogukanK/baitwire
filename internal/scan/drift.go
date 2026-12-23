@@ -24,6 +24,7 @@ type Drift struct {
 	Robots   []Taken  // robots.txt entries with a page of the app under them: crawlers would be sent away from it
 	Settings []string // settings the app reads that no trap file names, where every new scan's would
 	Unset    []string // ids of the traps every scan would set now and the plan has not
+	Missing  []string // paths the plan's mappings name and no trap answers: an earlier build made some up
 	Unlisted []string // robots.txt entries every scan would write now and the plan has not, each as the names it may have
 	Moved    []Taken  // the locked endpoint, where the app's API is under another prefix now
 	Own      []string // ids of the plan's traps that are not the profile's: compared for routes alone
@@ -227,8 +228,24 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 			d.Unset = append(d.Unset, x.ID)
 		}
 	}
+	for _, dc := range plan.Decoys {
+		ctx, ok := strings.CutSuffix(dc.Path, "/actuator/mappings")
+		if !ok {
+			continue
+		}
+		for _, m := range rePatterns.FindAllStringSubmatch(dc.Body, -1) {
+			at, _, _ := strings.Cut(ctx+m[1], "/{id}")
+			if m[1] != "/error" && !strings.HasPrefix(m[1], "/actuator") && !slices.Contains(d.Missing, at) &&
+				!slices.ContainsFunc(plan.Decoys, func(o guard.Decoy) bool { return o.Path == at || o.Serves(at) }) {
+				d.Missing = append(d.Missing, at)
+			}
+		}
+	}
 	return d, nil
 }
+
+// rePatterns finds a route in the actuator's mappings.
+var rePatterns = regexp.MustCompile(`"patterns":\["([^"]+)"\]`)
 
 // under is the route of the app at a robots.txt entry or below it: the
 // entry names a folder with all that is in it. "" where there is none, and

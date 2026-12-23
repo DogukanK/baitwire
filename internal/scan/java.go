@@ -15,7 +15,7 @@ var (
 	// from settings.gradle or pom.xml (not its parent's).
 	reSpringMapping = regexp.MustCompile(`@(?:Get|Post|Put|Patch|Delete|Request)Mapping\b(?:\(([^)]*)\))?`)
 	reSpringKey     = regexp.MustCompile(`\b(?:value|path)\s*=\s*`)
-	reSpringList    = regexp.MustCompile(`^\s*(?:[\[{][^\]}]*[\]}]|"[^"]*"(?:\s*,\s*"[^"]*")*)`) // {"/a", "/b"} in Java, ["/a", "/b"] or "/a", "/b" in Kotlin
+	reSpringList    = regexp.MustCompile(`^\s*(?:[\[{](?:"[^"]*"|[^"\]}])*[\]}]|"[^"]*"(?:\s*,\s*"[^"]*")*)`) // {"/a", "/b"} in Java, ["/a", "/b"] or "/a", "/b" in Kotlin
 	reQuoted        = regexp.MustCompile(`"([^"]*)"`)
 	reJavaEnv       = regexp.MustCompile(`\bSystem\.getenv\(\s*"([A-Z_][A-Z0-9_]*)"|\$\{([A-Z_][A-Z0-9_]*)[:}]`)
 	reSpringEnv     = regexp.MustCompile(`\$\{([A-Z_][A-Z0-9_]*)(?::([^}]*))?\}`)

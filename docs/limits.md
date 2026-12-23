@@ -222,12 +222,11 @@ client that compares closely can still tell:
   same token, as a real backup would, and one agent still read that as
   planted. The export's refusal no longer says how to send the token, which
   the same agent had named.
-- **Made-up routes that answer nothing:** Spring Boot's fake
-  `/actuator/mappings` names a few routes your app does not have, and a
-  client that asks for one gets the app's 404. Nor does it name the routes
-  your app does have, and a client that knows some of them can tell. That is
-  on purpose: with them, the trap would hand every attacker the app's real
-  map. The API document names the locked traps alone.
+- **Mappings without your app's routes:** Spring Boot's fake
+  `/actuator/mappings` names the locked traps and what every Spring Boot app
+  has, and not the routes your app has: a client that knows some of them can
+  tell. That is on purpose: with them, the trap would hand every attacker the
+  app's real map. The API document names the locked traps alone.
 - **Two names for one API document:** on some stacks `/openapi.json` and
   `/swagger.json` give the same file, as an app may set up, but not every
   app does.
@@ -353,6 +352,8 @@ and an internal folder are in many a real robots.txt. What it gives away:
   unknown path with a refusal or a redirect, `check` cannot see a real page at
   a trap's path, and names the paths it could not judge. A login page sent with
   status 200 hides them without such a note.
+  Scan may miss a route too: of a Spring controller whose annotations stand on
+  the class's own line, it reads none, so run `check` before `serve`.
 - **No Windows sign-in (NTLM) in the app.** It signs in a connection, and
   baitwire shares its connections to the app among clients. So it ends each
   one that carried such a sign-in, and NTLM, which needs two requests on one

@@ -243,6 +243,9 @@ func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) err
 	for _, id := range d.Unset {
 		fmt.Fprintf(stdout, "unset    %s: a scan would set this trap now, and the plan has none\n", id)
 	}
+	for _, at := range d.Missing {
+		fmt.Fprintf(stdout, "missing  %s: the plan's mappings name it and no trap answers there, so a client gets the app's 404 and sees the listing is made up\n", at)
+	}
 	for _, s := range d.Unlisted {
 		fmt.Fprintf(stdout, "unlisted %s: a scan would name it in robots.txt now, and the plan does not\n", s)
 	}
@@ -260,7 +263,7 @@ func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) err
 		fmt.Fprintf(stdout, "note: scan could not open %s, so routes and settings there were not read\n", strings.Join(p.Unread, ", "))
 	}
 	compared := fmt.Sprintf("%d traps and %d robots.txt %s compared with the source", d.Traps, d.Entries, plural(d.Entries, "entry", "entries"))
-	behind := len(d.Settings) + len(d.Unset) + len(d.Unlisted) + len(d.Moved)
+	behind := len(d.Settings) + len(d.Unset) + len(d.Missing) + len(d.Unlisted) + len(d.Moved)
 	switch n := len(d.Taken) + len(d.Robots); {
 	case n > 0:
 		fmt.Fprintf(stdout, "conflict: %d of the plan's paths %s where the app answers now. Take %s out of %s, or scan again into a new file with --plan-out, and run check on it before serve reads it\n", n, plural(n, "is", "are"), plural(n, "it", "them"), file)

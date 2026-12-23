@@ -1,12 +1,17 @@
 package guard
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
+	"io"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -295,10 +300,11 @@ func TestClosedPlanRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for why, change := range map[string][2]string{
-		"no status":           {`"status":401,`, ``},
-		"a status of success": {`401`, `200`},
-		"opens":               {`"closed":true`, `"closed":true,"requires":"T"`},
-		"hands out a secret":  {`{{sent_key}}`, `{{hex A}}`},
+		"a field there is not": {`"closed":true`, `"closed":true,"route":true`},
+		"no status":            {`"status":401,`, ``},
+		"a status of success":  {`401`, `200`},
+		"opens":                {`"closed":true`, `"closed":true,"requires":"T"`},
+		"hands out a secret":   {`{{sent_key}}`, `{{hex A}}`},
 		"a folder that is no service, and a request's own key": {`"closed":true,`, ``},
 		"the client's key in a header":                         {`{{new_upper16}}`, `{{sent_key}}`},
 		"a star inside":                                        {`/a/*`, `/a/*/b`},
@@ -312,5 +318,118 @@ func TestClosedPlanRules(t *testing.T) {
 	kinds := strings.Split(kinds, "|")
 	if !slices.Contains(kinds, "hex40") {
 		t.Error("TestEveryKindExpires does not cover the forge's token")
+	}
+}
+
+// What a closed trap is sent never reaches the app, also where the app's own
+// answer beside it is one that cannot be passed on: compressed, or too long
+// to keep. Then the trap answers in its own words.
+func TestAClosedTrapKeepsWhatItIsSent(t *testing.T) {
+	p, err := ParsePlan([]byte(`{"decoys":[
+	  {"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		path, body, coding string
+		status             int
+	}{
+		"a 429 in a coding of another kind": {"/svc/llm/42", "not to be read", "br", 429},
+		"a 503 that is no gzip after all":   {"/svc/llm", "0123456789 not gzip", "gzip", 503},
+		"a 503 too long once inflated":      {"/svc/llm/42", gzipped(strings.Repeat("x", maxRobots+1)), "gzip", 503},
+		"a 503 too long":                    {"/svc/llm/v1/models", strings.Repeat("x", maxRobots+1), "", 503},
+	} {
+		var seen []string
+		g, _, _, _ := setupWith(t, func(cfg *Config) { cfg.Plan = p })
+		g.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sent, _ := io.ReadAll(r.Body)
+			seen = append(seen, r.Method+" "+r.URL.Path+" "+string(sent))
+			if c.coding != "" {
+				w.Header().Set("Content-Encoding", c.coding)
+			}
+			w.WriteHeader(c.status)
+			io.WriteString(w, c.body)
+		})
+		w := do(g, "10.0.0.1", "DELETE", c.path, `{"all":true}`, "Cookie", "session=1", "Accept-Encoding", "gzip")
+		if w.Code != 401 || w.Body.String() != "{}" || w.Header().Get("Content-Encoding") != "" {
+			t.Errorf("%s: %d %v %.40q", name, w.Code, w.Header(), w.Body)
+		}
+		if len(seen) != 1 || !strings.HasPrefix(seen[0], "GET ") || strings.Contains(seen[0], "all") || strings.HasPrefix(seen[0], "GET "+c.path+" ") {
+			t.Errorf("%s: the app was asked for %q", name, seen)
+		}
+	}
+}
+
+// Where the app compresses its refusals, as a rate limit's, the one a closed
+// trap passes on is the app's: the same status, text, coding and headers as
+// at another path, for a client that takes gzip and for one that does not.
+func TestAClosedTrapPassesACompressedFailureOn(t *testing.T) {
+	const plan = `{"decoys":[{"id":"llm","path":"/svc/notes/*","closed":true,"status":401,"content_type":"application/json","body":"{}"}]}`
+	textOf := func(f fetched) string { // a HEAD's has none, whatever its headers say
+		if len(f.raw) == 0 {
+			return ""
+		}
+		return f.text(t)
+	}
+	for _, length := range []bool{false, true} {
+		var sent []string
+		limited := false // once serve has learned the app
+		app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Cookie") != "" {
+				sent = append(sent, r.Method+" "+r.URL.Path)
+			}
+			body := []byte(`{"status":429,"error":"Too Many Requests","path":"` + r.URL.Path + `"}`)
+			h := w.Header()
+			h.Set("Content-Type", "application/json")
+			h.Set("Vary", "Accept-Encoding")
+			h.Set("Retry-After", "30")
+			if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+				h.Set("Content-Encoding", "gzip")
+				var b bytes.Buffer
+				zw := gzip.NewWriter(&b)
+				zw.OS = 3
+				zw.Write(body)
+				zw.Close()
+				body = b.Bytes()
+			}
+			if length {
+				h.Set("Content-Length", strconv.Itoa(len(body)))
+			}
+			if limited {
+				w.WriteHeader(429)
+			} else {
+				w.WriteHeader(404)
+			}
+			if !length {
+				w.(http.Flusher).Flush()
+			}
+			if r.Method != http.MethodHead {
+				w.Write(body)
+			}
+		})
+		front, _ := squeezedFrontOf(t, app, nil, plan)
+		limited = true
+		for _, method := range []string{"GET", "HEAD", "DELETE"} {
+			for _, offer := range []string{"", "gzip", "gzip, deflate, br", "br"} {
+				hdr := []string{"Cookie", "session=1"}
+				if offer != "" {
+					hdr = append(hdr, "Accept-Encoding", offer)
+				}
+				got, own := fetchAs(t, method, front.URL+"/svc/notes/1234", hdr...), fetchAs(t, method, front.URL+"/svc/other/1234", hdr...)
+				if got.StatusCode != own.StatusCode || strings.ReplaceAll(textOf(got), "notes", "other") != textOf(own) || got.ContentLength != own.ContentLength {
+					t.Errorf("length %v, %s offering %q: %d %q (%d), the app's %d %q (%d)", length, method, offer, got.StatusCode, got.raw, got.ContentLength, own.StatusCode, own.raw, own.ContentLength)
+				}
+				got.Header.Del("Date")
+				own.Header.Del("Date")
+				if !reflect.DeepEqual(got.Header, own.Header) || len(own.raw) > 10 && !bytes.Equal(got.raw[:10], own.raw[:10]) {
+					t.Errorf("length %v, %s offering %q: %v, the app's %v", length, method, offer, got.Header, own.Header)
+				}
+			}
+		}
+		for _, s := range sent {
+			if strings.HasPrefix(s, "DELETE /svc/notes") || strings.HasSuffix(s, "/svc/notes/1234") {
+				t.Errorf("the app was asked for %s", s)
+			}
+		}
 	}
 }

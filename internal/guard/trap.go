@@ -121,6 +121,13 @@ func (g *Guard) beside(r *http.Request, d *Decoy) (res *buffered, whole bool) {
 	if up.Method != http.MethodHead {
 		up.Method = http.MethodGet
 	}
+	if d.Closed { // which cannot leave a compressed refusal to the app: one it can open is asked for, or none
+		offer := up.Header.Values("Accept-Encoding")
+		up.Header.Del("Accept-Encoding")
+		if weight(offer, "gzip") > 0 {
+			up.Header.Set("Accept-Encoding", "gzip")
+		}
+	}
 	up.Body, up.ContentLength, up.TransferEncoding = http.NoBody, 0, nil
 	for _, k := range []string{"Content-Length", "Content-Type", "Content-Encoding", "Expect", "Connection", "Upgrade", "Range", "If-Range", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since"} {
 		up.Header.Del(k)
@@ -139,13 +146,17 @@ func (g *Guard) beside(r *http.Request, d *Decoy) (res *buffered, whole bool) {
 	}
 	// shortcut: the answer is read to its end; stop at its head if an app streams one without end at unknown paths.
 	res = g.asked(up)
+	if d.Closed {
+		res.open()
+	}
 	for _, vs := range res.header { // a cookie may say where the client was
 		for i := range vs {
 			vs[i] = strings.ReplaceAll(vs[i], made, r.URL.EscapedPath())
 		}
 	}
 	res.body = *bytes.NewBuffer(bytes.ReplaceAll(res.body.Bytes(), []byte(made), []byte(r.URL.EscapedPath())))
-	return res, !res.overflow && res.header.Get("Content-Encoding") == "" && !bytes.Contains(res.body.Bytes(), []byte(name))
+	plain := res.header.Get("Content-Encoding") == "" || d.Closed && r.Method == http.MethodHead // whose answer has no body to change
+	return res, !res.overflow && plain && !bytes.Contains(res.body.Bytes(), []byte(name))
 }
 
 // asked is the app's answer to r, kept whole. Where the app breaks off in
@@ -258,11 +269,17 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 			if whole {
 				g.n.app.Add(1)
 				g.n.class(live.status)
-				live.send(w)
-			} else {
-				g.toApp(w, r)
+				if d.Closed {
+					live.sendTo(w, r, par)
+				} else {
+					live.send(w)
+				}
+				return
 			}
-			return
+			if !d.Closed { // which keeps to itself what it is sent, a key or a DELETE, and refuses in its own words
+				g.toApp(w, r)
+				return
+			}
 		}
 	}
 	g.n.trap.Add(1)
@@ -690,6 +707,50 @@ type buffered struct {
 	status   int
 	body     bytes.Buffer
 	overflow bool
+	packed   *squeezed // how the app had compressed it, where open took that off
+}
+
+// open takes gzip off an answer, so that it can be read and changed, and
+// notes how it was compressed. A HEAD's, with no body, is left as it is.
+func (b *buffered) open() {
+	raw := b.body.Bytes()
+	if b.overflow || len(raw) < 10 || !strings.EqualFold(b.header.Get("Content-Encoding"), "gzip") {
+		return
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	plain, err := io.ReadAll(io.LimitReader(zr, maxRobots+1))
+	if err != nil || len(plain) > maxRobots {
+		return
+	}
+	b.packed = &squeezed{level: gzipLevel(raw[8]), os: raw[9], stamp: zr.ModTime, vary: b.header.Values("Vary"), noLength: b.header.Get("Content-Length") == ""}
+	b.header.Del("Content-Encoding")
+	if !b.packed.noLength {
+		b.header.Set("Content-Length", strconv.Itoa(len(plain)))
+	}
+	b.body = *bytes.NewBuffer(plain)
+}
+
+// sendTo sends the answer to r as the app sent it: compressed again where
+// open took that off, and chunked where it came with no length, as Spring
+// sends its JSON.
+func (b *buffered) sendTo(w http.ResponseWriter, r *http.Request, par *Parity) {
+	if b.packed == nil {
+		if b.header.Get("Content-Length") == "" && b.body.Len() > 0 {
+			maps.Copy(w.Header(), b.header)
+			w.WriteHeader(b.status)
+			http.NewResponseController(w).Flush()
+			w.Write(b.body.Bytes())
+			return
+		}
+		b.send(w)
+		return
+	}
+	s := &squeezer{ResponseWriter: w, p: cmp.Or(par, &Parity{}), r: r, coding: cmp.Or(par.coding(r), "gzip"), as: b.packed}
+	b.send(s)
+	s.send()
 }
 
 func (b *buffered) Header() http.Header { return b.header }
