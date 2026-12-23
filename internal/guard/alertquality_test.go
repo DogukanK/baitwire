@@ -287,6 +287,11 @@ func TestASummaryGoesByItselfAndIsNotLost(t *testing.T) {
 // However many networks a flood comes from, the messages stay few.
 func TestAFloodFromManyNetworksIsFoldedTogether(t *testing.T) {
 	w := webhookTo("http://127.0.0.1:1", FormatSlack)
+	t.Cleanup(func() { // the summaries' minute ends in another test, one that may count allocations
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.folds = nil
+	})
 	alone := 0
 	for i := range 200 {
 		if !w.fold(event(fmt.Sprintf("10.0.%d.1", i), "secret_reuse", "suspect", "confirmed")) {
