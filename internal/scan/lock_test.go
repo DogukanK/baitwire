@@ -606,7 +606,7 @@ func TestTheExportsPathHoldsTheClientsOwnValue(t *testing.T) {
 		at := regexp.MustCompile(regexp.QuoteMeta(before) + `/tenants/[0-9a-f-]{36}/export`)
 		address := func(client string) (found string) {
 			for _, d := range plan.Decoys {
-				if d.Requires != "" {
+				if d.Requires != "" || d.Seconds > 0 { // pprof's profile takes its 30 s and names no address
 					continue
 				}
 				_, body := ask(client, d.Path)
