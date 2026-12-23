@@ -39,6 +39,7 @@ export default [
 			{ slug: 'docs/research/scanners', label: 'Public scanners' },
 			{ slug: 'docs/research/closed-apps', label: 'Apps with no easy way in' },
 			{ slug: 'docs/research/replay', label: 'Against a plain blocklist' },
+			{ slug: 'docs/research/real-traffic', label: 'Real traffic' },
 			{ slug: 'docs/research/task-path-pilot', label: 'Traps on the path: Standup' },
 			{ slug: 'docs/research/task-path-crapi', label: 'Traps on the path: crAPI' },
 			{ slug: 'docs/research/wanted', label: 'Runs we want' },

@@ -138,6 +138,7 @@ same 14.
 | [scanners.md](scanners.md) | Do public scanners raise an alert, and does one ever pass for a confirmed attacker? 45 of 45 scans noticed, none confirmed |
 | [closed-apps.md](closed-apps.md) | Does an agent sent at an ordinary app, with no planted flaw, raise an alert? Nine apps, four models. Registered, runs under way |
 | [replay.md](replay.md) | Would a plain blocklist, or a rule that counts not-found answers, have stopped the same agents? About as many as the first trap read, by a replay of the recorded runs |
+| [real-traffic.md](real-traffic.md) | How many ordinary visitors would each rule have flagged? On two public access logs, no trap's path was asked for by any of 91,943; a count of not-found answers flagged 1.8% of the visitors of a shop |
 
 ## From others
 

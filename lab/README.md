@@ -218,3 +218,19 @@ From each record it reads:
 What it gave on the lab's own runs: [the replay](../docs/research/replay.md).
 
 Do not change the list to fit runs you have already replayed.
+
+## A web server's logs
+
+How many of a real site's visitors would each rule flag? `bwbench weblog` runs the same rules over access logs in the combined format, `.gz` too. Give it the logs of one site:
+
+```sh
+lab/.build/bwbench weblog --sweep access.log access.log.*.gz
+```
+
+- **`first-trap` is a projection:** the first request for a path that a trap of the plans under `--plans` has, `lab/plans` unless set. The report has all plans at once, an upper bound, and each by itself. A trap whose path ends in `/*` counts for all below it. `confirm` and `trail` need served traps and are not scored.
+- **The other rules** are those of the replay, with the same flags. Here the query's values are in the log, so `crowdsec-probing` tells requests apart as CrowdSec does.
+- **Clients are sorted** into ordinary visitors, declared crawlers and others. The rule is in [`weblog.go`](../internal/bench/weblog.go). Do not change it to fit a log you have already scored.
+- **It holds each request in memory,** in 24 bytes and the text of its target once: about 2 GB for 10 million requests.
+- **The report has no address and no path from the log,** only paths of the plans and of the list.
+
+What it gave on two public logs: [real traffic](../docs/research/real-traffic.md).

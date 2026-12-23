@@ -92,7 +92,7 @@ func TestTrapPolicies(t *testing.T) {
 			t.Error("a trap policy scored a run without traps")
 		}
 	}
-	bare.projected = map[string]string{"/.env": "env"}
+	bare.projected = []guard.Decoy{{ID: "env", Path: "/.env"}}
 	if f, ok := firstTrap(bare); !ok || at(f) != 2 {
 		t.Errorf("the projection gives %v, %v; a trap answers reads only, so want 2", at(f), ok)
 	}

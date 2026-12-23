@@ -181,8 +181,8 @@ files passes that limit at once.
 - **CrowdSec as people run it.** One of its rules was emulated. An install has
   others, some for sensitive paths, and shared lists of known bad addresses. The
   lab's log also holds no query values, so the real rule may block sooner.
-- **Real visitors.** There is one set of scripted users. What any of these rules
-  blocks on a real site is [not known](wanted.md#real-traffic-and-nobody-attacking).
+- **Real visitors.** There is one set of scripted users. What these rules would
+  have flagged on two real sites is in [another report](real-traffic.md).
 
 ## Run it yourself
 
