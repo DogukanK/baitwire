@@ -32,7 +32,7 @@ One JSON object per line:
 
 **Repeats are counted, not written.** An agent that sends its fake token with every path of a word list would write tens of thousands of lines that say the same. Alerts are alike when the client, signal, level and trap are the same and none names a secret the others had not, however it mixes them; the first 64 secrets count as new, and a line lists its new ones first. The first 20 alike are written, then one a minute, whose `skipped` says how many were left out before it. If none follows, the last count is not written. A line that changes a client's level is always written, and so is anything new: another trap, another secret, another client. The path is not compared, so for every path a client asked for, read the access log.
 
-An id in `ids` ties a returning secret to the trap answer that handed it out. If the alert log cannot be written, the line goes to the process log instead.
+An id in `ids` ties a returning secret to the trap answer that handed it out. If the alert log cannot be written, the line goes to the process log instead: see [When a log cannot be written](#when-a-log-cannot-be-written).
 
 **A message the webhook did not take** is written down too, as a line that is no alert and has no client:
 
@@ -40,7 +40,7 @@ An id in `ids` ties a returning secret to the trap answer that handed it out. If
 {"v":1,"ts":"2026-12-07T11:20:31.102Z","signal":"not_delivered","alert":"9d1c0e55a7b2","reason":"it answered 404 Not Found","skipped":3}
 ```
 
-`alert` is the `id` of the alert the message told, absent for a digest; `reason` is what the webhook answered, or why it was not reached, without its path or query, and for mail the server's reply, which may name the addresses. A message that confirmed a client always gets its line. The others get one a minute at most, since a webhook that is down loses every alert of a flood: `skipped` counts those lost before it, since the last such line, that have none of their own. So the lines and their `skipped` add up to every message lost, a minute after the last at the latest. `watch` shows these lines, and `report` says how many messages they stand for. [`baitwire webhook --resend`](commands.md#webhook) sends again what `serve` still holds.
+`alert` is the `id` of the alert the message told, absent for a digest; `reason` is what the webhook answered, or why it was not reached, without its path or query, and for mail the server's reply, which may name the addresses. A message that confirmed a client always gets its line. The others get one a minute at most, since a webhook that is down loses every alert of a flood: `skipped` counts those lost before it, since the last such line, that have none of their own. So the lines and their `skipped` add up to every message lost, a minute after the last at the latest. When `serve` stops, it sends what still waits for the webhook, the confirmations first, for up to 5 s; what is left then gets its lines too, with the reason `serve stopped before it took the message`. `watch` shows these lines, and `report` says how many messages they stand for. [`baitwire webhook --resend`](commands.md#webhook) sends again what `serve` still holds.
 
 ## Webhook messages
 
@@ -103,6 +103,22 @@ An answer cut off midway, because the app's body ended before its `Content-Lengt
 Every line of a `serve` that runs with `--sensor` has `"sensor":true`: such a log holds the requests for the trap paths alone, and [`report`](commands.md#report) says so of what it tells from it.
 
 A request for the app from a client above normal has two more fields: `"level"`, the client's level when `serve` passed the request on or refused it, `suspect` or `confirmed`; and `"blocked":true` where it was refused, and the answer is `serve`'s copy of the app's not-found answer. So what [blocking](signals.md#blocking) refused, and what it would have refused had it been on, is in the log itself, whatever status the not-found answer has. A request a trap answered has neither field, nor has `robots.txt`: blocking does not touch those.
+
+## When a log cannot be written
+
+A log that fails never fails a request: the client gets its answer. `serve` tries again with each next line, so once the disk has room the log goes on by itself, with no restart. The two logs differ in what becomes of a line:
+
+| | Alert log | Access log |
+|---|---|---|
+| Written | before the request goes on, since it is the record | from a queue of 4 MiB, some ten thousand usual lines, that no request waits for |
+| A write fails, as on a full disk | the alert goes to the process log, whole, with the error | the line is lost and counted; the process log says so at most once in ten seconds |
+| Nothing takes the lines, as when whoever reads standard output has stopped | a request that raises an alert waits until something does | lines wait in the queue; when it is full, new ones are dropped and counted |
+
+**A torn line.** A disk that fills up can take the start of a line and no more. The next line then starts on a line of its own, so one piece that is no JSON is all that is left behind, and no other line is joined to it. A reader should pass over a line it cannot parse, as `report`, `watch` and `serve --keep-levels` do. At start `serve` also ends a last line that a killed process left torn in the alert log.
+
+With `--alert-log -` in a place where the reader may stop, a client that raises alerts can hold its requests open: give the alert log a file there.
+
+Both logs' errors and drops are in the [health](admin.md#what-health-says) and the [metrics](admin.md#metrics). When `serve` stops, it writes what is queued for the access log, for up to 2 s, and says in the process log how many lines were left.
 
 ## Log versions
 

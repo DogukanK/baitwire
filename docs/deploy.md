@@ -252,6 +252,35 @@ A webhook's URL goes the same way as the secret: put it in
 `/etc/baitwire/webhook`, add `LoadCredential=webhook:/etc/baitwire/webhook`,
 and give `serve` `--webhook @%d/webhook`.
 
+**Rotating the logs.** The journal rotates what goes to it. For the alert
+log, and for the access log where `--access-log
+/var/log/baitwire/access.jsonl` makes it a file, a logrotate piece:
+
+```text
+# /etc/logrotate.d/baitwire
+/var/log/baitwire/alerts.jsonl /var/log/baitwire/access.jsonl {
+    size 100M
+    rotate 8
+    compress
+    missingok
+    notifempty
+    copytruncate
+}
+```
+
+`copytruncate` is needed: `serve` keeps its files open, and would go on
+writing to the one that was moved away. A line written between the copy and
+the cut is lost. With `--keep-levels` give the alert log a piece of its own
+that rotates rarely ([why](reference/signals.md#levels-across-a-restart)).
+
+**When a log cannot be written,** as on a full disk, `serve` goes on
+answering: a log never fails a request. An alert that could not be written
+goes to the journal instead, and an access-log line is lost. `baitwire
+health` says so and ends with 1, and both logs go on by themselves once
+there is room. A start is stricter: `serve` ends if it cannot open one of
+its logs. The [reference](reference/logs.md#when-a-log-cannot-be-written) has
+the rest.
+
 ## On Kubernetes
 
 Two ways, and both read the plan from a ConfigMap and the secret from a
@@ -1012,8 +1041,8 @@ That asks at `127.0.0.1:9091`. Where the listener is elsewhere, name it as
 `serve` does: `sudo baitwire health --admin unix:/run/baitwire/admin.sock`
 for the systemd unit above.
 
-It says whether the app takes a connection and whether the webhook took its
-last message, and ends with 2 when `serve` gives no answer at all
+It says whether the app takes a connection, whether the webhook took its
+last message and whether the logs are written, and ends with 2 when `serve` gives no answer at all
 ([reference](reference/commands.md#health)). Have something run it, or fetch
 `GET /health` on the admin listener, and tell you when it fails: a cron job,
 your uptime monitor's agent on the host, or the container's own health

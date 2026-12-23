@@ -40,8 +40,9 @@ spec:
       labels:
         app: shop
     spec:
-      # The wait before baitwire stops, then the 30 s serve gives requests in flight.
-      terminationGracePeriodSeconds: 40
+      # The wait before baitwire stops, then the 30 s serve gives requests in
+      # flight and the few it takes for its last messages and lines.
+      terminationGracePeriodSeconds: 45
       securityContext:
         # baitwire reads the secret through the pod's group: the Secret's
         # files are given to it, with the mode below. If your pod has an
