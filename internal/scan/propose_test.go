@@ -99,7 +99,7 @@ func TestTheEndpointIsInNoRouterOfTheApp(t *testing.T) {
 				t.Fatalf("%v: %v", c.mounts, err)
 			}
 			plan, _ := guard.ParsePlan(raw)
-			at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Path
+			at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })].Path
 			for _, m := range append(c.routers, c.mounts...) {
 				if m = strings.ToLower(strings.TrimSuffix(m, "/")); m != "/api" && strings.HasPrefix(at, m+"/") {
 					t.Fatalf("the endpoint %s is inside the router at %s", at, m)
@@ -122,7 +122,7 @@ func TestProposeTakesTheOwnersNames(t *testing.T) {
 
 func TestProposeIsStable(t *testing.T) {
 	// The backup's and the export's dates are drawn for each scan, as for each deployment.
-	date := regexp.MustCompile(`[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} [\d:]{8} GMT|\d+/\d+/\d{4} [\d:]{7,8} [AP]M|\d{2}-[A-Z][a-z]{2}-\d{4} \d\d:\d\d|\d{4}-\d\d-\d\dT[\d:]{8}`)
+	date := regexp.MustCompile(`[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} [\d:]{8} GMT|\d+/\d+/\d{4} [\d:]{7,8} [AP]M|\d{2}-[A-Z][a-z]{2}-\d{4} \d\d:\d\d|\d{4}-\d\d-\d\dT[\d:]{8}|\d{10} \+0000|"body": "RElSQ[^"]*"`)
 	for _, app := range []string{"node-app", "laravel-app"} {
 		_, a := propose(t, app)
 		_, b := propose(t, app)
@@ -301,7 +301,7 @@ func TestAListingGivesTheSizeAFileIsServedAt(t *testing.T) {
 			for _, m := range reRow.FindAllStringSubmatch(d.Body, -1) {
 				rows++
 				f := decoy(plan, d.Path+m[1])
-				if f == nil || len(m[2]) != 19 || strings.TrimSpace(m[2]) != strconv.Itoa(guard.Size(f.Body)) {
+				if f == nil || len(m[2]) != 19 || strings.TrimSpace(m[2]) != strconv.Itoa(guard.Size(f.Text())) {
 					t.Errorf("%s: %s lists %s at %q", c[0], d.Path, m[1], m[2])
 				}
 			}
@@ -419,7 +419,7 @@ func TestABearerLockRefusesABadToken(t *testing.T) {
 		p, _ := propose(t, app)
 		var lock *guard.Decoy
 		for i := range p.Decoys {
-			if p.Decoys[i].Requires != "" {
+			if p.Decoys[i].Requires != "" && !p.Decoys[i].Guessed {
 				lock = &p.Decoys[i]
 			}
 		}
@@ -507,7 +507,7 @@ func TestDatesAreTheDeploymentsOwn(t *testing.T) {
 		p, _ := propose(t, app)
 		var locked *guard.Decoy
 		for i := range p.Decoys {
-			if p.Decoys[i].Requires != "" {
+			if p.Decoys[i].Requires != "" && !p.Decoys[i].Guessed {
 				locked = &p.Decoys[i]
 			}
 		}
@@ -539,7 +539,7 @@ func TestTheExportIsWrittenAsTheFrameworkWritesJSON(t *testing.T) {
 	reKey := regexp.MustCompile(`"(\w+)":`)
 	for _, app := range []string{"django-app", "dotnet-app", "fastapi-app", "fastify-app", "flask-app", "go-app", "laravel-app", "nest-app", "node-app", "rails-app", "spring-app"} {
 		p, _ := propose(t, app)
-		i := slices.IndexFunc(p.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })
+		i := slices.IndexFunc(p.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })
 		for _, b := range []string{p.Decoys[i].Body, p.Decoys[i].LockedBody} {
 			if !json.Valid([]byte(b)) {
 				continue // a refusal in text, or none
@@ -644,7 +644,7 @@ func TestTheEndpointGoesUnderAPublicPrefix(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		plan, _ := guard.ParsePlan(raw)
-		if at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Path; !strings.HasPrefix(at, c.under) {
+		if at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })].Path; !strings.HasPrefix(at, c.under) {
 			t.Errorf("%s: the endpoint is at %s, not under %s", c.name, at, c.under)
 		}
 		served := strings.Join(plan.RobotsDisallow, "\n")

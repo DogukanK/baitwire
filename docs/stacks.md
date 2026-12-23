@@ -62,9 +62,13 @@ by name and says so; run it again with `--stack generic`, which `init` takes by
 itself. An app of these or of Next.js that also lists `express` or `fastify`,
 as a server of its own in front, gets that profile.
 
-Every profile also serves `/.env`, `/.git/HEAD`, `/.git/config` and a
-listing of `/.git/` with those two, a `/backup/` listing with one file in
-it, and a locked export endpoint beside the app's API.
+Every profile also serves `/.env` and one older copy of it, `/.git/HEAD`,
+`config`, `index`, `packed-refs` and `logs/HEAD` with the listings of their
+folders, a `/backup/` listing with one file in it, and a locked export
+endpoint beside the app's API. Two locked admin routes stand beside the API
+too: `/identity/api/v2/admin` and `/identity/api/v2/admin/users` for an app
+with `/identity/api/v2/user/login`. Each is left out where a route or a
+router of the app may answer it.
 
 Given `--public-url`, every profile's git remote is on the site itself.
 `node-express`, `node-fastify`, `node-nextjs` and the three `python-`
@@ -218,8 +222,7 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   more than named groups is skipped.
 - **Backup:** `config.py` for Flask and FastAPI, `settings.py` for Django,
   in a listing as Python's `http.server` writes it. FastAPI serves its own
-  `/openapi.json`, so that profile has no trap there, and so does a Flask
-  app built on APIFlask or flask-openapi3.
+  `/openapi.json`, so that profile has no trap there.
 - **Host:** Django answers a `Host` outside `ALLOWED_HOSTS` with a 400. If
   the upstream's host is not in it, give `serve` the URL clients use with
   `--public-url`, so its start-up probes get the app's 404, not that 400.
@@ -294,8 +297,13 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   no env beside it. They all go under the
   context path, as Spring serves its actuator there, and are left out
   when the context path holds a word that would give them away.
+- **Mappings:** `/actuator/mappings` lists the locked traps, a few routes
+  scan makes up, and what every Spring Boot app has, never a route of the
+  app's own. It is left out as `/actuator/env` is, where the settings
+  expose `mappings`, or expose the actuator without it.
 - **API document:** `/v3/api-docs` answers as springdoc does by default
-  and lists the locked endpoint, under the context path. It is left out
+  and lists the locked endpoint and the admin users, under the context path.
+  `/openapi.json` gives the same. It is left out
   when a build file or version catalog lists springdoc or springfox, or the
   tree holds an OpenAPI file.
 - **Backup:** `application-prod.properties`. The locked endpoint answers
@@ -354,6 +362,27 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   `Database:Provider` empty would win over the
   `?? configuration["Conduit_DatabaseProvider"]` after it. The locked
   endpoint answers as JwtBearer does.
+
+## The API document
+
+Agents ask for it under every name they know. It answers at the names the
+stack's own tools use, and no more: one found at ten names is a trap.
+
+| Profile | Paths |
+|---|---|
+| `node-express`, `node-fastify`, `python-flask`, `python-django` | `/openapi.json`, `/swagger.json` |
+| `java-spring` | `/v3/api-docs`, `/openapi.json` |
+| `node-nextjs`, `go-http`, `ruby-rails` | `/swagger.json` |
+| `php-laravel` | `/docs`, as L5-Swagger serves it |
+| `dotnet-aspnet` | `/swagger/v1/swagger.json` |
+| `generic` | `/openapi.json` |
+| `python-fastapi` | none: FastAPI serves its own |
+
+There is none where the app has a document of its own, which a second one
+would contradict: an OpenAPI file in the tree, or a package that serves one,
+such as `swagger-ui-express`, `@nestjs/swagger`, `flask-smorest`,
+`drf-spectacular`, `swaggo`, `rswag`, L5-Swagger, springdoc or Swashbuckle.
+The document names the locked traps and no route of the app's own.
 
 ## Values in the trap files
 

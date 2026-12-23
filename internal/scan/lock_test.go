@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -28,6 +29,14 @@ func fixedNames(org, repo string) names {
 		GitUser: "deploy", GitToken: "GIT_DEPLOY_TOKEN", GitHost: "git." + org + ".internal",
 		Denied: "Missing or invalid API token. Send it as: Authorization: Bearer <token>", Internal: "internal", Tenant: "tenant", Backup: "backup", API: api{"internal API", "1.2.0", "Export accounts", "List users"},
 		OldEnv: "/.env.bak", Commit: "8f2c1d7e9ab04c35d6e1f0a2b3c4d5e6f7081929"}
+}
+
+// bothEntries are a scan's own names, for a plan with both of the stack's
+// robots.txt entries.
+func bothEntries(org, repo string) names {
+	n := newNames(org, repo)
+	n.Crumbs = 0
+	return n
 }
 
 func TestMain(m *testing.M) {
@@ -59,7 +68,7 @@ func TestMadeUpHostsAreNoOnesElse(t *testing.T) {
 			switch {
 			case d.Path == "/.git/config":
 				git = d.Body
-			case d.Requires != "":
+			case d.Requires != "" && !d.Guessed:
 				export = d.Body
 			}
 		}
@@ -101,7 +110,7 @@ func TestEveryLockOpensWithASecretATrapShows(t *testing.T) {
 		var lock *guard.Decoy
 		var shown strings.Builder
 		for i, d := range plan.Decoys {
-			if d.Requires != "" {
+			if d.Requires != "" && !d.Guessed {
 				lock = &plan.Decoys[i]
 			} else {
 				shown.WriteString(get(d.Path).Body.String())
@@ -182,13 +191,13 @@ func TestALockSaysNoInWordsOfItsOwn(t *testing.T) {
 // Where the locked endpoint goes, and the robots.txt line that names its
 // folder, are drawn per scan: no one path marks every deployment.
 func TestTheLocksFolderIsDrawn(t *testing.T) {
-	drawNames = newNames
+	drawNames = bothEntries
 	t.Cleanup(func() { drawNames = fixedNames })
 	dirs := map[string]bool{}
 	for range 30 {
 		plan := proposeAdded(t, "node-app", "{}")
 		for _, d := range plan.Decoys {
-			if d.Requires != "" {
+			if d.Requires != "" && !d.Guessed {
 				dir := path.Dir(d.Path)
 				if folder, _, valued := strings.Cut(d.Path, "/{"); valued { // the folder that what is there is all in
 					dir = path.Dir(folder)
@@ -208,7 +217,7 @@ func TestTheLocksFolderIsDrawn(t *testing.T) {
 // The backup's folder is drawn per scan too, and every trap that names it,
 // a listing, a redirect or robots.txt, names the one drawn.
 func TestTheBackupFolderIsDrawn(t *testing.T) {
-	drawNames = newNames
+	drawNames = bothEntries
 	t.Cleanup(func() { drawNames = fixedNames })
 	for _, app := range []string{"node-app", "go-app", "django-app", "laravel-app", "spring-app", "rails-app", "dotnet-app", "fastify-app", "flask-app"} {
 		folders := map[string]bool{}
@@ -293,8 +302,8 @@ func TestTheGitFolderRedirectsAndIsListed(t *testing.T) {
 		rows       *regexp.Regexp // name, date, size; nil where the listing names the files only
 		layout     string
 	}{
-		{"node-app", "generic", 301, "HEAD config", reNginx, "02-Jan-2006 15:04"},
-		{"node-app", "", 301, "config HEAD", reServeIndex, "1/2/2006 3:04:05 PM"},
+		{"node-app", "generic", 301, "HEAD config index", reNginx, "02-Jan-2006 15:04"},
+		{"node-app", "", 301, "config HEAD index", reServeIndex, "1/2/2006 3:04:05 PM"},
 		{"go-app", "", 307, "HEAD config", nil, ""},
 	} {
 		p, err := Inspect(filepath.Join("testdata", c.app), c.stack)
@@ -322,7 +331,7 @@ func TestTheGitFolderRedirectsAndIsListed(t *testing.T) {
 				t.Fatalf("%s: /.git/ answers %d", name, list.Code)
 			}
 			if c.rows == nil {
-				if want := "<pre>\n<a href=\"HEAD\">HEAD</a>\n<a href=\"config\">config</a>\n</pre>\n"; !strings.HasSuffix(list.Body.String(), want) {
+				if want := "<pre>\n<a href=\"HEAD\">HEAD</a>\n<a href=\"config\">config</a>\n<a href=\"index\">index</a>\n<a href=\"logs/\">logs/</a>\n<a href=\"packed-refs\">packed-refs</a>\n</pre>\n"; !strings.HasSuffix(list.Body.String(), want) {
 					t.Errorf("%s: /.git/ lists\n%s", name, list.Body)
 				}
 				for at, to := range map[string]string{"/.git/index.html": "./", "/.git/HEAD/": "../HEAD", "/.git/config/": "../config"} {
@@ -475,11 +484,21 @@ func must(t *testing.T, p *Project, added ...[]byte) *guard.Plan {
 func TestTheExportsAddressTellsWhoReadIt(t *testing.T) {
 	for _, stack := range Stacks() {
 		plan := must(t, &Project{Stack: stack, Org: "acme", Repo: "shop"})
-		export := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Path
+		export := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })].Path
 		var told []string
 		for _, d := range plan.Decoys {
+			if strings.Contains(d.Body, `"openapi"`) { // some frameworks write it indented
+				var b bytes.Buffer
+				if err := json.Compact(&b, []byte(d.Body)); err != nil {
+					t.Fatal(err)
+				}
+				d.Body = b.String()
+			}
 			// A Go server's command line holds a NUL between its flags.
 			for _, at := range regexp.MustCompile(regexp.QuoteMeta(export)+`.{0,40}`).FindAllString(d.Body, -1) {
+				if d.ID == "actuator-mappings" { // Spring's list of patterns, which has no address of a client's either
+					continue
+				}
 				if strings.Contains(d.Body, `"openapi"`) {
 					// It names the route and its parameter, as the code has them, and
 					// no client's address: a scanner asks for every path in it.
@@ -586,7 +605,7 @@ func TestTheExportsPathHoldsTheClientsOwnValue(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan := must(t, p)
-		lock := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })]
+		lock := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })]
 		before, after, ok := strings.Cut(lock.Path, "/tenants/{tenant}")
 		if !ok || after != "/export" ||
 			!slices.Contains(plan.RobotsDisallow, before+"/") && c[0] != "dotnet-app" { // that app has a page of its own in the folder
@@ -612,6 +631,9 @@ func TestTheExportsPathHoldsTheClientsOwnValue(t *testing.T) {
 				}
 				_, body := ask(client, d.Path)
 				if strings.Contains(body, `"openapi"`) {
+					var b bytes.Buffer
+					json.Compact(&b, []byte(body))
+					body = b.String()
 					if !strings.Contains(body, lock.Path) || !strings.Contains(body, `{"name":"tenant","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}`) {
 						t.Errorf("%s: %s does not describe %s: %s", c[0], d.Path, lock.Path, body)
 					}
@@ -689,7 +711,7 @@ func TestTheFolderOfAValueIsTheTrapsAlone(t *testing.T) {
 	} {
 		p := &Project{Stack: "generic", Org: "acme", Repo: "shop", Routes: c.routes, Mounts: c.mounts}
 		plan := must(t, p)
-		at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Path
+		at := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })].Path
 		if c.at != "" && at != c.at && !(name == "no folder free anywhere" && !strings.Contains(at, "{")) || c.at == "" && (strings.HasPrefix(at, "/api/internal/tenants") || !strings.Contains(at, "{tenant}")) {
 			t.Errorf("%s: the lock is at %s", name, at)
 		}

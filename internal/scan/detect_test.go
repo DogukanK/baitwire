@@ -122,7 +122,7 @@ func lockOf(t *testing.T, p *Project) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Path
+	return plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })].Path
 }
 
 // A route that starts with a parameter, on a router mounted anywhere, does
