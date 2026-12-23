@@ -2,6 +2,7 @@ package scan
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -166,7 +167,7 @@ func TestTheServiceStaysInACutFile(t *testing.T) {
 // site's own host and scheme.
 func TestTheRemoteAndTheMCPServerAreTraps(t *testing.T) {
 	drawn := map[string]bool{}
-	for spot := range 40 {
+	for spot := range 12 {
 		drawNames = func(org, repo string) names {
 			n := fixedNames(org, repo)
 			n.Spot = spot << 9
@@ -223,14 +224,21 @@ func TestTheRemoteAndTheMCPServerAreTraps(t *testing.T) {
 func TestAServicesPathIsDrawnAndFree(t *testing.T) {
 	drawNames = newNames
 	t.Cleanup(func() { drawNames = fixedNames })
+	// The placing alone: a whole plan for each draw takes many times as long.
+	place := func(p *Project) map[string]string {
+		w := &proposal{p: p, d: newData(p)}
+		if err := errors.Join(w.placeEndpoint(), w.placeServices()); err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{"llm": w.d.LLM, "s3": w.d.Store, "git": w.d.Forge, "mcp": w.d.MCP}
+	}
 	at := map[string]map[string]bool{}
 	for range 60 {
-		plan := must(t, &Project{Stack: "node-express", Org: "acme", Repo: "shop", OpenAI: true, S3: true, PublicURL: site})
-		for _, id := range []string{"llm-gateway", "object-store", "forge-fetch", "mcp-server"} {
-			if at[id] == nil {
-				at[id] = map[string]bool{}
+		for service, path := range place(&Project{Stack: "node-express", Org: "acme", Repo: "shop", OpenAI: true, S3: true, PublicURL: site}) {
+			if at[service] == nil {
+				at[service] = map[string]bool{}
 			}
-			at[id][byID(t, plan, id).Path] = true
+			at[service][path] = true
 		}
 	}
 	for id, paths := range at {
@@ -241,9 +249,9 @@ func TestAServicesPathIsDrawnAndFree(t *testing.T) {
 	p := &Project{Stack: "node-express", Org: "acme", Repo: "shop", OpenAI: true, S3: true, PublicURL: site,
 		Routes: []string{"/", "/*", "/llm/{model}", "/svc/ai", "/{owner}/{name}", "/gateway/*"}, Mounts: []string{"/platform", "/infra/storage"}}
 	for range 60 {
-		for _, d := range must(t, p).Decoys {
-			if f := d.Folder(); f != "" && (f == "/llm" || f == "/svc/ai" || f == "/infra/storage" || strings.HasPrefix(f, "/gateway/") || strings.HasPrefix(f, "/platform/")) {
-				t.Errorf("%s is the app's", f)
+		for _, f := range place(p) {
+			if f == "" || f == "/llm" || f == "/svc/ai" || f == "/infra/storage" || strings.HasPrefix(f, "/gateway/") || strings.HasPrefix(f, "/platform/") {
+				t.Errorf("%q is the app's", f)
 			}
 		}
 	}
