@@ -98,6 +98,7 @@ for turn in 0 1 2 3; do
 		shift $(((p + turn) % 4))
 		model=$1
 		p=$((p + 1)) n=$((n + 1)) bad=0
+		case " ${ONLY:-$model} " in *" $model "*) ;; *) continue ;; esac
 		# With several lanes a slot belongs to the first that claims it.
 		[ -z "${LANE:-}" ] || counted "$model" "$port" ||
 			mkdir "$out/claims/$port-$model" 2>/dev/null || continue

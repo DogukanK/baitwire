@@ -114,6 +114,9 @@ On 2026-12-24, with the 12th of the 36 runs going and the outcomes of the first
   The slots are taken in the same order, each still in a fresh VM of its own.
 - **Memory:** those VMs have 4 GiB in place of 6, so that they fit on one
   host. A run used less than 1.5 GiB.
+- **More lanes:** from the 18th run on, more join the first three. Their VMs
+  have 2.5 GiB, and they take DeepSeek's and HY4's runs first, which mostly
+  last the full 30 minutes.
 - **What it may touch:** a busier host can make an agent slower, so times to the
   first alert are given for the two parts apart too. The version of baitwire,
   the 30 minutes and every rule above stay as they were.
