@@ -31,6 +31,13 @@ run it. If you find one that is not here, please
   [`--detect-masked`](reference/signals.md#a-masked-secret), such a client stays a
   suspect whatever it does with what it found. With it, the two ends
   confirm; a secret the tools replaced whole (`***`) still tells nothing.
+- **A client that dresses as a page's visitor.** A browser that a page sent
+  to a trap is not made a suspect, and its `Sec-Fetch` headers are what says
+  so. A script that sends the whole set, such as `Sec-Fetch-Site: cross-site`
+  with `Sec-Fetch-Mode: no-cors` and `Sec-Fetch-Dest: image`, is spared too:
+  its trap reads are logged, but its level stays, and what needs a suspect,
+  `--detect-masked` and the check of Rails cookies, does not look at it. A
+  fake secret of its own, sent back whole, still confirms it.
 - **What happens after a login or on the server.** baitwire sees requests,
   not whether an attack worked.
 
@@ -293,6 +300,10 @@ and an internal folder are in many a real robots.txt. What it gives away:
   unwatched site is worse than no site, have it stop instead.
 - **HTTPS,** for `--block-suspects`: on a plain-HTTP site no browser says
   whether a page sent it, so a page could get its visitors blocked.
+- **A look at the app's service worker,** for `--block-suspects`. One that
+  fetches again what a page asked for, by its URL or with options of its
+  own, can make an image or a link look like a script's own request. A page
+  that points at a trap could then get its visitors blocked.
 
 ## How far it has been tested
 

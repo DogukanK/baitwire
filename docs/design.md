@@ -137,6 +137,8 @@ Two cases are held back on purpose:
   the site to be served over HTTPS: to a plain-HTTP one no browser sends the
   header. The client's own secret still confirms it: the header is the client's word,
   and a page cannot send a secret it never saw.
+  A script on the app's own origin that reads a trap is the client's own act,
+  since the app never asks for one, so it does raise the level.
 
 > [!WARNING]
 > A trap's fake secrets are made for one client, so a shared cache must not
