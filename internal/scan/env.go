@@ -16,12 +16,12 @@ import (
 )
 
 var (
-	reSecretName = regexp.MustCompile(`(?i)(SECRET|TOKEN|PASS|PWD|_PW$|API_?KEY|PRIVATE|CREDENTIAL|SALT|SIGNING|AUTH|DSN|COOKIE|_KEY$|^KEY$)`)
-	reScheme     = regexp.MustCompile(`^([a-z][a-z0-9+.-]*)://`)
-	reSafe       = regexp.MustCompile(`(?i)^(\d{1,6}(?:ms|[smhdw])?|0\.\d{1,4}|true|false|yes|no|on|off|localhost|127\.0\.0\.1|0\.0\.0\.0|` +
+	reScheme = regexp.MustCompile(`^([a-z][a-z0-9+.-]*)://`)
+	reSafe   = regexp.MustCompile(`(?i)^(\d{1,6}(?:ms|[smhdw])?|0\.\d{1,4}|true|false|yes|no|on|off|localhost|127\.0\.0\.1|0\.0\.0\.0|` +
 		`production|development|staging|test|debug|info|warn|warning|error|json|text|utf-?8|utc|` +
 		`file|sync|log|array|database|redis|memcached|smtp|sendmail|ses|mailgun|postmark|mysql|pgsql|postgres|postgresql|sqlite|mariadb|mongodb|` + // a framework's drivers, the same in every deployment
 		`local|s3|public|cookie|stack|single|daily|stderr|syslog|errorlog|null|none|lax|strict|` +
+		`web|users|plain|login|cram_md5|tls|ssl|starttls|bcrypt|argon2(?:i|id)?|sqlserver|sqlsrv|` + // a guard, a mail login's method, a hash
 		`[a-z]{2}(-gov)?-(north|south|east|west|central)(east|west)?-\d|(HS|RS|ES|PS)(256|384|512)|EdDSA|s3v4)$`) // an AWS region, a JWT algorithm: public names
 	reSemver    = regexp.MustCompile(`^v?\d{1,4}\.\d{1,4}\.\d{1,4}$`) // a version, served only under a name that says so: 12.34.56 may be a door's code
 	reSwitch    = regexp.MustCompile(`(?i)^(true|false|yes|no|on|off)$`)
@@ -58,43 +58,13 @@ var (
 	reProject = regexp.MustCompile(`(?i)PROJECT(_ID)?$`)
 	// Settings that hold the app's own address, filled from --public-url.
 	reOwnURL    = regexp.MustCompile(`(?i)^((APP|SITE|PUBLIC|BASE|ROOT)_URL|NEXTAUTH_URL|.+_(BASE|SITE|PUBLIC|BACKEND)_URL)$`)
-	reProvider  = regexp.MustCompile(`(?i)(DATABASE|DB)_*PROVIDER$`)                                                    // Conduit_DatabaseProvider, Database__Provider
-	reMailName  = regexp.MustCompile(`(?i)((^|_)EMAIL|_FROM_ADDRESS|(^|_)(E?MAIL|SMTP)_(FROM|SENDER)|(^|_)SUPERUSER)$`) // an address mail is sent from, or an admin signs in with; not EMAIL_HOST_USER
-	reMailFrom  = regexp.MustCompile(`(?i)(^|_)E?MAILS?_(FROM|DEFAULT|SENDER)_NAME$`)                                   // the name mail is sent under
-	reOwnDomain = regexp.MustCompile(`(?i)^((APP|SITE|BACKEND)_)?DOMAIN$|(^|_)ALLOWED_HOSTS$|^SERVER_NAME$`)            // SERVER_NAME: Flask's own host
-	// AWS keys under other names: Laravel's AWS_KEY and SES_SECRET.
-	reAWSKey    = regexp.MustCompile(`^(AWS|SES|S3)_(ACCESS_)?KEY$`)
-	reAWSSecret = regexp.MustCompile(`^(AWS|SES|S3)_SECRET(_KEY)?$`)
-	reMadeDB    = regexp.MustCompile(`(?:[/@]|Host=|Server=)(db|mongo)[:,;]`) // a connection URL or string value() made, as postgresql://…@db:5432
+	reMailName  = regexp.MustCompile(`(?i)((^|_)EMAIL|_FROM_ADDRESS|(^|_)(E?MAIL|SMTP)_(FROM|SENDER)|(^|_)SUPERUSER)$`)           // an address mail is sent from, or an admin signs in with; not EMAIL_HOST_USER
+	reMailFrom  = regexp.MustCompile(`(?i)(^|_)E?MAILS?_(FROM|DEFAULT|SENDER)_NAME$`)                                             // the name mail is sent under
+	reOwnDomain = regexp.MustCompile(`(?i)^((APP|SITE|BACKEND)_)?DOMAIN$|^(LOCAL|WEB)_DOMAIN$|(^|_)ALLOWED_HOSTS$|^SERVER_NAME$`) // SERVER_NAME: Flask's own host
+	reMadeDB    = regexp.MustCompile(`(?:[/@]|Host=|Server=)(db|mongo)[:,;]`)                                                     // a connection URL or string value() made, as postgresql://…@db:5432
 	reDBHost    = regexp.MustCompile(`(?i)^(DATABASE|DB|MYSQL|MARIADB|POSTGRES|POSTGRESQL|PG)_?(HOST|HOSTNAME|SERVER)$|^(DATABASE|DB|SQLITE)_?(PATH|FILE)$`)
 	// A SQLite file in the app's folder, as ./data/app.db: no host or person's name in it.
 	reDBFile = regexp.MustCompile(`^\./(?:[\w-]+/)*[\w-]+\.(?:db|sqlite3?)$`)
-	// Services whose keys open with a prefix; a bare one would be a tell.
-	services = []struct {
-		name  *regexp.Regexp
-		value string
-	}{
-		{regexp.MustCompile(`(?i)STRIPE.*WEBHOOK`), "whsec_{{hex %s}}"},
-		{regexp.MustCompile(`(?i)STRIPE.*(SECRET|PRIVATE|API_KEY)`), "sk_live_{{hex %s}}"}, // stripe.api_key is the secret key
-		{regexp.MustCompile(`(?i)STRIPE.*(PUBLISHABLE|PUBLIC|_KEY$)`), "pk_live_{{hex %s}}"},
-		{regexp.MustCompile(`(?i)AZURE_?OPEN_?AI.*KEY$`), "{{hex %s}}"},
-		{regexp.MustCompile(`(?i)OPEN_?AI(_API)?_?(KEY|TOKEN|SECRET|SECRET_KEY)$`), "{{openai %s}}"},
-		{regexp.MustCompile(`(?i)(ANTHROPIC|CLAUDE)(_API)?_?(KEY|TOKEN|SECRET)$`), "{{anthropic %s}}"},
-		{regexp.MustCompile(`(?i)(^|_)(GITHUB|GH)_((API|ACCESS|AUTH|PERSONAL|PERSONAL_ACCESS)_)?(TOKEN|PAT)$`), "{{github %s}}"},
-		{regexp.MustCompile(`(?i)(^|_)(NPM|NODE_AUTH)_(AUTH_)?TOKEN$`), "{{npm %s}}"},
-		{regexp.MustCompile(`(?i)SLACK_((BOT|API|ACCESS|OAUTH|USER_OAUTH|BOT_USER_OAUTH)_)*TOKEN$`), "{{slack %s}}"}, // an app token is another shape
-		{regexp.MustCompile(`(?i)SEND_?GRID(_API)?_(KEY|TOKEN|PASSWORD)$`), "{{sendgrid %s}}"},                       // its SMTP password is the key
-		{regexp.MustCompile(`(?i)RESEND(_API)?_(KEY|TOKEN)$`), "{{resend %s}}"},
-		{regexp.MustCompile(`(?i)TWILIO_(ACCOUNT_)?SID$`), "AC{{hex %s}}"},
-		{regexp.MustCompile(`(?i)TWILIO_API_(KEY|SID|KEY_SID)$`), "SK{{hex %s}}"},
-		{regexp.MustCompile(`(?i)MAILGUN(_API)?_KEY$`), "key-{{hex %s}}"},
-	}
-	// The services a connection URL may name, each with the address a container
-	// setup would give it. Only the scheme is taken from an example.
-	hosts = map[string]string{
-		"postgres": "db:5432", "postgresql": "db:5432", "mysql": "db:3306", "mariadb": "db:3306", "mysql2": "db:3306", "trilogy": "db:3306", // Rails names its MySQL adapters
-		"mongodb": "mongo:27017", "redis": "redis:6379", "rediss": "redis:6379", "amqp": "rabbitmq:5672", "amqps": "rabbitmq:5671",
-	}
 )
 
 var reHostPort = regexp.MustCompile(`^[\w.-]+:(\d+)(?:,|$)`) // localhost:6379, as StackExchange.Redis takes it
@@ -102,12 +72,36 @@ var reHostPort = regexp.MustCompile(`^[\w.-]+:(\d+)(?:,|$)`) // localhost:6379, 
 // kinds are the services a setting's name may name by one of its words,
 // first match first: MONGO_DB_HOST is Mongo's, MAILHOG_HOST none of them.
 var kinds = []struct{ words, host, port string }{
-	{"|MONGO|MONGODB|", "mongo", "27017"}, {"|REDIS|CACHE|", "redis", "6379"}, {"|RABBIT|RABBITMQ|AMQP|", "rabbitmq", "5672"},
-	{"|MYSQL|MARIADB|", "db", "3306"}, {"|POSTGRES|POSTGRESQL|PG|DB|DATABASE|", "db", "5432"}, {"|SMTP|MAIL|EMAIL|", "smtp", "587"},
+	{"|MONGO|MONGODB|", "mongo", "27017"}, {"|REDIS|VALKEY|CACHE|", "redis", "6379"}, {"|RABBIT|RABBITMQ|AMQP|", "rabbitmq", "5672"},
+	{"|MYSQL|MARIADB|", "db", "3306"}, {"|POSTGRES|POSTGRESQL|PG|DB|DATABASE|DATASOURCE|", "db", "5432"}, {"|SMTP|MAIL|EMAIL|MAILER|", "smtp", "587"},
 }
 
-// fillEnv gives every setting of the app, and those the profile adds, the
-// value a leaked production file would have.
+// What Inspect notes in Project.bare beside setting names, which hold no space.
+const (
+	notesJWT     = "uses jwt"           // a JWT library or the word is in the dependencies or the source
+	notesSession = "uses sessions"      // so is one that signs a session or a cookie
+	notesRailsDB = "database.yml's env" // config/database.yml reads the password from ENV
+)
+
+var (
+	// Names no deployed file holds: a test run's, a build's and a seed's, a
+	// mail catcher's, and what a shell, a container or a platform sets itself.
+	reNotDeployed = regexp.MustCompile(`(^|_)(E2E|TEST|TESTS|TESTING|PLAYWRIGHT|CYPRESS|VITEST|JEST|MAILHOG|MAILPIT|MAILTRAP|MAILCATCHER|DUMMY)(_|$)|^CI_|(^|_)SEED_|` +
+		`^(KUBERNETES|XDG|LC|NPM_CONFIG|NPM_PACKAGE|NPM_LIFECYCLE|SYSTEMD)_|^(PATHEXT|SSH_AUTH_SOCK|SSH_AGENT_PID|SSH_CLIENT|SSH_CONNECTION|SSH_TTY|DISPLAY|EDITOR|VISUAL|PAGER|SHLVL|COLUMNS|LINES|` +
+		`TMP|TEMP|UID|EUID|HOST_?NAME|COMPUTERNAME|USERNAME|USERDOMAIN|SYSTEMROOT|PROGRAMFILES|PROGRAMDATA|LOCALAPPDATA|NO_COLOR|FORCE_COLOR|COLORTERM|TERM_PROGRAM|` +
+		`JAVA_HOME|GOPATH|GOROOT|VIRTUAL_ENV|PYTHONPATH|INVOCATION_ID|NOTIFY_SOCKET|LISTEN_FDS|LISTEN_PID|DYNO|VERCEL|VERCEL_(URL|ENV|REGION|GIT_\w+)|NETLIFY|GITHUB_(SHA|REF|REF_NAME|RUN_ID|REPOSITORY|ACTOR|EVENT_NAME))$`)
+	reFakeOnly = regexp.MustCompile(`^\{\{\w+ \w+\}\}$`)
+	rePinned   = regexp.MustCompile(`\{\{hex ((?:\[\[.*?\]\]|\w)+)\}\}`) // in a profile's body, before it is rendered
+)
+
+// leastLines and moreLines bound the length of the trap's settings: a person
+// deploys an app with some of what its example lists, and the length is drawn
+// per scan so that it names no tool.
+const leastLines, moreLines = 42, 14
+
+// fillEnv gives the app's settings, and those the profile adds, the values a
+// leaked production file would have. One with no value that is both safe and
+// believable is left out: a deployed file holds what someone set.
 func (w *proposal) fillEnv() error {
 	var err error
 	for k, v := range w.prof.EnvDefaults {
@@ -119,52 +113,162 @@ func (w *proposal) fillEnv() error {
 		}
 	}
 	w.defaults[w.d.Export] = w.d.ExportURL
-	seen := map[string]bool{}
-	vars := append([]Var{}, w.p.Env...)
-	ownDB := slices.ContainsFunc(w.p.Env, func(v Var) bool { return reDBHost.MatchString(v.Name) })
-	for _, n := range w.prof.ExtraEnv {
-		if n, err = w.render(n); err != nil {
-			return fmt.Errorf("profile %s, setting %s: %w", w.p.Stack, n, err)
-		}
-		if ownDB && reDBURL.MatchString(n) { // the app names its database by host: a second, made-up URL would contradict it
-			continue
-		}
-		if w.p.KeyPair && n == "JWT_SECRET" { // a shared key that signs none of the app's tokens is a tell
-			continue
-		}
-		vars = append(vars, Var{Name: n})
+	w.d.make = maker{repo: w.p.Repo, defaults: w.defaults, secret: w.d.Secret, password: w.d.Password, engine: w.engine()}
+	if w.d.make.pinned, err = w.pinned(); err != nil {
+		return err
 	}
-	conn := "" // one app's connection strings share the form of the one it gives an example of
-	for _, v := range vars {
-		if strings.HasPrefix(v.Name, "ConnectionStrings__") && conn == "" && strings.Contains(v.Example, "=") && !reHostPort.MatchString(v.Example) {
-			conn = v.Example // a database's, not a cache's
-		}
+	vars, added, err := w.settings()
+	if err != nil {
+		return err
 	}
+	held := map[string]kind{}
 	for _, v := range vars {
-		if strings.HasPrefix(v.Name, "ConnectionStrings__") && v.Example == "" {
-			v.Example = conn
+		if held[v.Name] == unknown {
+			held[v.Name] = w.d.make.classify(v.Name, v.Example)
+			w.d.Env = append(w.d.Env, setting{v.Name, w.d.make.value(v.Name, v.Example)})
 		}
-		if !seen[v.Name] {
-			seen[v.Name] = true
-			w.d.Env = append(w.d.Env, setting{v.Name, value(v.Name, v.Example, w.p.Repo, w.defaults)})
-		}
-	}
-	for _, v := range vars {
 		w.examples[v.Name] = cmp.Or(w.examples[v.Name], v.Example)
 	}
+	w.agree(held)
+	domain, err := w.ownAddress()
+	if err != nil {
+		return err
+	}
+	w.fillAccounts(held, domain)
+	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" })
+	w.trim(held, added)
+	w.railsDatabase(held)
 	// The export's token and path stand together, at a place of the
 	// deployment's own: always last, they would be a signature.
 	if i := slices.IndexFunc(w.d.Env, func(s setting) bool { return s.Value == w.d.ExportURL }); i > 0 {
 		pair := slices.Clone(w.d.Env[i-1 : i+1])
 		w.d.Env = slices.Insert(slices.Delete(w.d.Env, i-1, i+1), i-1-w.d.Place%i, pair...)
 	}
-	w.agreeOnDatabase()
-	domain, err := w.ownAddress()
-	if err != nil {
-		return err
+	return nil
+}
+
+// settings are the names the trap files may hold: the app's own, less what no
+// deployed file has, and then the profile's, which added names. A name only
+// the code reads is taken where it holds a secret or reaches a service.
+func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
+	// The services the example file reaches, by a host or a URL, and those
+	// whose host only the code names.
+	listed, byHost, session := map[string]bool{}, map[string]bool{}, false
+	account := map[string]bool{} // the names an account beside a password goes by
+	families := map[string]bool{}
+	for _, v := range w.p.Env {
+		key := upperSnake(v.Name)
+		if base := rePasswordName.ReplaceAllString(key, ""); base != key {
+			for _, n := range []string{"", "_USER", "_USERNAME", "_LOGIN", "_EMAIL"} {
+				account[strings.TrimSuffix(base, "_")+n] = true
+			}
+		}
+		if first, _, more := strings.Cut(key, "_"); more && family(first) != "" {
+			families[family(first)] = true
+		}
+		session = session || reSessionKey.MatchString(key)
+		if host := service(key); host != "" && !reNotDeployed.MatchString(key) {
+			_, code := w.p.bare[v.Name]
+			listed[host] = listed[host] || !code && (reHostName.MatchString(key) || reURLName.MatchString(key))
+			byHost[host] = byHost[host] || reHostName.MatchString(key)
+		}
 	}
-	// An address with none: an app sends mail from one, and an admin's beside
-	// a fake password (FIRST_SUPERUSER and its _PASSWORD) is a sign-in to try.
+	conn := "" // one app's connection strings share the form of the one it gives an example of
+	for _, v := range w.p.Env {
+		if strings.HasPrefix(v.Name, "ConnectionStrings__") && conn == "" && strings.Contains(v.Example, "=") && !reHostPort.MatchString(v.Example) {
+			conn = v.Example // a database's, not a cache's
+		}
+	}
+	for _, v := range w.p.Env {
+		if strings.HasPrefix(v.Name, "ConnectionStrings__") && v.Example == "" {
+			v.Example = conn
+		}
+		key := upperSnake(v.Name)
+		if w.defaults[v.Name] == "" {
+			if reNotDeployed.MatchString(key) {
+				continue
+			}
+			// An app that runs on MySQL or PostgreSQL is deployed with one.
+			first, _, _ := strings.Cut(key, "_")
+			if f := family(first); families["mysql"] && families["postgresql"] && (f == "mysql" || f == "postgresql") && f != family(w.d.make.engine) {
+				continue
+			}
+			if _, code := w.p.bare[v.Name]; code {
+				if !w.d.make.classify(v.Name, v.Example).holdsSecret() && !connects(v.Name) && !account[key] {
+					continue
+				}
+				// A service is named once: by the example file's settings, or by its
+				// parts rather than by a URL beside them.
+				if host := service(key); host != "" && connects(v.Name) && (listed[host] || byHost[host] && reURLName.MatchString(key)) {
+					continue
+				}
+			}
+		}
+		vars = append(vars, v)
+	}
+	added = map[string]bool{}
+	ownURL := slices.ContainsFunc(w.p.Env, func(v Var) bool { return reURLName.MatchString(v.Name) && service(upperSnake(v.Name)) == "db" })
+	ownDB := slices.ContainsFunc(w.p.Env, func(v Var) bool { return reDBHost.MatchString(v.Name) })
+	for _, n := range w.prof.ExtraEnv {
+		if n, err = w.render(n); err != nil {
+			return nil, nil, fmt.Errorf("profile %s, setting %s: %w", w.p.Stack, n, err)
+		}
+		// The app names its database itself: a second, made-up one would contradict it.
+		if ownDB && reDBURL.MatchString(n) || ownURL && strings.HasPrefix(n, "SPRING_DATASOURCE_") {
+			continue
+		}
+		if n == "JWT_SECRET" || n == "Jwt__Key" {
+			switch {
+			case w.p.KeyPair: // a shared key that signs none of the app's tokens is a tell
+				continue
+			case w.p.bare[notesJWT]:
+			case w.p.bare[notesSession] && !session:
+				n = "SESSION_SECRET" // what the app's session library signs with
+			default: // a key for tokens the app does not have is one too
+				continue
+			}
+		}
+		added[n] = true
+		vars = append(vars, Var{Name: n})
+	}
+	return vars, added, nil
+}
+
+var (
+	reHostName   = regexp.MustCompile(`_(HOST|HOSTNAME|SERVER)$`)
+	reSessionKey = regexp.MustCompile(`(SESSION|COOKIE|AUTH|APP)_?(SECRET|KEYS?)|^SECRET(_KEY)?$`)
+)
+
+// pinned are the names whose fake secret is {{hex NAME}} whatever this plan's
+// secrets look like: those a lock asks for, and those a trap's own body holds.
+func (w *proposal) pinned() (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, x := range w.prof.Decoys {
+		names := []string{x.Requires}
+		for _, m := range rePinned.FindAllStringSubmatch(x.Body+x.LockedBody, -1) {
+			names = append(names, m[1])
+		}
+		for _, n := range names {
+			n, err := w.render(n)
+			if err != nil {
+				return nil, fmt.Errorf("profile %s, trap %s: %w", w.p.Stack, x.ID, err)
+			}
+			if n != "" {
+				out[n] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+// fillAccounts names the account beside each password, and the addresses mail
+// is sent from: an admin's beside a fake password (FIRST_SUPERUSER and its
+// _PASSWORD) is a sign-in to try.
+func (w *proposal) fillAccounts(held map[string]kind, domain string) {
+	at := map[string]int{}
+	for i, s := range w.d.Env {
+		at[upperSnake(s.Name)] = i
+	}
 	for i, s := range w.d.Env {
 		switch {
 		case s.Value != "":
@@ -174,57 +278,61 @@ func (w *proposal) fillEnv() error {
 			w.d.Env[i].Value = w.p.Repo
 		}
 	}
-	// A deployed file sets what the deployment needs. A name only the code
-	// reads, with no default there and no value here, would stand empty in
-	// it, a list of the code's reads and not a file someone wrote.
-	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" && w.p.bare[s.Name] })
-	return nil
+	for _, s := range w.d.Env {
+		if held[s.Name] != password || s.Value == "" {
+			continue
+		}
+		key := upperSnake(s.Name)
+		for _, user := range []string{"USER", "USERNAME", "LOGIN", "USER_NAME"} {
+			i, ok := at[rePasswordName.ReplaceAllString(key, "")+user]
+			if !ok || w.d.Env[i].Value != "" {
+				continue
+			}
+			switch {
+			case service(key) == "smtp":
+				w.d.Env[i].Value = mailbox(key) + "@" + domain
+			case strings.Contains(key, "ADMIN"):
+				w.d.Env[i].Value = "admin"
+			default:
+				w.d.Env[i].Value = w.p.Repo
+			}
+		}
+	}
 }
 
-// agreeOnDatabase makes the settings name one database, whichever of them
-// the app gave an example of.
-func (w *proposal) agreeOnDatabase() {
-	// An app that picks its database by a provider setting gets a made-up
-	// connection string and URL for that database, and a provider for the
-	// made-up one: postgres or sqlite beside SQL Server's would contradict it.
-	provider := ""
-	for _, s := range w.d.Env {
-		if reProvider.MatchString(s.Name) {
-			provider = cmp.Or(provider, strings.ToLower(s.Value))
+// trim cuts the settings to what a person would deploy. What the profile adds
+// and what reaches the app's services stay. Then come the example file's: its
+// secrets first, but not so many that nothing else is set, and the rest in its
+// order. What only the code names comes last.
+func (w *proposal) trim(held map[string]kind, added map[string]bool) {
+	most := leastLines + w.d.Place%(moreLines+1)
+	keep := map[string]bool{}
+	for rank := range 5 {
+		room := most
+		if rank == 1 {
+			room = most * 3 / 4
 		}
-	}
-	if form, ok := map[string][2]string{"postgres": {"Host=", "postgresql://"}, "postgresql": {"Host=", "postgresql://"}, "pgsql": {"Host=", "postgresql://"},
-		"mysql": {"Port=3306", "mysql://"}, "mariadb": {"Port=3306", "mysql://"}}[provider]; ok {
-		for i, s := range w.d.Env {
+		for _, s := range w.d.Env {
+			_, code := w.p.bare[s.Name]
+			reaches := connects(s.Name) || held[s.Name] == password && service(upperSnake(s.Name)) != ""
+			r := 2
 			switch {
-			case strings.HasPrefix(s.Value, "Server=db,1433;"):
-				w.d.Env[i].Value = connString(s.Name, form[0], w.p.Repo)
-			case reDBURL.MatchString(s.Name) && w.examples[s.Name] == "" && strings.HasPrefix(s.Value, "postgresql://"):
-				w.d.Env[i].Value = value(s.Name, form[1], w.p.Repo, w.defaults)
+			case added[s.Name], reaches && !code:
+				r = 0
+			case held[s.Name].holdsSecret() && !code:
+				r = 1
+			case reaches:
+				r = 3
+			case code:
+				r = 4
+			}
+			// The last round of the example's takes the secrets left over too.
+			if (r == rank || r == 1 && rank == 2) && (len(keep) < room || added[s.Name]) {
+				keep[s.Name] = true
 			}
 		}
 	}
-	if slices.ContainsFunc(w.d.Env, func(s setting) bool { return strings.HasPrefix(s.Value, "Server=db,1433;") }) {
-		for i, s := range w.d.Env {
-			if reProvider.MatchString(s.Name) && strings.EqualFold(s.Value, "sqlite") {
-				w.d.Env[i].Value = "sqlserver"
-			}
-		}
-	}
-	// A database host beside a made-up connection URL names the URL's host:
-	// DB_HOST=localhost beside postgresql://…@db:5432 would contradict it,
-	// and DATABASE_HOST=db beside a DATABASE_URL of mongodb://…@mongo:27017.
-	dbHost := ""
-	for _, s := range w.d.Env {
-		if m := reMadeDB.FindStringSubmatch(s.Value); m != nil && (m[1] == "db" && dbHost == "" || reDBURL.MatchString(s.Name)) { // MONGO_URL is a service beside the database
-			dbHost = m[1]
-		}
-	}
-	for i, s := range w.d.Env {
-		if dbHost != "" && reDBHost.MatchString(s.Name) && (s.Value == "localhost" || s.Value == "127.0.0.1" || s.Value == "db") {
-			w.d.Env[i].Value = dbHost
-		}
-	}
+	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return !keep[s.Name] })
 }
 
 // ownAddress puts the address clients reach the app at, where it is given,
@@ -263,95 +371,6 @@ func (w *proposal) ownAddress() (domain string, err error) {
 // OwnAddress reports whether a setting holds the app's own address: scan
 // fills it from --public-url.
 func OwnAddress(name string) bool { return reOwnURL.MatchString(name) || reOwnDomain.MatchString(name) }
-
-// value is what a setting holds in the trap files. It fails closed: a name
-// that may be a secret gets a fake one, a connection URL gets made-up
-// credentials and host, and an example value is served only when it is a
-// number under a name that holds one, a switch, localhost or a common word, never a name of something
-// real such as a host, a bucket or an account. The profile's own default
-// comes first: it knows the stack's production values and key shapes.
-func value(name, example, repo string, defaults map[string]string) string {
-	key := upperSnake(name)
-	for _, s := range services {
-		if s.name.MatchString(key) && defaults[name] == "" && !reCount.MatchString(key) {
-			return fmt.Sprintf(s.value, name)
-		}
-	}
-	switch {
-	case strings.HasSuffix(key, "ACCESS_KEY_ID") || reAWSKey.MatchString(key):
-		return "{{aws " + name + "}}"
-	case strings.HasSuffix(key, "SECRET_ACCESS_KEY") || reAWSSecret.MatchString(key):
-		return "{{aws_secret " + name + "}}"
-	case defaults[name] != "":
-		return defaults[name]
-	case reEnvName.MatchString(key) && reLive.MatchString(example):
-		return example
-	case reEnvName.MatchString(key): // SENTRY_ENVIRONMENT=local is the development default it was read with
-		return "production"
-	case strings.HasSuffix(key, "ALLOWED_HOSTS"): // the live app answers; * names no real host
-		return "*"
-	case strings.HasSuffix(key, "DEBUG") && example == "1": // FLASK_DEBUG=1; not DEBUG_LEVEL
-		return "0"
-	case strings.Contains(key, "DEBUG") && reSwitch.MatchString(example): // a live app's debug toolbar is off
-		return off(example)
-	case strings.HasSuffix(key, "SENTRY_DSN"):
-		return sentryDSN(name, repo)
-	case reGoogle.MatchString(key) && strings.HasSuffix(key, "CLIENT_ID"):
-		return fmt.Sprintf("%d-{{hex %s}}.apps.googleusercontent.com", 100000000000+number(repo)%900000000000, name)
-	case reGoogle.MatchString(key) && strings.HasSuffix(key, "CLIENT_SECRET"):
-		return "{{google_secret " + name + "}}"
-	case reGoogle.MatchString(key) && reProject.MatchString(key): // a name, though OAUTH2 says AUTH
-		id := strings.Trim(reNotID.ReplaceAllString(strings.ToLower(repo), "-"), "-")
-		if id == "" || id[0] < 'a' {
-			id = "app-" + id
-		}
-		return fmt.Sprintf("%s-%d", strings.TrimRight(id[:min(len(id), 23)], "-"), 100000+(number(repo)>>32)%900000) // not Sentry's organisation number
-	case strings.HasPrefix(name, "ConnectionStrings__") && !strings.Contains(example, "://"): // a URL is made below
-		return connString(name, example, repo)
-	case reCount.MatchString(key) && (reSafe.MatchString(example) || reSpan.MatchString(example)):
-		return example
-	case reCount.MatchString(key) && reProduct.MatchString(example): // Python's 60 * 24 * 8
-		return product(example)
-	case reCount.MatchString(key):
-		return ""
-	case reSwitch.MatchString(example): // ENABLE_AUTH=true: a fake secret in a switch would be a tell
-		return example
-	case reNoSecret.MatchString(key) && !opens(key, example) && (reSafe.MatchString(example) || strings.HasSuffix(key, "_PREFIX") && (reRoutePath.MatchString(example) || reRoutePath.MatchString("/"+example)) ||
-		reAuthScheme.MatchString(example) || strings.Contains(key, "COOKIE") && reCookieName.MatchString(example)):
-		return example // only what is public anyway: a prefix's route (API_PREFIX=api), an auth scheme, a cookie's name every visitor sees
-	case reNoSecret.MatchString(key):
-		return plain(key, repo)
-	case reSecretName.MatchString(key) && !reURLName.MatchString(key): // NEXTAUTH_URL and DATABASE_DSN are addresses, made below
-		return "{{hex " + name + "}}"
-	case reIdent.MatchString(key) && len(example) >= 4 && strings.Trim(example, "0123456789") == "":
-		return plain(key, repo) // GITHUB_APP_ID=123456 names an account; WORKER_ID=1 does not
-	case opens(key, example):
-		return plain(key, repo) // ADMIN_PIN=4821 is a secret, though a number
-	case reSafe.MatchString(example) || reDBFile.MatchString(example) || reListen.MatchString(example) || reRoute.MatchString(key) && reRoutePath.MatchString(example) ||
-		strings.HasSuffix(key, "VERSION") && reSemver.MatchString(example):
-		return example // API_V1_STR=/api/v1; a directory such as API_HOME=/home/acme may name a host's layout
-	case reTitle.MatchString(key) && reTitleText.MatchString(example):
-		return example // the title the app's own API docs show anyone
-	}
-	scheme, jdbc := "", strings.HasPrefix(example, "jdbc:")
-	if m := reScheme.FindStringSubmatch(strings.TrimPrefix(example, "jdbc:")); m != nil {
-		scheme = m[1]
-	} else if example == "" && reDBURL.MatchString(key) {
-		scheme = "postgresql"
-	}
-	host, ok := hosts[scheme]
-	if !ok {
-		return plain(key, repo)
-	}
-	db := "/" + repo
-	if strings.HasPrefix(scheme, "redis") {
-		db = "/0"
-	}
-	if jdbc { // a JDBC URL takes its user and password in settings of their own
-		return "jdbc:" + scheme + "://" + host + db
-	}
-	return scheme + "://" + repo + ":{{hex " + name + "}}@" + host + db
-}
 
 // opens tells a number that may open something or name someone: any under
 // a name such as ADMIN_PIN, and one of four digits or more unless its name
@@ -409,6 +428,10 @@ func plain(name, repo string) string {
 	case last == "COOKIE" || last == "NAME" && slices.Contains(words, "COOKIE"): // SESSION_COOKIE, CSRF_COOKIE_NAME: shop_session, shop_csrf
 		before := strings.ToLower(strings.Join(words[:slices.Index(words, "COOKIE")], "_"))
 		return strings.ReplaceAll(repo, "-", "_") + "_" + cmp.Or(before, "session")
+	case reMailAuth.MatchString(name):
+		return "plain" // how a mail server takes the user and password beside it
+	case last == "ENCRYPTION" && host == "smtp":
+		return "tls"
 	case last == "STARTTLS" || last == "SSL":
 		return "true"
 	case last == "PORT":
@@ -438,8 +461,8 @@ func mailbox(name string) string {
 
 // connString is a .NET connection string in the form of the app's example:
 // Npgsql's, MySQL's, a host and port, or by default SQL Server's.
-func connString(name, example, repo string) string {
-	ex, pw := strings.ToLower(example), "{{hex "+name+"}}"
+func connString(example, repo, pw string) string {
+	ex := strings.ToLower(example)
 	switch {
 	case strings.Contains(ex, "host=") || strings.Contains(ex, "port=5432"):
 		return "Host=db;Port=5432;Database=" + repo + ";Username=" + repo + ";Password=" + pw

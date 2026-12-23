@@ -1,0 +1,1 @@
+{"name": "@acme/meet", "dependencies": {"express": "^5.0.0", "express-session": "^1.18.0"}}

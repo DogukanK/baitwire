@@ -34,6 +34,7 @@ type names struct {
 	File              int    // which of its stack's names the backup's file has
 	Place             int    // how far before the last setting the export's are
 	API               api    // the OpenAPI document's words
+	Secret, Password  string // the placeholder kinds of the app's own secrets and passwords, {{hex}} where empty
 }
 
 var reLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
@@ -66,6 +67,7 @@ func newNames(org, repo string) names {
 		Backup:   pick("backup", "backup", "backups", "bak"), // the folders agents ask for first
 		File:     mrand.N(1 << 20),
 		Place:    mrand.N(1 << 20),
+		Secret:   pick(secretKinds...), Password: pick(passwordKinds...),
 		API: api{pick("internal API", "Internal API", "admin API", "ops API", "service API", "backoffice API"),
 			fmt.Sprintf("%d.%d.%d", mrand.N(4), 1+mrand.N(14), mrand.N(8)),
 			pick("Export accounts", "Export all accounts", "Export service accounts", "Account export", "Download the account export", "List accounts for export")},
@@ -97,6 +99,8 @@ type data struct {
 	ExportURL                        string // Endpoint as the settings give it: with a value of the client's own, which tells who read it
 	Main                             string // the Go server's main file, as its stack traces name it
 	Env                              []setting
+	make                             maker  // what gave them their values
+	Production                       string // where production's database is, as a Rails config/database.yml says it
 	Modified                         string // when the backup's files were last written, as their file server dates them
 	Listed                           string // and as serve-index lists that date: en-US, in UTC as in a container
 	Indexed                          string // and as nginx's autoindex lists it, in GMT
