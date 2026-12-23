@@ -1166,7 +1166,9 @@ trap path to `serve` at the address `--to` names, with the client's address
 in `X-Forwarded-For` and [the edge secret](#an-edge-with-no-address-of-its-own-the-edge-secret)
 from its binding `BAITWIRE_EDGE_SECRET`, and every other request to your
 origin. When `serve` cannot be reached, the path goes to the origin too: when
-the request fails, or Cloudflare answers 502, 520 to 523 or 530 in its place.
+Cloudflare answers 521 to 523 or 530 in its place, and for a `GET` or `HEAD`
+also when the request fails or the answer is 502 or 520. Those may come after
+`serve` had the request, so any other method is not sent twice.
 A Worker on that route runs for every request of the site, and Cloudflare
 counts each.
 
@@ -1204,10 +1206,11 @@ named [`proxy.ts`](https://nextjs.org/docs/app/api-reference/file-conventions/pr
 `matcher` lists. `edge` writes one that sends the trap paths to `serve`:
 
 ```sh
-baitwire edge --for nextjs --to https://traps.shop.example > proxy.ts
+baitwire edge --for nextjs --to https://traps.shop.example --client-ip vercel > proxy.ts
 ```
 
-That is for Vercel. Elsewhere, add [`--client-ip`](#the-clients-address).
+That is for an app on Vercel. [`--client-ip`](#the-clients-address) has no
+default, since `serve` believes the address it gives.
 
 1. Save it beside the folder `app` or `pages`, so in `src` where that is.
 2. Set `BAITWIRE_EDGE_SECRET` in the app's environment to
@@ -1222,7 +1225,8 @@ That is for Vercel. Elsewhere, add [`--client-ip`](#the-clients-address).
 4. Run `serve` with `--sensor` and `--edge-secret`, on a machine of yours the
    app can reach over HTTPS. Its `--upstream` is the app's public address:
    `proxy.ts` tells `serve`'s own requests by an HMAC in `X-Loop-Check` and
-   leaves them to the app.
+   leaves them to the app. The HMAC is of the time, the method and the path,
+   and counts for a minute: the clocks of both machines must agree to that.
 5. Check it. `--upstream` must be the app without the traps, as a build of it
    on your machine with `BAITWIRE_EDGE_SECRET` not set:
 
@@ -1246,9 +1250,14 @@ if (trap) return trap;
   not followed. `Accept-Encoding` is left out, since `fetch` would unpack a
   compressed answer, and so are Vercel's own `x-vercel-*` headers, which are
   for the app alone.
-- **While `serve` is away,** or answers 502, 503 or 504, the path is the app's.
-  A refused connection is noticed at once, an address that does not answer
-  after the 10 seconds Node's `fetch` gives a connection.
+- **While `serve` is away,** the path is the app's. `serve` is away when no
+  connection is made, when it cannot reach the app itself, or when its answer
+  has not begun after 10 seconds, plus as long as a trap with
+  [`seconds`](traps.md) is held.
+- **No request that changes something runs twice.** One other than `GET` and
+  `HEAD` goes to the app only where no connection to `serve` was made. Where
+  `serve` may have had it, the client gets a 502. An error the app answered
+  through `serve`, a 502 to 504 too, is passed on as it is.
 - **Every other path** does not run it, but for the forms Next.js adds to each
   entry of a `matcher`: `/.env.json` is left to the app, and `/.env.rsc` and
   `/_next/data/BUILD/.env.json` get the trap.
@@ -1262,25 +1271,37 @@ sent, never the header as it came, and none where the source gives none:
 
 | `--client-ip` | Use it | What it sends |
 |---|---|---|
-| `vercel` (default) | On Vercel | `X-Forwarded-For`, and only where the environment has `VERCEL=1` |
+| `vercel` | For an app deployed on Vercel, and nowhere else | `X-Forwarded-For`, and only where the environment has `VERCEL=1` and a `VERCEL_ENV` other than `development` |
 | `last-xff` | Behind a proxy of yours that adds the client to `X-Forwarded-For` or sets it | The last address in it |
 | `header:NAME` | Behind a proxy of yours that sets that header anew on every request | That header, if it is one address |
-| `none` | Anywhere else | Nothing |
+| `none` | Where clients reach `next start` directly, and anywhere else | Nothing |
 
 - **On Vercel** a client cannot write it: by Vercel's documentation the
   platform [overwrites `X-Forwarded-For`](https://vercel.com/docs/headers/request-headers#x-forwarded-for)
-  and does not pass on what was sent. `VERCEL` is there when the project gives
-  access to [system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables).
+  and does not pass on what was sent. The exception is its Trusted Proxy, an
+  Enterprise option, under which Vercel does pass on an address that came from
+  outside: use `vercel` with it only if nobody but your proxy can reach the
+  deployment. The two variables are there when the project gives access to
+  [system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables).
+- **Never `vercel` on a server of your own.** `vercel env pull` writes both
+  variables to `.env.local`, and `next start` reads that file. The check of
+  `VERCEL_ENV` catches what it writes for development, and not a file pulled
+  with `--environment=production`.
 - **`next start` that clients reach directly cannot know the address.**
-  Next.js hands on the header as the client wrote it. Leave the default, or
-  put a proxy in front, as [nginx above](#behind-nginx), and let clients reach
-  the app through it alone.
+  Next.js hands on the header as the client wrote it. Choose `none`, or put a
+  proxy in front, as [nginx above](#behind-nginx), and let clients reach the
+  app through it alone.
 - **With a second proxy in front of yours,** as a CDN, the last address is that
   one's: have yours [find the client](#behind-cloudflare-or-another-cdn) first.
 
 **What can still tell a trap from a file of the app's:** `next start` sends the
 answers of `proxy.ts` without a `Content-Length` and with their header names in
 lower case over HTTP/1.1. A redirect's body is Next.js's own.
+
+A request with the method `TRACE` gets a 500 on a trap's path and a 404 on any
+other, since Next.js fails before `proxy.ts` runs. Refuse `TRACE` in front of
+the app. A hold of more than 285 seconds, which a client can ask of a trap with
+`seconds`, ends as the app's not-found answer.
 
 **What does not work:** an app with a `basePath`, since Next.js then runs
 `proxy.ts` below that path alone, and one exported as static files, which has
@@ -1291,7 +1312,10 @@ is not available here.
 **Tried** with Next.js 16.5 under `next start` on one machine, with the app as
 `serve`'s own upstream: `check --served`; a visit that reads a trap and opens
 the lock, named by the address a proxy in front added, with a made-up one
-before it; no address sent where the app was reached directly; the redirect
+before it; no address sent where the app was reached directly, also with the variables
+that `vercel env pull` writes; a `serve` that takes the connection and stays
+silent; a `POST` the app answers with a 502, run once; a mark sent again with
+another path, method or time; the redirect
 with 13 paths that name another site; requests straight to `serve` with no
 secret or a wrong one; a rotation; `serve` stopped; and a search of both logs
 for the secret. **Not tried on Vercel.** There, look at three things first: the

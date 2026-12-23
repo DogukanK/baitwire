@@ -333,8 +333,8 @@ func TestEdgeWritesTheTrapSetOfAWorker(t *testing.T) {
 		// Only what says no baitwire was reached. An answer of its own, a
 		// 404 or a 500, is the client's; so is a 504 or 524, which say it
 		// was reached and took long.
-		"const AWAY = new Set([502, 520, 521, 522, 523, 530]);",
-		"if (answer === null || AWAY.has(answer.status)) {",
+		"const NOT_REACHED = new Set([521, 522, 523, 530]);",
+		"const MAYBE = new Set([502, 520]);",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
@@ -716,7 +716,7 @@ func TestServeAsASensorRefusesAnUpstreamThatIsTheEdge(t *testing.T) {
 			// Each line of its access log says that a sensor wrote it. What
 			// serve asked at start, and what came back to it, is no line of it.
 			var lines []byte
-			for i := 0; i < 200 && len(lines) == 0; i++ {
+			for i := 0; i < 200 && (len(lines) == 0 || c.forHost != "" && !strings.Contains(string(lines), "/robots.txt")); i++ { // written behind the answers
 				time.Sleep(10 * time.Millisecond)
 				lines, _ = os.ReadFile(access)
 			}
@@ -749,19 +749,19 @@ func TestServeAsASensorRefusesAnUpstreamThatIsTheEdge(t *testing.T) {
 // it logs and searches does not: a client cannot see it, and one that
 // sends a mark of its own guess is a client like any other.
 func TestASensorMarksOnlyWhatItPassesOn(t *testing.T) {
-	c := newCircle()
-	if other := newCircle(); other.mark == c.mark || len(c.mark) != 32 {
-		t.Fatalf("marks %q and %q", c.mark, other.mark)
+	up, _ := url.Parse("http://app.internal:3000")
+	c := newCircle(up)
+	now := time.Now()
+	if other := newCircle(up); other.own(c.mark("GET", "/x", now), "GET", "/x", now) {
+		t.Fatal("two serves have one mark")
 	}
-	var passed, kept string
+	var passed string
 	next := c.out(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { passed = r.Header.Get(circleHeader) }))
 	in := httptest.NewRequest(http.MethodGet, "/x", nil)
 	next.ServeHTTP(httptest.NewRecorder(), in)
-	kept = in.Header.Get(circleHeader)
-	if passed != c.mark || kept != "" {
-		t.Errorf("passed on with %q, kept %q", passed, kept)
+	if !c.own(passed, "GET", "/x", now) || in.Header.Get(circleHeader) != "" {
+		t.Errorf("passed on with %q, kept %q", passed, in.Header.Get(circleHeader))
 	}
-	up, _ := url.Parse("http://app.internal:3000")
 	reached := false
 	h := c.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }), up)
 	guess := httptest.NewRequest(http.MethodGet, "/x", nil)
@@ -772,11 +772,44 @@ func TestASensorMarksOnlyWhatItPassesOn(t *testing.T) {
 	}
 	reached = false
 	own := httptest.NewRequest(http.MethodGet, "/x", nil)
-	own.Header.Set(circleHeader, c.mark)
+	own.Header.Set(circleHeader, passed)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, own)
 	if reached || !c.seen.Load() || rec.Code != http.StatusLoopDetected {
 		t.Errorf("its own mark: reached %v, seen %v, %d", reached, c.seen.Load(), rec.Code)
+	}
+}
+
+// An app that echoes the headers it got gives the mark to a client: it counts
+// for that very request, and for a minute.
+func TestAMarkIsOfOneRequest(t *testing.T) {
+	up, _ := url.Parse("http://app.internal:3000/shop/")
+	now := time.Now()
+	c := newCircle(up, []byte(edgeKey), []byte(oldEdgeKey))
+	mark := c.mark("GET", "/shop/x", now)
+	after := now.Add(90 * time.Second)
+	for name, ok := range map[string]bool{
+		"itself":                      c.own(mark, "GET", "/shop/x", now),
+		"without the upstream's path": c.own(mark, "GET", "/x", now),
+		"half a minute on":            c.own(mark, "GET", "/x", now.Add(30*time.Second)),
+		"spelled with dots":           c.own(c.mark("GET", `/shop/y/%2E./.\x`, now), "GET", "/shop/x", now),
+		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", now),
+		"not another path":            !c.own(mark, "GET", "/.env", now),
+		"not another method":          !c.own(mark, "POST", "/x", now),
+		"not later":                   !c.own(mark, "GET", "/x", after),
+		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:75], "GET", "/x", after),
+		"not three":                   !c.own(mark+","+mark[:75], "GET", "/x", now),
+		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", now),
+		"not cut":                     !c.own(mark[:74], "GET", "/x", now),
+	} {
+		if !ok {
+			t.Error(name)
+		}
+	}
+	for path, want := range map[string]string{"/": "/", "/a/b": "/a/b", "/a/../b": "/b", "/a/..": "/", "/a/.": "/a/", "/../../b/": "/b/", `/a\%2e%2E\b`: "/b", "/a%2Fb": "/a%2Fb", "/.env": "/.env"} {
+		if got := resolved(path); got != want {
+			t.Errorf("%s is %s, want %s", path, got, want)
+		}
 	}
 }
 
@@ -941,6 +974,10 @@ await run("beside a folder", "ok", "https://shop.example/svc/llmx");
 await run("post", "ok", "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
 await run("post, away", "throw", "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
 await run("no binding", "ok", "https://shop.example/.env", {}, {});
+for (const status of [502, 520, 521, 530]) {
+  await run("post, status " + status, status, "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
+}
+await run("away", "throw", "https://shop.example/robots.txt");
 for (const status of [404, 500, 502, 503, 504, 520, 521, 522, 523, 524, 530]) {
   await run("status " + status, status, "https://shop.example/robots.txt");
 }
@@ -1023,9 +1060,19 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 	if c := out["post"].Calls; len(c) != 1 || c[0].Method != "POST" || c[0].Body != "key=abc" {
 		t.Errorf("a POST to a trap: %+v", out["post"])
 	}
-	// While baitwire cannot be reached the request goes to the origin whole, its body with it.
-	if away := out["post, away"]; away.Got != "200 ORIGIN" || !slices.Equal(to("post, away"), []string{"baitwire", "origin"}) || away.Calls[1].Body != "key=abc" || away.Calls[1].Method != "POST" {
+	// While baitwire cannot be reached the request goes to the origin whole,
+	// its body with it. One that changes something is not sent twice: where
+	// baitwire may have had it, the origin may have too.
+	if away := out["post, status 521"]; away.Got != "200 ORIGIN" || !slices.Equal(to("post, status 521"), []string{"baitwire", "origin"}) || away.Calls[1].Body != "key=abc" || away.Calls[1].Method != "POST" {
 		t.Errorf("a POST while baitwire is away: %+v", away)
+	}
+	for name, want := range map[string]string{"post, away": "502 ", "post, status 502": "502 ITS OWN", "post, status 520": "520 ITS OWN"} {
+		if got := out[name]; got.Got != want || !slices.Equal(to(name), []string{"baitwire"}) {
+			t.Errorf("%s: %+v, want %q", name, got, want)
+		}
+	}
+	if got := out["away"]; got.Got != "200 ORIGIN" {
+		t.Errorf("a read while baitwire is away: %+v", got)
 	}
 	// So does one that Cloudflare answered for a baitwire it did not
 	// reach. An answer of baitwire's own is the client's, and so is a 504

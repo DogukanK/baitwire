@@ -26,17 +26,20 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 - `--for nextjs` writes a `proxy.ts` for Next.js 16 that sends the trap paths to
   `serve` ([how](docs/deploy.md#a-nextjs-app-as-the-edge)). `--client-ip` says
-  where it finds the client's address. Tried under `next start`, not on Vercel.
+  where it finds the client's address, and has no default. Tried under `next start`, not on Vercel.
 - The Worker sends the edge secret from its binding `BAITWIRE_EDGE_SECRET`. With
   it another customer's Worker can no longer raise an alert on an address it
   chooses. Make the Worker again, set the binding, and run `serve` with
   `--edge-secret` in place of `--trusted-proxies`.
 - `--edge-secret` writes the secret into the nginx or Caddy piece.
+- The Worker no longer sends a request that is not a `GET` or `HEAD` to the
+  origin a second time after `serve` may have had it.
 
 ### check
 
 - `check --served` no longer reports F2 for the `Vary: Accept-Encoding` that
-  `next start` puts on traps that come through the app's `proxy.ts`.
+  `next start` puts on traps that come through the app's `proxy.ts`. Other apps
+  are held to it as before.
 
 ### Lab and research
 

@@ -138,3 +138,39 @@ func TestAPeerWithoutTheSecretIsNotToldToBeTrusted(t *testing.T) {
 		t.Errorf("logged %q", s)
 	}
 }
+
+// serve's own 502 is marked for an edge that has the secret and asks, and an
+// app's never is.
+func TestAnEdgeCanTellServesOwn502(t *testing.T) {
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(os.Stderr)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(NoAnswerHeader) != "" {
+			t.Error("the app was sent the edge's question")
+		}
+		w.Header().Set(NoAnswerHeader, "1")
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	defer up.Close()
+	for _, c := range []struct {
+		upstream, secret, asks, want string
+	}{
+		{gone.URL, edgeSecret, "1", "1"},
+		{gone.URL, edgeSecret, "", ""},
+		{gone.URL, oldSecret, "1", ""},
+		{up.URL, edgeSecret, "1", ""},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set(EdgeHeader, c.secret)
+		if c.asks != "" {
+			r.Header.Set(NoAnswerHeader, c.asks)
+		}
+		w := httptest.NewRecorder()
+		RealIP(Forward(mustURL(t, c.upstream)), nil, []byte(edgeSecret)).ServeHTTP(w, r)
+		if got := w.Header().Get(NoAnswerHeader); w.Code != 502 || got != c.want {
+			t.Errorf("%+v: %d, marked %q", c, w.Code, got)
+		}
+	}
+}

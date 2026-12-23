@@ -431,7 +431,7 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 			own.Del(k)
 			app.Del(k)
 		}
-		if app["Vary"] == nil && own.Get("Vary") == "Accept-Encoding" && variesByCoding(base.header) {
+		if app["Vary"] == nil && own.Get("Vary") == "Accept-Encoding" && guard.NextPage(base.header) && variesByCoding(base.header) {
 			own.Del("Vary") // whatever compresses the app's answers put it there: see variesByCoding
 		}
 		for k := range d.Headers { // the plan gives this trap these on purpose: neither side counts them

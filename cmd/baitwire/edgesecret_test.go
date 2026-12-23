@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
 )
@@ -237,7 +239,7 @@ func TestEdgeWritesTheMatcherOfNextjs(t *testing.T) {
 {"id":"git","path":"/.git/","content_type":"text/html","body":"x"},
 {"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},
 {"id":"export","path":"/api/tenants/{tenant}/export","content_type":"application/json","body":"{}","requires":"KEY","locked_body":"{}"}]}`
-	out, err := edge(t, plan, "--for", "nextjs", "--to", "https://traps.shop.example")
+	out, err := edge(t, plan, "--for", "nextjs", "--to", "https://traps.shop.example", "--client-ip", "vercel")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +263,7 @@ func TestEdgeWritesTheMatcherOfNextjs(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
 	}
-	if out, err = edge(t, strings.Replace(plan, `"/.git/"`, `"/.git/HEAD"`, 1), "--for", "nextjs", "--to", "https://t.example"); err != nil || strings.Contains(out, "skipTrailingSlashRedirect") {
+	if out, err = edge(t, strings.Replace(plan, `"/.git/"`, `"/.git/HEAD"`, 1), "--for", "nextjs", "--to", "https://t.example", "--client-ip", "vercel"); err != nil || strings.Contains(out, "skipTrailingSlashRedirect") {
 		t.Errorf("no trap ends in a slash: %v\n%s", err, out)
 	}
 	if _, err = edge(t, plan, "--for", "nextjs", "--to", "127.0.0.1:8080"); err == nil || !strings.Contains(err.Error(), "the Next.js app reaches serve, as https://HOST") {
@@ -277,14 +279,18 @@ import { proxy as header } from "./header.ts";
 import { proxy as none } from "./none.ts";
 let proxy = byDefault;
 process.env.VERCEL = "1";
+process.env.VERCEL_ENV = "production";
 const calls = [];
 let mode = "ok";
 globalThis.fetch = async (url, init) => {
   const h = init.headers;
   calls.push({ method: init.method, url, redirect: init.redirect, body: init.body ? new TextDecoder().decode(init.body) : "",
     xff: h.get("x-forwarded-for"), xfh: h.get("x-forwarded-host"), xfp: h.get("x-forwarded-proto"), edge: h.get("x-baitwire-edge"),
-    coding: h.get("accept-encoding"), left: ["connection", "upgrade", "expect", "x-vercel-oidc-token", "host", "forwarded", "x-real-ip"].filter((k) => h.has(k)).join() });
-  if (mode === "throw") throw new TypeError("connect failed: " + h.get("x-baitwire-edge"));
+    coding: h.get("accept-encoding"), asks: h.get("x-no-answer"), left: ["connection", "upgrade", "expect", "x-vercel-oidc-token", "host", "forwarded", "x-real-ip"].filter((k) => h.has(k)).join() });
+  if (mode === "refused") throw new TypeError("fetch failed: " + h.get("x-baitwire-edge"), { cause: { code: "ECONNREFUSED" } });
+  if (mode === "throw") throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+  if (mode === "silent") return new Promise((_, no) => init.signal.addEventListener("abort", () => no(init.signal.reason)));
+  if (mode === "no answer") return new Response("", { status: 502, headers: { "x-no-answer": "1" } });
   if (mode === "redirect") return new Response("MOVED", { status: 301, headers: { location: "/.git/" } });
   return new Response("TRAP", { status: mode === "ok" ? 200 : mode, headers: { etag: "W/1" } });
 };
@@ -295,15 +301,15 @@ async function run(name, answers, path, init = {}, more = {}) {
   calls.length = 0;
   mode = answers;
   const url = "https://shop.example" + path;
-  const req = new Request(url, { ...init, headers: { Host: "shop.example", "X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "https", "Accept-Encoding": "gzip",
-    "X-Baitwire-Edge": "the client's", "X-Vercel-Oidc-Token": "t", Forwarded: "for=198.51.100.66", "X-Real-Ip": "198.51.100.66", ...more } });
+  const req = new Request(url, { ...init, headers: { Host: "shop.example", "X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "gopher", "Accept-Encoding": "gzip",
+    "X-Baitwire-Edge": "the client's", "X-No-Answer": "the client's", "X-Vercel-Oidc-Token": "t", Forwarded: "for=198.51.100.66", "X-Real-Ip": "198.51.100.66", ...more } });
   const u = new URL(url);
   Object.defineProperty(req, "nextUrl", { value: { basePath: "", pathname: u.pathname, search: u.search, protocol: u.protocol } });
   const res = await proxy(req);
   out[name] = { got: res === "NEXT" ? res : res.status + " " + (await res.text()) + " " + (res.headers.get("location") ?? res.headers.get("etag")), calls: [...calls] };
 }
 const { BAITWIRE_EDGE_SECRET: secret, MARKS } = process.env;
-const [mine, both, other] = MARKS.split(";");
+const [mine, both, other, elsewhere, posted, old, ahead] = MARKS.split(";");
 await run("trap", "ok", "/.env?a=b");
 await run("page", "ok", "/cart");
 await run("json", "ok", "/.env.json");
@@ -312,15 +318,48 @@ await run("beside a folder", "ok", "/svc/llmx");
 await run("post", "ok", "/api/internal/export", { method: "POST", body: "key=abc" });
 await run("redirect", "redirect", "/backup/");
 await run("odd headers", "ok", "/.env", {}, { Upgrade: "h2c", Connection: "x" });
-await run("away", "throw", "/.env");
+await run("away", "refused", "/.env");
+await run("away, a POST", "refused", "/api/internal/export", { method: "POST", body: "key=abc" });
+await run("cut", "throw", "/.env");
+await run("cut, a POST", "throw", "/api/internal/export", { method: "POST", body: "key=abc" });
+await run("no answer", "no answer", "/.env");
+await run("no answer, a POST", "no answer", "/api/internal/export", { method: "POST", body: "key=abc" });
+await run("an app's 502, a POST", 502, "/api/internal/export", { method: "POST", body: "key=abc" });
+const later = globalThis.setTimeout, waited = [];
+globalThis.setTimeout = (f, ms) => (waited.push(ms), later(f, 1));
+await run("silent", "silent", "/.env");
+await run("silent, a POST", "silent", "/api/internal/export", { method: "POST", body: "key=abc" });
+await run("silent, held", "silent", "/debug/pprof/profile");
+await run("silent, held for less", "silent", "/debug/pprof/profile?seconds=5");
+await run("silent, held for long", "silent", "/debug/pprof/profile?seconds=99999999999");
+globalThis.setTimeout = later;
+out.waited = { got: waited.join(), calls: [] };
 for (const status of [404, 500, 502, 503, 504]) await run("status " + status, status, "/.env");
 await run("serve asks", "ok", "/robots.txt", {}, { "X-Loop-Check": mine });
 await run("serve asks, rotated", "ok", "/robots.txt", {}, { "X-Loop-Check": both });
 await run("another serve", "ok", "/robots.txt", {}, { "X-Loop-Check": other });
 await run("a guess", "ok", "/robots.txt", {}, { "X-Loop-Check": "zz,,0" });
+await run("its mark for another path", "ok", "/robots.txt", {}, { "X-Loop-Check": elsewhere });
+await run("its mark for another method", "ok", "/robots.txt", {}, { "X-Loop-Check": posted });
+await run("an old mark", "ok", "/robots.txt", {}, { "X-Loop-Check": old });
+await run("a mark from ahead", "ok", "/robots.txt", {}, { "X-Loop-Check": ahead });
+await run("serve asks for a trap", "ok", "/.env", {}, { "X-Loop-Check": elsewhere });
+let macs = 0;
+const { importKey, verify } = crypto.subtle;
+crypto.subtle.importKey = (...a) => (macs++, importKey.apply(crypto.subtle, a));
+crypto.subtle.verify = (...a) => (macs++, verify.apply(crypto.subtle, a));
+for (const long of [",".repeat(15000), Array(200).fill(other).join(), other + "," + other + "," + mine, mine + "x"]) {
+  await run("a long mark", "ok", "/robots.txt", {}, { "X-Loop-Check": long });
+}
+out.macs = { got: String(macs), calls: [] };
 // Whose address is sent, where the client wrote one of its own.
 const chain = { "X-Forwarded-For": "198.51.100.66, 203.0.113.9" };
 await run("vercel, a list", "ok", "/.env", {}, chain);
+process.env.VERCEL_ENV = "development"; // as vercel env pull writes both
+await run("pulled", "ok", "/.env");
+delete process.env.VERCEL_ENV;
+await run("vercel, no name for it", "ok", "/.env");
+process.env.VERCEL_ENV = "production";
 delete process.env.VERCEL;
 await run("not on vercel", "ok", "/.env");
 await run("not on vercel, a list", "ok", "/.env", {}, chain);
@@ -351,8 +390,8 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	if b, _ := exec.Command(node, "-p", "process.features.typescript").Output(); strings.TrimSpace(string(b)) != "strip" {
 		t.Skip("this node does not run TypeScript")
 	}
-	plan := strings.Replace(edgePlan, `{"id":"backup",`, `{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},{"id":"backup",`, 1)
-	ts, err := edge(t, plan, "--for", "nextjs", "--to", "https://traps.shop.example")
+	plan := strings.Replace(edgePlan, `{"id":"backup",`, `{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},{"id":"cpu","path":"/debug/pprof/profile","content_type":"text/plain","body":"x","seconds":30},{"id":"backup",`, 1)
+	ts, err := edge(t, plan, "--for", "nextjs", "--to", "https://traps.shop.example", "--client-ip", "vercel")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +416,11 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		}
 	}
 	// The marks are serve's own: what it puts on a request and what proxy.ts makes of it are held together here.
-	marks := []string{newCircle([]byte(edgeKey)).mark, newCircle([]byte(oldEdgeKey), []byte(edgeKey)).mark, newCircle([]byte(oldEdgeKey)).mark}
+	up, now := &url.URL{Scheme: "http", Host: "app"}, time.Now()
+	key := newCircle(up, []byte(edgeKey))
+	marks := []string{key.mark("GET", "/robots.txt", now), newCircle(up, []byte(oldEdgeKey), []byte(edgeKey)).mark("GET", "/robots.txt", now),
+		newCircle(up, []byte(oldEdgeKey)).mark("GET", "/robots.txt", now), key.mark("GET", "/.env", now), key.mark("POST", "/robots.txt", now),
+		key.mark("GET", "/robots.txt", now.Add(-90*time.Second)), key.mark("GET", "/robots.txt", now.Add(90*time.Second))}
 	if strings.Contains(strings.Join(marks, ""), edgeKey) {
 		t.Fatal("a mark holds the secret")
 	}
@@ -392,7 +435,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	type call struct{ Method, URL, Redirect, Body, Xff, Xfh, Xfp, Edge, Coding, Left string }
+	type call struct{ Method, URL, Redirect, Body, Xff, Xfh, Xfp, Edge, Coding, Asks, Left string }
 	var out map[string]struct {
 		Got   string
 		Calls []call
@@ -408,8 +451,13 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		"in a folder": {"200 TRAP W/1", 1}, "beside a folder": {"NEXT", 0}, "post": {"200 TRAP W/1", 1},
 		"redirect":    {"301 MOVED https://shop.example/.git/", 1}, // Next.js takes a whole URL alone, and sends it as a path
 		"odd headers": {"200 TRAP W/1", 1},
-		"away":        {"NEXT", 1}, "status 404": {"404 TRAP W/1", 1}, "status 500": {"500 TRAP W/1", 1},
-		"status 502": {"NEXT", 1}, "status 503": {"NEXT", 1}, "status 504": {"NEXT", 1},
+		"away":        {"NEXT", 1}, "away, a POST": {"NEXT", 1}, "cut": {"NEXT", 1}, "cut, a POST": {"502  null", 1},
+		"no answer": {"NEXT", 1}, "no answer, a POST": {"502  null", 1}, "an app's 502, a POST": {"502 TRAP W/1", 1},
+		"silent": {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "silent, held": {"NEXT", 1}, "waited": {"10000,10000,40000,15000,295000", 0},
+		"its mark for another path": {"200 TRAP W/1", 1}, "its mark for another method": {"200 TRAP W/1", 1}, "an old mark": {"200 TRAP W/1", 1}, "a mark from ahead": {"200 TRAP W/1", 1},
+		"serve asks for a trap": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0},
+		"status 404": {"404 TRAP W/1", 1}, "status 500": {"500 TRAP W/1", 1},
+		"status 502": {"502 TRAP W/1", 1}, "status 503": {"503 TRAP W/1", 1}, "status 504": {"504 TRAP W/1", 1}, // the app's own
 		"serve asks": {"NEXT", 0}, "serve asks, rotated": {"NEXT", 0}, "another serve": {"200 TRAP W/1", 1}, "a guess": {"200 TRAP W/1", 1},
 		"no secret": {"NEXT", 0}, "said": {"", 0},
 	} {
@@ -420,12 +468,12 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	if c := out["trap"].Calls[0]; c != (call{"GET", "https://traps.shop.example/.env?a=b", "manual", "", "203.0.113.9", "shop.example", "https", edgeKey, "identity", ""}) {
+	if c := out["trap"].Calls[0]; c != (call{"GET", "https://traps.shop.example/.env?a=b", "manual", "", "203.0.113.9", "shop.example", "https", edgeKey, "identity", "1", ""}) {
 		t.Errorf("a trap was asked for as %+v", c)
 	}
 	// The secret vouches for one address from a source the operator named, or for none.
 	for name, want := range map[string]string{
-		"vercel, a list": "", "not on vercel": "", "not on vercel, a list": "",
+		"trap": "203.0.113.9", "pulled": "", "vercel, no name for it": "", "vercel, a list": "", "not on vercel": "", "not on vercel, a list": "",
 		"last, a list": "203.0.113.9", "last, no address": "", "last, empty": "", "last, v6": "2001:db8::9",
 		"header": "203.0.113.10", "header, a list": "", "header, not there": "", "none": "",
 	} {
@@ -438,6 +486,9 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 			if strings.Contains(c.Xff, "198.51.100.66") || strings.Contains(c.Xff, ",") {
 				t.Errorf("%s: serve was sent the client's own word, %q", name, c.Xff)
 			}
+			if c.Xfp != "https" { // by the URL, and not as the client wrote it
+				t.Errorf("%s: the scheme is %q", name, c.Xfp)
+			}
 			if c.Left != "" {
 				t.Errorf("%s: sent on: %s", name, c.Left)
 			}
@@ -448,8 +499,57 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	}
 }
 
+func TestEdgeRefusesATrapThatNextjsCannotCarry(t *testing.T) {
+	for trap, want := range map[string]string{
+		`"status":503,"content_type":"text/plain","body":"x"`:  "the trap odd answers 503",
+		`"content_type":"text/plain","body":"x","seconds":286`: "the trap odd is held for 286 seconds",
+	} {
+		plan := strings.Replace(edgePlan, `{"id":"backup",`, `{"id":"odd","path":"/odd",`+trap+`},{"id":"backup",`, 1)
+		if _, err := edge(t, plan, "--for", "nextjs", "--to", "https://t.example", "--client-ip", "none"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want %q", err, want)
+		}
+	}
+}
+
+// With an edge secret serve knows its edge: a peer that only looks like a
+// proxy is a client like any other, and is blocked. Without one it is spared.
+func TestAnEdgeSecretEndsWhatAnUnlistedPeerIsSpared(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/account" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, "the account")
+	}))
+	defer up.Close()
+	for _, c := range []struct {
+		more    []string
+		blocked bool
+	}{{nil, false}, {[]string{"--edge-secret", write(t, "edge", edgeKey)}, true}} {
+		t.Run(strings.Join(c.more, " "), func(t *testing.T) { // each ends its serve
+			addr, said := serving(t, append([]string{"--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
+				"--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"), "--policy", "block"}, c.more...)...)
+			_, env := from(t, "203.0.113.20", "http://"+addr+"/.env")
+			token := regexp.MustCompile(`KEY=(\w+)`).FindStringSubmatch(env)
+			if token == nil {
+				t.Fatalf("the trap: %q", env)
+			}
+			from(t, "203.0.113.20", "http://"+addr+"/account", "Authorization", "Bearer "+token[1])
+			if code, body := from(t, "203.0.113.20", "http://"+addr+"/account"); (code == 404) != c.blocked {
+				t.Errorf("%v: the peer got %d %q", c.more, code, body)
+			}
+			if strings.Contains(said.String(), blockSpares) == c.blocked {
+				t.Errorf("%v: the start says\n%s", c.more, said)
+			}
+		})
+	}
+}
+
 func TestEdgeRefusesAClientIPItCannotUse(t *testing.T) {
-	for _, from := range []string{"", "xff", "header:", "header:X-Forwarded-For", "header:x-forwarded-for", `header:x"y`, "header:a b", "Vercel"} {
+	if _, err := edge(t, edgePlan, "--for", "nextjs", "--to", "https://t.example"); err == nil || !strings.Contains(err.Error(), "needs --client-ip") || !strings.Contains(err.Error(), "none for a next start that clients reach directly") {
+		t.Errorf("without --client-ip: %v", err)
+	}
+	for _, from := range []string{"xff", "header:", "header:X-Forwarded-For", "header:x-forwarded-for", `header:x"y`, "header:a b", "Vercel"} {
 		if _, err := edge(t, edgePlan, "--for", "nextjs", "--to", "https://t.example", "--client-ip", from); err == nil || !strings.Contains(err.Error(), "--client-ip is vercel, last-xff") {
 			t.Errorf("%q: %v", from, err)
 		}
@@ -466,7 +566,7 @@ func TestTheRedirectForNextjsStaysOnTheSite(t *testing.T) {
 	if err != nil {
 		t.Skip("no node here to match the pattern with")
 	}
-	out, err := edge(t, edgePlan, "--for", "nextjs", "--to", "https://t.example")
+	out, err := edge(t, edgePlan, "--for", "nextjs", "--to", "https://t.example", "--client-ip", "vercel")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,8 +595,9 @@ func TestServeSaysThatTheAppMayHaveAnotherSecret(t *testing.T) {
 	if s := nextHint(true); !strings.Contains(s, "BAITWIRE_EDGE_SECRET") || nextHint(false) != "" {
 		t.Errorf("got %q", s)
 	}
-	a, b := newCircle([]byte(edgeKey)), newCircle([]byte(edgeKey))
-	if a.mark != b.mark { // two instances with one secret know each other's requests
-		t.Errorf("marks %q and %q", a.mark, b.mark)
+	up, now := &url.URL{Scheme: "http", Host: "app"}, time.Now()
+	a, b := newCircle(up, []byte(edgeKey)), newCircle(up, []byte(edgeKey))
+	if !b.own(a.mark("GET", "/x", now), "GET", "/x", now) { // two instances with one secret know each other's requests
+		t.Error("another instance does not know the mark")
 	}
 }

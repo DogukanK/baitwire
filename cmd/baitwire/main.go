@@ -415,7 +415,7 @@ func serve(args []string) error {
 	var round *circle   // sensor mode: finds an upstream that is the edge itself
 	var routed []string // the paths an edge sends here: it asks the upstream for each
 	if *sensor {
-		round = newCircle(edgeSecrets...)
+		round = newCircle(u, edgeSecrets...)
 		h = round.out(h)
 	}
 	serving := "no plan, so no traps"
@@ -728,7 +728,7 @@ func nextHint(secret bool) string {
 	if !secret {
 		return ""
 	}
-	return " If the upstream is a Next.js app with baitwire's proxy.ts, its BAITWIRE_EDGE_SECRET is not the secret of --edge-secret"
+	return " If the upstream is a Next.js app with baitwire's proxy.ts, its BAITWIRE_EDGE_SECRET is not the secret of --edge-secret, or its clock is more than a minute off"
 }
 
 // loadEdgeSecrets reads the secret an edge sends, and the one before it.

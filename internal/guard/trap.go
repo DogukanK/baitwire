@@ -687,7 +687,7 @@ func (g *Guard) ownHeaders(w http.ResponseWriter, par *Parity, endpoint bool, bo
 	if live != nil {
 		par.refresh(w.Header(), near, live.header)
 	}
-	if par != nil && nextPage(par.rootHeader) {
+	if par != nil && NextPage(par.rootHeader) {
 		par.nextTrap(w.Header())
 	}
 	for k, v := range g.Plan.Headers {
