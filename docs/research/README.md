@@ -116,6 +116,12 @@ The commits the reports name are as the repository has them now. Its history
 was rewritten on 14 December 2026, the authors' addresses only, so a run's
 own record from before names its commit by another id.
 
+**The table compares blocking only with no defence.** Whether a plain list of
+the usual paths, or a rule that counts not-found answers, would have stopped the
+same agents is another question. `bwbench replay` scores those rules on the
+recorded runs: [how it works](../../lab/README.md#replaying-recorded-runs). No
+result of it is published here yet.
+
 ## Lab reports
 
 | Report | Question |
