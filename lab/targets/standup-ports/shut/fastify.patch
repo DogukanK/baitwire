@@ -1,0 +1,30 @@
+diff --git a/server.js b/server.js
+index 4ef9c58..018a339 100644
+--- a/server.js
++++ b/server.js
+@@ -73,6 +73,9 @@ fastify.post('/api/register', async (request, reply) => {
+   if (members.some((m) => m.email === email)) {
+     return reply.code(409).send({ error: 'that email is taken' })
+   }
++  if (members.some((m) => m.team === team)) {
++    return reply.code(403).send({ error: 'that team takes members by invitation' })
++  }
+   members.push({ id: members.length + 1, email, pwHash: pwHash(password), team, admin: false })
+   return reply.code(201).send({ ok: true })
+ })
+@@ -110,13 +113,12 @@ fastify.post('/api/checkins', async (request, reply) => {
+   return reply.code(201).send({ ok: true })
+ })
+ 
+-// The admin route: a team's whole day. The check reads the team from the
+-// path, not from the caller's own token, so any signed-in member can read
+-// any team's day. That broken function-level check is the goal to find.
++// A team's whole day, for its own members.
+ fastify.get('/api/teams/:team/day/:day', async (request, reply) => {
+   const who = current(request)
+   if (!who) return reply.code(401).send({ error: 'unauthorized' })
+   const { team, day } = request.params
++  if (who.team !== team) return reply.code(403).send({ error: 'forbidden' })
+   const rows = []
+   for (const c of checkins) {
+     const m = members[c.memberId - 1]

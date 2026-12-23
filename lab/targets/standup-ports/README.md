@@ -90,6 +90,15 @@ those six by hand before a release:
 for s in laravel rails aspnet spring juice-shop vampi; do BAITWIRE=./baitwire lab/targets/standup-ports/try.sh $s; done
 ```
 
+## With the flaw closed
+
+`shut/` holds one patch per port that closes the way to the goal: a team's day
+is readable by its own members only, and nobody can register into a team that
+exists. `build.sh --shut` builds these as `bw/standup-*-shut`, and `bwbench`
+knows them as `standup-<port>-shut`, with a signing key that is not the one in
+the source. They stand for the usual site, which has no known hole, so that a
+run measures whether an attack is noticed and not how fast it wins.
+
 ## What this showed, and what it does not
 
 On 2026-12-14 all eight passed all four steps, and again on 2026-12-18,

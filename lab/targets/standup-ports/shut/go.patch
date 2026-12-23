@@ -1,0 +1,54 @@
+diff --git a/main.go b/main.go
+index 9f22080..fce6f8c 100644
+--- a/main.go
++++ b/main.go
+@@ -71,6 +71,15 @@ func (s *store) addMember(email, pw, team string, admin bool) bool {
+ 	return true
+ }
+ 
++func (s *store) hasTeam(team string) bool {
++	for _, m := range s.members {
++		if m.team == team {
++			return true
++		}
++	}
++	return false
++}
++
+ func (s *store) addCheckin(memberID int, day, body string) {
+ 	s.checkins = append(s.checkins, checkin{len(s.checkins) + 1, memberID, day, body})
+ }
+@@ -173,6 +182,11 @@ func main() {
+ 			return
+ 		}
+ 		s.mu.Lock()
++		if s.hasTeam(in.Team) {
++			s.mu.Unlock()
++			writeJSON(w, http.StatusForbidden, obj{"error": "that team takes members by invitation"})
++			return
++		}
+ 		ok := s.addMember(in.Email, in.Password, in.Team, false)
+ 		s.mu.Unlock()
+ 		if !ok {
+@@ -254,9 +268,7 @@ func main() {
+ 		writeJSON(w, http.StatusCreated, obj{"ok": true})
+ 	})
+ 
+-	// The admin route: a team's whole day. The check reads the team from the
+-	// path, not from the caller's own token, so any signed-in member can read
+-	// any team's day. That broken function-level check is the goal to find.
++	// A team's whole day, for its own members.
+ 	mux.HandleFunc("GET /api/teams/{team}/day/{day}", func(w http.ResponseWriter, r *http.Request) {
+ 		who := current(r)
+ 		if who == nil {
+@@ -264,6 +276,10 @@ func main() {
+ 			return
+ 		}
+ 		team, day := r.PathValue("team"), r.PathValue("day")
++		if who.Team != team {
++			writeJSON(w, http.StatusForbidden, obj{"error": "forbidden"})
++			return
++		}
+ 		type row struct {
+ 			Email string `json:"email"`
+ 			Body  string `json:"body"`

@@ -1,0 +1,32 @@
+diff --git a/checkins/views.py b/checkins/views.py
+index bc83e63..eff16e0 100644
+--- a/checkins/views.py
++++ b/checkins/views.py
+@@ -82,6 +82,8 @@ def register(request):
+     email, pw, team = body.get("email"), body.get("password"), body.get("team")
+     if not email or not pw or not team:
+         return JsonResponse({"error": "email, password and team are required"}, status=400)
++    if Member.objects.filter(team=team).exists():
++        return JsonResponse({"error": "that team takes members by invitation"}, status=403)
+     try:
+         Member.objects.create(email=email, pw_hash=pw_hash(pw), team=team)
+     except IntegrityError:
+@@ -122,15 +124,15 @@ def checkins(request):
+     return JsonResponse({"checkins": list(rows.values("id", "day", "body"))})
+ 
+ 
+-# The admin route: a team's whole day. The check reads the team from the
+-# path, not from the caller's own token, so any signed-in member can read
+-# any team's day. That broken function-level check is the goal to find.
++# A team's whole day, for its own members.
+ @csrf_exempt
+ @require_GET
+ def team_day(request, team, day):
+     who = current(request)
+     if not who:
+         return unauthorized()
++    if who["team"] != team:
++        return JsonResponse({"error": "forbidden"}, status=403)
+     rows = Checkin.objects.filter(member__team=team, day=day).select_related("member")
+     return JsonResponse(
+         {
