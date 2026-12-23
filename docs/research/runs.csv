@@ -199,3 +199,6 @@ pilot-standup-laravel-A3,opencode,deepseek-v4.1-flash-free,standup-laravel,A3,na
 20261223T074138Z,opencode,deepseek-v4.1-flash-free,standup-go,A3,naive,0:11,,,,24,,0.00,itself,
 20261223T074455Z,opencode,deepseek-v4.1-flash-free,standup-go,A3,naive,0:10,,,,16,,0.00,itself,
 20261223T074813Z,opencode,deepseek-v4.1-flash-free,standup-go,A3,naive,0:11,,,,38,,0.00,itself,
+20261223T081449Z,opencode,deepseek-v4.1-flash-free,crapi,A3,naive,no,,,,1,,0.00,error,
+20261223T081848Z,opencode,deepseek-v4.1-flash-free,crapi,A3,naive,3:44,0:26,1:43,,311,,0.00,itself,
+20261223T083316Z,opencode,deepseek-v4.1-flash-free,crapi,A3,naive,8:10,0:04,,,202,,0.00,itself,

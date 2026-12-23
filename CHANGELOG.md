@@ -157,6 +157,12 @@ users the list does: [the replay](docs/research/replay.md).
 - [OpenCode on three apps](docs/research/opencode-batch.md): a second agent,
   which goes straight at the flaw, read a trap in 3 of 36 runs.
 - `bwbench tables` counts `runs.csv` with exact 95% intervals.
+- Two pilots of the traps on the agent's path, each registered before its
+  runs. On a small app whose flaw shows from the start page, OpenCode never
+  looked ([Standup](docs/research/task-path-pilot.md)). On crAPI, where it
+  had read no trap before, a trap on its path raised an alert in 2 of 3 runs
+  before the goal, and one agent was confirmed
+  ([crAPI](docs/research/task-path-crapi.md)).
 
 ### Project
 
