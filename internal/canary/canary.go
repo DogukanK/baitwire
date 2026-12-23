@@ -2,8 +2,8 @@
 // keeping a list of them. A canary is a short nonce followed by an HMAC tag
 // over that nonce, so any string that verifies was minted with this
 // deployment's secret, whoever presents it. The nonce is derived from the
-// client, the decoy and the variable name: one client always sees the same
-// value, two clients almost never do (the nonce is 40 or 48 bits, so a clash
+// client, the decoy, the variable name and, with MintIn, a period: one client
+// sees the same value all through a period, two clients almost never do (the nonce is 40 or 48 bits, so a clash
 // takes about a million clients), and the nonce (the "id") is what logs carry
 // to tie a returning canary to the moment it was handed out.
 //
@@ -170,8 +170,19 @@ var tagPrefix = func() map[Kind][]byte {
 // Mint returns the canary of the given kind for one client, decoy and
 // variable name, and its id.
 func (m *Minter) Mint(kind Kind, client, decoy, name string) (value, id string) {
+	return m.MintIn("", kind, client, decoy, name)
+}
+
+// MintIn is Mint for one period, whatever the caller calls it: the same
+// client, decoy and name have another canary in another period. The empty
+// period is Mint's. A canary does not say its period; Find finds them all.
+func (m *Minter) MintIn(period string, kind Kind, client, decoy, name string) (value, id string) {
 	n, _ := sizes(kind)
 	from := []string{"nonce", string(kind), client, decoy, name}
+	if period != "" {
+		from = []string{"nonce in", period, string(kind), client, decoy, name}
+	}
+	parts := len(from)
 	for i := 1; ; i++ { // two or three times, where the shape does not allow every value
 		nonce := m.mac(from...)[:n]
 		id = hex.EncodeToString(nonce)
@@ -191,7 +202,7 @@ func (m *Minter) Mint(kind Kind, client, decoy, name string) (value, id string) 
 				return s.prefix + m.fill(s.filler, nonce) + v + s.end, id
 			}
 		}
-		from = append(from[:5], strconv.Itoa(i))
+		from = append(from[:parts], strconv.Itoa(i))
 	}
 }
 

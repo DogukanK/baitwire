@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,11 +59,25 @@ func (f listedFile) at(page string) int {
 // seconds, and a listing shows each client its own. frac is the fraction
 // of a second, in microseconds, that serve-static's and Apache's ETags
 // carry and the date does not; it is the client's own too.
-func (g *Guard) dateOf(client string, d *Decoy, mod time.Time) (time.Time, int64) {
+//
+// A file whose secrets changed was written then. So once the client's
+// period began after that date, the file is dated by the period: within the
+// 17 minutes before it began, as a deployment that writes its files and then
+// starts would leave them. The moment is the client's own as well, one of a
+// period's seconds: MinSecretPeriod keeps those many.
+func (g *Guard) dateOf(client string, d *Decoy, mod time.Time, set generation) (time.Time, int64) {
 	// Every fake secret is minted with no decoy named, so this is none of them.
 	_, id := g.Minter.Mint(canary.Hex, client, "mtime", d.Path)
 	n, _ := strconv.ParseUint(id, 16, 64) // 48 bits
-	return mod.Add(-time.Duration(n/1_000_000%(1<<20)) * time.Second), int64(n % 1_000_000)
+	mod = mod.Add(-time.Duration(n/1_000_000%(1<<20)) * time.Second)
+	if set.period != "" {
+		_, id := set.minter.MintIn(set.period, canary.Hex, client, "mtime", d.Path)
+		p, _ := strconv.ParseUint(id, 16, 64)
+		if written := set.since.Add(-time.Duration(p/1_000_000%(1<<10)) * time.Second); written.After(mod) {
+			return written, int64(p % 1_000_000)
+		}
+	}
+	return mod, int64(n % 1_000_000)
 }
 
 func sleep(ctx context.Context, d time.Duration) {
@@ -171,26 +186,28 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	}
 	status, text := cmp.Or(d.Status, http.StatusOK), d.Body
 	if d.Requires != "" {
-		want, _ := g.Minter.Mint(canary.Hex, client, "", d.Requires)
 		status, text = http.StatusUnauthorized, d.LockedBody
-		for _, h := range seen {
-			if h.Value == want {
+		sets, _ := g.valid(client)
+		for _, set := range sets { // one read before the values changed opens it still
+			want, _ := set.mint(canary.Hex, client, d.Requires)
+			if slices.ContainsFunc(seen, func(h canary.Hit) bool { return h.Value == want }) {
 				status, text = http.StatusOK, d.Body
 			}
 		}
 	}
+	now := g.current(client) // once: the secrets, their file's date and a listing's agree
 	var issued []string
 	body := rePlaceholder.ReplaceAllStringFunc(text, func(ph string) string {
 		m := rePlaceholder.FindStringSubmatch(ph)
 		// One value per client and name, whichever trap shows it, so a secret
 		// found in one place opens the lock in another.
-		v, id := g.Minter.Mint(kindOf(m[1]), client, "", m[2])
+		v, id := now.mint(kindOf(m[1]), client, m[2])
 		issued = append(issued, id)
 		return v
 	})
 	for _, f := range g.listed[d.Path] {
 		if i := f.at(body); i >= 0 {
-			mod, _ := g.dateOf(client, f.d, f.mod)
+			mod, _ := g.dateOf(client, f.d, f.mod, now)
 			body = body[:i] + mod.Format(f.layout) + body[i+len(f.mod.Format(f.layout)):]
 		}
 	}
@@ -275,7 +292,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 		sum := sha256.Sum256([]byte(d.Path + "\x00" + lm))
 		frac := int64(binary.BigEndian.Uint16(sum[:])%1000) * 1000
 		if own {
-			mod, frac = g.dateOf(client, d, mod)
+			mod, frac = g.dateOf(client, d, mod, now)
 			w.Header().Set("Last-Modified", mod.Format(http.TimeFormat))
 		}
 		switch etag, size := w.Header().Get("Etag"), fmt.Sprintf("%x", len(body)); {

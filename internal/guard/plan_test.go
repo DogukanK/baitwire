@@ -2,10 +2,14 @@ package guard
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/hex"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -93,7 +97,7 @@ func TestLoadSecretRefusesWeakFiles(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, n int, mode os.FileMode) string {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, bytes.Repeat([]byte("k"), n), mode); err != nil {
+		if err := os.WriteFile(p, []byte("8d1f4b7ce02a96537be8d01c4fa3629e")[:n], mode); err != nil {
 			t.Fatal(err)
 		}
 		os.Chmod(p, mode)
@@ -111,6 +115,53 @@ func TestLoadSecretRefusesWeakFiles(t *testing.T) {
 	for name, mode := range map[string]os.FileMode{"open": 0o644, "others": 0o604, "group-writable": 0o660} {
 		if _, err := LoadSecret(write(name, 32, mode)); err == nil {
 			t.Fatalf("a secret of mode %o was accepted", mode)
+		}
+	}
+}
+
+// A deployment secret a person made up can be guessed from one fake secret,
+// so it is refused, with how to get a good one. What tools write is taken.
+func TestLoadSecretRefusesWhatCanBeGuessed(t *testing.T) {
+	load := func(secret string) error {
+		p := filepath.Join(t.TempDir(), "secret")
+		if err := os.WriteFile(p, []byte(secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadSecret(p)
+		return err
+	}
+	for secret, why := range map[string]string{
+		strings.Repeat("k", 64):                                "repeats",
+		strings.Repeat("\x00", 32):                             "repeats",
+		strings.Repeat("deadbeef", 8):                          "repeats",
+		strings.Repeat("P4ssw0rd!", 5):                         "repeats",
+		"0000000000000000000000000000000000000000000000000001": "hex digits",
+		"correct horse battery staple, and then some more":     "passphrase",
+		"şu benim çok gizli ve çok uzun parolam, bilen yok":    "passphrase",
+		"correct-horse-battery-staple-and-then-some":           "words",
+		"CorrectHorseBatteryStapleSomethingElse":               "words",
+		strings.Repeat("\x01", 31) + "\x02":                    "different bytes",
+	} {
+		err := load(secret)
+		if err == nil || !strings.Contains(err.Error(), why) || !strings.Contains(err.Error(), "baitwire init") {
+			t.Errorf("%q: got %v, want one that says %q", secret, err, why)
+		}
+	}
+	r := rand.New(rand.NewPCG(1, 2)) // the same keys each time
+	for range 200 {
+		key := make([]byte, 40)
+		for i := range key {
+			key[i] = byte(1 + r.IntN(255))
+		}
+		if len(bytes.TrimSpace(key)) != len(key) {
+			continue
+		}
+		wrapped := base64.StdEncoding.EncodeToString(append(key, key[:20]...))
+		for _, secret := range []string{string(key), hex.EncodeToString(key[:32]), strings.ToUpper(hex.EncodeToString(key[:16])),
+			base64.StdEncoding.EncodeToString(key) + "\n", base64.RawURLEncoding.EncodeToString(key[:32]), wrapped[:76] + "\n" + wrapped[76:]} {
+			if err := load(secret); err != nil {
+				t.Errorf("a random key, %q, was refused: %v", secret, err)
+			}
 		}
 	}
 }

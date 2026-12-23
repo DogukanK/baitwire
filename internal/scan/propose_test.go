@@ -205,7 +205,7 @@ func TestWriteLeavesNothingWhenItFails(t *testing.T) {
 	}
 	// It takes back only what it wrote: a secret that was there stays.
 	secret := filepath.Join(t.TempDir(), "secret")
-	os.WriteFile(secret, bytes.Repeat([]byte("k"), 64), 0o600)
+	os.WriteFile(secret, []byte("8d1f4b7ce02a96537be8d01c4fa3629e5b70c8d9146ea2f3b5078dc1e9f6a432"), 0o600)
 	if _, err := Write(filepath.Join(filepath.Dir(secret), "no such folder", "plan"), secret, []byte("{}")); err == nil {
 		t.Fatal("a plan was written into a folder that is not there")
 	}

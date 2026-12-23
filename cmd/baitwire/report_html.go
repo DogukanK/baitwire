@@ -413,13 +413,14 @@ func (r *report) card(in *incident, logged bool) card {
 func leading(in *incident) text {
 	issued := handed{}
 	traps := map[string]bool{}
-	foreign := false
+	foreign, stale := false, false
 	for _, e := range in.events {
 		issued.note(e)
 		if e.Signal == "trap_hit" {
 			traps[e.Decoy] = true
 		}
 		foreign = foreign || e.Signal == "foreign_secret"
+		stale = stale || e.Signal == "stale_secret"
 		if e.Signal != "secret_reuse" && e.Signal != "masked_secret" {
 			continue
 		}
@@ -433,6 +434,8 @@ func leading(in *incident) text {
 		return text{code(in.client), say(" was confirmed: it sent back a fake secret that was made for it alone.")}
 	case foreign:
 		return text{code(in.client), say(" sent a fake secret that another client was given.")}
+	case stale:
+		return text{code(in.client), say(" sent back a fake secret that has expired: it was made for this address long ago.")}
 	case len(traps) > 0:
 		return text{code(in.client), say(" read " + count(len(traps), "trap") + " and sent no fake secret back.")}
 	}
@@ -529,6 +532,8 @@ func (m *moment) words(issued handed) {
 		}
 	case "foreign_secret":
 		m.What, m.Detail = text{say("Sent a fake secret that another client was given")}, on
+	case "stale_secret":
+		m.What, m.Detail = text{say("Sent back a fake secret that has expired, made for this address long ago")}, on
 	case "released":
 		m.Class = "level"
 		m.What = text{say("Was released through the admin listener")}
@@ -714,7 +719,7 @@ func draw(in *incident, day time.Time) *track {
 	}
 	drawn := map[string]bool{}
 	for _, e := range in.events {
-		back := e.Signal == "secret_reuse" || e.Signal == "masked_secret" || e.Signal == "foreign_secret"
+		back := e.Signal == "secret_reuse" || e.Signal == "masked_secret" || e.Signal == "foreign_secret" || e.Signal == "stale_secret"
 		if !back && e.Signal != "trap_hit" {
 			continue
 		}

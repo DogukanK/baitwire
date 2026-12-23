@@ -10,6 +10,7 @@ What moves a client from `normal` to `suspect` to `confirmed`, and what blocking
 | `secret_reuse` | A fake secret handed to this client came back from it (see below) | `confirmed` |
 | `masked_secret` | With `--detect-masked`: a fake secret handed to this client came back from it with its middle hidden (see [below](#a-masked-secret)) | `confirmed` |
 | `foreign_secret` | A fake secret handed to another client came back from this one | `suspect`, unless a page sent the browser (see below) |
+| `stale_secret` | A fake secret handed to this client came back from it after it had [expired](#an-expired-secret) | none: the level stays as it is |
 | `trap_unlocked` | The locked endpoint was opened with the client's own token | `confirmed` |
 
 Levels only rise. They fall back to `normal` after `--ttl` without a new signal, or at once through the [admin listener](admin.md).
@@ -79,6 +80,25 @@ It is off unless asked for. The forms are read from the two maskers' source and 
 
 `foreign_secret` does not confirm. Any web page can make a visitor's browser send a value its author read from a trap, and confirming on that would let anyone get a visitor blocked. The alert's `ids` still tie the secret to the client it was handed to, so an attacker that moved to a new address shows up.
 
+### An expired secret
+
+A client gets the same fake secrets for one period, `--secret-period`, 30 days by default. Then the traps hand it new ones, and the file they stand in is dated anew.
+
+| The client's own value is from | What it does |
+|---|---|
+| this period or the one before | `secret_reuse`: confirms. So a value counts for one period at least, and for two at most |
+| up to 24 periods back, two years by default | `stale_secret`: logged, and neither raises the level nor renews it |
+| longer ago | `foreign_secret`: `serve` looks no further back, and cannot tell it from another client's |
+
+Why: an address is not one person for ever. Whoever read a trap at a shared address (a VPN's exit, a mobile carrier's NAT, an office) could keep the value and send it from there a year later, and with `--policy block` everyone behind that address would be blocked for it.
+
+- **Each client's period begins at a moment of its own,** so the traps do not all change at once.
+- **The locked trap** opens with a value of this period or the one before, not with an older one.
+- **A token signed with an expired key**, a payload sealed with one, or an expired secret with its middle masked is not seen at all: only a secret sent as text gives `stale_secret`.
+- **Another client's value** is `foreign_secret`, whatever its age.
+- **From before there were periods:** values that an older baitwire handed out had no end. They are `stale_secret` from the first start with periods on.
+- **Another `--secret-period`** makes other values: those handed out under the old length then read as another client's. Choose it once. From `0` to a length is the case above.
+
 ### Requests a page made the browser send
 
 A page can send its visitors' browsers to a trap, with an image for instance. A browser says so in three headers it sends together, `Sec-Fetch-Site`, `Sec-Fetch-Mode` and `Sec-Fetch-Dest`, so:
@@ -93,7 +113,7 @@ What this does not cover:
 
 - **Links from outside the browser.** One opened from mail, chat or a document looks like a typed URL, so it makes the visitor suspect. An agent or curl sends no such header and is treated the same.
 - **Browsers that send no such header:** Safari before 16.4, and every browser on a site served over plain HTTP. A page can still send them to a trap. Where the app also sends `Access-Control-Allow-Origin` on every answer, a page can read the trap back from such a browser's cache and get the visitor confirmed.
-- **A page that shares the visitor's address** (a NAT) or gets the visitor's copy from a [shared cache](clients.md#shared-caches): it holds the same secrets, so it too can get the visitor confirmed.
+- **A page that shares the visitor's address** (a NAT) or gets the visitor's copy from a [shared cache](clients.md#shared-caches): it holds the same secrets, so it too can get the visitor confirmed, until they [expire](#an-expired-secret).
 
 ### How many clients are tracked
 

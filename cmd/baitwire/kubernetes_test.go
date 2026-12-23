@@ -404,7 +404,7 @@ func checkKubernetesFile(t *testing.T, src string, serveHas, healthHas []string)
 	swap := map[string]string{
 		"--upstream":    app.URL,
 		"--plan":        put("plan.json", `{"decoys":[{"id":"env","path":"/.env","content_type":"text/plain","body":"KEY={{hex KEY}}\n"}]}`),
-		"--secret-file": put("secret", strings.Repeat("k", 48)+"\n"),
+		"--secret-file": put("secret", testSecret+"\n"),
 	}
 	if log != "-" {
 		swap["--alert-log"] = filepath.Join(dir, "alerts.jsonl")

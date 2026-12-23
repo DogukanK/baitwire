@@ -54,6 +54,27 @@ What this leaves:
 
 ## The secret
 
-Every fake secret is an HMAC of the deployment secret, the client and the setting name. Nothing is stored per client.
-- **Keep it across deploys.** With a new secret, fake secrets already handed out are no longer recognised.
+Every fake secret is an HMAC of the deployment secret, the client, the setting name and a [period](signals.md#an-expired-secret). Nothing is stored per client.
+- **Keep it across deploys.** With a new secret, fake secrets already handed out are no longer recognised, unless you name the old one: see [Rotating it](#rotating-it).
 - **Keep it private.** Whoever has it can mint fake secrets for any client, or recognise them.
+- **Let a tool make it.** One fake secret is enough to try guesses at the deployment secret against, without a request to you. `baitwire init` and `baitwire scan` write 32 random bytes as hex where no secret is.
+
+`serve` refuses a secret that looks made up, and says why. It wants at least 32 bytes, and:
+
+- no short pattern that repeats, such as one byte, or `deadbeef` eight times;
+- text only as hex, with at least 8 different digits, or as base64. A passphrase is refused;
+- in base64, or in bytes that are no text, at least 16 different ones. Base64 that runs on in small letters, in capitals or in digits, in two places of three or more, reads as words and is refused.
+
+This catches the usual mistakes, not every secret that can be guessed.
+
+### Rotating it
+
+Rotate it when someone may have read it, or as often as your own rules ask:
+
+1. Move the file away, `mv baitwire-secret baitwire-secret.old`, and run `baitwire init`: it can keep the plan that is there, and writes a new secret.
+2. Start `serve` with the new file as `--secret-file` and the old one as `--previous-secret`.
+3. Two periods later nothing made with the old secret counts any more. Take the flag out and delete the old file.
+
+The traps hand out the new secret's values from the first start. One made with the old secret confirms its client as it would have without the rotation: in the period it was handed out in and the next, so for one period at least. With `--secret-period 0` it counts for as long as the flag is there.
+
+**If the old secret leaked, leave `--previous-secret` out.** Whoever has it can make a value for any client, and with the flag that value would confirm the client.
