@@ -1251,14 +1251,16 @@ if (trap) return trap;
   compressed answer, and so are Vercel's own `x-vercel-*` headers, which are
   for the app alone.
 - **While `serve` is away,** the path is the app's. `serve` is away when no
-  connection is made, when it cannot reach the app itself, or when its answer
-  has not begun after 10 seconds, plus as long as a trap with
-  [`seconds`](traps.md) is held. Such a trap answers 504 when that is over, and
-  not as the app would.
+  connection is made, when its answer has not begun after 10 seconds, or when
+  a `GET` or `HEAD` gets a 502, 503 or 504, from `serve` or from what takes TLS
+  off in front of it.
+- **A trap with [`seconds`](traps.md)** has that much longer to answer, and gets
+  a 504 when that is over: `serve` was reached, and the app's answer would tell
+  the trap. A web server in front of `serve` must wait as long, as with nginx's
+  `proxy_read_timeout 300s`.
 - **No request that changes something runs twice.** One other than `GET` and
-  `HEAD` goes to the app only where no connection to `serve` was made. Where
-  `serve` may have had it, the client gets a 502. An error the app answered
-  through `serve`, a 502 to 504 too, is passed on as it is.
+  `HEAD` goes to the app only where no connection was made. Else it gets the
+  error that came, or a 502.
 - **Every other path** does not run it, but for the forms Next.js adds to each
   entry of a `matcher`: `/.env.json` is left to the app, and `/.env.rsc` and
   `/_next/data/BUILD/.env.json` get the trap.

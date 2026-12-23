@@ -287,11 +287,10 @@ globalThis.fetch = async (url, init) => {
   const h = init.headers;
   calls.push({ method: init.method, url, redirect: init.redirect, body: init.body ? new TextDecoder().decode(init.body) : "",
     xff: h.get("x-forwarded-for"), xfh: h.get("x-forwarded-host"), xfp: h.get("x-forwarded-proto"), edge: h.get("x-baitwire-edge"),
-    coding: h.get("accept-encoding"), asks: h.get("x-no-answer"), left: ["connection", "upgrade", "expect", "x-vercel-oidc-token", "host", "forwarded", "x-real-ip"].filter((k) => h.has(k)).join() });
+    coding: h.get("accept-encoding"), left: ["connection", "upgrade", "expect", "x-vercel-oidc-token", "host", "forwarded", "x-real-ip"].filter((k) => h.has(k)).join() });
   if (mode === "refused") throw new TypeError("fetch failed: " + h.get("x-baitwire-edge"), { cause: { code: "ECONNREFUSED" } });
   if (mode === "throw") throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
   if (mode === "silent") return new Promise((_, no) => init.signal.addEventListener("abort", () => no(init.signal.reason)));
-  if (mode === "no answer") return new Response("", { status: 502, headers: { "x-no-answer": "1" } });
   if (mode === "redirect") return new Response("MOVED", { status: 301, headers: { location: "/.git/" } });
   return new Response("TRAP", { status: mode === "ok" ? 200 : mode, headers: { etag: "W/1" } });
 };
@@ -303,7 +302,7 @@ async function run(name, answers, path, init = {}, more = {}) {
   mode = answers;
   const url = "https://shop.example" + path;
   const req = new Request(url, { ...init, headers: { Host: "shop.example", "X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "gopher", "Accept-Encoding": "gzip",
-    "X-Baitwire-Edge": "the client's", "X-No-Answer": "the client's", "X-Vercel-Oidc-Token": "t", Forwarded: "for=198.51.100.66", "X-Real-Ip": "198.51.100.66", ...more } });
+    "X-Baitwire-Edge": "the client's", "X-Vercel-Oidc-Token": "t", Forwarded: "for=198.51.100.66", "X-Real-Ip": "198.51.100.66", ...more } });
   const u = new URL(url);
   Object.defineProperty(req, "nextUrl", { value: { basePath: "", pathname: u.pathname, search: u.search, protocol: u.protocol } });
   const res = await proxy(req);
@@ -323,8 +322,6 @@ await run("away", "refused", "/.env");
 await run("away, a POST", "refused", "/api/internal/export", { method: "POST", body: "key=abc" });
 await run("cut", "throw", "/.env");
 await run("cut, a POST", "throw", "/api/internal/export", { method: "POST", body: "key=abc" });
-await run("no answer", "no answer", "/.env");
-await run("no answer, a POST", "no answer", "/api/internal/export", { method: "POST", body: "key=abc" });
 await run("an app's 502, a POST", 502, "/api/internal/export", { method: "POST", body: "key=abc" });
 const later = globalThis.setTimeout, waited = [];
 globalThis.setTimeout = (f, ms) => (waited.push(ms), later(f, 1));
@@ -345,6 +342,7 @@ waited.length = 0;
 await run("silent, other", "silent", "/.env?seconds=99");
 await run("silent, held", "silent", "/debug/pprof/profile");
 await run("silent, held, a POST", "silent", "/debug/pprof/profile", { method: "POST", body: "x" });
+await run("held, a front's 504", 504, "/debug/pprof/profile");
 await run("held, away", "refused", "/debug/pprof/profile");
 globalThis.setTimeout = later;
 out.waited = { got: waited.join(), calls: [] };
@@ -449,7 +447,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	type call struct{ Method, URL, Redirect, Body, Xff, Xfh, Xfp, Edge, Coding, Asks, Left string }
+	type call struct{ Method, URL, Redirect, Body, Xff, Xfh, Xfp, Edge, Coding, Left string }
 	var out map[string]struct {
 		Got   string
 		Calls []call
@@ -466,13 +464,13 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		"redirect":    {"301 MOVED https://shop.example/.git/", 1}, // Next.js takes a whole URL alone, and sends it as a path
 		"odd headers": {"200 TRAP W/1", 1},
 		"away":        {"NEXT", 1}, "away, a POST": {"NEXT", 1}, "cut": {"NEXT", 1}, "cut, a POST": {"502  null", 1},
-		"no answer": {"NEXT", 1}, "no answer, a POST": {"502  null", 1}, "an app's 502, a POST": {"502 TRAP W/1", 1},
-		"silent": {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "short": {"10000,10000", 0},
-		"silent, other": {"NEXT", 1}, "silent, held": {"504  null", 1}, "silent, held, a POST": {"504  null", 1}, "held, away": {"NEXT", 1}, "waited": {"10000,40000,40000,40000", 0},
+		"an app's 502, a POST": {"502 TRAP W/1", 1},
+		"silent":               {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "short": {"10000,10000", 0},
+		"silent, other": {"NEXT", 1}, "silent, held": {"504  null", 1}, "silent, held, a POST": {"504  null", 1}, "held, away": {"NEXT", 1}, "waited": {"10000,40000,40000,40000,40000", 0},
 		"its mark for another path": {"200 TRAP W/1", 1}, "its mark for another method": {"200 TRAP W/1", 1}, "an old mark": {"200 TRAP W/1", 1}, "a mark from ahead": {"200 TRAP W/1", 1},
 		"serve asks for a trap": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0},
 		"status 404": {"404 TRAP W/1", 1}, "status 500": {"500 TRAP W/1", 1},
-		"status 502": {"502 TRAP W/1", 1}, "status 503": {"503 TRAP W/1", 1}, "status 504": {"504 TRAP W/1", 1}, // the app's own
+		"status 502": {"NEXT", 1}, "status 503": {"NEXT", 1}, "status 504": {"NEXT", 1}, "held, a front's 504": {"NEXT", 1},
 		"serve asks": {"NEXT", 0}, "serve asks, rotated": {"NEXT", 0}, "another serve": {"200 TRAP W/1", 1}, "a guess": {"200 TRAP W/1", 1},
 		"no secret": {"NEXT", 0}, "said": {"", 0},
 	} {
@@ -483,7 +481,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	if c := out["trap"].Calls[0]; c != (call{"GET", "https://traps.shop.example/.env?a=b", "manual", "", "203.0.113.9", "shop.example", "https", edgeKey, "identity", "1", ""}) {
+	if c := out["trap"].Calls[0]; c != (call{"GET", "https://traps.shop.example/.env?a=b", "manual", "", "203.0.113.9", "shop.example", "https", edgeKey, "identity", ""}) {
 		t.Errorf("a trap was asked for as %+v", c)
 	}
 	// proxy.ts waits for a held trap as long as serve holds it: the same

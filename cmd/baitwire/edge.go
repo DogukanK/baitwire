@@ -1086,7 +1086,6 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
   headers.set("x-forwarded-host", request.headers.get("host") ?? "");
   headers.set("x-forwarded-proto", request.nextUrl.protocol === "https:" ? "https" : "http");
   headers.set("x-baitwire-edge", secret);
-  headers.set("x-no-answer", "1"); // baitwire marks a 502 of its own with it
   // Without baitwire's answer the app gets the request, but not one it may have
   // had already, through baitwire, unless that is a read.
   const read = request.method === "GET" || request.method === "HEAD";
@@ -1105,12 +1104,15 @@ HOLD  let timer: ReturnType<typeof setTimeout> | undefined;
       signal: late.signal,
     });
     clearTimeout(timer); // a body may take as long as it takes
-    if (answer.status === 502 && answer.headers.has("x-no-answer")) { // it did not reach the app
+    // baitwire's word that it did not reach the app, or that of whatever takes
+    // TLS off in front that it did not reach baitwire. It may be the app's own
+    // answer too, which it then gives to this read again.
+    if (read && answer.status >= 502 && answer.status <= 504) {
       await answer.body?.cancel();
-      return away(true);
+      return null;
     }
     const sent = new Headers(answer.headers);
-    for (const name of ["connection", "keep-alive", "transfer-encoding", "x-no-answer"]) {
+    for (const name of ["connection", "keep-alive", "transfer-encoding"]) {
       sent.delete(name);
     }
     const to = sent.get("location");

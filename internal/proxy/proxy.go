@@ -272,9 +272,6 @@ func Forward(upstream *url.URL) http.Handler {
 			if rec, ok := res.Request.Context().Value(recorderKey{}).(*recorder); ok {
 				rec.status = res.StatusCode
 			}
-			if res.Request.Context().Value(tellsKey{}) != nil {
-				res.Header.Del(NoAnswerHeader) // the app did answer
-			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -291,9 +288,6 @@ func Forward(upstream *url.URL) http.Handler {
 			}
 			if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
 				rec.noAnswer = true
-			}
-			if r.Context().Value(tellsKey{}) != nil {
-				w.Header().Set(NoAnswerHeader, "1")
 			}
 			w.WriteHeader(http.StatusBadGateway)
 		},
@@ -407,14 +401,6 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 // EdgeHeader is where an edge that has no address of its own, as a Worker or
 // a function on a shared platform, puts the secret it shares with serve.
 const EdgeHeader = "X-Baitwire-Edge"
-
-// NoAnswerHeader on a request that came with the edge's secret asks serve to
-// put it on a 502 of its own too, made because the app gave no answer: the
-// edge can then tell that from a 502 the app answered with, and takes the
-// header off. No client sees it.
-const NoAnswerHeader = "X-No-Answer"
-
-type tellsKey struct{}
 
 // takeEdge takes EdgeHeader off a request, also under the name with
 // underscores that PHP, WSGI and Rack read as the same, and says whether it
@@ -555,10 +541,6 @@ func RealIP(h http.Handler, trusted []netip.Prefix, edgeSecrets ...[]byte) http.
 		edge := takeEdge(r.Header, edgeSecrets)
 		if edge {
 			r.Host = siteHost(r)
-			if r.Header.Get(NoAnswerHeader) != "" {
-				r.Header.Del(NoAnswerHeader)
-				r = r.WithContext(context.WithValue(r.Context(), tellsKey{}, true))
-			}
 		}
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil {
