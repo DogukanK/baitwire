@@ -410,7 +410,7 @@ func TestABlockedClientsRobotsKeepsTheProxysWord(t *testing.T) {
 	tok, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
 	do(g, "10.0.0.1", "GET", "/?t="+tok, "")
 	after := do(g, "10.0.0.1", "GET", "/robots.txt", "", "X-Forwarded-Proto", "https").Body.String()
-	if !g.blocked("10.0.0.1") || !strings.Contains(before, "/basket") || after != before {
+	if !g.blocked("10.0.0.1", netip.Addr{}) || !strings.Contains(before, "/basket") || after != before {
 		t.Fatalf("before the block %q, after %q", before, after)
 	}
 }
@@ -424,7 +424,7 @@ func TestAClientsOwnSecretConfirmsItWhateverPageSentIt(t *testing.T) {
 	g, _, alerts, m := setupWith(t, func(c *Config) { blocking(c) })
 	tok, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
 	do(g, "10.0.0.1", "GET", "/img?t="+tok, "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image")
-	if ev := alerts.events(t); len(ev) != 1 || ev[0].Signal != "secret_reuse" || ev[0].Level != "confirmed" || !g.blocked("10.0.0.1") {
+	if ev := alerts.events(t); len(ev) != 1 || ev[0].Signal != "secret_reuse" || ev[0].Level != "confirmed" || !g.blocked("10.0.0.1", netip.Addr{}) {
 		t.Fatalf("got %+v", ev)
 	}
 }

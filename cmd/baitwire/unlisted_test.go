@@ -262,3 +262,21 @@ func TestAMappedAddressInAFlagNamesTheIPv4Peer(t *testing.T) {
 		t.Errorf("--allow: a trap's path answered %q, not the app", got)
 	}
 }
+
+// serve that was told of one proxy blocks another private peer that sends
+// the header, and warns of it all the same.
+func TestServeWithANamedProxySparesNoOther(t *testing.T) {
+	up := httptest.NewServer(http.NotFoundHandler())
+	defer up.Close()
+	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
+	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", strings.Repeat("k", 40)),
+		"--alert-log", alerts, "--policy", "block", "--block-suspects", "--trusted-proxies", "10.9.9.9")
+	from(t, "203.0.113.20", "http://"+addr+"/.env")
+	raw, _ := os.ReadFile(alerts)
+	if !strings.Contains(string(raw), `"level":"suspect"`) || strings.Contains(string(raw), "not_blocked") {
+		t.Errorf("the alert log:\n%s", raw)
+	}
+	if !strings.Contains(said.String(), "warning: 127.0.0.1 sends X-Forwarded-For") {
+		t.Errorf("no warning in the log:\n%s", said)
+	}
+}

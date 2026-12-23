@@ -160,7 +160,7 @@ func (g *Guard) Health(ctx context.Context) Health {
 			h.Problems = append(h.Problems, "the last message to the webhook was not delivered: "+k.LastError)
 		}
 	}
-	h.Problems = append(h.Problems, g.unlisted.problems(g.Now(), g.TTL, g.Block)...)
+	h.Problems = append(h.Problems, g.unlisted.problems(g.Now(), g.TTL, g.Block && g.SpareUnlisted)...)
 	if !h.OK() {
 		h.Status = "degraded"
 	}

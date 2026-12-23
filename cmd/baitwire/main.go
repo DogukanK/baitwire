@@ -418,7 +418,7 @@ func serve(args []string) error {
 			}
 		}
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: learn(u, as, plan),
-			Block: *policy == "block", BlockSuspects: *blockSuspects, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
+			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, Version: version()})
 		h = g
 		serving = fmt.Sprintf("%d traps, policy %s", len(plan.Decoys), *policy)

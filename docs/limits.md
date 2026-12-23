@@ -278,7 +278,11 @@ and an internal folder are in many a real robots.txt. What it gives away:
   connection, does not complete.
 - **The real client address.** Behind a proxy that is not named in
   `--trusted-proxies`, every visitor is one client. `serve` warns of
-  [most such proxies](reference/clients.md#a-proxy-that-is-not-named).
+  [most such proxies](reference/clients.md#a-proxy-that-is-not-named), and
+  while you have named none it does not block them. So an attacker in your
+  private network who reaches `serve` directly, and sends `X-Forwarded-For`
+  from the first request on, is not blocked either, though the alerts name
+  them. Name your proxy and that is gone.
 - **A decision about what happens when it stops.** baitwire is in the path of
   every request. Either the site stops with it, or the web server in front
   sends requests straight to the app meanwhile, as

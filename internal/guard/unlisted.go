@@ -2,6 +2,8 @@ package guard
 
 import (
 	"fmt"
+	"net/http"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -12,7 +14,10 @@ import (
 // unlisted.go holds the peers that look like a proxy in front which
 // --trusted-proxies does not name: see proxy.Unlisted. Every visitor through
 // such a proxy is one client, so blocking that client would cut them all off
-// for what one of them did. It is not blocked, and its alerts say so.
+// for what one of them did. With SpareUnlisted it is not blocked, and its
+// alerts say so. The header is the peer's word, so that is held narrow: one
+// that sends it only once it is above normal gets nothing by it, and nor
+// does another address of the same client.
 
 // NotBlockedProxy is an alert's NotBlocked: the client's address is that of
 // a proxy in front which --trusted-proxies does not name.
@@ -27,58 +32,65 @@ func WhyNotBlocked(reason string) string {
 }
 
 const (
-	maxUnlisted     = 1000 // clients remembered as such; the one seen least lately makes room
+	maxUnlisted     = 1000 // peers remembered as such; the one seen least lately makes room
 	maxUnlistedTold = 3    // of them that Health names
 )
 
-// unlistedPeers are the clients that are such a proxy's address. One is
+// unlistedPeers are such peers by their exact address, zone and all. One is
 // forgotten when it has not sent the header for as long as a level lasts.
 type unlistedPeers struct {
 	mu sync.Mutex
-	m  map[string]unlistedPeer
+	m  map[netip.Addr]unlistedPeer
 }
 
 type unlistedPeer struct {
 	proxy.Unlisted
-	last time.Time
+	last  time.Time
+	early bool // it sent the header while its client was normal, so not to escape a block
 }
 
-func (u *unlistedPeers) note(client string, p proxy.Unlisted, now time.Time) {
+// note takes down a request with the header; normal says that the peer's
+// client is at Normal before what this request does to it.
+func (u *unlistedPeers) note(peer netip.Addr, p proxy.Unlisted, normal bool, now time.Time, ttl time.Duration) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.m == nil {
-		u.m = map[string]unlistedPeer{}
+		u.m = map[netip.Addr]unlistedPeer{}
 	}
-	if _, ok := u.m[client]; !ok && len(u.m) >= maxUnlisted {
-		oldest := ""
-		for c, e := range u.m {
-			if oldest == "" || e.last.Before(u.m[oldest].last) {
-				oldest = c
+	was, ok := u.m[peer]
+	if !ok && len(u.m) >= maxUnlisted {
+		var oldest netip.Addr
+		for a, e := range u.m {
+			if !oldest.IsValid() || e.last.Before(u.m[oldest].last) {
+				oldest = a
 			}
 		}
 		delete(u.m, oldest)
 	}
-	u.m[client] = unlistedPeer{p, now}
+	early := normal || was.early && now.Sub(was.last) < ttl
+	u.m[peer] = unlistedPeer{p, now, early}
 }
 
-func (u *unlistedPeers) has(client string, now time.Time, ttl time.Duration) bool {
+// early says whether peer is one noted while its client was normal.
+func (u *unlistedPeers) early(peer netip.Addr, now time.Time, ttl time.Duration) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	e, ok := u.m[client]
-	return ok && now.Sub(e.last) < ttl
+	e, ok := u.m[peer]
+	return ok && e.early && now.Sub(e.last) < ttl
 }
 
-// problems are the lines Health has for them, by address.
-func (u *unlistedPeers) problems(now time.Time, ttl time.Duration, blocks bool) []string {
+// problems are the lines Health has for them, by address. spares says that
+// blocking is on and leaves the early ones alone.
+func (u *unlistedPeers) problems(now time.Time, ttl time.Duration, spares bool) []string {
 	u.mu.Lock()
-	var peers []proxy.Unlisted
+	var peers []unlistedPeer
 	for _, e := range u.m {
 		if now.Sub(e.last) < ttl {
-			peers = append(peers, e.Unlisted)
+			peers = append(peers, e)
 		}
 	}
 	u.mu.Unlock()
-	slices.SortFunc(peers, func(a, b proxy.Unlisted) int { return a.Addr.Compare(b.Addr) })
+	slices.SortFunc(peers, func(a, b unlistedPeer) int { return a.Addr.Compare(b.Addr) })
 	var out []string
 	for i, p := range peers {
 		if i == maxUnlistedTold {
@@ -86,7 +98,7 @@ func (u *unlistedPeers) problems(now time.Time, ttl time.Duration, blocks bool) 
 			break
 		}
 		line := p.String()
-		if blocks {
+		if spares && p.early {
 			line += ". Until then that client is not blocked, since that would cut them all off"
 		}
 		out = append(out, line)
@@ -94,18 +106,21 @@ func (u *unlistedPeers) problems(now time.Time, ttl time.Duration, blocks bool) 
 	return out
 }
 
-// spared says whether the client is one that blocking leaves alone.
-func (g *Guard) spared(client string) bool {
-	return g.unlisted.has(client, g.Now(), g.TTL)
+// peerOf is the exact address a request came from.
+func peerOf(r *http.Request) netip.Addr {
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		return ap.Addr().Unmap()
+	}
+	a, _ := netip.ParseAddr(r.RemoteAddr)
+	return a.Unmap()
+}
+
+// spared says whether blocking leaves the requests of this peer alone.
+func (g *Guard) spared(peer netip.Addr) bool {
+	return g.SpareUnlisted && g.unlisted.early(peer, g.Now(), g.TTL)
 }
 
 // covered says whether the policy blocks a client at that level.
 func (g *Guard) covered(level Level) bool {
 	return g.Block && (level == Confirmed || g.BlockSuspects && level == Suspect)
-}
-
-// refuses says whether a client at that level gets the app's not-found
-// answer instead of the app.
-func (g *Guard) refuses(client string, level Level) bool {
-	return g.covered(level) && !g.spared(client)
 }
