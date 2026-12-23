@@ -687,7 +687,8 @@ func TestALockTheAppDoesNotGuardIsThePlans(t *testing.T) {
 
 // Under Spring's context path a trap wears Spring's headers, less the Vary
 // Spring puts on its errors alone, and its JSON goes out chunked as Spring's
-// does; at the root it answers as Tomcat does there.
+// does; at the root it wears none of Spring's, nor the Content-Language Tomcat
+// puts on its error page alone.
 func TestATrapWearsTheHeadersOfItsPartOfTheApp(t *testing.T) {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
@@ -723,8 +724,56 @@ func TestATrapWearsTheHeadersOfItsPartOfTheApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if h := res.Header; h.Get("Content-Language") != "en" || h.Get("X-Frame-Options") != "" || res.ContentLength < 0 {
+	if h := res.Header; h.Get("Content-Language") != "" || h.Get("X-Frame-Options") != "" || res.ContentLength < 0 {
 		t.Errorf("at the root: %d %v", res.ContentLength, h)
+	}
+}
+
+// tomcatOutside answers as Standup on Spring Boot 4.2 did under the context
+// path /shop, without Spring Security, asked on 2026-12-23:
+//
+//	/ and /zzz         404, Content-Type: text/html;charset=utf-8, Content-Language: en, Content-Length: 431
+//	/shop              302, Location: /shop/, chunked, no Content-Language: Tomcat's own answer, too
+//	/shop/             200, Content-Type: application/json, Content-Length: 110
+//	/shop/actuator/zzz 404, Content-Type: application/json, chunked
+func tomcatOutside(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.URL.Path, "/shop/") {
+		tomcatPage(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	w.(http.Flusher).Flush()
+	io.WriteString(w, `{"status":404,"error":"Not Found"}`)
+}
+
+// Where the app's base page is an error of Tomcat's too, its
+// Content-Language is still the error's alone. No trap wears it: not in the
+// app, whose answers have no other header to tell the two parts apart by,
+// not outside it, and not for a blocked client, whose trap is answered as
+// learned. The 404 a blocked client gets keeps it, as Tomcat's own does.
+func TestNoTrapWearsTomcatsErrorLanguage(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(tomcatOutside))
+	t.Cleanup(app.Close)
+	par := learned(t, app)
+	p, m := plainSetup(t)
+	p.Decoys = append(p.Decoys, Decoy{ID: "actuator-env", Path: "/shop/actuator/env", ContentType: "application/vnd.spring-boot.actuator.v3+json", Body: `{"activeProfiles":["prod"]}`})
+	learnPlan(t, par, app, p)
+	g := New(through(t, app.URL), Config{Plan: p, Minter: m, Alerts: io.Discard, Parity: par, Block: true, Sleep: func(context.Context, time.Duration) {}})
+	traps := func(who string) {
+		t.Helper()
+		for _, at := range []string{"/shop/actuator/env", "/.env"} {
+			if got := do(g, "10.0.0.1", "GET", at, ""); got.Code != http.StatusOK || got.Header().Get("Content-Language") != "" {
+				t.Errorf("%s, %s: %d %v", who, at, got.Code, got.Header())
+			}
+		}
+	}
+	traps("not blocked")
+	tok, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
+	do(g, "10.0.0.1", "GET", "/x", "", "Authorization", "Bearer "+tok)
+	traps("blocked")
+	if got := do(g, "10.0.0.1", "GET", "/nope", ""); got.Code != http.StatusNotFound || got.Header().Get("Content-Language") != "en" {
+		t.Errorf("a blocked client's 404: %d %v", got.Code, got.Header())
 	}
 }
 

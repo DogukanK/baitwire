@@ -498,9 +498,11 @@ var onError = map[string]bool{"Www-Authenticate": true, "Vary": true, "Content-L
 
 // DropErrorHeaders takes from the headers of an error, of Content-Type
 // ctype, those its handler put there: Express's a policy of its own and
-// nosniff, and Go's http.Error nosniff. An app that sends other such headers,
-// as helmet does, sends nosniff with every answer.
+// nosniff, Go's http.Error nosniff, and Tomcat's error page its
+// Content-Language, which no file or redirect of Tomcat's has. An app that
+// sends other such headers, as helmet does, sends nosniff with every answer.
 func DropErrorHeaders(h http.Header, ctype string) {
+	h.Del("Content-Language")
 	express := h.Get("Content-Security-Policy") == "default-src 'none'"
 	if express {
 		h.Del("Content-Security-Policy")
