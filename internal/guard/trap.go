@@ -203,7 +203,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	if d.Requires != "" { // nothing but a trap names the locked one
 		rests = EvidenceTrail
 	}
-	g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: r.URL.Path, IDs: issued}, suspectUnlessSent(r))
+	g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: r.URL.Path, IDs: issued}, suspectForTrap(r))
 	if near != nil && near.refuses && status == http.StatusUnauthorized && !blocked {
 		g.toApp(w, r) // the app refuses the paths beside the lock itself: its refusal is the lock's
 		return

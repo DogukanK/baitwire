@@ -150,8 +150,8 @@ func TestALineThatRenewedNothingRenewsNothingReadBack(t *testing.T) {
 	g, _, alerts, _ := setupWith(t, clock)
 	do(g, "10.0.0.1", "GET", "/.env", "")
 	now = now.Add(23 * time.Hour)
-	do(g, "10.0.0.1", "GET", "/.env", "", "Sec-Fetch-Site", "cross-site") // an image tag on someone's page
-	do(g, "10.0.0.2", "GET", "/.env", "", "Sec-Fetch-Site", "cross-site") // and one for a client that is normal
+	do(g, "10.0.0.1", "GET", "/.env", "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image") // an image tag on someone's page
+	do(g, "10.0.0.2", "GET", "/.env", "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image") // and one for a client that is normal
 	events := alerts.events(t)
 	if len(events) != 3 || events[0].NoRenew || !events[1].NoRenew || events[1].Level != "suspect" || events[2].NoRenew || events[2].Level != "normal" {
 		t.Fatalf("the lines: %+v", events)

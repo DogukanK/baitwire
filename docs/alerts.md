@@ -235,9 +235,9 @@ jq -r 'select(.signal == "trap_hit") | [.client, .decoy] | @tsv' alerts.jsonl |
 ```
 
 In the [lab](research/README.md#results) 25 of 27 agents that read a trap went
-there, and none of 42 scripted benign users did. An API scanner that requests
-every path of an API document can, since `/openapi.json` names the endpoint on
-some stacks.
+there, and none of 42 scripted benign users did, which were repeats of the same
+seven scripts per app. An API scanner that requests every path of an API
+document can, since `/openapi.json` names the endpoint on some stacks.
 
 Treat such a client as you would a confirmed one. `--block-suspects` blocks
 from the first trap read instead; read

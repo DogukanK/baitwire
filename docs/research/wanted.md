@@ -1,6 +1,6 @@
 # What we most want tried
 
-baitwire's evidence is thin: [one attack agent, two models, three
+baitwire's evidence is thin: [two attack agents, and mostly three
 apps](README.md#how-far-to-trust-it). A run of yours, against something
 that is yours to test, would tell more than another feature. These are the
 runs that would tell most, the most wanted first.
@@ -10,12 +10,13 @@ command.
 
 ## Another agent, another model, a scanner
 
-Every number in the [results](README.md#results) is from
-[Strix](https://github.com/usestrix/strix) with Claude Haiku 5.5 or
-DeepSeek V4.1 Flash.
+The [results](README.md#results) are from
+[Strix](https://github.com/usestrix/strix) and [OpenCode](opencode-batch.md),
+each with Claude Haiku 5.5 and DeepSeek V4.1 Flash. The two agents behaved so
+differently that a third would tell much.
 
-- **Any other attack agent**, or Strix with a third model: does it read
-  the traps, does it use what it finds, and how long before its goal?
+- **Any other attack agent**, or either of these with a third model: does it
+  read the traps, does it use what it finds, and how long before its goal?
 - **An agent that has this repository to read.** One that was only told
   "expect traps" read them all the same and seldom used them
   ([the report](informed-agent.md)). One that knows the traps' shape has
@@ -26,15 +27,18 @@ DeepSeek V4.1 Flash.
 - **A person:** a pentester or a CTF player who was not told. What did
   they make of the files?
 
-## A stack no agent has met
+## A stack where no trap has fired
 
-The traps of these stacks pass the same fingerprint tests as the others
-and have only been run against a sample app, never against an agent:
-**Fastify, FastAPI, Django, Laravel, Go, Rails and ASP.NET Core.**
+The traps of these stacks pass the same fingerprint tests as the others. They
+have met one agent, OpenCode, in one or two runs each on a small sample app,
+and [no trap was
+read](opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen):
+**Fastify, FastAPI, Django, Laravel, Go, Rails and ASP.NET Core.** So whether
+these traps draw an agent is not known.
 
 [lab/targets/standup-ports](../../lab/targets/standup-ports/README.md)
 has the same small app in each of them, insecure on purpose, with a script
-that scans it, checks the traps and walks a client through them. Put an
+that scans it, checks the traps and walks a client through them. Put another
 agent in front of one, on a network of your own.
 
 An app of your own in one of these stacks is worth more than a sample: the

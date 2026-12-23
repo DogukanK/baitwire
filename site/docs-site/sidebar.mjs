@@ -33,6 +33,7 @@ export default [
 			{ slug: 'docs/research/informed-agent', label: 'The informed agent' },
 			{ slug: 'docs/research/second-model', label: 'A second model' },
 			{ slug: 'docs/research/opencode-attacker', label: 'A second agent' },
+			{ slug: 'docs/research/opencode-batch', label: 'OpenCode on three apps' },
 			{ slug: 'docs/research/wanted', label: 'Runs we want' },
 			{ slug: 'docs/research/field-reports', label: 'Field reports' },
 			{ slug: 'docs/research/background', label: 'Background' },

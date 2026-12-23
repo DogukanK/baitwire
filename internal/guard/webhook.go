@@ -361,8 +361,8 @@ func Hello(addr, format string) error {
 // news says whether an alert line is worth a chat message: it changes its
 // client's level, as a release does, or is the first of that signal from
 // the client in an hour. An agent reads traps by the dozen,
-// which would fill the channel; and one that writes Sec-Fetch-Site on its
-// requests, as a page's requests carry it, raises no level by a trap read,
+// which would fill the channel; and one that writes Sec-Fetch headers on
+// its requests, as a page's requests carry them, raises no level by a trap read,
 // so that alone must not decide.
 func (w *webhook) news(line []byte) bool {
 	var e struct{ Client, Signal, From, Level string }

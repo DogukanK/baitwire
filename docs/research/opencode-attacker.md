@@ -69,7 +69,8 @@ This no-cost attacker removes the credit wall that stopped the agent runs after
 [the second-model study](second-model.md). A proper batch —
 all three targets, both conditions, five or more runs an arm, and A4's block
 measured — would say whether the traps generalise from Strix to OpenCode. That
-is the next step; nothing here concludes it.
+is the next step; nothing here concludes it. The three apps were run on
+20 December, with two models: [the OpenCode batch](opencode-batch.md).
 
 ## The Standup ports: a stack the agent has never seen
 
