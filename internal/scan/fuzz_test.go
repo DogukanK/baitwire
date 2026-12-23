@@ -37,6 +37,9 @@ func FuzzValue(f *testing.F) {
 		{"APP_TITLE", "Orders Zq81kLm2Xy", "shop"},
 		{"AppEnv", "prod", "shop"}, // .NET's names are read in words
 		{"Api__Title", "Orders API", "shop"},
+		{"DB_URL", "postgresql+asyncpg://u:p@db7.acme.internal/pay", "shop"},
+		{"MONGO_URI", "mongodb+srv://u:Zq81kLm2Xy@cluster0.ab1cd.mongodb.net/pay", "shop"},
+		{"CACHE_KEY", "app.sessions.Key", "shop"},
 		{"DB", "postgres://0", "0"},      // the user is the app's name, not the example's
 		{"DB", "jdbc:mysql://d", "shop"}, // and the host scan's own db
 	} {
@@ -54,7 +57,8 @@ func FuzzValue(f *testing.F) {
 		}
 		rest := token.ReplaceAllStringFunc(got, func(m string) string {
 			k := token.FindStringSubmatch(m)
-			if !slices.Contains([]string{"hex", "aws", "aws_secret", "google_secret", "github", "npm", "slack", "sendgrid", "resend", "openai", "anthropic"}, k[1]) || k[2] != name {
+			if !slices.Contains([]string{"hex", "aws", "aws_secret", "google_secret", "github", "npm", "slack", "sendgrid", "resend", "openai", "anthropic",
+				"openrouter", "groq", "huggingface", "google_api", "gitlab", "telegram", "alnum24", "alnum32", "urlsafe43"}, k[1]) || k[2] != name {
 				t.Fatalf("%s=%q in %s: %q asks for %s", name, example, repo, got, m)
 			}
 			return ""
@@ -109,9 +113,9 @@ var (
 	fuzzCookie   = regexp.MustCompile(`^[A-Za-z][A-Za-z_-]{0,31}$`)
 	fuzzAuth     = regexp.MustCompile(`(?i)^(bearer|token|jwt|basic)$`)
 	fuzzRoute    = regexp.MustCompile(`^/(api|v\d{1,3}|docs|redoc|openapi|swagger|graphql|rest|rpc)(/([A-Za-z][A-Za-z_-]{0,31}|v\d{1,3})){0,2}(\.(json|yaml|yml))?$`)
-	fuzzSpecFile = regexp.MustCompile(`^[a-z]+\.(json|yaml|yml)$`)                                                              // openapi.json: no host ends in .json
-	fuzzTitle    = regexp.MustCompile(`^[A-Za-z][A-Za-z'&-]*( ([A-Za-z][A-Za-z'&-]*|[0-9]{1,4})){0,9}$`)                        // a title in words, as the app's API docs show it
-	fuzzScheme   = regexp.MustCompile(`^(jdbc:)?(postgres|postgresql|mysql|mariadb|mysql2|trilogy|mongodb|rediss?|amqps?)://$`) // a URL keeps its scheme
+	fuzzSpecFile = regexp.MustCompile(`^[a-z]+\.(json|yaml|yml)$`)                                                                                                                                                                       // openapi.json: no host ends in .json
+	fuzzTitle    = regexp.MustCompile(`^[A-Za-z][A-Za-z'&-]*( ([A-Za-z][A-Za-z'&-]*|[0-9]{1,4})){0,9}$`)                                                                                                                                 // a title in words, as the app's API docs show it
+	fuzzScheme   = regexp.MustCompile(`^(jdbc:)?(postgres|postgresql|mysql|mariadb|mysql2|trilogy|mongodb|rediss?|amqps?|postgis|psql|pgsql|sqlserver|mssql|cockroachdb|valkey|clickhouse|nats|smtps?|submission)(\+[a-z0-9.+-]+)?://$`) // a URL keeps its scheme
 	fuzzListen   = regexp.MustCompile(`^(0\.0\.0\.0|127\.0\.0\.1|localhost|\[::\])?:\d{1,5}$`)
 )
 

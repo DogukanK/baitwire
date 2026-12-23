@@ -110,7 +110,7 @@ func TestProposeFitsAGoProject(t *testing.T) {
 	}
 	env := decoy(p, "/.env")
 	for _, want := range []string{"PORT=8080\n", "LOG_LEVEL=info\n", "DATABASE_URL=postgres://orders-api:{{hex DATABASE_URL}}@db:5432/orders-api\n",
-		"STRIPE_SECRET_KEY=sk_live_{{hex STRIPE_SECRET_KEY}}\n", "JWT_SIGNING_KEY={{hex JWT_SIGNING_KEY}}\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n"} {
+		"STRIPE_SECRET_KEY=sk_live_{{alnum24 STRIPE_SECRET_KEY}}\n", "JWT_SIGNING_KEY={{hex JWT_SIGNING_KEY}}\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n"} {
 		if env == nil || !strings.Contains(env.Body, want) {
 			t.Fatalf("/.env lacks %q:\n%s", want, raw)
 		}

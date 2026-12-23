@@ -39,7 +39,7 @@ func TestProposeFitsASpringProject(t *testing.T) {
 	env := decoy(p, "/api/actuator/env") // under the context path, as Spring serves its actuator
 	for _, want := range []string{`"activeProfiles":["prod"]`,
 		`"SPRING_DATASOURCE_URL":{"value":"jdbc:postgresql://db:5432/billing-service","origin":"System Environment Property \"SPRING_DATASOURCE_URL\""}`,
-		`"DB_PASSWORD":{"value":"{{hex DB_PASSWORD}}"`, `"STRIPE_SECRET_KEY":{"value":"sk_live_{{hex STRIPE_SECRET_KEY}}"`,
+		`"DB_PASSWORD":{"value":"{{hex DB_PASSWORD}}"`, `"STRIPE_SECRET_KEY":{"value":"sk_live_{{alnum24 STRIPE_SECRET_KEY}}"`,
 		`"ADMIN_EXPORT_PATH":{"value":"/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}"`} {
 		if env == nil || !strings.Contains(env.Body, want) {
 			t.Fatalf("/actuator/env lacks %s:\n%s", want, raw)

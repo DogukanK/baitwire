@@ -32,6 +32,7 @@ var (
 // its route from a base class or a convention in another file.
 type aspApp struct {
 	controllers  map[string][]controller // by class name
+	listed       map[string]bool         // settings an appsettings file names
 	conventional bool                    // MapControllerRoute: a controller without [Route] answers under its name
 	prefixers    map[string]bool         // conventions that put a route before every controller's
 	prefixedBy   [][]string              // and the conventions added, by class and route
@@ -69,6 +70,10 @@ func (in *inspection) appSettings(path, text string) {
 	var doc map[string]any
 	if json.Unmarshal([]byte(text), &doc) == nil {
 		for _, v := range flatten("", doc) {
+			if in.asp.listed == nil {
+				in.asp.listed = map[string]bool{}
+			}
+			in.asp.listed[v.Name] = true
 			in.addVar(v.Name, unless(real, v.Example))
 		}
 	}

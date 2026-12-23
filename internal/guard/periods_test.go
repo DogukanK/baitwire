@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -71,6 +72,51 @@ func TestAFakeSecretExpires(t *testing.T) {
 		}
 		if same := token(t, g, "10.0.0.1") == tok; same != (c.later == 0) {
 			t.Errorf("%d periods later the trap holds the same token: %v", c.later, same)
+		}
+	}
+}
+
+// Every kind of secret a plan may ask for has periods as the hex ones do:
+// sent back in its own period or the next, whole or as the key of a token
+// where the app may sign with it, it confirms, and later it is stale.
+func TestEveryKindExpires(t *testing.T) {
+	previous, _ := canary.New(bytes.Repeat([]byte{8}, 32))
+	for _, kind := range strings.Split(kinds, "|") {
+		for _, rotated := range []bool{false, true} {
+			alone := func(c *Config) {
+				c.Plan.Decoys = append(c.Plan.Decoys, Decoy{ID: "k", Path: "/k.txt", ContentType: "text/plain", Body: "{{" + kind + " SOME_KEY}}"})
+			}
+			first, _, now := aged(t, func(c *Config) {
+				if alone(c); rotated {
+					c.Minter = previous
+				}
+			})
+			v := do(first, "10.0.0.1", "GET", "/k.txt", "").Body.String()
+			start := *now
+			for later, signal := range []string{"secret_reuse", "secret_reuse", "stale_secret"} {
+				g, alerts, now := aged(t, func(c *Config) {
+					if alone(c); rotated {
+						c.PreviousMinter = previous
+					}
+				})
+				*now = start.Add(time.Duration(later) * DefaultSecretPeriod)
+				if fresh := do(g, "10.0.0.1", "GET", "/k.txt", "").Body.String(); (fresh == v) != (later == 0 && !rotated) {
+					t.Errorf("%s, rotated %v, %d periods later the trap holds the same value: %v", kind, rotated, later, fresh == v)
+				}
+				do(g, "10.0.0.1", "GET", "/api/x?key="+url.QueryEscape(v), "")
+				if e := last(t, alerts); e.Signal != signal {
+					t.Errorf("%s, rotated %v, %d periods later: %+v", kind, rotated, later, e)
+				}
+				if !slices.Contains(canary.Generic, canary.Kind(kind)) {
+					continue
+				}
+				g.Release("10.0.0.1")
+				n := len(alerts.events(t))
+				do(g, "10.0.0.1", "GET", "/api/Users", "", "Authorization", "Bearer "+jwt(sha256.New, "HS256", v))
+				if ev := alerts.events(t)[n:]; (len(ev) == 1 && ev[0].Signal == "secret_reuse") != (later < 2) || later == 2 && len(ev) != 0 {
+					t.Errorf("a token signed with %s, rotated %v, %d periods later: %+v", kind, rotated, later, ev)
+				}
+			}
 		}
 	}
 }

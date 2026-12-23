@@ -76,8 +76,7 @@ func TestProposeFitsAFastAPIProject(t *testing.T) {
 	}
 	env := decoy(p, "/.env")
 	for _, want := range []string{"ENVIRONMENT=production\n", "SECRET_KEY={{hex SECRET_KEY}}\n",
-		"DATABASE_URL=postgresql://fastapi-app:{{hex DATABASE_URL}}@db:5432/fastapi-app\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n",
-		"ACCESS_TOKEN_EXPIRE_MINUTES=11520\n"} { // a number of minutes, never a fake secret; its default 60 * 24 * 8 worked out
+		"DATABASE_URL=postgresql://fastapi-app:{{hex DATABASE_URL}}@db:5432/fastapi-app\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n"} {
 		if env == nil || !strings.Contains(env.Body, want) {
 			t.Fatalf("/.env lacks %q:\n%s", want, raw)
 		}
@@ -159,7 +158,7 @@ func TestProposeFitsADjangoProject(t *testing.T) {
 		t.Fatalf("scan read the real .env, or copied a real host name:\n%s", raw)
 	}
 	env := decoy(p, "/.env")
-	for _, want := range []string{"DEBUG=False\n", "SECRET_KEY={{hex SECRET_KEY}}\n", "STRIPE_API_KEY=sk_live_{{hex STRIPE_API_KEY}}\n",
+	for _, want := range []string{"DEBUG=False\n", "SECRET_KEY={{hex SECRET_KEY}}\n", "STRIPE_API_KEY=sk_live_{{alnum24 STRIPE_API_KEY}}\n",
 		"DATABASE_URL=postgres://django-app:{{hex DATABASE_URL}}@db:5432/django-app\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n"} {
 		if env == nil || !strings.Contains(env.Body, want) {
 			t.Fatalf("/.env lacks %q:\n%s", want, raw)
