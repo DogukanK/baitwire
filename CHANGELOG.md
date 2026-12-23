@@ -2,6 +2,141 @@
 
 Notable changes, newest first. Releases follow [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+Proof first: alerts that say who and from where, fake secrets that expire,
+blocking that can start on the trail, and traps that fit more apps. Replayed
+on the lab's runs, blocking at the first trap read stops the same agents as
+a plain list of 52 paths and blocks none of the ordinary users the list
+does: [the replay](docs/research/replay.md).
+
+### Upgrading
+
+- Fake secrets now expire (see `serve`). Values handed out by 0.1.x are
+  `stale_secret` from the first start and confirm nobody; run with
+  `--secret-period 0` until they no longer matter to keep them as they were.
+- `serve` refuses a deployment secret that could be guessed, as a
+  passphrase. Make a new one with `baitwire init`; fake secrets made with the
+  old one stop counting, unless you name it with `--previous-secret`.
+- `check` ends with status 3 when it could judge no path, and `scan` with
+  status 2 past its file limit. A folder that lists both `next` and another
+  stack's framework now asks which one to use.
+- If you copied the CrowdSec or Fail2Ban files, copy them again.
+
+### serve
+
+- `--block-from confirmed|trail|suspect` says where blocking starts. `trail`
+  blocks a client once it read a trap and went on to the export endpoint or
+  to a second trap of another kind that holds secrets. A new alert, `trail`,
+  says that a client got there; it stays a suspect, and what blocking from
+  the trail would have refused is counted before you turn it on.
+  `--block-suspects` is the older name of `--block-from suspect`.
+- Fake secrets expire. A client gets new ones every 30 days
+  (`--secret-period`), and one confirms in its period and the next. After
+  that it is logged as `stale_secret`, which changes no level.
+  `--previous-secret FILE` keeps fake secrets of the deployment secret before
+  a rotation until they expire.
+- Fake secrets come in more forms: 64 hex characters, 20 to 48 letters and
+  digits, URL-safe base64, and the keys of OpenRouter, Groq, Hugging Face,
+  Google, GitLab and Telegram.
+- Alerts say more: `addr`, `ua`, `host` and `instance` (`--instance`, by
+  default the host name). An alert on another client's fake secret names
+  whose it was in `made_for`, and with `--detect-masked`, `mask_forms` says
+  how a secret was masked. These are personal data in your log store.
+- Past ten confirmations in ten minutes, a chat, ntfy or mail webhook gets
+  one message a minute for each network, with a count. The alert log and a
+  `json` webhook still get every line.
+- `--observe-only FILE`: ranges that are alerted on and never blocked, for
+  shared addresses you know. Read again on SIGHUP.
+- Behind a proxy that `--trusted-proxies` does not name, `serve` says so in
+  its log, in `/health` and in the metric
+  `baitwire_unlisted_proxy_requests_total`, and does not block that address,
+  which would cut every visitor off: its alerts carry
+  `"not_blocked":"unlisted_proxy"`. `--trusted-proxies none` says there is
+  no proxy in front, and spares nobody.
+- A script on the app's own origin that reads a trap, as an agent driving a
+  browser does with `fetch('/.env')`, makes the client a suspect.
+  `Sec-Fetch-Site` alone, which no browser sends, no longer prevents that.
+- An app that is not up in the first two minutes is learned once it is,
+  with no restart; until then `/health` names it.
+- The search of request bodies takes at most a quarter of the machine's CPU
+  time (`--search-budget`). A fake secret sent as it is in a body of up to
+  4 KiB is always found, and the new signal `body_unsearched` names a client
+  whose body was not searched whole.
+- `--body-timeout` and `--send-timeout` give up a client that stops sending
+  its body or taking its answer, counted from the last piece so slow uploads
+  are not cut. `--header-timeout` and `--idle-timeout` set the older limits.
+- Over HTTP/1.1, header names go out as the app writes them, as `ETag`.
+- What a confirmation says the app answered includes the request just
+  before it and answers the client broke off.
+- The access and alert logs survive a full disk for a moment, a stalled
+  reader of standard output, and a torn last line. Told to stop, `serve`
+  first sends the confirmations that wait for the webhook, for up to 5 s.
+- The access log writes `*` for a fake secret in a request's path.
+- `SIGHUP` no longer ends `serve` without `--allow-file`, unless it runs in
+  a terminal that closes.
+- `--trusted-proxies` and `--allow` take an IPv4 address written as IPv6.
+
+### scan
+
+- Next.js has a profile of its own, `node-nextjs`, with both routers,
+  `basePath` and rewrites. In front of it, traps no longer wear the headers
+  Next.js puts on its pages alone.
+- The `.env` trap reads like a real one on large apps: about 56 lines at
+  most, no blank lines, a value of the right kind for each setting, and
+  database settings that agree with each other and with `database.yml`.
+  Test, CI and public settings are left out, and a `JWT_SECRET` is added only
+  to an app that names a JWT. Secrets take a form drawn per plan.
+- Each stack is looked for in its own build file, apps in a monorepo are
+  found up to four levels down or as deep as its workspaces go, and large
+  sources take about a quarter of the time.
+- The locked endpoint always finds a place (`--endpoint PATH` sets it by
+  hand), and may hold the client's value in its path, as
+  `/api/internal/tenants/<uuid>/export`. `baitwire edge` routes only that
+  shape.
+
+### init
+
+- It asks whether nginx, Caddy or another proxy passes requests to
+  baitwire, and then writes `--trusted-proxies` and shows the lines the proxy
+  needs. New flags answer its questions, `--yes` the rest.
+- In a folder with no source it asks for the app's, or takes `url` or
+  `--no-source`. The default port is the stack's own.
+
+### report
+
+- `report --html FILE` writes one page to share: each client's timeline,
+  the traps it read, the fake secrets it sent back, what the app answered it
+  and what blocking would have refused. It runs no script and loads nothing.
+  `--redact` makes it fit for outside the team.
+
+### Deploying
+
+- `deploy/crowdsec` lets CrowdSec read the alert log and ban a confirmed
+  client, an IPv6 one by its /64. The trail and a trap read raise an alert
+  and no ban. `deploy/fail2ban` bans confirmed clients. Neither bans a client
+  `serve` spares. See [CrowdSec and Fail2Ban](docs/integrations/crowdsec.md).
+- Releases carry their signed build provenance as a file, and the image an
+  SBOM. [Verifying a release](docs/reference/verify.md) says how to check
+  one and rebuild a binary to the same SHA-256.
+- The README runs the demo from the image, with no Go.
+
+### Lab and research
+
+- `bwbench replay` scores recorded runs under other blocking rules: a list
+  of paths, a count of not-found answers, CrowdSec's `http-probing` and a
+  request rate. [The replay](docs/research/replay.md) has the result.
+- [OpenCode on three apps](docs/research/opencode-batch.md): a second agent,
+  which goes straight at the flaw, read a trap in 3 of 36 runs.
+- `bwbench tables` counts `runs.csv` with exact 95% intervals.
+
+### Project
+
+- Tests run on Linux amd64 and arm64 and on macOS, and a weekly job looks for
+  known vulnerabilities in `main` and the latest release.
+- `SECURITY.md` says when to expect an answer, a fix and the advisory.
+- The site says which analytics it uses.
+
 ## 0.1.2 (2026-12-19)
 
 The limits 0.1.1 still listed, closed.
