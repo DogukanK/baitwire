@@ -11,19 +11,19 @@ were built by it, from this tag. With the [GitHub CLI](https://cli.github.com/),
 for a binary:
 
 ```sh
-gh attestation verify baitwire_v0.1.2_linux_amd64 --repo DogukanK/baitwire
+gh attestation verify baitwire_v0.2.0_linux_amd64 --repo DogukanK/baitwire
 ```
 
 And for the image:
 
 ```sh
-gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.1.2 --repo DogukanK/baitwire
+gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.2.0 --repo DogukanK/baitwire
 ```
 
 It ends with status 0 when the record is there and fits, and says what is
 wrong otherwise.
 
-Releases after v0.1.2 also carry the binaries' record as a file,
+Releases since v0.2.0 also carry the binaries' record as a file,
 `baitwire_VERSION.intoto.jsonl`, one for all of them. With it, the check
 does not ask GitHub for the record:
 
@@ -32,7 +32,7 @@ gh attestation verify baitwire_VERSION_linux_amd64 --repo DogukanK/baitwire \
   --bundle baitwire_VERSION.intoto.jsonl
 ```
 
-Images after v0.1.2 have two more things beside them in the registry: a
+Images since v0.2.0 have two more things beside them in the registry: a
 list of what is inside (an SBOM) and the build's own account of its steps.
 
 ```sh
@@ -50,7 +50,7 @@ GitHub nor us for it.
 1. See which Go built the release. Any binary of it says so:
 
    ```sh
-   go version baitwire_v0.1.2_linux_amd64   # go1.27.5
+   go version baitwire_v0.2.0_linux_amd64   # go1.27.5
    ```
 
 2. Clone the tag. It must be a clone, with nothing changed in it: Go writes
@@ -58,7 +58,7 @@ GitHub nor us for it.
    neither.
 
    ```sh
-   git clone --depth 1 --branch v0.1.2 https://github.com/DogukanK/baitwire
+   git clone --depth 1 --branch v0.2.0 https://github.com/DogukanK/baitwire
    cd baitwire
    ```
 
@@ -76,8 +76,8 @@ GitHub nor us for it.
    sha256sum ../baitwire-rebuilt   # on macOS: shasum -a 256
    ```
 
-   For v0.1.2 on linux/amd64 it is
-   `35c3fc9c8493a8b0ef57fd35775d70582d9d874240887869024a3871e7c08d5e`, the
+   For v0.2.0 on linux/amd64 it is
+   `a71c6a5c59411f1963609fd45edcba1c92060d54de6f4fcfce599503314ea266`, the
    line in that release's `SHA256SUMS`.
 
 `-trimpath` keeps your folder names out of the binary, `CGO_ENABLED=0`
