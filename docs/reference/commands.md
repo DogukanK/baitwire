@@ -7,6 +7,7 @@ Every command and its flags. `baitwire help COMMAND` says the same in the termin
 baitwire serve --upstream URL [--listen ADDR] [--access-log PATH [--log-query-values]] [--trusted-proxies CIDRS]
                [--tls-cert FILE --tls-key FILE]
                [--plan FILE --secret-file FILE --alert-log PATH [--ttl DURATION] [--keep-levels]
+                [--secret-period DURATION] [--previous-secret FILE]
                 [--webhook URL|@FILE [--webhook-format FORMAT] [--webhook-level LEVEL] [--webhook-digest DURATION]]
                 [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
                 [--allow CIDRS] [--allow-file FILE]
@@ -46,10 +47,12 @@ Every input is a flag: a word left over, such as a directory given without `--di
 | `--listen` | `127.0.0.1:8080` | Address to listen on. The default is this machine alone, as behind a web server on the same host. `:8080` is every interface of the machine, so whoever reaches the machine reaches the traps and, through them, the app: a container needs it, since its loopback is not the host's. Left out, `serve` says at start that only this machine reaches it |
 | `--access-log` | `-` (stdout) | One JSON line per request, see below |
 | `--log-query-values` | off | The [access log](logs.md#access-log) keeps the values in a query string. Without it, it keeps the names and writes `*` for each value, since reset tokens, signed URLs and session ids travel there |
-| `--trusted-proxies` | none | Comma-separated addresses or CIDR ranges of proxies in front, see [Client identity](clients.md#client-identity). Behind nginx or Caddy on the same machine it is `127.0.0.1`. An IPv4 address may be written as IPv6 (`::ffff:10.0.0.1`). Each proxy must set or strip `X-Forwarded-Host` and `X-Forwarded-Proto` itself. `serve` logs a warning when [a proxy seems to be left out](clients.md#a-proxy-that-is-not-named) |
+| `--trusted-proxies` | none | Comma-separated addresses or CIDR ranges of proxies in front, see [Client identity](clients.md#client-identity). Behind nginx or Caddy on the same machine it is `127.0.0.1`. The word `none` says there is no proxy in front: like no flag, except that blocking then spares no [address that looks like a proxy](clients.md#a-proxy-that-is-not-named). An IPv4 address may be written as IPv6 (`::ffff:10.0.0.1`). Each proxy must set or strip `X-Forwarded-Host` and `X-Forwarded-Proto` itself. `serve` logs a warning when [a proxy seems to be left out](clients.md#a-proxy-that-is-not-named) |
 | `--tls-cert`, `--tls-key` | none | Serve HTTPS with this certificate and key. Both or neither |
 | `--plan` | none | The trap plan. Without it `serve` only forwards and logs, and refuses the flags below this one |
-| `--secret-file` | with `--plan` | The deployment secret: at least 32 bytes, mode 0600, or 0640 to be read through its group, as a container's user is (see [Deploying](../deploy.md)) |
+| `--secret-file` | with `--plan` | The deployment secret: at least 32 bytes, mode 0600, or 0640 to be read through its group, as a container's user is (see [Deploying](../deploy.md)). One that could be guessed is refused: see [The secret](clients.md#the-secret) |
+| `--secret-period` | `720h` | How long a client is handed the same fake secrets: 30 days. One confirms its client in that period and the next, and is only logged after that, see [An expired secret](signals.md#an-expired-secret). At least `168h`, a week. `0` is for fake secrets that never change. Instances that share a secret need the same period |
+| `--previous-secret` | none | After a rotation, the file with the deployment secret before this one: the fake secrets made with it still count until they expire. See [Rotating it](clients.md#rotating-it) |
 | `--alert-log` | with `--plan` | One JSON line per alert, see below. `-` is stdout, where an alert is a line with a `signal` |
 | `--webhook` | none | Where the alerts also go, best effort: an `http(s)` URL, an `smtp(s)` one for mail, or `@FILE`, a file that holds the URL. Use a file for anything but a URL of your own: a chat webhook's URL is a secret, and other users of the machine can read a command line. See [Webhook messages](logs.md#webhook-messages) |
 | `--webhook-format` | by the address | What the webhook is sent: `json`, the alert line; or a message for `slack` (also Mattermost and Rocket.Chat), `discord`, `telegram`, `ntfy` or `email`. Left out, it is what the address asks for (`hooks.slack.com`, `discord.com/api/webhooks/`, `api.telegram.org`, `ntfy.sh`, `smtp://`), and `json` where the address does not say |
@@ -108,6 +111,7 @@ A blocked client's trap asks the app nothing: it has the values learned at start
 A file trap that holds fake secrets is each client's own copy, and so are its `ETag` and `Last-Modified`:
 
 - Its date moves per client by an amount drawn from the deployment secret, up to 12 days back and the same on every request. A listing of it, as `serve-index` and nginx's autoindex show dates, shows each client its own.
+- When the client's fake secrets [change](signals.md#an-expired-secret), the file is dated by that: within the 17 minutes before they did, as a deployment would write it.
 - It answers a 304 only to an `If-None-Match` that names its own `ETag`, and a range under `If-Range` only for that `ETag`: not for `*` or a date, which name any client's copy. Where the app's files carry no `ETag` (Go's file server) it always goes out whole.
 - So a client that asks with another client's validators gets its own file. See [Shared caches](clients.md#shared-caches).
 

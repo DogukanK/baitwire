@@ -309,3 +309,31 @@ func TestCloseDoesNotWaitForAStalledAlertLog(t *testing.T) {
 		t.Errorf("took %s", d)
 	}
 }
+
+// An answer counts before the client has it: one that sends its secret the
+// moment its write is answered, or breaks the answer off, does not keep that
+// write out of its confirmation.
+func TestAnAnswerCountsBeforeTheClientHasIt(t *testing.T) {
+	for _, hdr := range [][]string{nil, {"Connection", "Upgrade", "Upgrade", "h2c"}} {
+		p, m := plainSetup(t)
+		alerts := &syncBuf{}
+		tok, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
+		var g *Guard
+		app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/orders" {
+				http.NotFound(w, r)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			// The client has the answer, and the app's handler has not ended.
+			do(g, "10.0.0.1", "GET", "/account", "", "Authorization", "Bearer "+tok)
+		})
+		g = New(app, Config{Plan: p, Minter: m, Alerts: alerts})
+		do(g, "10.0.0.1", "GET", "/.env", "")
+		do(g, "10.0.0.1", "POST", "/orders", "x", hdr...)
+		es := alerts.events(t)
+		if e := es[len(es)-1]; e.Level != "confirmed" || e.Served != 1 || e.Writes != 1 {
+			t.Errorf("with headers %v the confirming line: %+v", hdr, e)
+		}
+	}
+}

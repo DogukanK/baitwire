@@ -373,7 +373,7 @@ func TestServeReadsTheAllowFile(t *testing.T) {
 	}))
 	defer up.Close()
 	dir := t.TempDir()
-	plan, secret := write(t, "plan.json", testPlan), write(t, "secret", strings.Repeat("k", 40))
+	plan, secret := write(t, "plan.json", testPlan), write(t, "secret", testSecret)
 	file := filepath.Join(dir, "allow.txt")
 	args := func(listen string) []string {
 		return []string{"serve", "--listen", listen, "--upstream", up.URL, "--plan", plan, "--secret-file", secret,

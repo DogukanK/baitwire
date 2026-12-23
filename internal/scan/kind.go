@@ -212,13 +212,12 @@ func (m maker) render(k kind, name, example string) string {
 
 // fake is the placeholder of a secret or a password, in the kind drawn for
 // this plan. The export's lock and the traps' own bodies ask for {{hex NAME}}.
-// A key that signs JWTs stays hex too, the usual openssl rand -hex 16.
 func (m maker) fake(k kind, name string) string {
 	shape := m.secret
 	if k == password {
 		shape = m.password
 	}
-	if m.pinned[name] || strings.Contains(strings.ToUpper(name), "JWT") {
+	if m.pinned[name] {
 		shape = ""
 	}
 	return "{{" + cmp.Or(shape, "hex") + " " + name + "}}"

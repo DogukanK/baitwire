@@ -316,8 +316,8 @@ rest is read.
   `OIDC_TOKEN_ENDPOINT`, `SECRET_HEADER`) gets none. Nor does a `KEY` whose
   default is a number or a plain or dotted word (`CAS_UID_KEY`, `'user'`),
   though a stand-in such as `changeme` is no such default. The form is drawn
-  per plan: hex, letters and digits, or URL-safe base64. One that signs JWTs,
-  or that a trap's lock asks for, is always 32 hex characters.
+  per plan: hex, letters and digits, or URL-safe base64. One
+  that a trap's lock asks for is always 32 hex characters.
 - **No secrets:** a duration, size or count (`ACCESS_TOKEN_EXPIRE_MINUTES`,
   `TOKEN_TTL`) keeps an example such as `3600` or `15m`, or is left out. So
   does a switch (`ENABLE_AUTH=true`); one with no example gets a

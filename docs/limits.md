@@ -50,10 +50,19 @@ run it. If you find one that is not here, please
 - **An attacker with many addresses is many clients.** A fake secret read at
   one and used from another still ties the two together, as
   `foreign_secret`, but does not confirm.
+- **A fake secret outlives the visit it was read on.** Whoever read one at a
+  shared address (a VPN's exit, a carrier's NAT, an office) and comes back to
+  that address can send it, and the address is confirmed, and with `--policy
+  block` blocked, for everyone behind it. That holds in the
+  [period](reference/signals.md#an-expired-secret) it was handed out in and
+  the next, so for less than two, 60 days by default. After that it changes
+  nothing. A shorter `--secret-period`, a week at least, narrows this; an
+  agent that comes back later than that with what it read is then not
+  confirmed.
 - **Levels live in memory.** After a restart every client is normal until it
   reads a trap or sends a fake secret again, unless `serve` runs with
   `--keep-levels`, which reads them back from the alert log. The fake
-  secrets do not change.
+  secrets do not change with a restart.
 
 [Client identity](reference/clients.md#client-identity) has the exact rules.
 
@@ -297,7 +306,8 @@ and an internal folder are in many a real robots.txt. What it gives away:
   that sends `X-Forwarded-For` from its first request is not blocked, since
   it may be a proxy in front with every visitor behind it. Its alerts still
   go out and name it. Name your proxy, and such a client is blocked like any
-  other. `serve` says so at start.
+  other. With no proxy in front, `--trusted-proxies none` says so, and such a
+  client is blocked too. `serve` says so at start.
 - **A decision about what happens when it stops.** baitwire is in the path of
   every request. Either the site stops with it, or the web server in front
   sends requests straight to the app meanwhile, as

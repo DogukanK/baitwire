@@ -53,7 +53,7 @@ func TestServeStopsWithItsLogsWrittenAndItsConfirmationSent(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- run([]string{"serve", "--listen", addr, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan),
-			"--secret-file", write(t, "secret", strings.Repeat("k", 40)), "--alert-log", file, "--access-log", file, "--webhook", hook.URL}, io.Discard)
+			"--secret-file", write(t, "secret", testSecret), "--alert-log", file, "--access-log", file, "--webhook", hook.URL}, io.Discard)
 	}()
 	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	ask := func(path, key string) (string, error) {

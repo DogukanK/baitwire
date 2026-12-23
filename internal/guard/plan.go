@@ -230,7 +230,8 @@ func control(c rune) bool { return c < ' ' && c != '\t' || c == 0x7f }
 
 // LoadSecret reads the deployment secret that every fake secret is derived
 // from. Whoever can read it can forge them, so a file that anyone but its
-// owner and its group can read is refused.
+// owner and its group can read is refused, and so is one a person made up:
+// see weakness.
 func LoadSecret(file string) ([]byte, error) {
 	st, err := os.Stat(file)
 	if err != nil {
@@ -248,6 +249,9 @@ func LoadSecret(file string) ([]byte, error) {
 	}
 	if b = bytes.TrimSpace(b); len(b) < 32 {
 		return nil, fmt.Errorf("%s must hold at least 32 bytes", file)
+	}
+	if err := weakness(b); err != nil {
+		return nil, fmt.Errorf("%s could be guessed from one fake secret: %w. Move it away and run baitwire init: it keeps your plan and writes a random one", file, err)
 	}
 	return b, nil
 }

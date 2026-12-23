@@ -102,7 +102,7 @@ func TestAProxyLeftOutOfTrustedProxiesCutsNobodyOff(t *testing.T) {
 	admin := l.Addr().String()
 	l.Close()
 	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
-	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", strings.Repeat("k", 40)),
+	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
 		"--alert-log", alerts, "--policy", "block", "--admin", admin)
 
 	_, env := from(t, "203.0.113.20", "http://"+addr+"/.env")
@@ -244,7 +244,7 @@ func TestAMappedAddressInAFlagNamesTheIPv4Peer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := canary.New([]byte(strings.Repeat("k", 40)))
+	m, err := canary.New([]byte(testSecret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestServeWithANamedProxySparesNoOther(t *testing.T) {
 	up := httptest.NewServer(http.NotFoundHandler())
 	defer up.Close()
 	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
-	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", strings.Repeat("k", 40)),
+	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
 		"--alert-log", alerts, "--policy", "block", "--block-suspects", "--trusted-proxies", "10.9.9.9")
 	from(t, "203.0.113.20", "http://"+addr+"/.env")
 	raw, _ := os.ReadFile(alerts)
@@ -284,5 +284,34 @@ func TestServeWithANamedProxySparesNoOther(t *testing.T) {
 	}
 	if !strings.Contains(said.String(), "warning: 127.0.0.1 sends X-Forwarded-For") {
 		t.Errorf("no warning in the log:\n%s", said)
+	}
+}
+
+// serve with --trusted-proxies none has no proxy in front: it spares no peer
+// that sends the header, believes nothing it says, and still warns of it.
+func TestServeWithNoProxySparesNone(t *testing.T) {
+	up := httptest.NewServer(http.NotFoundHandler())
+	defer up.Close()
+	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
+	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
+		"--alert-log", alerts, "--policy", "block", "--block-suspects", "--trusted-proxies", "none")
+	from(t, "203.0.113.20", "http://"+addr+"/.env")
+	raw, _ := os.ReadFile(alerts)
+	if !strings.Contains(string(raw), `"level":"suspect"`) || strings.Contains(string(raw), "not_blocked") || strings.Contains(string(raw), "203.0.113.20") {
+		t.Errorf("the alert log:\n%s", raw)
+	}
+	if strings.Contains(said.String(), blockSpares) {
+		t.Error("it says that it spares a proxy, with none in front")
+	}
+	if !strings.Contains(said.String(), "warning: 127.0.0.1 sends X-Forwarded-For") {
+		t.Errorf("no warning in the log:\n%s", said)
+	}
+}
+
+// none stands alone: with an address beside it, the flag is refused.
+func TestTrustedProxiesNoneStandsAlone(t *testing.T) {
+	err := run([]string{"serve", "--upstream", "http://127.0.0.1:1", "--trusted-proxies", "none,10.0.0.1"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "--trusted-proxies") {
+		t.Errorf("got %v", err)
 	}
 }
