@@ -78,13 +78,45 @@ and the export's path always ends in `/export`; see
   domain given scan's `--public-url` (`git.shop.example`, `@shop.example`),
   else under `.internal` or `.local`. A made-up `.com` could be someone's
   server, and an agent would clone from it with the fake token.
-- **Where the export's settings stand** among the app's own.
+- **Where the export's settings stand** among the app's own, and how many
+  lines the settings file has.
+- **The form of the app's own secrets and passwords:** drawn once per plan,
+  as one person makes them with one tool: 32 or 64 hex characters, 32 to 48
+  letters and digits, or 43 of URL-safe base64; a password 20 to 32.
 - **Dates:** the backup was written a week to two months before the scan,
   the export within the last week.
 - **Process facts:** a Spring app's pod name, and everything a Go app's
   pprof pages say about its process.
 - **Your app's own words:** setting names, routes, project name and
   headers come from your app.
+
+## How the settings get their values
+
+`scan` decides what each setting holds from three things: its name, the
+default the source or an example file gives it, and how the code reads it.
+Only a secret, a password, a connection URL and a provider's key hold a
+fake secret. The rest hold what a live app would have:
+
+- **A name says it by its last word.** `STRIPE_WEBHOOK_SECRET` is a secret;
+  `STRIPE_WEBHOOK_TOLERANCE`, `AUTH_GUARD`, `SYNC_HEADER_NAME` and
+  `RESET_PASSWORD_LOCK_TIME` are not.
+- **A default says it where the name does not:** `CAS_UID_KEY` read with
+  `'user'` is an attribute's name. A setting the code compares with `'true'`
+  is a switch, in JavaScript, Ruby, Python and PHP.
+- **What scan cannot give safely is left out:** a class, a table, a
+  directory, a bucket, a private key (a PEM block has no room for a fake
+  secret).
+- **Public settings are left out:** `NEXT_PUBLIC_*`, `VITE_*`,
+  `REACT_APP_*`, `PUBLIC_*` and publishable keys. The app's JavaScript holds
+  the real value, so anyone could compare the two.
+- **The settings agree:** one database engine, user and password in `DB_*`,
+  `DATABASE_URL` and Rails' `config/database.yml`, a user beside each
+  password, and a live mail server.
+- **The file is as long as one a person keeps,** about 40 to 60 lines at
+  most. Names come from the example file first. Names only the code reads are
+  added when they hold a secret or reach a service.
+
+[stacks.md](stacks.md#values-in-the-trap-files) has the details.
 
 ## Adding your own traps
 
@@ -218,20 +250,27 @@ The Go profile's pprof pages also use `heap`, `poll`, `code`, `mainpc`,
 `{{ }}` placeholders pass through to the plan and become a value for each
 client when served:
 
-- `{{hex NAME}}`: 32 lower-case hex characters.
+- `{{hex NAME}}`: 32 lower-case hex characters. Only this one opens a lock.
+- `{{hex64 NAME}}`: 64 of them.
+- `{{alnum20 NAME}}`, `{{alnum24 NAME}}`, `{{alnum32 NAME}}`,
+  `{{alnum40 NAME}}`, `{{alnum48 NAME}}`: that many letters and digits.
+- `{{urlsafe43 NAME}}`: 32 bytes in URL-safe base64, 43 characters.
 - `{{aws NAME}}`: an AWS-style access key id, `AKIA` and 16 characters.
 - `{{aws_secret NAME}}`: an AWS-style secret access key, 40 characters.
 - `{{base64 NAME}}`: a 32-byte key in padded base64, as a Laravel
   `APP_KEY` holds after `base64:`.
 - `{{google_secret NAME}}`, `{{github NAME}}`, `{{npm NAME}}`,
   `{{slack NAME}}`, `{{sendgrid NAME}}`, `{{resend NAME}}`,
-  `{{openai NAME}}`, `{{anthropic NAME}}`: a key in the form that service
+  `{{openai NAME}}`, `{{anthropic NAME}}`, `{{openrouter NAME}}`,
+  `{{groq NAME}}`, `{{huggingface NAME}}`, `{{google_api NAME}}`,
+  `{{gitlab NAME}}`, `{{telegram NAME}}`: a key in the form that service
   gives its own, such as `ghp_` and 36 characters. `scan` picks these by the
   setting's name.
 
-One client gets one value per name, whichever trap shows it, so a secret
+One client gets one value per name and kind, whichever trap shows it, so a secret
 read in one file opens a lock elsewhere. Two clients never get the same
-value.
+value. A setting that a trap of yours shows as `{{hex NAME}}` is `{{hex NAME}}`
+in the `.env` too, whatever form the plan's other secrets have.
 
 ## Trap fields
 

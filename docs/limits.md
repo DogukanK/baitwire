@@ -153,7 +153,11 @@ client that compares closely can still tell:
   with a key pair, as with RS256, a `JWT_SECRET` in a trap signs nothing. Two
   agents in the lab [named this](research/second-model.md#what-gave-the-traps-away)
   as a reason to leave the traps alone. Scan adds none where the source names
-  such an algorithm; take out of the plan what else your app would not have.
+  such an algorithm, or no JWT at all; take out of the plan what else your app would not have.
+- **The app's real setting names:** the `.env` trap shows them to anyone who
+  asks for it, and with them the services the app uses, such as Stripe or
+  SendGrid. The values are made up. If the names alone say too much, take
+  them out of the plan.
 - **A trail that is too neat:** the settings file and the backup hold the
   same token, as a real backup would, and one agent still read that as
   planted. The export's refusal no longer says how to send the token, which
