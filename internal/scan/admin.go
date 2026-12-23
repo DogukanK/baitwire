@@ -9,11 +9,8 @@ import (
 
 var (
 	// reAPIMount is the part of a route the app's API is mounted at: up to
-	// api, rest or rpc with the version after it, as /api/v2 in
-	// /api/v2/user/login. A service's name before it, as /identity in
-	// /identity/api/v2, is matched too, so that such a route counts for no
-	// other mount, and then left out by reRoutePath: the API document goes
-	// to whoever asks, and that name may be one the app keeps to itself.
+	// api, rest or rpc with the version after it, with the service's name
+	// before it where a gateway puts one, as in /identity/api/v2/user/login.
 	reAPIMount = regexp.MustCompile(`^((?:/[a-z][a-z-]{1,31})?/(?:api|rest|rpc)(?:/v\d{1,3})?|/v\d{1,3})(?:/|$)`)
 	// reUnlisted is a part of a path that an app may keep to itself. No trap
 	// names it.
@@ -21,14 +18,19 @@ var (
 )
 
 // placeAdmin puts the locked admin routes beside the app's API, where an
-// attacker who has seen the API guesses them. The paths stay empty where
-// anything of the app may answer them.
+// attacker who has seen the API guesses them, also below a service's name.
+// The paths stay empty where anything of the app may answer them. The API
+// document and the mappings name them only where their mount reads as a
+// public API's, as the export's prefix does: they go to whoever asks, and a
+// service's name, read from the source, may be one the app keeps to itself.
 func (w *proposal) placeAdmin(ctx string, routes []string) {
-	w.mount = w.prefix
-	if m := apiMount(w.p.Mounts); m != "" {
-		w.mount = ctx + m
-	} else if m = apiMount(routes); m != "" {
-		w.mount = ctx + m
+	w.mount, w.d.AdminListed = w.prefix, true
+	m := apiMount(w.p.Mounts)
+	if m == "" {
+		m = apiMount(routes)
+	}
+	if m != "" {
+		w.mount, w.d.AdminListed = ctx+m, reRoutePath.MatchString(m)
 	}
 	free := func(at string) bool { return at != w.d.Endpoint && len(w.clashes(w.mount, at, false)) == 0 }
 	if at := w.mount + "/admin/users"; free(at) {
@@ -44,7 +46,7 @@ func (w *proposal) placeAdmin(ctx string, routes []string) {
 func apiMount(routes []string) string {
 	count := map[string]int{}
 	for _, r := range routes {
-		if m := first(reAPIMount, r); m != "" && reRoutePath.MatchString(m) && !reUnlisted.MatchString(m) && !guard.HasTell(m) {
+		if m := first(reAPIMount, r); m != "" && !reUnlisted.MatchString(m) && !guard.HasTell(m) {
 			count[m]++
 		}
 	}
