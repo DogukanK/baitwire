@@ -241,7 +241,7 @@ func dialTap(t *testing.T, addr string) net.Conn {
 func TestAHeaderGoRefusesDoesNotHideACopy(t *testing.T) {
 	g, addr, alerts, m := tapServer(t)
 	secret, _ := m.Mint(canary.Hex, "203.0.113.9", "", "ADMIN_API_TOKEN")
-	send := func(raw string, each int) int {
+	send := func(raw string, each int) int { // to the tap at addr, each bytes at a time
 		t.Helper()
 		conn := dialTap(t, addr)
 		for len(raw) > 0 {
@@ -275,6 +275,23 @@ func TestAHeaderGoRefusesDoesNotHideACopy(t *testing.T) {
 	if n := g.n.copiesUnread.Load(); n != 0 {
 		t.Errorf("%d copies counted as unreadable", n)
 	}
+	for _, target := range []string{
+		"/a#?key=KEY", "/a#%zz?key=KEY", "/a%zz?key=KEY", "/a%?key=KEY", "/a%u0041?key=KEY", "/a?key=KEY&b=%", "/a?key=KEY#%", "/a%4?key=KEY",
+		"/KEY#%zz", "/a b?key=KEY", "/a\x01\x7f?key=KEY", "/a\xe9\xff?key=KEY", "/a\"<>^`{}|\\?key=KEY",
+	} {
+		g, addr, alerts, _ = tapServer(t) // its own: past twenty alike an alert is counted, not written
+		for i, each := range []int{1 << 20, 1} {
+			if code := send("GET "+strings.ReplaceAll(target, "KEY", secret)+" HTTP/1.1\r\nHost: a\r\n"+from+"\r\n", each); code != http.StatusNoContent {
+				t.Errorf("%q, %d bytes at a time: answered %d", target, each, code)
+			}
+			if len(alerts.events(t)) != i+1 {
+				t.Fatalf("%q, %d bytes at a time: %d alerts, want %d", target, each, len(alerts.events(t)), i+1)
+			}
+		}
+		if n := g.n.copiesUnread.Load(); n != 0 {
+			t.Errorf("%q: %d copies counted as unreadable", target, n)
+		}
+	}
 	if code := send("GET /orders HTTP/1.1\r\nHost: a\r\nno colon\r\n\r\n", 1<<20); code != http.StatusBadRequest {
 		t.Errorf("a line that is no header: answered %d", code)
 	}
@@ -288,6 +305,20 @@ func TestAHeaderGoRefusesDoesNotHideACopy(t *testing.T) {
 	g.WriteMetrics(&b)
 	if !strings.Contains(b.String(), `baitwire_tap_copies_total{result="unreadable"} 1`+"\n") {
 		t.Errorf("a copy that could not be read is not counted:\n%s", b.String())
+	}
+}
+
+func TestOnlyWhatGoRefusesOfARequestLineIsMended(t *testing.T) {
+	for in, want := range map[string]string{
+		"GET /a%2Fb//c/../d?x=%20&y=a+b;c HTTP/1.1\r": "GET /a%2Fb//c/../d?x=%20&y=a+b;c HTTP/1.1\r",
+		"GET /a#?key=1 HTTP/1.1\r":                    "GET /a%23?key=1 HTTP/1.1\r",
+		"G%T /%zz%4%41% HTTP/1.1#\r":                  "G%T /%25zz%254%41%25 HTTP/1.1#\r",
+		"GET /a b\x01 HTTP/1.0":                       "GET /a%20b%01 HTTP/1.0",
+		"GET /":                                       "GET /", "junk%": "junk%",
+	} {
+		if got := string(mended([]byte(in))); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
 	}
 }
 

@@ -1,16 +1,18 @@
 package guard
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"sync/atomic"
 )
 
 // TapListener readies srv to serve copies from l, and returns the listener
-// to serve. An edge passes on headers that Go's server refuses with a 400
-// before any handler runs: a control character in a value, a name that is
-// no token. A client could add one to have its
+// to serve. An edge passes on what Go's server refuses with a 400
+// before any handler runs: a target with a broken escape after a #,
+// a control character in a header's value, a name that is no token. A client could add one to have its
 // copy refused and the app still get the request. So those bytes are
 // replaced before Go reads them. That is done for one request, and so each
 // connection takes only one. What Go refuses all the same is counted.
@@ -51,15 +53,72 @@ type copyConn struct {
 	taken  atomic.Bool // the handler got it, or it is counted
 	sent   atomic.Bool // something was read
 	head   headCleaner
+
+	// Only the server's one reader touches these.
+	begun bool   // the request line was read
+	held  []byte // what was read with it, and is still to be given out
+	err   error  // what ended that reading
 }
 
+// maxLine is how long a request line is waited for: Go's server refuses
+// one of that length.
+const maxLine = http.DefaultMaxHeaderBytes
+
+// Read holds the request line until it is whole, since mending it can make
+// it longer. What comes after it goes through as it comes.
 func (c *copyConn) Read(p []byte) (int, error) {
-	n, err := c.Conn.Read(p)
-	if n > 0 {
-		c.sent.Store(true)
-		c.head.clean(p[:n])
+	if !c.begun {
+		c.begun = true
+		buf := make([]byte, 4<<10)
+		for end := -1; end < 0 && c.err == nil && len(c.held) < maxLine; {
+			var n int
+			n, c.err = c.Conn.Read(buf)
+			end = bytes.IndexByte(buf[:n], '\n')
+			c.held = append(c.held, buf[:n]...)
+		}
+		c.sent.Store(len(c.held) > 0)
+		if end := bytes.IndexByte(c.held, '\n'); end >= 0 {
+			c.held = append(mended(c.held[:end]), c.held[end:]...)
+		}
+		c.head.clean(c.held)
 	}
+	if len(c.held) > 0 {
+		n := copy(p, c.held)
+		c.held = c.held[n:]
+		return n, nil
+	}
+	if err := c.err; err != nil {
+		c.err = nil
+		return 0, err
+	}
+	n, err := c.Conn.Read(p)
+	c.head.clean(p[:n])
 	return n, err
+}
+
+// mended is a request line whose target Go's server can parse: a #, a
+// space, a control character and a percent sign that begins no escape are
+// written as escapes. The method and the protocol stay as they are.
+func mended(line []byte) []byte {
+	from, to := bytes.IndexByte(line, ' ')+1, bytes.LastIndexByte(line, ' ')
+	if from == 0 || to < from {
+		return line
+	}
+	out := append(make([]byte, 0, len(line)+16), line[:from]...)
+	for i := from; i < to; i++ {
+		b := line[i]
+		escape := b == '%' && i+2 < to && isHex(line[i+1]) && isHex(line[i+2])
+		if b == '#' || b <= ' ' || b == 0x7f || b == '%' && !escape {
+			out = fmt.Appendf(out, "%%%02X", b)
+		} else {
+			out = append(out, b)
+		}
+	}
+	return append(out, line[to:]...)
+}
+
+func isHex(b byte) bool {
+	return '0' <= b && b <= '9' || 'a' <= b && b <= 'f' || 'A' <= b && b <= 'F'
 }
 
 func (c *copyConn) Close() error {

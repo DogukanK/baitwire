@@ -949,11 +949,12 @@ the method, path, query, headers and body, put the client's address in
 passed over. Neither controller was tried.
 
 **What the tap may still miss.** Go's server refuses some requests that an
-edge passes on. The tap replaces control characters in header values, and
-characters no header name may have, before Go reads them. Still refused is a
-request whose target has a broken escape after a `#`, as `/a#%zz`, which
-nginx sends to the app, and one with an `Expect` other than `100-continue`,
-which nginx drops. These count in
+edge passes on. Before Go reads a copy, the tap escapes what breaks its target (`#`, a `%`
+that begins no escape, a space, a control character), and replaces control
+characters in header values and characters no header name may have. So a
+path in the access log may be spelled a little differently from the edge's.
+Still refused is an `Expect` other than `100-continue`, which nginx drops.
+What is refused counts in
 `baitwire_tap_copies_total{result="unreadable"}`: look at the edge's log when
 it rises.
 
