@@ -15,7 +15,8 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   Tomcat puts on its error page alone. Traps outside the context path had it
   on a 200 or a redirect, and so did those under it once the client was
   blocked. `check --served` asked every trap for it and reported F2 on the
-  right ones.
+  right ones. An app that sends it with `Vary: Accept-Language`, as Django's
+  `LocaleMiddleware` does, keeps it on its traps.
 
 ### scan
 
