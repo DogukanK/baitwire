@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"hash/maphash"
 	"sync"
 	"time"
 )
@@ -11,16 +12,40 @@ import (
 // client that sends many would have the machine for itself. Time comes in
 // at a steady rate and is saved up for a burst.
 //
+// What is saved up lies in three pools, so that a flood hides little beside
+// itself: half is for any body, a quarter for small ones, which is how a
+// secret is mostly sent, and a quarter for clients above normal, which read
+// a trap. The last two take from the first when their own is used up, and
+// nobody else takes from theirs. And no client gets more than a quarter of
+// the whole, whatever it sends.
+//
 // The time is the clock's, which on a busy machine is more than the CPU's:
 // the search then gives way sooner.
 type budget struct {
 	rate float64 // of a second, for each second; no limit if zero
 
-	mu   sync.Mutex
-	left time.Duration // below zero when searches took longer than was set aside
-	at   time.Time     // when left was right; zero before the first search
-	now  func() time.Time
+	mu    sync.Mutex
+	left  [3]time.Duration // in each pool; below zero when searches took longer than was set aside
+	at    time.Time        // when left was right; zero before the first search
+	now   func() time.Time
+	seed  maphash.Seed
+	spent [2][clientSlots]spending // by client: those at level normal, and those above
 }
+
+// spending is what the clients of one slot have used of their share, and
+// when that was right: it is given back at the rate the share comes in.
+type spending struct {
+	used time.Duration
+	at   time.Time
+}
+
+// The pools, and who a body is searched for: bySmall is a small body of a
+// client at level normal, byAbove any body of one above it.
+const (
+	byAny = iota
+	bySmall
+	byAbove
+)
 
 const (
 	// searchCost is what is set aside for a byte before it is read in one
@@ -29,52 +54,95 @@ const (
 	searchCost = 100 * time.Nanosecond
 	// smallBody is a body as a login or an API call sends one.
 	smallBody = 4 << 10
+	// share is the part of the budget one client may have: one in four.
+	share = 4
+	// clientSlots is how many slots the clients are put in, by a hash that
+	// nobody outside knows. Two in one slot have one share between them,
+	// which is rare: a table by name would grow with a flood of addresses.
+	clientSlots = 4096
 )
 
+func newBudget(rate float64) *budget {
+	return &budget{rate: rate, now: time.Now, seed: maphash.MakeSeed()}
+}
+
 // most is what is saved up: two seconds' worth, and enough for a few of
-// the largest bodies on a small machine.
+// the largest bodies in each pool on a small machine.
 func (b *budget) most() time.Duration {
-	return max(time.Second, time.Duration(2*b.rate*float64(time.Second)))
+	return max(2*time.Second, time.Duration(2*b.rate*float64(time.Second)))
+}
+
+// holds is how much of that a pool takes.
+func (b *budget) holds(pool int) time.Duration {
+	if pool == byAny {
+		return b.most() / 2
+	}
+	return b.most() / 4
 }
 
 // fill adds the time that came in since it was last called, and returns the
-// time now. Hold mu to call it.
+// time now. What a full pool does not take goes to the first. Hold mu to
+// call it.
 func (b *budget) fill() time.Time {
 	now := b.now()
 	if b.at.IsZero() {
-		b.left = b.most()
+		for pool := range b.left {
+			b.left[pool] = b.holds(pool)
+		}
 	} else {
-		b.left = min(b.most(), b.left+time.Duration(b.rate*float64(now.Sub(b.at))))
+		in := time.Duration(b.rate * float64(max(0, now.Sub(b.at))))
+		over := in / 2
+		for _, pool := range []int{bySmall, byAbove} {
+			b.left[pool] += in / 4
+			if more := b.left[pool] - b.holds(pool); more > 0 {
+				b.left[pool] -= more
+				over += more
+			}
+		}
+		b.left[byAny] = min(b.holds(byAny), b.left[byAny]+over)
 	}
 	b.at = now
 	return now
 }
 
-// take sets time aside for reading n bytes, or says that there is none. Call
-// what it returns when they are read. Large bodies of clients at level
-// normal get no more than half of what is saved. all is for the others, who
-// may have the rest too: a flood of large bodies must not hide a client that
-// read a trap, nor a small body, which is how a secret is mostly sent.
-func (b *budget) take(n int, all bool) (done func(), ok bool) {
+// take sets time aside for reading n bytes of a client's body, or says that
+// there is none. Call what it returns when they are read.
+func (b *budget) take(client string, who, n int) (done func(), ok bool) {
 	if b.rate <= 0 {
 		return func() {}, true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	start, most := b.fill(), b.most()
-	aside, floor := time.Duration(n)*searchCost, most/2
-	if all {
-		floor = 0
+	start, aside, most := b.fill(), time.Duration(n)*searchCost, b.most()/share
+	level := 0
+	if who == byAbove { // apart: a flood from clients at level normal must not fill the slot of one that is not
+		level = 1
 	}
-	if b.left-aside < floor {
+	s := &b.spent[level][maphash.String(b.seed, client)%clientSlots]
+	back := func(now time.Time) {
+		s.used, s.at = max(0, s.used-time.Duration(b.rate/share*float64(max(0, now.Sub(s.at))))), now
+	}
+	if back(start); s.used+aside > most {
 		return nil, false
 	}
-	b.left -= aside
+	pool := who
+	if b.left[pool] < aside {
+		pool = byAny
+	}
+	if b.left[pool] < aside {
+		return nil, false
+	}
+	b.left[pool] -= aside
+	s.used += aside
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		// No deeper than what is saved up: a process that was stopped for a
 		// while must not go without a search for as long.
-		b.left = max(-most, b.left+aside-b.fill().Sub(start))
+		now := b.fill()
+		took := now.Sub(start)
+		b.left[pool] = min(b.holds(pool), max(-b.holds(pool), b.left[pool]+aside-took))
+		back(now)
+		s.used = min(2*most, max(0, s.used-aside+took))
 	}, true
 }

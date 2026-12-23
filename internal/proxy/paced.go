@@ -89,7 +89,7 @@ func (p *paced) start() {
 		return
 	}
 	p.started = true
-	if p.in != nil && p.in.reading && !p.over {
+	if p.in != nil && p.in.reading && !p.in.closing && !p.over {
 		p.rc.SetReadDeadline(p.until)
 	}
 }
@@ -174,7 +174,8 @@ func (p *paced) next() time.Time {
 type pacedBody struct {
 	io.ReadCloser
 	p       *paced
-	reading bool // a read waits; under p.mu, as is the next
+	reading bool // a read waits; under p.mu, as are the next
+	closing bool // Close was called, and its deadline holds for what still reads
 	ended   bool // read to its end
 	stalled bool // given up
 }
@@ -183,7 +184,7 @@ func (b *pacedBody) Read(buf []byte) (int, error) {
 	p := b.p
 	p.mu.Lock()
 	b.reading = true
-	if !p.started && !p.over {
+	if !p.started && !p.over && !b.closing {
 		p.rc.SetReadDeadline(p.next())
 	}
 	p.mu.Unlock()
@@ -192,7 +193,7 @@ func (b *pacedBody) Read(buf []byte) (int, error) {
 	defer p.mu.Unlock()
 	b.reading = false
 	b.ended = b.ended || err == io.EOF
-	if !p.started && !p.over {
+	if !p.started && !p.over && !b.closing {
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			b.stalled = true
 			return n, err // the deadline stays, for whoever would read on
@@ -205,19 +206,23 @@ func (b *pacedBody) Read(buf []byte) (int, error) {
 	return n, err
 }
 
-// Close reads what is left of a short body, which is no conversation.
+// Close reads what is left of a short body, which is no conversation, and
+// waits for a read under way, as when the app answered without reading a
+// body that has not all come. So the client has the time body for all of
+// it, and one that sends a byte now and then gets no more.
 func (b *pacedBody) Close() error {
 	p := b.p
 	p.mu.Lock()
-	armed := !b.ended && !b.reading && !p.over
-	if armed {
+	first := !b.closing
+	b.closing = true
+	if first && !b.ended && !p.over {
 		p.rc.SetReadDeadline(p.next())
 	}
 	p.mu.Unlock()
 	err := b.ReadCloser.Close()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if armed && !p.over {
+	if first && err == nil && !p.over { // else the deadline stays: nothing more is read here
 		p.rc.SetReadDeadline(p.until)
 	}
 	return err

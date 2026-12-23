@@ -541,12 +541,17 @@ func (g *Guard) findBody(client, encoding string, body []byte) (hits []canary.Hi
 // The inflated body is another reading of the same bytes, so its masks are
 // counted once with theirs.
 func (g *Guard) searchBody(client, encoding string, body []byte) (hits []canary.Hit, guesses int, cut bool) {
-	all := len(body) <= smallBody || g.state.level(client) > Normal
+	who := byAny
+	if g.state.level(client) > Normal {
+		who = byAbove
+	} else if len(body) <= smallBody {
+		who = bySmall
+	}
 	read := func(data []byte) {
 		if cut || len(data) == 0 {
 			return
 		}
-		done, ok := g.search.take(len(data), all)
+		done, ok := g.search.take(client, who, len(data))
 		if !ok {
 			cut = true
 			return
@@ -749,6 +754,7 @@ type bodySearch struct {
 	guesses  int             // masks that told nothing in the window held, charged already
 	raised   map[string]bool // ids raised for this request so far
 	cut      bool            // some of the body was not searched, or not in every way: see budget
+	told     bool            // an alert has said so
 }
 
 // watch puts a search of r's body in its way. seen is what the request's
@@ -794,15 +800,24 @@ func (s *bodySearch) run() {
 		s.raised[raisedAs(h)] = true
 	}
 	s.g.reuse(s.client, s.r, more, s.cut)
+	s.told = s.told || s.cut && len(more) > 0
 }
 
-// end searches what came since the last run.
+// end searches what came since the last run. Where a client above normal
+// sent a body that was not searched whole, and no alert has said so, one
+// does: the operator watches that client, and the body went to the app. Its
+// level stays as it is, since the budget may be used up by others.
 func (s *bodySearch) end() {
 	s.run()
 	s.mu.Lock()
 	if s.cut {
 		s.g.n.unsearched.Add(1)
 	}
+	tell := s.cut && !s.told
+	s.told = s.told || tell
 	s.mu.Unlock()
+	if tell && s.g.state.level(s.client) > Normal {
+		s.g.emit(s.r, Event{Client: s.client, Signal: "body_unsearched", Method: s.r.Method, Path: s.g.unshortened(s.client, s.g.masked(s.r.URL.Path)), BodyUnsearched: true}, Normal)
+	}
 	s.c.release()
 }

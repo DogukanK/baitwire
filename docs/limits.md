@@ -40,13 +40,14 @@ run it. If you find one that is not here, please
   its trap reads are logged, but its level stays, and what needs a suspect,
   `--detect-masked` and the check of Rails cookies, does not look at it. A
   fake secret of its own, sent back whole, still confirms it.
-- **A fake secret in a large body, during a flood.** The search of bodies has
-  a [budget of CPU time](reference/commands.md#what-searching-costs). Whoever
-  sends many large bodies made to be slow to search uses it up, and large
-  bodies are then passed on unsearched. Part of it is kept for clients that
-  read a trap and for small bodies, but a flood from such a client can use
-  that up too. A metric counts what was left out. The URL and headers are
-  always searched.
+- **A fake secret in a body, during a flood.** The search of bodies has a
+  [budget of CPU time](reference/commands.md#what-searching-costs). One
+  client gets a quarter of it at most, and a part is kept for clients that
+  read a trap. But an attacker with several addresses can use it up from
+  all of them, the kept part too if each has read a trap first, and bodies
+  are then passed on unsearched. A metric counts them, and the alert log
+  names each client above normal whose body was left out. The URL and
+  headers are always searched.
 - **What happens after a login or on the server.** baitwire sees requests,
   not whether an attack worked.
 

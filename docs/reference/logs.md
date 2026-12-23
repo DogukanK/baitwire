@@ -18,7 +18,7 @@ One JSON object per line:
 | `ts` | UTC time |
 | `client` | The client: an IPv4 address, or an IPv6 /64 such as `2001:db8:1:2::/64`, see [Client identity](clients.md#client-identity) |
 | `client_key_type` | Always `ip`: many users can share one |
-| `signal` | `trap_hit`, `secret_reuse`, `masked_secret` (with `--detect-masked`), `foreign_secret`, `stale_secret`, `trap_unlocked`, or `released` (through the admin listener) |
+| `signal` | `trap_hit`, `secret_reuse`, `masked_secret` (with `--detect-masked`), `foreign_secret`, `stale_secret`, `trap_unlocked`, `body_unsearched` (a client above normal sent a body that was not searched whole), or `released` (through the admin listener) |
 | `evidence` | What the alert rests on, in words that say how much it weighs: `trap_read` (a hint: scanners read traps too), `trail_followed` (strong: a request for the locked trap, whose path only another trap names), `secret_reused` (proof: a value made for this client alone came back), `masked_secret` (the same, known by its ends), `foreign_secret` (a hint: a value made for another client), `stale_secret` (a hint: a value made for this client too long ago) or `lock_opened` (proof: the locked trap opened with the client's own token). `trap_hit` is `trap_read` or `trail_followed`; each other signal has one kind. Absent for `released`, and on lines written before this field: read those by their `signal` |
 | `from`, `level` | The client's level before and after this event |
 | `decoy` | The trap's id, for `trap_hit` and `trap_unlocked` |

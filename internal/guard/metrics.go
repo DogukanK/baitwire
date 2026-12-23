@@ -43,7 +43,7 @@ type counts struct {
 
 // alertSignals are the alert signals, in the order their counts are told; a
 // signal that is none of them is counted as "other".
-var alertSignals = [...]string{"trap_hit", "secret_reuse", "masked_secret", "foreign_secret", "stale_secret", "trap_unlocked", "released"}
+var alertSignals = [...]string{"trap_hit", "secret_reuse", "masked_secret", "foreign_secret", "stale_secret", "trap_unlocked", "body_unsearched", "released"}
 
 func (c *counts) alert(signal string) {
 	for i, s := range alertSignals {

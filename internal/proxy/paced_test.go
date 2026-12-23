@@ -2,12 +2,14 @@ package proxy
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +87,58 @@ func TestAStalledUploadIsGivenUp(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the app still waits for the body")
+	}
+}
+
+// An app that answers at once, without reading a body that has only come in
+// part, ends the exchange: a read of the body that still waits is woken, or
+// the client would hold the connection for as long as it liked. One that
+// sends a byte now and then holds it no longer.
+func TestAnAppThatLeavesTheBodyIsNotHeldUp(t *testing.T) {
+	const limit = 500 * time.Millisecond
+	for name, drip := range map[string]bool{"a silent client": false, "a dripping one": true} {
+		t.Run(name, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.NewResponseController(w).EnableFullDuplex() // else Go's server reads the body before it answers
+				w.Header().Set("Content-Length", "9")
+				io.WriteString(w, "no thanks")
+			}))
+			defer up.Close()
+			u, _ := url.Parse(up.URL)
+			returned := make(chan time.Duration, 1)
+			forward := Logged(Forward(u), io.Discard, false)
+			front := httptest.NewServer(Paced(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				start := time.Now()
+				defer func() { returned <- time.Since(start) }()
+				forward.ServeHTTP(w, r)
+			}), limit, limit))
+			c, in := dial(t, front.Listener.Addr().String(), "POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\nabc")
+			defer front.Close()
+			defer c.Close() // first: else a connection that is held keeps the server's Close
+			res, err := http.ReadResponse(in, nil)
+			if err != nil || res.StatusCode != http.StatusOK {
+				t.Fatalf("got %+v, %v", res, err)
+			}
+			for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(limit / 5) {
+				if drip {
+					fmt.Fprint(c, "x")
+				}
+				select {
+				case took := <-returned:
+					if took > 5*limit { // twice, on a machine that has other work
+						t.Errorf("the handler took %s", took)
+					}
+					// And the server lets go of the connection.
+					c.SetReadDeadline(time.Now().Add(10 * time.Second))
+					if _, err := io.Copy(io.Discard, in); errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Error("the connection stays open")
+					}
+					return
+				default:
+				}
+			}
+			t.Fatal("the handler never returned")
+		})
 	}
 }
 

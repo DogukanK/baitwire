@@ -55,7 +55,7 @@ type Event struct {
 	TS            time.Time `json:"ts"`
 	Client        string    `json:"client"`
 	ClientKeyType string    `json:"client_key_type"`    // "ip": many users can share one
-	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, released
+	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, body_unsearched, released
 	From          string    `json:"from"`               // the client's level before this event
 	Level         string    `json:"level"`              // and after it
 	Evidence      string    `json:"evidence,omitempty"` // what the alert rests on: see the Evidence constants
@@ -193,8 +193,8 @@ type Guard struct {
 	ending    context.Context // done once the server shuts down, which ends the holds
 	end       context.CancelFunc
 
-	room   room   // for the copies of bodies that are searched
-	search budget // and for the time that takes
+	room   room    // for the copies of bodies that are searched
+	search *budget // and for the time that takes
 
 	parity    atomic.Pointer[Parity] // Config's, or the one Learned was given: a request takes it once
 	unlearned atomic.Pointer[string] // why there is none yet, for Health; nil where nobody said
@@ -234,7 +234,7 @@ func New(next http.Handler, c Config) *Guard {
 	g.ending, g.end = context.WithCancel(context.Background())
 	g.n.started = c.Now()
 	g.room.give(maxHeld)
-	g.search.rate, g.search.now = c.SearchBudget, time.Now
+	g.search = newBudget(c.SearchBudget)
 	if c.Parity != nil {
 		g.parity.Store(c.Parity)
 	}

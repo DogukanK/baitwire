@@ -12,6 +12,7 @@ What moves a client from `normal` to `suspect` to `confirmed`, and what blocking
 | `foreign_secret` | A fake secret handed to another client came back from this one | `suspect`, unless a page sent the browser (see below) |
 | `stale_secret` | A fake secret handed to this client came back from it after it had [expired](#an-expired-secret) | none: the level stays as it is |
 | `trap_unlocked` | The locked endpoint was opened with the client's own token | `confirmed` |
+| `body_unsearched` | A client above normal sent a body that was not searched whole, since the [search budget](commands.md#what-searching-costs) was used up | none: the level stays as it is |
 
 Levels only rise. They fall back to `normal` after `--ttl` without a new signal, or at once through the [admin listener](admin.md).
 
