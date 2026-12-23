@@ -569,14 +569,14 @@ func TestWhereNoRangeWasLearned(t *testing.T) {
 	}
 	// An app that stalls on the questions: none of it is kept.
 	was := rangeWait
-	rangeWait = 300 * time.Millisecond
+	rangeWait = 2 * time.Second // room for the first, plain request on a loaded machine; the stall below outlasts it
 	t.Cleanup(func() { rangeWait = was })
 	var n atomic.Int64
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Range") != "" && n.Add(1) > 3 {
 			select {
 			case <-r.Context().Done():
-			case <-time.After(2 * time.Second):
+			case <-time.After(30 * time.Second):
 			}
 			return
 		}
@@ -588,6 +588,7 @@ func TestWhereNoRangeWasLearned(t *testing.T) {
 	if p.ranges != nil || p.costlyParts || p.joinsParts || !p.RangesCut() {
 		t.Errorf("after an app that stalled: %+v, cut %v", p.ranges, p.RangesCut())
 	}
+	rangeWait = was // the rest counts requests, not time: a loaded machine must not cut them short
 	// One question that gets no answer, and none of the answers is kept.
 	for lost := 1; lost <= 16; lost++ {
 		var n atomic.Int64
