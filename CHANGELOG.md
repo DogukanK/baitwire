@@ -17,6 +17,11 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   blocked. `check --served` asked every trap for it and reported F2 on the
   right ones. An app that sends it with `Vary: Accept-Language`, as Django's
   `LocaleMiddleware` does, keeps it on its traps.
+- `--tap ADDR`, with `--sensor`, takes copies of the requests the edge sends
+  straight to the app: a fake secret used there now confirms its client, and
+  the requests are in the access log and `report`. `baitwire edge --tap`
+  writes the mirroring for nginx and the filter for an HTTPRoute
+  ([how](docs/deploy.md#a-tap-copies-of-the-other-requests)).
 
 ### scan
 

@@ -38,7 +38,7 @@ const usage = `usage:
                   [--secret-period DURATION] [--previous-secret FILE]
                   [--webhook URL|@FILE [--webhook-format FORMAT] [--webhook-level LEVEL] [--webhook-digest DURATION]]
                   [--policy observe|block [--block-from confirmed|trail|suspect | --block-suspects]]
-                  [--detect-masked] [--sensor] [--search-budget PERCENT]
+                  [--detect-masked] [--sensor [--tap ADDR]] [--search-budget PERCENT]
                   [--allow CIDRS] [--allow-file FILE] [--observe-only FILE] [--ipv6-prefix BITS] [--instance NAME]
                   [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
   baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict | --allow-unjudged]
@@ -56,9 +56,9 @@ const usage = `usage:
   baitwire webhook [--admin 127.0.0.1:PORT|unix:PATH] [--test] [--resend] [--timeout DURATION]
   baitwire allow [--add ADDRESS --note TEXT] [--file FILE] [--admin 127.0.0.1:PORT|unix:PATH]
   baitwire clients [--release CLIENT] [--all] [--admin 127.0.0.1:PORT|unix:PATH]
-  baitwire edge --for nginx|caddy|worker|paths [--plan FILE] [--to ADDRESS] [--app ADDRESS]
+  baitwire edge --for nginx|caddy|worker|paths [--plan FILE] [--to ADDRESS] [--app ADDRESS] [--tap ADDRESS]
                 --for ingress|httproute|helm [--plan FILE] [--to SERVICE:PORT] [--host NAME]
-                [--class NAME] [--tls SECRET] [--gateway [NAMESPACE/]NAME]
+                [--class NAME] [--tls SECRET] [--gateway [NAMESPACE/]NAME] [--tap SERVICE:PORT]
   baitwire version`
 
 // errFindings means a check ran and found something; the findings are already printed.
@@ -274,7 +274,8 @@ func serve(args []string) error {
 	observeOnly := fs.String("observe-only", "", "a file of ranges, a line each with a note, whose clients are alerted on and never blocked: shared addresses you know, as an office's. Read at start and when serve is sent SIGHUP (with --plan)")
 	instance := fs.String("instance", "", "the name of this serve, which each of its alerts carries; this machine's host name by default (with --plan)")
 	ipv6Prefix := fs.Int("ipv6-prefix", 64, "how many leading bits of an IPv6 address name its client, 48 to 128; 128 makes each address a client (with --plan)")
-	sensor := fs.Bool("sensor", false, "sensor mode: the edge in front sends only the trap paths here, as baitwire edge has it do, and the rest straight to the app. A fake secret sent to the app is then not seen and nothing can be blocked, so --policy block is refused (with --plan)")
+	sensor := fs.Bool("sensor", false, "sensor mode: the edge in front sends only the trap paths here, as baitwire edge has it do, and the rest straight to the app. A fake secret sent to the app is then not seen without --tap, and nothing can be blocked, so --policy block is refused (with --plan)")
+	tapAddr := fs.String("tap", "", "address for copies of the requests the edge sends straight to the app, as 127.0.0.1:8091: nginx's mirror makes them, as baitwire edge --for nginx --tap has it do. Each is searched for fake secrets, logged and answered 204, and never passed on. Only --trusted-proxies may send them (with --sensor)")
 	searchBudget := fs.Int("search-budget", 25, "how much of the machine's CPU time the search of request bodies for fake secrets may take, 1 to 100 percent: past it a body goes to the app unsearched, and is counted; 100 is no limit (with --plan)")
 	adminAddr := fs.String("admin", "", "where the admin listener is: a loopback address, as 127.0.0.1:9091, or unix:PATH for a socket file that only serve's user and group can open. It has the clients above normal and their release, the proxy's health and counts, the webhook's deliveries (with --plan)")
 	publicURL := fs.String("public-url", "", "URL clients reach the app at, such as https://shop.example, if its host is not the upstream's: the app is learned at start-up with that Host and scheme (with --plan)")
@@ -330,6 +331,9 @@ func serve(args []string) error {
 	if *blockSuspects && *policy != "block" {
 		return errors.New("--block-suspects needs --policy block")
 	}
+	if *tapAddr != "" && !*sensor {
+		return errors.New("--tap takes copies of the requests that an edge sends straight to the app, and only with --sensor does it send any there: without it they all come through serve, which searches them itself. Leave --tap out, or add --sensor")
+	}
 	if *sensor && len(trusted) == 0 {
 		return errors.New("--sensor means an edge in front sends the trap paths here, so every request comes from the edge's address and all clients would be one: name that address with --trusted-proxies, 127.0.0.1 for an edge on this machine")
 	}
@@ -352,7 +356,7 @@ func serve(args []string) error {
 		var orphans []string
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-from", "block-suspects", "detect-masked", "allow", "allow-file", "observe-only", "instance", "ipv6-prefix", "admin", "public-url", "sensor", "search-budget":
+			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-from", "block-suspects", "detect-masked", "allow", "allow-file", "observe-only", "instance", "ipv6-prefix", "admin", "public-url", "sensor", "tap", "search-budget":
 				orphans = append(orphans, "--"+f.Name)
 			}
 		})
@@ -505,6 +509,9 @@ func serve(args []string) error {
 			if routed = samplePaths(plan); len(routed) == 0 {
 				return fmt.Errorf("%s has no trap: an edge would send a sensor nothing", *planFile)
 			}
+			if *tapAddr != "" {
+				serving = fmt.Sprintf("%d traps, sensor mode: the trap paths are expected here, and copies of the other requests at the tap", len(plan.Decoys))
+			}
 		}
 		if *blockSuspects {
 			serving += ", suspects too"
@@ -575,6 +582,23 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	var tapSrv *http.Server
+	if *tapAddr != "" {
+		tap, err := listen("tcp", *tapAddr)
+		if err != nil {
+			l.Close()
+			return fmt.Errorf("--tap: %w", err)
+		}
+		copies := g.Tap(func(h http.Handler) http.Handler { return proxy.Logged(proxy.Sensor(h), access, *logQueryValues) })
+		tapSrv = &http.Server{
+			Handler:           proxy.Paced(proxy.RealIP(copies, trusted), *bodyTimeout, *sendTimeout),
+			ReadHeaderTimeout: *headerTimeout,
+			IdleTimeout:       *idleTimeout,
+		}
+		defer tapSrv.Close()
+		go tapSrv.Serve(tap)
+		log.Printf("tap: taking copies of the requests for the app on %s, from %s alone", tap.Addr(), *trustedProxies)
+	}
 	if *sensor {
 		h = proxy.Sensor(h)
 	}
@@ -640,7 +664,7 @@ func serve(args []string) error {
 		<-ctx.Done()
 		stop()
 		log.Printf("stopping: requests in flight have %s to end", grace)
-		done <- drain(grace, srv, adminSrv)
+		done <- drain(grace, srv, tapSrv, adminSrv)
 	}()
 	log.Printf("listening on %s for the app at %s: %s", l.Addr(), u, serving)
 	if !given(fs, "listen") {

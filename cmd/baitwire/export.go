@@ -71,6 +71,8 @@ type exportedStretch struct {
 	Refused    map[string]int `json:"refused,omitempty"` // by status
 	Writes     int            `json:"writes_accepted"`
 	Redirected int            `json:"writes_redirected"`
+	Copies     int            `json:"copies,omitempty"` // requests seen as copies alone, by a sensor's tap
+	Sent       int            `json:"writes_seen_as_copies,omitempty"`
 	Uncounted  int            `json:"answered_not_listed,omitempty"` // of kinds past those kept apart
 }
 
@@ -79,6 +81,7 @@ type exportedRow struct {
 	Path   string `json:"path"`
 	Status int    `json:"status"`
 	Count  int    `json:"count"`
+	Copy   bool   `json:"copy,omitempty"` // seen as a copy: the status is 0, not known
 }
 
 // maxExported is how many alerts an export lists.
@@ -301,7 +304,9 @@ func (r *report) exported(in *incident, show, logged bool, now time.Time) export
 	if r.skipped > 0 {
 		x.LeftOut = append(x.LeftOut, fmt.Sprintf("%s of the logs that %s not as serve writes them", count(r.skipped, "line"), plural(r.skipped, "is", "are")))
 	}
-	if in.sensor { // also with no access log: its alerts say so
+	if in.sensor && r.tap {
+		x.LeftOut = append(x.LeftOut, "what the app answered the requests that serve saw as copies: it ran as a sensor with --tap, and the log of the edge in front has the answers, and any request the edge made no copy of")
+	} else if in.sensor { // also with no access log: its alerts say so
 		x.LeftOut = append(x.LeftOut, "what else the client asked of the app: serve ran as a sensor, and only the trap paths came through it. The log of the edge in front has the rest")
 	}
 	if !logged {
@@ -314,9 +319,9 @@ func (r *report) exported(in *incident, show, logged bool, now time.Time) export
 		if p.n == 0 {
 			continue
 		}
-		s := exportedStretch{Name: name, Requests: p.n, First: p.first, Last: p.last, Answered: []exportedRow{}, Writes: p.writes, Redirected: p.redirected, Uncounted: p.other[0] + p.other[1]}
+		s := exportedStretch{Name: name, Requests: p.n, First: p.first, Last: p.last, Answered: []exportedRow{}, Writes: p.writes, Redirected: p.redirected, Copies: p.copies, Sent: p.sent, Uncounted: p.other[0] + p.other[1]}
 		for _, k := range merged(p.rows) {
-			s.Answered = append(s.Answered, exportedRow{k.method, k.path, k.status, k.n})
+			s.Answered = append(s.Answered, exportedRow{k.method, k.path, max(k.status, 0), k.n, k.status == notSeen})
 		}
 		for status, n := range p.refused {
 			if s.Refused == nil {
@@ -370,13 +375,17 @@ func (r *report) markdown(w io.Writer, in *incident, show, logged bool, now time
 		for _, s := range x.Requests.Stretches {
 			writes += s.Writes
 		}
-		fmt.Fprintf(&b, "- **Requests:** %d, %d of them for traps; the app accepted %s\n", x.Requests.Total, x.Requests.ForTraps, count(writes, "write request"))
+		fmt.Fprintf(&b, "- **Requests:** %d, %d of them for traps; the app accepted %s", x.Requests.Total, x.Requests.ForTraps, count(writes, "write request"))
+		if in.copies > 0 {
+			fmt.Fprintf(&b, ", and what it answered %s seen as %s is not known", count(in.copies, "request"), plural(in.copies, "a copy", "copies"))
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString("\n## Timeline\n\n")
 	// The report's own words, written from the copy that holds no more
 	// than the export may: one telling of an incident, not two.
 	var text strings.Builder
-	told := &report{t: newTerm(strings.NewReader(""), &text), bits: r.bits, ended: true, first: r.first, locked: r.locked, traps: r.traps}
+	told := &report{t: newTerm(strings.NewReader(""), &text), bits: r.bits, ended: true, first: r.first, locked: r.locked, traps: r.traps, tap: r.tap}
 	switch {
 	case len(in.events) > 0:
 		told.first = in.events[0].TS

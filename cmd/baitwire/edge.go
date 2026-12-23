@@ -35,6 +35,7 @@ func edgeCmd(args []string, stdout io.Writer) error {
 	class := fs.String("class", "", "for ingress: its ingressClassName, as the app's own Ingress has it")
 	tls := fs.String("tls", "", "for ingress: the Secret with the site's certificate, as the app's own Ingress names it under tls")
 	gateway := fs.String("gateway", "", "for httproute: the Gateway the site is on, as NAME or NAMESPACE/NAME")
+	tap := fs.String("tap", "", "where serve's --tap listens: every request but those for the trap paths is then also copied there, to be searched for fake secrets. For nginx an address and port, as 127.0.0.1:8091; for httproute baitwire's Service and the port it has for the tap, as baitwire:8091, and the piece says what to add to the app's own route")
 	app := fs.String("app", "", "where the app listens, as host:port (for nginx and caddy): with it a trap path's request goes to the app while serve cannot be reached, so robots.txt stays up and a trap is the app's not-found answer; without it those paths answer 502 meanwhile")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -61,6 +62,11 @@ func edgeCmd(args []string, stdout io.Writer) error {
 			if f.value != "" {
 				return fmt.Errorf("%s is for %s", f.name, f.what)
 			}
+		}
+	}
+	if *tap != "" {
+		if why := noTap[*kind]; why != "" {
+			return errors.New("--tap is for nginx and httproute: " + why)
 		}
 	}
 	switch *kind {
@@ -152,7 +158,21 @@ func edgeCmd(args []string, stdout io.Writer) error {
 		if err := needsHost("route"); err != nil {
 			return err
 		}
-		httpRouteEdge(stdout, made+" --gateway "+*gateway, service, n, *host, namespace, name, paths)
+		made += " --gateway " + *gateway
+		var copies *kubeService
+		if *tap != "" {
+			name, port, ok := strings.Cut(*tap, ":")
+			n, err := strconv.Atoi(port)
+			if !ok || !dnsLabel(name) || err != nil || n < 1 || n > 65535 {
+				return fmt.Errorf("--tap is baitwire's Service and the port it has for serve's --tap, as baitwire:8091, got %q", *tap)
+			}
+			if *tap == *to {
+				return fmt.Errorf("--tap and --to are both %s: one is for the copies, the other for the trap paths", *to)
+			}
+			made += " --tap " + *tap
+			copies = &kubeService{name, n}
+		}
+		httpRouteEdge(stdout, made, copies, service, n, *host, namespace, name, paths)
 		return nil
 	case "nginx", "caddy":
 		if *to == "" {
@@ -177,9 +197,23 @@ func edgeCmd(args []string, stdout io.Writer) error {
 				return fmt.Errorf("the trap path %q has a character that a %s configuration does not take as a plain part of a path (%q): take the trap out of the plan, or write its route by hand", p, *kind, p[i])
 			}
 		}
+		if *tap != "" {
+			// nginx looks up a name in the address of a copy, which has the
+			// request's own path after it, only with a resolver, and without
+			// one says so in its error log alone.
+			if ap, err := netip.ParseAddrPort(*tap); err != nil || ap.Port() == 0 || ap.Addr().Zone() != "" {
+				return fmt.Errorf("--tap is the address where serve's --tap listens, as 127.0.0.1:8091, and no name, which nginx would look up only with a resolver of its own: got %q", *tap)
+			}
+			if *tap == *to || *tap == *app {
+				return fmt.Errorf("--tap is %s, and so is --to or --app: the copies go to a port of their own, the one serve's --tap has", *tap)
+			}
+		}
 		made := madeBy(*planFile, *kind, *to, *app)
+		if *tap != "" {
+			made += " --tap " + *tap
+		}
 		if *kind == "nginx" {
-			nginxEdge(stdout, made, *to, *app, paths)
+			nginxEdge(stdout, made, *to, *app, *tap, paths)
 		} else {
 			caddyEdge(stdout, made, *to, *app, paths)
 		}
@@ -198,6 +232,15 @@ func edgeCmd(args []string, stdout io.Writer) error {
 		return errors.New("--for says what routes the requests: nginx, caddy, worker, ingress, httproute, helm, or paths")
 	}
 	return fmt.Errorf("--for is nginx, caddy, worker, ingress, httproute, helm or paths, got %q", *kind)
+}
+
+// noTap is why --tap is not taken for an edge.
+var noTap = map[string]string{
+	"caddy":   "Caddy has no directive that sends a copy of a request to a second place, only plugins do. Put nginx in front for that, or all requests through serve",
+	"worker":  "a Worker would send each request of the site a second time, through Cloudflare, and that was not tried",
+	"ingress": "an Ingress has no field for a copy of a request. Where your controller has a way of its own, set it up on the app's own Ingress, to send to the port serve's --tap has: the deploy guide says what the copy must carry",
+	"helm":    "the chart gives serve no port for copies yet",
+	"paths":   "--for paths only lists the paths. Copy every other request, and none for these",
 }
 
 // special finds in a word the first character that would not stand in an
@@ -242,7 +285,7 @@ func cmdWord(s string) string {
 // each trap's, without the query some are for, and robots.txt where the
 // plan adds to it. One with a value of the client's in its path is as the
 // plan has it, /api/tenants/{tenant}/export, and one that answers a folder
-// ends in /*: see shapeOf and folderOf.
+// ends in /*: see guard.Shape and folderOf.
 func trapPaths(plan *guard.Plan) []string {
 	return pathsOf(plan, func(d guard.Decoy) string { return d.Path })
 }
@@ -250,31 +293,6 @@ func trapPaths(plan *guard.Plan) []string {
 // samplePaths are trapPaths as a client asks for them.
 func samplePaths(plan *guard.Plan) []string {
 	return pathsOf(plan, func(d guard.Decoy) string { return d.Sample() })
-}
-
-// oneFolder is the pattern for the value in a trap's path: one folder's
-// name, of characters that are never sent encoded, and not starting with a
-// dot. An edge must send no more than the trap to serve, which passes the
-// rest on to the app past the edge's own rules: not another path below the
-// same folder, and not /x/../../admin, or that with its dots or slashes
-// encoded, which the app may read as a page those rules guard.
-const oneFolder = "[A-Za-z0-9_~-][A-Za-z0-9_.~-]*"
-
-// shapeOf is the pattern of a path of trapPaths with a value in it, or of a
-// folder's, in the syntax that nginx, Go and JavaScript share, without its
-// anchors. A folder's takes any number of such names below it, and leaves
-// the rest, as a name that is sent encoded, where it went before. ok is
-// false for any other path.
-func shapeOf(p string) (pattern string, ok bool) {
-	if folder, ok := strings.CutSuffix(p, "/*"); ok {
-		return regexp.QuoteMeta(folder) + "(?:/" + oneFolder + ")*/?", true
-	}
-	before, rest, ok := strings.Cut(p, "{")
-	if !ok {
-		return "", false
-	}
-	_, after, _ := strings.Cut(rest, "}")
-	return regexp.QuoteMeta(before) + oneFolder + regexp.QuoteMeta(after), true
 }
 
 // folderOf is the folder that such a value stands in, or that such a trap
@@ -334,7 +352,7 @@ func edgeHead(w io.Writer, mark, made string, lines ...string) {
 	}
 }
 
-func nginxEdge(w io.Writer, made, to, app string, paths []string) {
+func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
 	lines := []string{
 		"",
 		"Include it in the server block. serve runs with",
@@ -346,7 +364,7 @@ func nginxEdge(w io.Writer, made, to, app string, paths []string) {
 		"robots.txt, is a duplicate to nginx, which then will not load: take",
 		"yours out.",
 	}
-	if slices.ContainsFunc(paths, func(p string) bool { _, ok := shapeOf(p); return ok }) {
+	if slices.ContainsFunc(paths, func(p string) bool { _, ok := guard.Shape(p); return ok }) {
 		lines = append(lines, "",
 			"Include it before every location of the server's that has a pattern",
 			"(~ or ~*): one of these has one too, and of several that match nginx",
@@ -360,7 +378,44 @@ func nginxEdge(w io.Writer, made, to, app string, paths []string) {
 	} else {
 		lines = append(lines, "", "While serve cannot be reached these paths go to the app at "+app+":", "its own robots.txt, and its not-found answer where a trap was.")
 	}
+	if tap != "" {
+		lines = append(lines, "",
+			"Every other request is copied to serve's --tap at "+tap+", body and",
+			"all, passwords and cookies among it: keep that way private. nginx reads",
+			"a request's body whole before it goes on to the app, and a client's next",
+			"request on a connection waits until the copy of the one before it is",
+			"answered. A location of the site's with a mirror of its own does not",
+			"take this one: write the line \"mirror "+tapLocation+";\" there too. No",
+			"copy is made of a request that nginx answers itself with return, or",
+			"refuses by its own rules.")
+	}
 	edgeHead(w, "#", made, lines...)
+	if tap != "" {
+		// The location has no slash at its start, so no client can ask for
+		// it: internal alone would answer nginx's 404 where the app has its
+		// own. nginx makes a copy each time it takes a request to another
+		// location, as / to /index.html or to an error page; the variable is
+		// the request's, and lets the first through.
+		fmt.Fprintf(w, "mirror %s;\n", tapLocation)
+		fmt.Fprintln(w, "mirror_request_body on;")
+		fmt.Fprintf(w, "location = %s {\n", tapLocation)
+		fmt.Fprintln(w, "    internal;")
+		fmt.Fprintln(w, "    # One copy of a request, also where nginx takes it to a second location.")
+		fmt.Fprintln(w, "    uninitialized_variable_warn off;")
+		fmt.Fprintln(w, "    if ($baitwire_copied) { return 204; }")
+		fmt.Fprintln(w, "    set $baitwire_copied 1;")
+		fmt.Fprintf(w, "    proxy_pass http://%s$request_uri;\n", tap)
+		fmt.Fprintln(w, "    proxy_http_version 1.1;")
+		fmt.Fprintln(w, "    proxy_set_header Host $host;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-For $remote_addr;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Host $host;")
+		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Proto $scheme;")
+		fmt.Fprintln(w, "    # A tap that is away or slow holds a client up no longer than this.")
+		fmt.Fprintln(w, "    proxy_connect_timeout 250ms;")
+		fmt.Fprintln(w, "    proxy_send_timeout 1s;")
+		fmt.Fprintln(w, "    proxy_read_timeout 1s;")
+		fmt.Fprintln(w, "}")
+	}
 	// nginx answers the path without the slash at the end of an exact
 	// location that is proxied with a redirect of its own, where the app
 	// would say it has no such thing: that path goes to serve too, which
@@ -374,10 +429,13 @@ func nginxEdge(w io.Writer, made, to, app string, paths []string) {
 	slices.Sort(routed)
 	for _, p := range routed {
 		match := "= " + p
-		if shape, ok := shapeOf(p); ok { // of the path decoded, and with its dots resolved
+		if shape, ok := guard.Shape(p); ok { // of the path decoded, and with its dots resolved
 			match = "~ ^" + shape + "$"
 		}
 		fmt.Fprintf(w, "location %s {\n", match)
+		if tap != "" {
+			fmt.Fprintln(w, "    mirror off;")
+		}
 		fmt.Fprintf(w, "    proxy_pass http://%s;\n", to)
 		fmt.Fprintln(w, "    proxy_http_version 1.1;")
 		fmt.Fprintln(w, "    proxy_set_header Host $host;")
@@ -400,6 +458,9 @@ func nginxEdge(w io.Writer, made, to, app string, paths []string) {
 		// connection was made, and $upstream_connect_time is "-", does
 		// the request go to the app.
 		fmt.Fprintln(w, "location @baitwire_away {")
+		if tap != "" {
+			fmt.Fprintln(w, "    mirror off;")
+		}
 		fmt.Fprintln(w, "    # To the app only where no connection to baitwire was made.")
 		fmt.Fprintln(w, `    set $baitwire_reached "$upstream_connect_time $upstream_status";`)
 		fmt.Fprintln(w, `    if ($baitwire_reached ~ "^[0-9.]+ 502$") { return 502; }`)
@@ -412,6 +473,9 @@ func nginxEdge(w io.Writer, made, to, app string, paths []string) {
 		fmt.Fprintln(w, "}")
 	}
 }
+
+// tapLocation is the name of the location that sends the copies.
+const tapLocation = "baitwire-tap"
 
 func caddyEdge(w io.Writer, made, to, app string, paths []string) {
 	lines := []string{
@@ -437,7 +501,7 @@ func caddyEdge(w io.Writer, made, to, app string, paths []string) {
 	alts := make([]string, len(paths))
 	for i, p := range paths {
 		alts[i] = regexp.QuoteMeta(p) // a path has no quote or backtick: edge refused those
-		if shape, ok := shapeOf(p); ok {
+		if shape, ok := guard.Shape(p); ok {
 			alts[i] = shape
 		}
 	}
@@ -555,7 +619,7 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
 		"says what to check there before you rely on it.")
 	var exact, shapes []string
 	for _, p := range paths {
-		if shape, ok := shapeOf(p); ok {
+		if shape, ok := guard.Shape(p); ok {
 			shapes = append(shapes, "^"+shape+"$")
 		} else {
 			exact = append(exact, p)
@@ -738,11 +802,37 @@ func ingressEdge(w io.Writer, made, service string, port int, host, class, tls s
 	}
 }
 
+// kubeService is a Service and a port of it.
+type kubeService struct {
+	name string
+	port int
+}
+
 // httpRouteEdge writes an HTTPRoute with an exact match for each trap
 // path. The site's own route stays: the Gateway API puts an exact match
 // before any prefix, whichever route it is in.
-func httpRouteEdge(w io.Writer, made, service string, port int, host, namespace, gateway string, paths []string) {
-	kubeHead(w, made, append([]string{
+func httpRouteEdge(w io.Writer, made string, copies *kubeService, service string, port int, host, namespace, gateway string, paths []string) {
+	var mirror []string
+	if copies != nil {
+		// Not a rule of this route: of two that match all of the site, the
+		// Gateway takes the older route's, which is the app's.
+		mirror = []string{"",
+			"The copies for serve's --tap are made by the app's own route, since the",
+			"requests go there. Add this to each of its rules, beside backendRefs,",
+			"and to none of the rules below:",
+			"",
+			"      filters:",
+			"        - type: RequestMirror",
+			"          requestMirror:",
+			"            backendRef:",
+			"              name: " + yamlString(copies.name),
+			"              port: " + strconv.Itoa(copies.port),
+			"",
+			"In another namespace than baitwire's Service it needs the namespace",
+			"there too, and a ReferenceGrant beside the Service. The copies hold",
+			"passwords and cookies: let the Gateway's pods alone reach that port."}
+	}
+	kubeHead(w, made, append(append([]string{
 		"",
 		"Apply it in the namespace of baitwire's Service: a route names a",
 		"Service of its own namespace. The app's own route stays as it is:",
@@ -753,7 +843,7 @@ func httpRouteEdge(w io.Writer, made, service string, port int, host, namespace,
 		"",
 		"While baitwire has no pod that is ready, these paths answer as the",
 		"Gateway answers for a Service with none, robots.txt among them.",
-	}, prefixed(paths)...)...)
+	}, mirror...), prefixed(paths)...)...)
 	fmt.Fprintln(w, "apiVersion: gateway.networking.k8s.io/v1")
 	fmt.Fprintln(w, "kind: HTTPRoute")
 	fmt.Fprintln(w, "metadata:")

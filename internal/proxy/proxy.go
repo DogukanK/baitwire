@@ -59,6 +59,10 @@ type Entry struct {
 	// Sensor marks a line of a serve that an edge sends the trap paths
 	// alone: the client's other requests went to the app past this log.
 	Sensor bool `json:"sensor,omitempty"`
+	// Tap marks a copy of a request, which the edge in front sent to a
+	// sensor's tap. The request itself went straight to the app: Status is
+	// 0, since what the app answered is not known here.
+	Tap bool `json:"tap,omitempty"`
 }
 
 type recorder struct {
@@ -71,6 +75,7 @@ type recorder struct {
 	blocked  bool
 	trail    bool
 	sensor   bool
+	tap      bool
 	path     string // what the log shows for the request's path, if not the path
 }
 
@@ -84,6 +89,13 @@ func Sensor(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// MarkCopy marks a request's access-log line as a copy's: see Entry.Tap.
+func MarkCopy(r *http.Request) {
+	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+		rec.tap = true
+	}
 }
 
 // Mark notes on a request's access-log line the level of a client above
@@ -364,6 +376,10 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 				Blocked: rec.blocked,
 				Trail:   rec.trail,
 				Sensor:  rec.sensor,
+				Tap:     rec.tap,
+			}
+			if e.Tap { // the 204 is for the edge, and no answer to the request
+				e.Status, e.Bytes = 0, 0
 			}
 			// An encoder for each line: one that has met a write error gives
 			// it again for every line after, and writes none of them.
@@ -381,6 +397,9 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 }
 
 type viaProxyKey struct{}
+
+// FromTrusted says whether a request under RealIP came from a trusted proxy.
+func FromTrusted(r *http.Request) bool { return r.Context().Value(viaProxyKey{}) != nil }
 
 type unlistedKey struct{}
 
