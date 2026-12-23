@@ -90,6 +90,7 @@ func TestMintShapes(t *testing.T) {
 		GitLab:       `glpat-[\w-]{20}`,
 		Telegram:     `[1-9]\d{9}:AA[\w-]{33}`,
 		Hex64:        `[0-9a-f]{64}`,
+		Hex40:        `[0-9a-f]{40}`,
 		Alnum20:      `[A-Za-z0-9]{20}`,
 		Alnum24:      `[A-Za-z0-9]{24}`,
 		Alnum32:      `[A-Za-z0-9]{32}`,

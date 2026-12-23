@@ -36,7 +36,7 @@ var (
 
 // kinds are the fake secrets a trap's body can ask for.
 const kinds = "hex|aws_secret|aws|base64|google_secret|github|npm|slack|sendgrid|resend|openai|anthropic|" +
-	"openrouter|groq|huggingface|google_api|gitlab|telegram|hex64|alnum20|alnum24|alnum32|alnum40|alnum48|urlsafe43"
+	"openrouter|groq|huggingface|google_api|gitlab|telegram|hex40|hex64|alnum20|alnum24|alnum32|alnum40|alnum48|urlsafe43"
 
 // Plan is the set of traps for one deployment. It is private configuration.
 type Plan struct {
@@ -56,7 +56,8 @@ type Plan struct {
 type Decoy struct {
 	ID string `json:"id"`
 	// Path may end in ?query: that trap answers that exact query, and the
-	// path's own trap, if any, every other.
+	// path's own trap, if any, every other. A closed trap's may end in /*:
+	// it answers that folder and everything below it.
 	Path        string `json:"path"`
 	ContentType string `json:"content_type"`
 	Body        string `json:"body"`
@@ -98,6 +99,11 @@ type Decoy struct {
 	// or this long when it asks for none, as pprof's CPU profile records
 	// for that long before it answers.
 	Seconds int `json:"seconds,omitempty"`
+	// Closed makes the path a service that turns every key down, also the
+	// client's own: it answers every method with Status, 400 to 499, and
+	// Body. A request with no key gets LockedBody, if set, and LockedHeaders,
+	// one with a key RejectedHeaders. See closed.go.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // ParsePlan reads and validates a plan.
@@ -117,13 +123,13 @@ func ParsePlan(raw []byte) (*Plan, error) {
 	}
 	// headers checks a header map and returns it with its names as serve writes them, so a lookup
 	// of Last-Modified finds last-modified.
-	headers := func(where string, h map[string]string) map[string]string {
+	headers := func(where string, h map[string]string, closed bool) map[string]string {
 		out := map[string]string{}
 		for k, v := range h {
 			if !reToken.MatchString(k) || strings.ContainsFunc(v, control) {
 				bad("%s %q is no header name, or its value holds a line break or a control character", where, k)
 			}
-			if strings.Contains(v, "{{") {
+			if plain := reDrawn.ReplaceAllString(v, ""); strings.Contains(plain, "{{") || plain != v && !closed {
 				bad("%s %q holds a placeholder, which only a body's is filled: a client would see it as written", where, k)
 			}
 			served(where+" "+strconv.Quote(k), k+"\n"+v)
@@ -145,6 +151,9 @@ func ParsePlan(raw []byte) (*Plan, error) {
 		}
 		ids[d.ID] = true
 		pt, q, hasQuery := strings.Cut(d.Path, "?")
+		if d.Closed && !hasQuery {
+			pt = cmp.Or(d.Folder(), pt)
+		}
 		if !strings.HasPrefix(pt, "/") || (pt != "/" && path.Clean(pt) != strings.TrimSuffix(pt, "/")) || paths[d.Path] {
 			bad("%s: the path must be absolute, clean and used once", where)
 		}
@@ -179,26 +188,35 @@ func ParsePlan(raw []byte) (*Plan, error) {
 		if d.Gzip && (d.Body == "" || d.Requires != "" || d.Status != 0) {
 			bad("%s: gzip needs a body, and is not for a locked endpoint or another status", where)
 		}
-		if d.Requires == "" && (d.LockedBody != "" || len(d.LockedHeaders) != 0 || len(d.RejectedHeaders) != 0) {
-			bad("%s: locked_body, locked_headers and rejected_headers need requires", where)
+		if d.Closed && (d.Status/100 != 4 || d.Body == "" || d.Requires != "" || d.Gzip || d.Page || d.Streamed || d.Seconds != 0) {
+			bad("%s: a closed trap needs a status of 400 to 499 and a body, and takes no requires, gzip, page, streamed or seconds", where)
+		}
+		if d.Closed && rePlaceholder.MatchString(d.Body+d.LockedBody) {
+			bad("%s: a closed trap hands out no fake secret, and its body holds a placeholder for one", where)
+		}
+		if d.Requires == "" && !d.Closed && (d.LockedBody != "" || len(d.LockedHeaders) != 0 || len(d.RejectedHeaders) != 0) {
+			bad("%s: locked_body, locked_headers and rejected_headers need requires or closed", where)
 		}
 		for _, text := range []string{d.Body, d.LockedBody} {
+			if d.Closed {
+				text = reAsked.ReplaceAllString(text, "")
+			}
 			if strings.Contains(rePlaceholder.ReplaceAllString(text, ""), "{{") {
 				bad("%s: a placeholder is not {{KIND NAME}} with one of the kinds %s", where, strings.ReplaceAll(kinds, "|", ", "))
 			}
 		}
 		for _, b := range [][2]string{{d.Body, d.ContentType}, {d.LockedBody, cmp.Or(http.Header(canonical(d.LockedHeaders)).Get("Content-Type"), d.ContentType)}} {
 			// x, not a number: {{hex X}} outside quotes is no JSON value once it is served
-			if mt, _, _ := mime.ParseMediaType(b[1]); b[0] != "" && (mt == "application/json" || strings.HasSuffix(mt, "+json")) && !json.Valid([]byte(rePlaceholder.ReplaceAllString(b[0], "x"))) {
+			if mt, _, _ := mime.ParseMediaType(b[1]); b[0] != "" && (mt == "application/json" || strings.HasSuffix(mt, "+json")) && !json.Valid([]byte(reAsked.ReplaceAllString(rePlaceholder.ReplaceAllString(b[0], "x"), "x"))) {
 				bad("%s: a body served as %s must be JSON", where, mt)
 			}
 		}
 		served(where, d.Path+"\n"+d.Body+"\n"+d.LockedBody+"\n"+d.ContentType)
-		p.Decoys[i].Headers = headers(where+" header", d.Headers)
-		p.Decoys[i].LockedHeaders = headers(where+" locked header", d.LockedHeaders)
-		p.Decoys[i].RejectedHeaders = headers(where+" rejected header", d.RejectedHeaders)
+		p.Decoys[i].Headers = headers(where+" header", d.Headers, d.Closed)
+		p.Decoys[i].LockedHeaders = headers(where+" locked header", d.LockedHeaders, d.Closed)
+		p.Decoys[i].RejectedHeaders = headers(where+" rejected header", d.RejectedHeaders, d.Closed)
 	}
-	p.Headers = headers("header", p.Headers)
+	p.Headers = headers("header", p.Headers, false)
 	// A lock wants the client's {{hex NAME}}: one whose name the traps hand
 	// out only in another kind, as {{aws NAME}}, never opens.
 	kinds := map[string][]string{}

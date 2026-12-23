@@ -29,8 +29,8 @@ spec:
     - matches:
         {{- range . }}
         - path:
-            type: Exact
-            value: {{ . | quote }}
+            type: {{ hasSuffix "/*" . | ternary "PathPrefix" "Exact" }}
+            value: {{ trimSuffix "/*" . | quote }}
         {{- end }}
       backendRefs:
         - name: {{ include "baitwire.name" $ | quote }}

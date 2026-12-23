@@ -156,15 +156,16 @@ const (
 
 type Guard struct {
 	Config
-	next   http.Handler
-	byPath map[string]*Decoy
-	state  *tracker
-	hook   *webhook
-	tally  tally          // for the webhook's digest
-	n      counts         // for Health and the metrics
-	probe  probe          // Health's question to the app
-	mu     sync.Mutex     // serialises alert lines
-	log    *proxy.Counted // Alerts, a whole line at a time
+	next    http.Handler
+	byPath  map[string]*Decoy
+	folders map[string]*Decoy // the closed traps that answer all of a folder, by the folder
+	state   *tracker
+	hook    *webhook
+	tally   tally          // for the webhook's digest
+	n       counts         // for Health and the metrics
+	probe   probe          // Health's question to the app
+	mu      sync.Mutex     // serialises alert lines
+	log     *proxy.Counted // Alerts, a whole line at a time
 
 	allowFile atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
 	reload    sync.Mutex                // one reading of it at a time
@@ -217,7 +218,7 @@ func New(next http.Handler, c Config) *Guard {
 	if c.Sleep == nil {
 		c.Sleep = sleep
 	}
-	g := &Guard{Config: c, next: next, byPath: map[string]*Decoy{}, state: newTracker(c.TTL, maxClients, c.Now), names: map[canary.Kind][]string{}}
+	g := &Guard{Config: c, next: next, byPath: map[string]*Decoy{}, folders: map[string]*Decoy{}, state: newTracker(c.TTL, maxClients, c.Now), names: map[canary.Kind][]string{}}
 	g.log = proxy.NewCounted(c.Alerts)
 	g.ending, g.end = context.WithCancel(context.Background())
 	g.n.started = c.Now()
@@ -232,6 +233,10 @@ func New(next http.Handler, c Config) *Guard {
 		}
 	}
 	for i, d := range c.Plan.Decoys {
+		if f := d.Folder(); f != "" && d.Closed {
+			g.folders[f] = &c.Plan.Decoys[i]
+			continue
+		}
 		g.byPath[d.Path] = &c.Plan.Decoys[i]
 		for _, m := range rePlaceholder.FindAllStringSubmatch(d.Body+d.LockedBody, -1) {
 			if k := kindOf(m[1]); !slices.Contains(g.names[k], m[2]) {
@@ -288,15 +293,18 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if q := g.byPath[r.URL.EscapedPath()+"?"+r.URL.RawQuery]; q != nil && r.URL.RawQuery != "" {
 		d = q // a trap for this very query, as pprof's ?debug=2
 	}
+	if d == nil {
+		d = g.inFolder(r.URL.EscapedPath())
+	}
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
-	if d != nil && !read && !(d.Requires != "" && r.Method == http.MethodPost) {
+	if d != nil && !read && !d.Closed && !(d.Requires != "" && r.Method == http.MethodPost) {
 		d = nil
 	}
 
 	head := headText(r)
 	seen := g.find(client, head)
 	if d != nil {
-		if r.Method == http.MethodPost { // only the locked endpoint takes a body, and a slow one may not hold it open
+		if !read { // only the locked endpoint and a closed trap take a body, and a slow one may not hold it open
 			http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
 			limit := window
 			if g.room.take(scanMax - window) {

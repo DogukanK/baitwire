@@ -42,6 +42,9 @@ type Project struct {
 	MySQL       string          // the Gemfile's MySQL adapter, mysql2 or trilogy; "" for PostgreSQL, Rails' default in production
 	GoMain      string          // the Go server's main file in its module, v2/cmd/server/main.go; the module's own path may name a private host
 	PublicURL   string          // the URL clients reach the app at, from scan's --public-url, not from the tree; "" when not given
+	OpenAI      bool            // the build lists an SDK that OpenAI's API, or one in its form, is asked with
+	Anthropic   bool            // and Anthropic's
+	S3          bool            // and S3's, or a store's that speaks as S3 does
 	Endpoint    string          // where the locked endpoint goes, from scan's --endpoint; "" lets Propose place it
 	Clash       string          // what of the app may answer at the locked endpoint, set by Propose where no place tried was free, or the one given is not
 	Partial     bool            // the walk stopped at MaxFiles: routes and settings past it were not read
@@ -153,7 +156,9 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		in.progress = progress[0]
 	}
 	in.name(filepath.Base(abs))
-	in.HasSpec = strings.HasPrefix(stack, "python-") && reSpecDeps.MatchString(builds(dir).python) // APIFlask serves /openapi.json itself
+	b := builds(dir)
+	in.HasSpec = strings.HasPrefix(stack, "python-") && reSpecDeps.MatchString(b.python) // APIFlask serves /openapi.json itself
+	in.talksTo(b)
 	if err := filepath.WalkDir(dir, in.visit); err != nil {
 		return nil, err
 	}

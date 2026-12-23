@@ -306,7 +306,7 @@ func (s *setup) play() error {
 func (s *setup) bait() (guard.Decoy, bool) {
 	var first *guard.Decoy
 	for i, d := range s.plan.Decoys {
-		if d.Requires != "" || d.Status >= 300 || !rePlaced.MatchString(d.Body) {
+		if d.Requires != "" || d.Closed || d.Status >= 300 || !rePlaced.MatchString(d.Body) {
 			continue
 		}
 		if d.ID == "env" {

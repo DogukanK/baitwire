@@ -195,16 +195,24 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 			}
 		}
 	}
+	var no *refusal
+	if d.Closed {
+		no = refuse(d, r)
+		text = no.body()
+	}
 	now := g.current(client) // once: the secrets, their file's date and a listing's agree
 	var issued []string
-	body := rePlaceholder.ReplaceAllStringFunc(text, func(ph string) string {
-		m := rePlaceholder.FindStringSubmatch(ph)
-		// One value per client and name, whichever trap shows it, so a secret
-		// found in one place opens the lock in another.
-		v, id := now.mint(kindOf(m[1]), client, m[2])
-		issued = append(issued, id)
-		return v
-	})
+	body := text
+	if no == nil { // a closed trap hands out nothing, and its text repeats the request's
+		body = rePlaceholder.ReplaceAllStringFunc(text, func(ph string) string {
+			m := rePlaceholder.FindStringSubmatch(ph)
+			// One value per client and name, whichever trap shows it, so a secret
+			// found in one place opens the lock in another.
+			v, id := now.mint(kindOf(m[1]), client, m[2])
+			issued = append(issued, id)
+			return v
+		})
+	}
 	for _, f := range g.listed[d.Path] {
 		if i := f.at(body); i >= 0 {
 			mod, _ := g.dateOf(client, f.d, f.mod, now)
@@ -216,11 +224,19 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	}
 	near := g.Parity.nearTrap(d.Path)
 	blocked := g.blocked(client, peerOf(r)) // before this hit makes the client a suspect
-	rests := EvidenceTrapRead
-	if d.Requires != "" { // nothing but a trap names the locked one
+	rests, to := EvidenceTrapRead, suspectForTrap(r)
+	switch {
+	case d.Requires != "": // nothing but a trap names the locked one
+		rests = EvidenceTrail
+	case d.Closed && g.state.level(client) == Normal:
+		// Its path is made of words such as /llm and /mcp, which surveys ask
+		// every site for. Who has read no trap was not led here: the hit is
+		// logged, and its level stays.
+		to = Normal
+	case d.Closed:
 		rests = EvidenceTrail
 	}
-	g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: r.URL.Path, IDs: issued}, suspectForTrap(r))
+	g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: g.masked(r.URL.Path), IDs: issued}, to)
 	if near != nil && near.refuses && status == http.StatusUnauthorized && !blocked {
 		g.toApp(w, r) // the app refuses the paths beside the lock itself: its refusal is the lock's
 		return
@@ -339,7 +355,9 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	if d.ContentType != "" && body != "" {
 		w.Header().Set("Content-Type", d.ContentType)
 	}
-	if status == http.StatusUnauthorized { // last, so the 401 may have a Content-Type of its own
+	if no != nil {
+		no.headers(w.Header())
+	} else if status == http.StatusUnauthorized { // last, so the 401 may have a Content-Type of its own
 		for k, v := range d.LockedHeaders {
 			w.Header().Set(k, v)
 		}

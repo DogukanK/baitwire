@@ -112,6 +112,7 @@ func (w *proposal) agree(held map[string]kind) {
 			env[i].Value = name
 		}
 	}
+	w.agreeOnStore()
 	// A mail catcher on the developer's machine sends no live app's mail.
 	for i, s := range env {
 		if key := upperSnake(s.Name); service(key) == "smtp" {

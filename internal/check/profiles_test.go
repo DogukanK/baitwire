@@ -75,6 +75,7 @@ func profiles(t *testing.T, name string, up *httptest.Server) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		p.PublicURL, p.OpenAI, p.Anthropic, p.S3 = "https://shop.example", true, true, true // with every service on the site
 		raw, err := scan.Propose(p)
 		if err != nil {
 			t.Fatal(err)

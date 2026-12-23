@@ -5,6 +5,7 @@ package check
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -83,7 +84,9 @@ func ask(ctx context.Context, c *http.Client, base *url.URL, method, path, accep
 // happens in ParsePlan.
 func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client) ([]Finding, error) {
 	var out []Finding
-	probe := func(gate, what, method, p string) error {
+	// below is a path asked for under p and under its sibling alike, and as
+	// the trap's path as a finding names it, where that is not p.
+	probe := func(gate, what, method, p, below, as string) error {
 		p, query, _ := strings.Cut(p, "?") // a trap for one query: its sibling is asked the same query
 		dir, slash := path.Dir(strings.TrimSuffix(p, "/")), ""
 		if strings.HasSuffix(p, "/") {
@@ -96,7 +99,8 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 		if base := path.Base(p); slash == "" && reExt.MatchString(path.Ext(base)) && path.Ext(base) != base {
 			ext = path.Ext(base)
 		}
-		sib := strings.TrimSuffix(dir, "/") + "/" + strings.Repeat("x", 6) + fmt.Sprint(time.Now().UnixNano()%1e6) + ext + slash
+		sib := strings.TrimSuffix(dir, "/") + "/" + strings.Repeat("x", 6) + fmt.Sprint(time.Now().UnixNano()%1e6) + ext + slash + below
+		p += below
 		if query != "" {
 			query = "?" + query
 		}
@@ -130,24 +134,42 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 			if method != http.MethodGet {
 				what = method + " to " + what
 			}
-			out = append(out, Finding{gate, fmt.Sprintf("%s %s: the app answers it itself (%d, %d bytes), not as it answers paths that do not exist", what, p+query, a.status, len(a.body))})
+			if as == "" {
+				as = p + query
+			}
+			out = append(out, Finding{gate, fmt.Sprintf("%s %s: the app answers it itself (%d, %d bytes), not as it answers paths that do not exist", what, as, a.status, len(a.body))})
 		}
 		return nil
 	}
 	for _, d := range p.Decoys {
-		if err := probe("G2", "trap", http.MethodGet, d.Path); err != nil {
+		if f := d.Folder(); f != "" {
+			// All of a folder is the trap's: the folder itself is asked for, a
+			// name in it, and what a client of the service asks for first.
+			for _, below := range []string{"", "/", "/" + strings.Repeat("v", 12), "/v1/models"} {
+				for _, method := range []string{http.MethodGet, http.MethodPost} {
+					if named(out, "G2", d.Path) {
+						continue
+					}
+					if err := probe("G2", "trap", method, f, below, d.Path); err != nil {
+						return nil, err
+					}
+				}
+			}
+			continue
+		}
+		if err := probe("G2", "trap", http.MethodGet, d.Path, "", ""); err != nil {
 			return nil, err
 		}
-		// serve answers a POST on a locked endpoint too, where Express, Fastify,
+		// serve answers a POST on a locked endpoint and a closed trap too, where Express, Fastify,
 		// gin and Rails answer GET on a POST-only route with their plain 404.
-		if d.Requires != "" && !named(out, "G2", d.Path) {
-			if err := probe("G2", "trap", http.MethodPost, d.Path); err != nil {
+		if (d.Requires != "" || d.Closed) && !named(out, "G2", d.Path) {
+			if err := probe("G2", "trap", http.MethodPost, d.Path, "", ""); err != nil {
 				return nil, err
 			}
 		}
 	}
 	for _, r := range p.RobotsDisallow {
-		if err := probe("G3", "robots entry", http.MethodGet, r); err != nil {
+		if err := probe("G3", "robots entry", http.MethodGet, r, "", ""); err != nil {
 			return nil, err
 		}
 	}
@@ -296,6 +318,24 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 	for _, d := range p.Decoys {
 		if d.Requires != "" {
 			continue // a generated answer has a shape of its own
+		}
+		if d.Closed { // and so has another service's, but for what a proxy or the app puts on every answer
+			at := cmp.Or(d.Folder(), d.Path)
+			got, err := get(ctx, c, served, at)
+			if err != nil {
+				return nil, err
+			}
+			bare, _, _ := strings.Cut(at, "?")
+			beside, err := get(ctx, c, served, path.Join(path.Dir(bare), strings.Repeat("y", 24)))
+			if err != nil {
+				return nil, err
+			}
+			for _, k := range []string{"Server", "X-Powered-By"} {
+				if got.header.Get(k) != beside.header.Get(k) {
+					out = append(out, Finding{"F3", fmt.Sprintf("%s: %s is %q, the app says %q", d.Path, k, got.header.Get(k), beside.header.Get(k))})
+				}
+			}
+			continue
 		}
 		at := d.Path
 		if d.Seconds > 0 {

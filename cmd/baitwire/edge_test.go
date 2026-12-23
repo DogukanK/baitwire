@@ -145,6 +145,40 @@ func TestEdgeWritesOneMatcherForCaddy(t *testing.T) {
 	}
 }
 
+// A closed trap may answer a folder and all below it: each edge sends it
+// whole, and nothing beside it.
+func TestEdgeRoutesAFolder(t *testing.T) {
+	plan := strings.Replace(edgePlan, `{"id":"backup",`, `{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},{"id":"backup",`, 1)
+	for kind, c := range map[string]struct{ args, want []string }{
+		"nginx":     {nil, []string{"\nlocation = /svc/llm {\n", "\nlocation ^~ /svc/llm/ {\n"}},
+		"ingress":   {[]string{"--host", "shop.example"}, []string{"          - path: \"/svc/llm\"\n            pathType: Prefix\n", "- path: \"/.env\"\n            pathType: Exact\n"}},
+		"httproute": {[]string{"--host", "shop.example", "--gateway", "web"}, []string{"            type: PathPrefix\n            value: \"/svc/llm\"\n", "            type: Exact\n            value: \"/.env\"\n"}},
+		"helm":      {nil, []string{"    - \"/svc/llm/*\"\n"}},
+		"paths":     {nil, []string{"\n/svc/llm/*\n"}},
+		"worker":    {[]string{"--to", "https://traps.shop.example"}, []string{"\nconst FOLDERS = [\"/svc/llm\"];"}},
+	} {
+		out, err := edge(t, plan, append([]string{"--for", kind}, c.args...)...)
+		if err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+		for _, w := range c.want {
+			if strings.Count(out, w) != 1 {
+				t.Errorf("%s: no %q in\n%s", kind, w, out)
+			}
+		}
+	}
+	out, err := edge(t, plan, "--for", "caddy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := regexp.MustCompile(regexp.MustCompile("matches\\(r\"(.*)\"\\)`").FindStringSubmatch(out)[1])
+	for uri, want := range map[string]bool{"/svc/llm": true, "/svc/llm/": true, "/svc/llm/v1/models?x=/": true, "/svc/llm?a": true, "/svc/llmx": false, "/svc": false, "/x?/svc/llm/": false, "/.env/x": false} {
+		if sent.MatchString(uri) != want {
+			t.Errorf("caddy routes %q: %v", uri, !want)
+		}
+	}
+}
+
 // The Worker's list is the plan's paths, and what is not in it goes to the
 // origin untouched.
 func TestEdgeWritesTheTrapSetOfAWorker(t *testing.T) {
@@ -775,6 +809,8 @@ async function run(name, answers, url, init = {}) {
 await run("page", "ok", "https://shop.example/cart?x=1");
 await run("trap", "ok", "https://shop.example/.env?a=b");
 await run("spelling", "ok", "https://shop.example/%2eenv");
+await run("in a folder", "ok", "https://shop.example/svc/llm/v1/models");
+await run("beside a folder", "ok", "https://shop.example/svc/llmx");
 await run("post", "ok", "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
 await run("post, away", "throw", "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
 for (const status of [404, 500, 502, 503, 504, 520, 521, 522, 523, 524, 530]) {
@@ -791,7 +827,8 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 	if err != nil {
 		t.Skip("no node here to run the Worker in")
 	}
-	js, err := edge(t, edgePlan, "--for", "worker", "--to", "https://traps.shop.example")
+	plan := strings.Replace(edgePlan, `{"id":"backup",`, `{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},{"id":"backup",`, 1)
+	js, err := edge(t, plan, "--for", "worker", "--to", "https://traps.shop.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -826,7 +863,10 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 		return where
 	}
 	// A page of the site's, and another spelling of a trap's path, never reach baitwire.
-	for _, name := range []string{"page", "spelling"} {
+	if got := out["in a folder"]; got.Got != "200 TRAP" || !slices.Equal(to("in a folder"), []string{"baitwire"}) {
+		t.Errorf("below a trap's folder: %+v", got)
+	}
+	for _, name := range []string{"page", "spelling", "beside a folder"} {
 		if got := out[name]; got.Got != "200 ORIGIN" || !slices.Equal(to(name), []string{"origin"}) {
 			t.Errorf("%s: %+v", name, got)
 		}

@@ -31,8 +31,8 @@ spec:
         paths:
           {{- if .Values.sensor.enabled }}
           {{- range (include "baitwire.sensorPaths" . | fromJsonArray) }}
-          - path: {{ . | quote }}
-            pathType: Exact
+          - path: {{ trimSuffix "/*" . | quote }}
+            pathType: {{ hasSuffix "/*" . | ternary "Prefix" "Exact" }}
             backend:
               service:
                 name: {{ include "baitwire.name" $ | quote }}

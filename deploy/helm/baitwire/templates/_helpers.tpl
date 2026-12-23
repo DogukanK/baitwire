@@ -30,14 +30,14 @@ app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- /*
 The trap paths of sensor mode, as a JSON list. Each must be one that an exact rule takes:
 a path with a percent sign or a space would be matched as the controller reads it, which the
-chart cannot know.
+chart cannot know. One that ends in /* is a trap's folder with all below it: a prefix rule.
 */ -}}
 {{- define "baitwire.sensorPaths" -}}
 {{- if not .Values.sensor.paths -}}
 {{- fail "sensor.enabled needs sensor.paths, the plan's trap paths: baitwire edge --plan baitwire-plan.json --for helm writes them" -}}
 {{- end -}}
 {{- range .Values.sensor.paths -}}
-{{- if not (and (kindIs "string" .) (regexMatch "^/[-A-Za-z0-9/._~!$&'()*+,;=:@]*$" .)) -}}
+{{- if not (and (kindIs "string" .) (regexMatch "^/[-A-Za-z0-9/._~!$&'()+,;=:@]*$" (trimSuffix "/*" .))) -}}
 {{- fail (printf "sensor.paths: %v is not a path an exact rule takes: have baitwire edge --for helm write the list" .) -}}
 {{- end -}}
 {{- /* What edge refuses too: an empty part, a part that is . or .., and a path past 1024 bytes. */ -}}

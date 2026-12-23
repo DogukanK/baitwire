@@ -547,12 +547,13 @@ type area struct {
 // redirect or a not-found answer, nor the status the app answered there with
 // when it was learned, as Juice Shop's 500 for what its API does not have. A
 // lock leaves 401 and 403 aside: it has refusals of its own, and the token
-// that opens it is none of the app's.
+// that opens it is none of the app's. So does a closed trap, which stands
+// for another service.
 func (p *Parity) refuses(status int, d *Decoy) bool {
 	switch {
 	case status < 400, status == http.StatusNotFound, status == http.StatusGone,
 		p != nil && status == p.NotFoundStatus, p != nil && d != nil && status == p.besideStatus[d.Path],
-		d != nil && d.Requires != "" && (status == http.StatusUnauthorized || status == http.StatusForbidden):
+		d != nil && (d.Requires != "" || d.Closed) && (status == http.StatusUnauthorized || status == http.StatusForbidden):
 		return false
 	}
 	return true

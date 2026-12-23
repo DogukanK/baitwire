@@ -65,6 +65,11 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 	for _, x := range w.prof.Decoys {
 		ofProfile[x.ID] = x
 	}
+	for _, x := range serviceTraps { // of a plan scanned with the site's address, and compared without it
+		if _, ok := ofProfile[x.ID]; !ok {
+			ofProfile[x.ID] = x.trap
+		}
+	}
 	serves := map[string]string{}
 	if p.HasSpec {
 		serves["spec"] = "the app has an OpenAPI document of its own now, and likely serves it there"
@@ -103,6 +108,10 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 				return slices.ContainsFunc(pl.Decoys, func(f guard.Decoy) bool { return f.ID == dc.ID && !strings.HasPrefix(f.Path, w.prefix+"/") })
 			}) {
 				d.Moved = append(d.Moved, Taken{dc.ID, dc.Path, "the app's API is under " + w.prefix + " now, and a scan would put it there"})
+			}
+		case dc.Folder() != "":
+			if r := w.taker(dc.Folder(), true); r != "" {
+				why = "the app has the route " + r + " now"
 			}
 		default:
 			if r := servedBy(dc.Path, w.routes, p.Mounts); r != "" {
