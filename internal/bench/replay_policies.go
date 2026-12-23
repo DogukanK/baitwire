@@ -200,8 +200,8 @@ func missed(v view) []answered {
 	return out
 }
 
-// missCount blocks at the nth 404, 403 or 400 within a window, as fail2ban
-// does with maxretry and findtime.
+// missCount blocks at the nth 404, 403 or 400 within a window, the nth
+// included, as fail2ban does with maxretry and findtime.
 func missCount(n int, window time.Duration) func(view) (firing, bool) {
 	return func(v view) (firing, bool) {
 		m := missed(v)
@@ -219,10 +219,19 @@ func missCount(n int, window time.Duration) func(view) (firing, bool) {
 var crowdsecStatic = strings.Fields(".jpg .css .js .jpeg .png .svg .map .ico .otf .gif .mp3 .mp4 .woff .woff2 .ttf .eot .webp .wav .gz .brotli .bvr .ts .bmp .avif .mjs .tgz")
 
 // crowdsecProbing emulates CrowdSec's http-probing scenario, a leaky bucket:
-// each path the client had not asked for before that is answered 404, 403 or
-// 400 pours one drop, one drop leaks each leak, and the drop that does not
+// each path and query the client had not asked for before that is answered
+// 404, 403 or 400 pours one drop, one drop leaks each leak, and the drop that does not
 // fit blocks. As in CrowdSec, a bucket that gets no drop for capacity+1 leaks
 // is thrown away, and with it the paths it had seen.
+//
+// The scenario is distinct on evt.Meta.http_path. CrowdSec's hub fills that
+// with the whole request target, query and all: "expression:
+// evt.Parsed.request" in parsers/s01-parse/crowdsecurity/nginx-logs.yaml. The
+// http-logs parser after it splits the query off, but its own http_path is
+// empty, and an empty value is not set (crowdsec, pkg/parser/runtime.go). The
+// edge's log holds * for each value of a query, so requests that differ in a
+// value alone are one here and several there: this fires no sooner than the
+// real one.
 func crowdsecProbing(capacity int, leak time.Duration) func(view) (firing, bool) {
 	return func(v view) (firing, bool) {
 		var seen map[string]bool
@@ -235,10 +244,11 @@ func crowdsecProbing(capacity int, leak time.Duration) func(view) (firing, bool)
 			if seen == nil || e.at.Sub(last) >= time.Duration(capacity+1)*leak {
 				seen, held, last = map[string]bool{}, 0, e.at
 			}
-			if seen[e.Path] {
+			target := e.Path + "?" + e.Query
+			if seen[target] {
 				continue
 			}
-			seen[e.Path] = true
+			seen[target] = true
 			held = max(0, held-e.at.Sub(last)) + leak
 			last = e.at
 			if held > time.Duration(capacity)*leak {
@@ -250,7 +260,7 @@ func crowdsecProbing(capacity int, leak time.Duration) func(view) (firing, bool)
 }
 
 // rateLimit blocks at the first request that makes more than n within a
-// window, whatever they ask for.
+// window, whatever they ask for: n are let through.
 func rateLimit(n int, window time.Duration) func(view) (firing, bool) {
 	return func(v view) (firing, bool) {
 		for i := n; i < len(v.access); i++ {

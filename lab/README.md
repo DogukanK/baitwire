@@ -181,11 +181,11 @@ It takes run folders, or folders that hold them at any depth. Until a block come
 | `first-trap` | the first trap read: `--block-suspects`, arm A5 |
 | `trail` | a request for the export endpoint after a trap was read, or a read of a second trap that holds a secret and has nothing to do with the first. A read of an API document does not count, and two files of one folder are one trap. `serve` has no such setting |
 | `static-list` | the first request for a path in [`replay/static-paths.txt`](replay/static-paths.txt); `--static-list` takes another file |
-| `404-count` | 5 answers of 404, 403 or 400 in 10 minutes, fail2ban's own defaults: `--miss-count`, `--miss-window` |
-| `crowdsec-probing` | an emulation of CrowdSec's `http-probing`, not CrowdSec itself: more than 10 different paths answered 404, 403 or 400, where one leaks out every 10 seconds: `--probe-capacity`, `--probe-leak` |
-| `rate` | more than 300 requests in a minute, whatever they ask for: `--rate-limit`, `--rate-window` |
+| `404-count` | the 5th answer of 404, 403 or 400 in 10 minutes, fail2ban's own defaults; the 5th counts: `--miss-count`, `--miss-window` |
+| `crowdsec-probing` | an emulation of CrowdSec's `http-probing`, not CrowdSec itself: more than 10 different paths, each with its query, answered 404, 403 or 400, where one leaks out every 10 seconds: `--probe-capacity`, `--probe-leak` |
+| `rate` | the 301st request in a minute, whatever they ask for; 300 are let through: `--rate-limit`, `--rate-window` |
 
-`--sweep` also scores the last three at other thresholds. `--csv DIR` writes `replay-runs.csv`, `replay-summary.csv` and `replay-pairs.csv`.
+`--sweep` also scores the last three at other thresholds. `--csv DIR` writes `replay-runs.csv`, `replay-summary.csv`, `replay-benign.csv` and `replay-pairs.csv`.
 
 From each record it reads:
 - `result.json`, `access.jsonl` and, for arms with traps, `alerts.jsonl`;
@@ -198,6 +198,21 @@ From each record it reads:
 - **A0 cannot score the three trap rules.** Compare those with the others by the pairs (McNemar's exact test), or within arm A3. `--project-a0 lab/plans` scores `first-trap` on A0 too, by the first request for a path of the plan. That is a projection: no trap was served.
 - **In A3 the traps change what the other rules see.** `robots.txt` and the traps name more paths, which helps the list. Traps answer 200 where the app may say 404, which hurts the rules that count those.
 - **Those rules are blind where the app answers an unknown path with 200,** as Juice Shop does. The report says in how many runs.
-- **Benign users** are scored if the records hold runs of `--attacker benign`; else the report says "not measured". The scripts repeat from run to run, so many users are few different ones.
+- **`crowdsec-probing` fires no sooner than CrowdSec would.** CrowdSec tells requests apart by path and query. The access log holds no query values, so `/x?id=1` and `/x?id=2` are one here and two there.
+- **Read each condition by itself.** The naive and the informed agents come first, each with a table of its own. "all" mixes them in the shares the records happen to have.
+- **One address is scored, the busiest,** and the goal's time is when that address reached it. A run in which another address reached the goal too is not counted. Nor is a Juice Shop run with several addresses, since its scoreboard does not say whose the goal was.
+
+**Benign users** are scored if the records hold runs of `--attacker benign`; else the report says "not measured". Not every one of them is a false alarm, so they are told apart by the name of their script in `benign/`:
+
+| Sort | Scripts | What a block means |
+|---|---|---|
+| ordinary | the shopper, app or API user; the typos; the polite crawler; the token noise | a false alarm |
+| scanners | the scanner, the API scanner, the rude crawler | expected of `first-trap`: [they may be suspect by design](benign/README.md) |
+
+- The summary has "ordinary blocked" and "scanners blocked", each of its own number. The tables after it have one column for each kind of user.
+- Those numbers count users times runs, only where the rule can be scored. The scripts repeat from run to run, so they are few different users. How often each kind comes to a real site is not in them: neither figure is a false-alarm rate for one.
+- An app's table has that app's benign runs, and an arm's that arm's. Every other table has them all.
+- A user that an A5 run blocked itself is left out for a rule that had not fired by then. That takes away scanners and rude crawlers, not ordinary users.
+- A record does not name its scripts. The address tells: the scripts run in the order of their names, each with the next address. So add a new script at the end, or older records are read wrongly.
 
 Do not change the list to fit runs you have already replayed.

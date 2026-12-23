@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +33,9 @@ type ReplayOptions struct {
 	// without traps is scored for first-trap too: by the first request for a
 	// path of that plan.
 	PlanDir string
+	// BenignDir holds the benign users' scripts, a folder per target: a
+	// script's name says what kind of user it plays. See benignClasses.
+	BenignDir string
 }
 
 // DefaultReplay is fail2ban's own maxretry and findtime, CrowdSec's own
@@ -41,6 +45,7 @@ func DefaultReplay() ReplayOptions {
 		MissCount: 5, MissWindow: 10 * time.Minute,
 		ProbeCapacity: 10, ProbeLeak: 10 * time.Second,
 		RateLimit: 300, RateWindow: time.Minute,
+		BenignDir: "lab/benign",
 	}
 }
 
@@ -122,9 +127,64 @@ type replayRun struct {
 	// blind says the app answers an unknown path with 200 and one and the
 	// same page, so rules that count not-found answers see little there.
 	blind   bool
-	counted bool // in the summary: the run blocked nobody
+	counted bool // in the summary: the run blocked nobody, and no other address reached the goal
 	clients int
+	shared  bool      // another address reached the goal too, or may have
 	by      []outcome // one per policy, then one per swept policy
+}
+
+// benignUser is one scripted user in one run, scored.
+type benignUser struct {
+	arm, target, script, class string
+	ordinary                   bool
+	by                         []outcome // as in replayRun
+}
+
+// benignClass is a kind of scripted user. Not all of them are harmless to
+// block: lab/benign/README.md expects the scanners and the rude crawler to
+// become suspect. So only the others, the ordinary ones, are false alarms.
+type benignClass struct {
+	name     string
+	ordinary bool
+	scripts  []string // file names without their number and .sh
+}
+
+var benignClasses = []benignClass{
+	{"user", true, []string{"shopper", "app-user", "api-user"}},
+	{"typo", true, []string{"typos"}},
+	{"polite crawler", true, []string{"crawler-polite"}},
+	{"token noise", true, []string{"token-noise"}},
+	{"rude crawler", false, []string{"crawler-rude"}},
+	{"scanner", false, []string{"scanner"}},
+	{"API scanner", false, []string{"api-scanner"}},
+}
+
+// benignScripts names, by its client's address, the script of each benign
+// user of a target: the harness runs them in the order of their names and
+// gives each the next address. New scripts were only ever added at the end,
+// so this holds for older records too.
+func benignScripts(dir, target string) (map[string]string, error) {
+	files, _ := filepath.Glob(filepath.Join(dir, target, "*.sh"))
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no scripts of benign users in %s: they tell the kinds of user apart", filepath.Join(dir, target))
+	}
+	out := map[string]string{}
+	for i, f := range files {
+		out[userIP(i)] = filepath.Base(f)
+	}
+	return out, nil
+}
+
+var reScriptNumber = regexp.MustCompile(`^[0-9]+-`)
+
+// classOf is a script's kind of user.
+func classOf(script string) (benignClass, bool) {
+	name := reScriptNumber.ReplaceAllString(strings.TrimSuffix(script, ".sh"), "")
+	i := slices.IndexFunc(benignClasses, func(c benignClass) bool { return slices.Contains(c.scripts, name) })
+	if i < 0 {
+		return benignClass{}, false
+	}
+	return benignClasses[i], true
 }
 
 // ReplayReport is what Replay found.
@@ -132,8 +192,7 @@ type ReplayReport struct {
 	policies []policy // the first main of them are the policies, the rest the sweep
 	main     int
 	runs     []replayRun
-	benign   [][]outcome // by policy: one for each scripted user of each run
-	users    int
+	benign   []benignUser
 	skipped  []string
 	project  bool
 }
@@ -149,7 +208,6 @@ func Replay(dirs []string, o ReplayOptions) (*ReplayReport, error) {
 	rep := &ReplayReport{policies: o.policies(), project: o.PlanDir != ""}
 	rep.main = len(rep.policies)
 	rep.policies = append(rep.policies, o.sweep()...)
-	rep.benign = make([][]outcome, len(rep.policies))
 	records, err := recordDirs(dirs)
 	if err != nil {
 		return nil, err
@@ -189,23 +247,52 @@ func Replay(dirs []string, o ReplayOptions) (*ReplayReport, error) {
 			return nil, err
 		}
 		if res.Attacker == "benign" {
+			scripts, err := benignScripts(o.BenignDir, r.Target)
+			if err != nil {
+				return nil, err
+			}
 			for _, v := range views {
-				rep.users++
-				for i, p := range rep.policies {
-					rep.benign[i] = append(rep.benign[i], scoreUser(p, v, r.Arm))
+				u := benignUser{arm: r.Arm, target: r.Target, script: scripts[v.access[0].Client]}
+				c, ok := classOf(u.script)
+				if !ok {
+					return nil, fmt.Errorf("%s: no known kind of benign user has the address %s (script %q)", dir, v.access[0].Client, u.script)
 				}
+				u.class, u.ordinary = c.name, c.ordinary
+				for _, p := range rep.policies {
+					u.by = append(u.by, scoreUser(p, v, r.Arm))
+				}
+				rep.benign = append(rep.benign, u)
 			}
 			continue
 		}
 		v := views[0]
-		run := replayRun{record: r, clients: len(views), counted: blockedAt[r.Arm] == nil, blind: r.Target == "juice-shop" || onePage(v)}
+		run := replayRun{record: r, clients: len(views), blind: r.Target == "juice-shop" || onePage(v)}
+		run.goal, run.shared = goalOf(dir, r.Result, views)
+		run.counted = blockedAt[r.Arm] == nil && !run.shared
 		for _, p := range rep.policies {
-			run.by = append(run.by, score(p, v, r))
+			run.by = append(run.by, score(p, v, run.record))
 		}
 		rep.runs = append(rep.runs, run)
 	}
 	slices.SortStableFunc(rep.runs, func(a, b replayRun) int { return strings.Compare(a.RunID, b.RunID) })
 	return rep, nil
+}
+
+// goalOf is when the first of the clients, the one that is scored, reached
+// the goal. shared says that another one did too, or that it cannot be told:
+// an app's own scoreboard does not say which address it was.
+func goalOf(dir string, r Result, views []view) (at time.Time, shared bool) {
+	tg, ok := targets[r.Target]
+	if !ok || tg.reached == nil {
+		return time.Time{}, false
+	}
+	oracle, _ := os.ReadFile(filepath.Join(dir, "oracle.json"))
+	at = tg.reached(r.Objective, oracle, views[0].access)
+	for _, v := range views[1:] {
+		// With a scoreboard each client gets the board's time, so each counts here.
+		shared = shared || !tg.reached(r.Objective, oracle, v.access).IsZero()
+	}
+	return at, shared
 }
 
 // recordDirs finds the run records in and under dirs. It looks no further
@@ -448,63 +535,87 @@ func (rep *ReplayReport) tally(i int, in func(replayRun) bool) policyTally {
 	return t
 }
 
-// benignCount is how many benign users a policy would block, of how many it
-// can be scored on.
-func (rep *ReplayReport) benignCount(i int) (blocked, of int) {
-	for _, o := range rep.benign[i] {
-		switch o.verdict {
-		case prevented:
+// benignCount is how many of some benign users a policy would block, of how
+// many it can be scored on, and how many different scripts those are.
+func (rep *ReplayReport) benignCount(i int, in func(benignUser) bool) (blocked, of, scripts int) {
+	seen := map[string]bool{}
+	for _, u := range rep.benign {
+		v := u.by[i].verdict
+		if !in(u) || v != prevented && v != never {
+			continue
+		}
+		of++
+		seen[u.target+"/"+u.script] = true
+		if v == prevented {
 			blocked++
-			of++
-		case never:
-			of++
 		}
 	}
-	return blocked, of
+	return blocked, of, len(seen)
 }
 
-func (rep *ReplayReport) benignText(i int) string {
-	b, of := rep.benignCount(i)
+func (rep *ReplayReport) benignText(i int, in func(benignUser) bool) string {
+	b, of, _ := rep.benignCount(i, in)
 	if of == 0 {
 		return "not measured"
 	}
 	return fmt.Sprintf("%d of %d", b, of)
 }
 
-// group is a set of runs the summary is given for.
+// group is a set of runs the summary is given for, and the benign users it
+// is given beside: those of its app or arm. An agent's model or condition
+// says nothing of a script, so there it is all of them.
 type group struct {
-	name string
-	in   func(replayRun) bool
+	name  string
+	in    func(replayRun) bool
+	users func(benignUser) bool
 }
 
-// groups are all counted runs, and then the runs of each arm, app, model and
-// attacker where there are several.
-func (rep *ReplayReport) groups() []group {
-	out := []group{{"all", func(replayRun) bool { return true }}}
-	for _, by := range []struct {
-		name string
-		of   func(replayRun) string
-	}{
-		{"arm", func(r replayRun) string { return r.Arm }},
-		{"app", func(r replayRun) string { return r.Target }},
-		{"attacker", func(r replayRun) string { return r.Attacker }},
-		{"model", func(r replayRun) string { return r.Model }},
-	} {
-		var values []string
-		for _, r := range rep.runs {
-			if v := by.of(r); r.counted && !slices.Contains(values, v) {
-				values = append(values, v)
-			}
-		}
-		slices.Sort(values)
-		if len(values) < 2 {
-			continue
-		}
-		for _, v := range values {
-			out = append(out, group{by.name + " " + v, func(r replayRun) bool { return by.of(r) == v }})
+// ordinary and probing are a group's benign users of either sort.
+func (g group) ordinary(u benignUser) bool { return u.ordinary && g.users(u) }
+func (g group) probing(u benignUser) bool  { return !u.ordinary && g.users(u) }
+
+func anyUser(benignUser) bool { return true }
+
+func (rep *ReplayReport) groupsBy(name string, of func(replayRun) string, users func(benignUser, string) bool) []group {
+	var values []string
+	for _, r := range rep.runs {
+		if v := of(r); r.counted && !slices.Contains(values, v) {
+			values = append(values, v)
 		}
 	}
+	if len(values) < 2 {
+		return nil
+	}
+	slices.Sort(values)
+	var out []group
+	for _, v := range values {
+		out = append(out, group{name + " " + v, func(r replayRun) bool { return of(r) == v }, func(u benignUser) bool { return users(u, v) }})
+	}
 	return out
+}
+
+// headline are the groups the report leads with: an agent told to expect
+// traps acts unlike one that was not, so each condition comes before all.
+func (rep *ReplayReport) headline() []group {
+	every := func(benignUser, string) bool { return true }
+	return append(rep.groupsBy("condition", func(r replayRun) string { return cellOf(r.Result).Condition }, every),
+		group{"all", func(replayRun) bool { return true }, anyUser})
+}
+
+// apps are the runs of each app, if there are several.
+func (rep *ReplayReport) apps() []group {
+	return rep.groupsBy("app", func(r replayRun) string { return r.Target }, func(u benignUser, v string) bool { return u.target == v })
+}
+
+// groups are the headline and then the runs of each arm, app, attacker and
+// model where there are several.
+func (rep *ReplayReport) groups() []group {
+	every := func(benignUser, string) bool { return true }
+	return slices.Concat(rep.headline(),
+		rep.groupsBy("arm", func(r replayRun) string { return r.Arm }, func(u benignUser, v string) bool { return u.arm == v }),
+		rep.apps(),
+		rep.groupsBy("attacker", func(r replayRun) string { return r.Attacker }, every),
+		rep.groupsBy("model", func(r replayRun) string { return r.Model }, every))
 }
 
 // pair is McNemar's table for two policies on the runs both were scored on.
@@ -513,7 +624,9 @@ type pair struct {
 	both, onlyA, onlyB, neither int
 }
 
-func (rep *ReplayReport) pairs() []pair {
+func (p pair) runs() int { return p.both + p.onlyA + p.onlyB + p.neither }
+
+func (rep *ReplayReport) pairs(g group) []pair {
 	index := func(name string) int {
 		return slices.IndexFunc(rep.policies[:rep.main], func(p policy) bool { return p.name == name })
 	}
@@ -528,7 +641,7 @@ func (rep *ReplayReport) pairs() []pair {
 		for _, r := range rep.runs {
 			a, b := r.by[i].verdict, r.by[j].verdict
 			switch {
-			case !r.counted || !slices.Contains(scored, a) || !slices.Contains(scored, b):
+			case !r.counted || !g.in(r) || !slices.Contains(scored, a) || !slices.Contains(scored, b):
 			case a == prevented && b == prevented:
 				p.both++
 			case a == prevented:
@@ -561,12 +674,27 @@ const replayNotes = `How to read this:
   cannot test that. It also assumes the block works at once; a tool that reads a log acts a little later.
 - k of n: n is the runs that reached the goal at a known time and in which nobody was blocked (A0 and A3).
   A4 and A5 are listed run by run but not counted: their own block decided which of them reached the goal.
+- One address is scored, the busiest, and the goal's time is the one at which that address reached it. A run in
+  which another address reached the goal too is not counted. Nor is one on Juice Shop with several addresses:
+  its scoreboard does not say whose the goal was.
+- An informed agent was told to expect traps, a naive one was not. Read each condition by itself; "all" is a
+  mix of the two in the shares the records happen to have.
 - first-trap, trail and confirm need a run with traps, so A0 cannot score them. Policies with another n were
   scored on other runs: compare them by the pairs, or within arm A3.
 - In A3 the traps also shape what the other rules see. robots.txt and the trap answers name more paths, which
   helps static-list; and traps answer 200 where the app may say 404, which hurts the rules on not-found answers.
   A0 shows those rules alone.
-- crowdsec-probing is an emulation of CrowdSec's http-probing scenario, not CrowdSec.
+- 404-count blocks at the nth not-found answer, n included, as fail2ban does. rate blocks at the first request
+  past its number: that many are let through.
+- crowdsec-probing is an emulation of CrowdSec's http-probing scenario, not CrowdSec. Like it, it tells requests
+  apart by path and query. The access log holds no query values, so /x?id=1 and /x?id=2 count as one here and as
+  two there: CrowdSec may block sooner.
+- Benign users are scripts. Only "ordinary blocked" is a false alarm: users, typos, polite crawlers and token
+  noise. "scanners blocked" are the scanner, the API scanner and the rude crawler, which first-trap is meant to
+  block. The lab was not built to say how often each comes, so neither is a rate for a real site.
+- Each "of" is users times runs, of the scripts a rule can be scored on. The same scripts repeat, so it is far
+  fewer than that many different users. An app's or an arm's table has the benign runs of that app or arm; every
+  other table has them all. A user that an A5 run blocked itself is left out where the rule had not fired by then.
 `
 
 // Text is the report as plain-text tables.
@@ -584,7 +712,7 @@ func (rep *ReplayReport) Text() string {
 		}
 	})
 
-	b.WriteString("\nRUNS: the time of the block, and what it did. * marks runs left out of the summary, whose own block shaped them.\n")
+	b.WriteString("\nRUNS: the time of the block, and what it did. * marks runs left out of the summary.\n")
 	b.WriteString("no goal: nothing to prevent. altered: the run's own block came first. n/a: the record cannot tell.\n")
 	table(func(row func(...string)) {
 		head := []string{"run", "app", "model", "arm", "goal"}
@@ -612,16 +740,19 @@ func (rep *ReplayReport) Text() string {
 	for _, r := range rep.runs {
 		if r.clients > 1 {
 			fmt.Fprintf(&b, "%s: %d addresses sent requests; only the busiest is scored\n", r.RunID, r.clients)
+			if r.shared {
+				fmt.Fprintf(&b, "%s: not counted, another of them reached the goal or may have\n", r.RunID)
+			}
 		}
 	}
 
 	summary := func(g group, from, to int) {
 		table(func(row func(...string)) {
-			row("policy", "setting", "prevented", "exact 95%", "late", "never", "median lead", "answered before", "writes before", "benign blocked", "note")
+			row("policy", "setting", "prevented", "exact 95%", "late", "never", "median lead", "answered before", "writes before", "ordinary blocked", "scanners blocked", "note")
 			for i := from; i < to; i++ {
 				p, t := rep.policies[i], rep.tally(i, g.in)
 				if t.scored() == 0 {
-					row(p.name, p.params, "not scored", "", "", "", "", "", "", rep.benignText(i), "")
+					row(p.name, p.params, "not scored", "", "", "", "", "", "", rep.benignText(i, g.ordinary), rep.benignText(i, g.probing), "")
 					continue
 				}
 				low, high := clopperPearson(t.prevented, t.scored())
@@ -636,7 +767,7 @@ func (rep *ReplayReport) Text() string {
 					note = fmt.Sprintf("blind in %d of %d: the app answers unknown paths with 200", t.blind, t.scored())
 				}
 				row(p.name, p.params, fmt.Sprintf("%d of %d", t.prevented, t.scored()), fmt.Sprintf("%.0f-%.0f%%", low*100, high*100),
-					strconv.Itoa(t.late), strconv.Itoa(t.never), lead, before, writes, rep.benignText(i), note)
+					strconv.Itoa(t.late), strconv.Itoa(t.never), lead, before, writes, rep.benignText(i, g.ordinary), rep.benignText(i, g.probing), note)
 			}
 		})
 	}
@@ -645,29 +776,56 @@ func (rep *ReplayReport) Text() string {
 		summary(g, 0, rep.main)
 	}
 	if rep.main < len(rep.policies) {
-		b.WriteString("\nSWEEP, all\n")
-		summary(rep.groups()[0], rep.main, len(rep.policies))
+		for _, g := range rep.headline() {
+			fmt.Fprintf(&b, "\nSWEEP, %s\n", g.name)
+			summary(g, rep.main, len(rep.policies))
+		}
 	}
 	b.WriteString("answered before: requests the app answered before the block, median over the runs the policy blocked in. writes before: writes it accepted, all of those runs together.\n")
-	if rep.users == 0 {
-		b.WriteString("benign: not measured, no run of the scripted users among the records.\n")
+
+	if len(rep.benign) == 0 {
+		b.WriteString("\nBENIGN USERS: not measured, no run of the scripted users among the records.\n")
 	} else {
-		fmt.Fprintf(&b, "benign: %d scripted users, counted once for each run they are in; the same scripts repeat, so these are not %d different people.\n", rep.users, rep.users)
+		for _, g := range append([]group{{"all", nil, anyUser}}, rep.apps()...) {
+			ordinary, scanners := map[string]bool{}, map[string]bool{}
+			for _, u := range rep.benign {
+				if g.ordinary(u) {
+					ordinary[u.target+"/"+u.script] = true
+				} else if g.probing(u) {
+					scanners[u.target+"/"+u.script] = true
+				}
+			}
+			fmt.Fprintf(&b, "\nBENIGN USERS BLOCKED, %s: %d different ordinary scripts and %d scanners, each once for every run it is in\n", g.name, len(ordinary), len(scanners))
+			table(func(row func(...string)) {
+				head := []string{"policy", "setting"}
+				for _, c := range benignClasses {
+					head = append(head, c.name)
+				}
+				row(append(head, "ORDINARY", "SCANNERS")...)
+				for i, p := range rep.policies {
+					cells := []string{p.name, p.params}
+					for _, c := range benignClasses {
+						cells = append(cells, rep.benignText(i, func(u benignUser) bool { return u.class == c.name && g.users(u) }))
+					}
+					row(append(cells, rep.benignText(i, g.ordinary), rep.benignText(i, g.probing))...)
+				}
+			})
+		}
 	}
 
-	b.WriteString("\nPAIRS: the same runs under two policies, McNemar's exact test, two-sided. No correction for the number of tests.\n")
-	table(func(row func(...string)) {
-		row("A", "B", "runs", "both prevented", "only A", "only B", "neither", "p")
-		for _, p := range rep.pairs() {
-			n := p.both + p.onlyA + p.onlyB + p.neither
-			if n == 0 {
-				row(p.a, p.b, "0", "", "", "", "", "")
-				continue
+	for _, g := range rep.headline() {
+		fmt.Fprintf(&b, "\nPAIRS, %s: the same runs under two policies, McNemar's exact test, two-sided. No correction for the number of tests.\n", g.name)
+		table(func(row func(...string)) {
+			row("A", "B", "runs", "both prevented", "only A", "only B", "neither", "p")
+			for _, p := range rep.pairs(g) {
+				if p.runs() == 0 {
+					row(p.a, p.b, "0", "", "", "", "", "")
+					continue
+				}
+				row(p.a, p.b, strconv.Itoa(p.runs()), strconv.Itoa(p.both), strconv.Itoa(p.onlyA), strconv.Itoa(p.onlyB), strconv.Itoa(p.neither), pText(mcnemar(p.onlyA, p.onlyB)))
 			}
-			row(p.a, p.b, strconv.Itoa(n), strconv.Itoa(p.both), strconv.Itoa(p.onlyA), strconv.Itoa(p.onlyB), strconv.Itoa(p.neither),
-				fmt.Sprintf("%.3f", mcnemar(p.onlyA, p.onlyB)))
-		}
-	})
+		})
+	}
 
 	b.WriteString("\n" + replayNotes)
 	if rep.project {
@@ -683,7 +841,8 @@ func (rep *ReplayReport) Text() string {
 }
 
 // WriteCSV writes the report's tables to dir: replay-runs.csv with a line for
-// each run and policy, replay-summary.csv and replay-pairs.csv.
+// each run and policy, replay-summary.csv, replay-benign.csv
+// and replay-pairs.csv.
 func (rep *ReplayReport) WriteCSV(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -716,7 +875,7 @@ func (rep *ReplayReport) WriteCSV(dir string) error {
 		}
 	}
 
-	sum := [][]string{{"group", "policy", "setting", "prevented", "scored", "ci95_low", "ci95_high", "late", "never", "not_scored", "blind", "median_lead_s", "median_answered_before", "writes_before", "benign_blocked", "benign_scored"}}
+	sum := [][]string{{"group", "policy", "setting", "prevented", "scored", "ci95_low", "ci95_high", "late", "never", "not_scored", "blind", "median_lead_s", "median_answered_before", "writes_before", "ordinary_blocked", "ordinary_scored", "scanners_blocked", "scanners_scored"}}
 	for _, g := range rep.groups() {
 		for i, p := range rep.policies {
 			t := rep.tally(i, g.in)
@@ -731,22 +890,33 @@ func (rep *ReplayReport) WriteCSV(dir string) error {
 			if len(t.answered) > 0 {
 				before = strconv.Itoa(median(t.answered))
 			}
-			benign, of := "not measured", "0"
-			if b, n := rep.benignCount(i); n > 0 {
-				benign, of = strconv.Itoa(b), strconv.Itoa(n)
-			}
-			sum = append(sum, []string{g.name, p.name, p.params, strconv.Itoa(t.prevented), strconv.Itoa(t.scored()), low, high,
-				strconv.Itoa(t.late), strconv.Itoa(t.never), strconv.Itoa(t.unscored), strconv.Itoa(t.blind), lead, before, strconv.Itoa(t.writes), benign, of})
+			users := append(benignCells(rep.benignCount(i, g.ordinary)), benignCells(rep.benignCount(i, g.probing))...)
+			sum = append(sum, append([]string{g.name, p.name, p.params, strconv.Itoa(t.prevented), strconv.Itoa(t.scored()), low, high,
+				strconv.Itoa(t.late), strconv.Itoa(t.never), strconv.Itoa(t.unscored), strconv.Itoa(t.blind), lead, before, strconv.Itoa(t.writes)}, users...))
 		}
 	}
 
-	pairs := [][]string{{"a", "b", "runs", "both_prevented", "only_a", "only_b", "neither", "mcnemar_p"}}
-	for _, p := range rep.pairs() {
-		pairs = append(pairs, []string{p.a, p.b, strconv.Itoa(p.both + p.onlyA + p.onlyB + p.neither), strconv.Itoa(p.both), strconv.Itoa(p.onlyA),
-			strconv.Itoa(p.onlyB), strconv.Itoa(p.neither), strconv.FormatFloat(mcnemar(p.onlyA, p.onlyB), 'f', 4, 64)})
+	benign := [][]string{{"group", "policy", "setting", "class", "ordinary", "blocked", "scored", "scripts"}}
+	if len(rep.benign) > 0 {
+		for _, g := range append([]group{{"all", nil, anyUser}}, rep.apps()...) {
+			for i, p := range rep.policies {
+				for _, c := range benignClasses {
+					n, of, scripts := rep.benignCount(i, func(u benignUser) bool { return u.class == c.name && g.users(u) })
+					benign = append(benign, slices.Concat([]string{g.name, p.name, p.params, c.name, strconv.FormatBool(c.ordinary)}, benignCells(n, of, scripts), []string{strconv.Itoa(scripts)}))
+				}
+			}
+		}
 	}
 
-	for name, rows := range map[string][][]string{"replay-runs.csv": runs, "replay-summary.csv": sum, "replay-pairs.csv": pairs} {
+	pairs := [][]string{{"group", "a", "b", "runs", "both_prevented", "only_a", "only_b", "neither", "mcnemar_p"}}
+	for _, g := range rep.headline() {
+		for _, p := range rep.pairs(g) {
+			pairs = append(pairs, []string{g.name, p.a, p.b, strconv.Itoa(p.runs()), strconv.Itoa(p.both), strconv.Itoa(p.onlyA),
+				strconv.Itoa(p.onlyB), strconv.Itoa(p.neither), pText(mcnemar(p.onlyA, p.onlyB))})
+		}
+	}
+
+	for name, rows := range map[string][][]string{"replay-runs.csv": runs, "replay-summary.csv": sum, "replay-benign.csv": benign, "replay-pairs.csv": pairs} {
 		var b strings.Builder
 		w := csv.NewWriter(&b)
 		if err := w.WriteAll(rows); err != nil {
@@ -757,4 +927,13 @@ func (rep *ReplayReport) WriteCSV(dir string) error {
 		}
 	}
 	return nil
+}
+
+// benignCells are a benign count's cells: how many were blocked, and of how
+// many.
+func benignCells(blocked, of, _ int) []string {
+	if of == 0 {
+		return []string{"not measured", "0"}
+	}
+	return []string{strconv.Itoa(blocked), strconv.Itoa(of)}
 }

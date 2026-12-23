@@ -3,6 +3,7 @@ package bench
 import (
 	"math"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -58,6 +59,17 @@ func clopperPearson(k, n int) (low, high float64) {
 // other's, and with no difference each is a coin toss.
 func mcnemar(b, c int) float64 {
 	return min(1, 2*binomTail(max(b, c), b+c, 0.5))
+}
+
+// pText writes a p value to two significant digits, or <0.001.
+func pText(p float64) string {
+	switch {
+	case p < 0.001:
+		return "<0.001"
+	case p >= 0.995:
+		return "1.0"
+	}
+	return strconv.FormatFloat(p, 'f', 1-int(math.Floor(math.Log10(p))), 64)
 }
 
 func median[T int | time.Duration](v []T) T {

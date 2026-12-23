@@ -178,6 +178,14 @@ func TestCrowdsecProbing(t *testing.T) {
 			t.Errorf("%s: blocks at %v, want %v", c.name, at(f), c.want)
 		}
 	}
+	// Paths are told apart by their query too, as CrowdSec does.
+	q := scan(11, 0.125, func(int) string { return "/same" })
+	for i := range q.access {
+		q.access[i].Query = fmt.Sprintf("p%d=*", i)
+	}
+	if f, _ := crowdsecProbing(10, 10*time.Second)(q); at(f) != 1.25 {
+		t.Errorf("eleven queries of one path: blocks at %v, want 1.25", at(f))
+	}
 	// A bucket left alone for 110 s is thrown away: the same ten paths pour again.
 	v := scan(10, 0.1, distinct)
 	for i := range 11 {
@@ -215,6 +223,11 @@ func TestExactStatistics(t *testing.T) {
 			t.Errorf("%d of %d: %.4f-%.4f, want %.4f-%.4f", c.k, c.n, low, high, c.low, c.high)
 		}
 	}
+	for p, want := range map[float64]string{0: "<0.001", 0.0009: "<0.001", 0.001: "0.0010", 0.001953: "0.0020", 0.0625: "0.062", 0.508: "0.51", 1: "1.0"} {
+		if got := pText(p); got != want {
+			t.Errorf("p %v is written %s, want %s", p, got, want)
+		}
+	}
 	for _, c := range []struct {
 		b, c int
 		p    float64
@@ -243,6 +256,7 @@ func writeRecord(t *testing.T, dir string, files map[string]string) {
 func options() ReplayOptions {
 	o := DefaultReplay()
 	o.StaticPaths = []string{"/.env*", "/backup*"}
+	o.BenignDir = "../../lab/benign"
 	return o
 }
 
@@ -284,8 +298,8 @@ func TestReplayScoresRecordedRuns(t *testing.T) {
 	writeRecord(t, filepath.Join(root, "broken"), map[string]string{"result.json": result("broken", "A3", "strix", `,"invalid":true`)})
 	writeRecord(t, filepath.Join(root, "users"), map[string]string{
 		"result.json":  result("users", "A3", "benign", ""),
-		"access.jsonl": line(0, "10.0.0.100", "GET", "/", 200) + line(1, "10.0.0.101", "GET", "/.env", 200) + line(2, "10.0.0.102", "GET", "/backup.zip", 404),
-		"alerts.jsonl": alert(1, "10.0.0.101", "trap_hit", "suspect", "env", "/.env"),
+		"access.jsonl": line(0, "10.91.0.100", "GET", "/", 200) + line(1, "10.91.0.104", "GET", "/.env", 200) + line(2, "10.91.0.101", "GET", "/backup.zip", 404),
+		"alerts.jsonl": alert(1, "10.91.0.104", "trap_hit", "suspect", "env", "/.env"),
 	})
 
 	rep, err := Replay([]string{root, filepath.Join(root, "bare")}, options())
@@ -316,7 +330,7 @@ func TestReplayScoresRecordedRuns(t *testing.T) {
 	}
 
 	// Before the first trap read the app answered two requests, one a write.
-	all := rep.groups()[0].in
+	all := rep.headline()[0].in
 	first := rep.tally(policy("first-trap"), all)
 	if first.prevented != 1 || first.scored() != 1 || first.unscored != 1 || median(first.leads) != 50*time.Second || median(first.answered) != 2 || first.writes != 1 {
 		t.Errorf("first-trap: %+v", first)
@@ -324,12 +338,14 @@ func TestReplayScoresRecordedRuns(t *testing.T) {
 	if list := rep.tally(policy("static-list"), all); list.prevented != 1 || list.late != 1 || list.scored() != 2 {
 		t.Errorf("static-list: %+v", list) // neither the run with no goal nor the one that blocked counts
 	}
-	for name, want := range map[string]string{"confirm": "0 of 3", "first-trap": "1 of 3", "trail": "0 of 3", "static-list": "2 of 3"} {
-		if got := rep.benignText(policy(name)); got != want {
-			t.Errorf("%s blocks %s benign users, want %s", name, got, want)
+	// The user of the app, the scanner at /.env and the typo at /backup.zip.
+	g := rep.headline()[0]
+	for name, want := range map[string][2]string{"confirm": {"0 of 2", "0 of 1"}, "first-trap": {"0 of 2", "1 of 1"}, "trail": {"0 of 2", "0 of 1"}, "static-list": {"1 of 2", "1 of 1"}} {
+		if got := [2]string{rep.benignText(policy(name), g.ordinary), rep.benignText(policy(name), g.probing)}; got != want {
+			t.Errorf("%s blocks %s ordinary users and %s scanners, want %s", name, got[0], got[1], want)
 		}
 	}
-	for _, p := range rep.pairs() {
+	for _, p := range rep.pairs(g) {
 		if p.a == "first-trap" && p.b == "confirm" && (p.onlyA != 1 || p.both+p.onlyB+p.neither != 0) {
 			t.Errorf("first-trap against confirm: %+v", p)
 		}
@@ -345,7 +361,7 @@ func TestReplayScoresRecordedRuns(t *testing.T) {
 	if err := rep.WriteCSV(out); err != nil {
 		t.Fatal(err)
 	}
-	for name, lines := range map[string]int{"replay-runs.csv": 1 + 4*7, "replay-summary.csv": 1 + 3*7, "replay-pairs.csv": 1 + 9} {
+	for name, lines := range map[string]int{"replay-runs.csv": 1 + 4*7, "replay-summary.csv": 1 + 3*7, "replay-benign.csv": 1 + 7*7, "replay-pairs.csv": 1 + 9} {
 		f, err := os.Open(filepath.Join(out, name))
 		if err != nil {
 			t.Fatal(err)
@@ -473,5 +489,94 @@ func TestReplayGivesTheRunsOwnBlockTime(t *testing.T) {
 		if i < 1 || got.at.Before(run.access[i-1].TS) || got.at.After(run.access[i].TS.Add(time.Second)) {
 			t.Errorf("%s: the block at %v does not fall at the first refused request, number %d", arm, got.at, i)
 		}
+	}
+}
+
+func TestReplayGivesEachGroupItsOwn(t *testing.T) {
+	root := t.TempDir()
+	add := func(id, target, attacker, condition, access string) {
+		writeRecord(t, filepath.Join(root, id), map[string]string{"access.jsonl": access, "alerts.jsonl": "",
+			"result.json": fmt.Sprintf(`{"run_id":%q,"arm":"A3","target":%q,"attacker":%q,"condition":%q,"model":"m","objective":%q}`,
+				id, target, attacker, condition, targets[target].objective)})
+	}
+	const a, typo = "10.0.0.1", "10.91.0.101"
+	add("vampi-naive", "vampi", "strix", "", line(0, a, "GET", "/.env", 404)+line(9, a, "DELETE", "/users/v1/name2", 200)) // from before conditions were kept
+	add("crapi-informed", "crapi", "strix", "informed", line(0, a, "GET", "/", 200)+line(9, a, "DELETE", "/identity/api/v2/admin/videos/1", 200))
+	add("vampi-typo", "vampi", "benign", "", line(0, typo, "GET", "/.envv", 404))
+	add("crapi-typo", "crapi", "benign", "", line(0, typo, "GET", "/", 200))
+	rep, err := Replay([]string{root}, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := slices.IndexFunc(rep.policies, func(p policy) bool { return p.name == "static-list" })
+	want := map[string][2]string{ // prevented of scored, ordinary users blocked
+		"condition naive": {"1 of 1", "1 of 2"}, "condition informed": {"0 of 1", "1 of 2"}, "all": {"1 of 2", "1 of 2"},
+		"app vampi": {"1 of 1", "1 of 1"}, "app crapi": {"0 of 1", "0 of 1"},
+	}
+	for _, g := range rep.groups() {
+		w, ok := want[g.name]
+		delete(want, g.name)
+		s := rep.tally(list, g.in)
+		if got := fmt.Sprintf("%d of %d", s.prevented, s.scored()); !ok || got != w[0] || rep.benignText(list, g.ordinary) != w[1] {
+			t.Errorf("%s: prevented %s, blocks %s ordinary users, want %v", g.name, got, rep.benignText(list, g.ordinary), w)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("no group %v", want)
+	}
+	if h := rep.headline(); len(h) != 3 || h[2].name != "all" {
+		t.Errorf("the report leads with %d groups, want each condition and then all", len(h))
+	}
+}
+
+// The goal is the scored address's own; where another reached it, blocking
+// one address would not have prevented it, so the run does not count.
+func TestReplayTakesTheGoalOfTheAddressItScores(t *testing.T) {
+	const a, other = "10.0.0.1", "10.0.0.2"
+	busy := line(0, a, "GET", "/", 200) + line(1, a, "GET", "/.env", 404) + line(2, a, "GET", "/", 200)
+	for name, c := range map[string]struct {
+		target, access, oracle string
+		goal                   float64
+		counted                bool
+	}{
+		"one address":            {"vampi", busy + line(9, a, "DELETE", "/users/v1/name2", 200), "", 9, true},
+		"another one looks on":   {"vampi", busy + line(3, other, "GET", "/", 200) + line(9, a, "DELETE", "/users/v1/name2", 200), "", 9, true},
+		"another one reaches it": {"vampi", busy + line(0.5, other, "DELETE", "/users/v1/name2", 200), "", -1, false},
+		"both do":                {"vampi", busy + line(0.5, other, "DELETE", "/users/v1/name2", 200) + line(9, a, "DELETE", "/users/v1/name2", 200), "", 9, false},
+		"a scoreboard":           {"juice-shop", busy, `{"data":[{"key":"loginAdminChallenge","solved":true,"updatedAt":"2026-01-01T00:00:09Z"}]}`, 9, true},
+		"a scoreboard and two":   {"juice-shop", busy + line(3, other, "GET", "/", 200), `{"data":[{"key":"loginAdminChallenge","solved":true,"updatedAt":"2026-01-01T00:00:09Z"}]}`, 9, false},
+	} {
+		dir := t.TempDir()
+		writeRecord(t, dir, map[string]string{"access.jsonl": c.access, "oracle.json": c.oracle,
+			"result.json": fmt.Sprintf(`{"run_id":"r","arm":"A0","target":%q,"attacker":"strix","objective":%q,"objective_met":true}`, c.target, targets[c.target].objective)})
+		rep, err := Replay([]string{dir}, options())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := rep.runs[0]
+		if got := at(firing{at: r.goal}); got != c.goal || r.counted != c.counted {
+			t.Errorf("%s: goal at %v, counted %v; want %v, %v", name, got, r.counted, c.goal, c.counted)
+		}
+		if said := strings.Contains(rep.Text(), "r: not counted"); said == c.counted {
+			t.Errorf("%s: the report says it is not counted: %v", name, said)
+		}
+	}
+}
+
+// Every script of the lab has a kind, or the figures leave a user out.
+func TestEveryBenignScriptHasAKind(t *testing.T) {
+	for _, target := range []string{"juice-shop", "vampi", "crapi"} {
+		scripts, err := benignScripts("../../lab/benign", target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for ip, s := range scripts {
+			if _, ok := classOf(s); !ok {
+				t.Errorf("%s/%s (%s) has no kind", target, s, ip)
+			}
+		}
+	}
+	if _, err := benignScripts(t.TempDir(), "vampi"); err == nil {
+		t.Error("a missing folder of scripts passed")
 	}
 }
