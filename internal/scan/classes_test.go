@@ -47,7 +47,9 @@ var classFiles = []classFile{
 
 // maskedFiles hold a string, comment or regular expression that, read
 // wrongly, hides the classes after it or gives their routes to another.
-// The routes wanted are those scan gave when a class had to begin its line.
+// The routes wanted are the app's, and those scan gave before it blanked
+// strings, but for five it read wrongly then too: the Kotlin raw string, nested
+// comments and name in backticks, and C#'s doubled braces and two-brace raw string.
 var maskedFiles = []classFile{
 	{"a template in a template", "a.ts", "const page = (u) => `\n  <a href=\"${u ? `https://${u}` : '#'}\">\n`;\n" + cats, []string{"/cats/list"}},
 	{"a quote in a template in a template", "a.ts", "const hi = (n) => `Hi ${n ? `don't` : ''} there`;\n" + cats, []string{"/cats/list"}},
