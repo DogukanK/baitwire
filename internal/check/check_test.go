@@ -328,11 +328,15 @@ func TestFingerprintCatchesAnAnswerThatChanges(t *testing.T) {
 }
 
 func TestFingerprintCatchesInstantTraps(t *testing.T) {
+	t.Parallel() // it waits on purpose: the rest need not wait for it
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("X-Powered-By", "Express")
 		if r.URL.Path != "/.env" {
-			time.Sleep(30 * time.Millisecond) // the app is never this fast; the traps always are
+			// The app is never this fast; the traps always are. F4 fires when
+			// every trap answers in under half the app's fastest time, so the
+			// margin is wide enough that a loaded machine cannot close it.
+			time.Sleep(150 * time.Millisecond)
 			w.Header().Set("Content-Type", "text/html")
 		}
 		io.WriteString(w, "x")
