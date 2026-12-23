@@ -57,6 +57,9 @@
 {{- if .Facts}}
 <p class="facts">{{.Facts}}{{if .Agents}} It called itself {{range $i, $a := .Agents}}{{if $i}}, {{end}}<code dir="ltr">{{$a}}</code>{{end}}.{{end}}</p>
 {{- end}}
+{{- if .UsedBy}}
+<p class="facts">{{.UsedBy}}</p>
+{{- end}}
 {{- if .Pace}}
 <p class="facts">{{.Pace}}</p>
 {{- end}}

@@ -64,9 +64,22 @@ type Event struct {
 	Decoy         string    `json:"decoy,omitempty"`
 	Method        string    `json:"method,omitempty"`
 	Path          string    `json:"path,omitempty"`
-	IDs           []string  `json:"ids,omitempty"`      // secrets handed out, or seen coming back
-	MoreIDs       int       `json:"more_ids,omitempty"` // ids past the first maxAlertIDs, counted, not listed
-	Skipped       int       `json:"skipped,omitempty"`  // alerts like this one left out since the last one written
+	// Who asked, and of what: absent on a release, which no request made.
+	// UA and Host are the client's own words, cut to maxAlertText bytes,
+	// with the id of each fake secret in place of it.
+	Addr     string `json:"addr,omitempty"`     // the exact source address, where Client is an IPv6 one's /64
+	UA       string `json:"ua,omitempty"`       // the User-Agent
+	Host     string `json:"host,omitempty"`     // the Host the request named
+	Instance string `json:"instance,omitempty"` // Config.Instance: which serve wrote the line
+	// MadeFor is on a foreign_secret whose reader is still known: whom the
+	// secrets were made for, the latest reader first, maxReaders at most.
+	MadeFor []Reader `json:"made_for,omitempty"`
+	// MaskForms is on a masked_secret: how the secret was masked, as
+	// "first-6-last-4 dots". It tells one agent harness from another.
+	MaskForms []string `json:"mask_forms,omitempty"`
+	IDs       []string `json:"ids,omitempty"`      // secrets handed out, or seen coming back
+	MoreIDs   int      `json:"more_ids,omitempty"` // ids past the first maxAlertIDs, counted, not listed
+	Skipped   int      `json:"skipped,omitempty"`  // alerts like this one left out since the last one written
 	// NoRenew is on the line of a signal that says nothing of the client
 	// itself, as a trap read a page may have sent, written for a client
 	// above normal: its level is not renewed by it, and --ttl counts on from
@@ -79,7 +92,8 @@ type Event struct {
 	Trail bool     `json:"trail,omitempty"`
 	Steps []string `json:"steps,omitempty"`
 	// NotBlocked is why the client is let through though the policy blocks
-	// one at its level: NotBlockedProxy.
+	// one at its level: NotBlockedProxy or NotBlockedObserve. The second is
+	// there above Normal whatever the policy: the operator said it.
 	NotBlocked string `json:"not_blocked,omitempty"`
 	// UnlistedProxy is the exact address of a peer that blocking spares, or
 	// would, as a proxy nobody named, whatever the policy and the level are
@@ -137,8 +151,13 @@ type Config struct {
 	// AllowFile names more of them, a line each with a note: see ParseAllow.
 	// It is read when ReloadAllow is called, and not before.
 	AllowFile string
-	Sleep     func(context.Context, time.Duration)
-	Now       func() time.Time
+	// ObserveFile names ranges whose clients are alerted on and never
+	// blocked, in the form of AllowFile. It is read when ReloadObserve is
+	// called, and not before.
+	ObserveFile string
+	Instance    string // this serve's name on its alerts; none if empty
+	Sleep       func(context.Context, time.Duration)
+	Now         func() time.Time
 	// IPv6Prefix is how many leading bits of an IPv6 address name its
 	// client: 64 if zero, 128 for one client per address. See keyOf.
 	IPv6Prefix int
@@ -163,6 +182,8 @@ const (
 	maxDelay     = 1 * time.Second // a trap answer never waits longer than this
 	maxAlertPath = 1024            // bytes of a request path kept in an alert
 	maxAlertIDs  = 64              // ids listed in one alert line
+	maxAlertText = 256             // bytes of a User-Agent or a Host kept in an alert
+	maxMaskForms = 4               // forms of a mask named in one alert line
 	maxRobots    = 64 << 10        // bytes of the app's robots.txt held to add the breadcrumbs
 )
 
@@ -179,10 +200,12 @@ type Guard struct {
 	mu     sync.Mutex     // serialises alert lines
 	log    *proxy.Counted // Alerts, a whole line at a time
 
-	allowFile atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
-	reload    sync.Mutex                // one reading of it at a time
-	same      repeats                   // alerts that say nothing new
-	unlisted  unlistedPeers             // peers that look like a proxy nobody named
+	allowFile   atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
+	observeOnly atomic.Pointer[ranges]    // ObserveFile's, as last read
+	reload      sync.Mutex                // one reading of either at a time
+	handed      handouts                  // who was given which fake secret
+	same        repeats                   // alerts that say nothing new
+	unlisted    unlistedPeers             // peers that look like a proxy nobody named
 
 	names     map[canary.Kind][]string // the plan's secret names by kind; a client may sign tokens with any hex one
 	railsKeys [][4]string              // four hex names served end to end, as a Rails secret_key_base
@@ -715,13 +738,17 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 	if now != Normal {
 		e.Trail, e.Steps = g.state.trailOf(e.Client)
 	}
-	covered := g.covered(standing{now, e.Trail})
-	if peer := peerOf(r); g.spared(peer) {
+	peer := peerOf(r)
+	if g.passesForProxy(peer) {
 		e.UnlistedProxy = peer.String()
-		if covered {
-			e.NotBlocked = NotBlockedProxy
-		}
 	}
+	if g.covered(standing{now, e.Trail}) || now > Normal && g.observed(peer) { // the latter also under a policy that blocks nobody: what bans from the log goes by it
+		e.NotBlocked = g.notBlocked(peer)
+	}
+	if peer.IsValid() {
+		e.Addr = peer.String()
+	}
+	e.UA, e.Host = g.said(e.Client, r.UserAgent()), g.said(e.Client, r.Host)
 	if from == Suspect && now == Confirmed {
 		e.Since, e.Served, e.Writes, e.Redirected = g.state.story(e.Client)
 	}
@@ -737,7 +764,7 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 // write puts one alert line in the log and on the webhook, unless it is one
 // of many alike.
 func (g *Guard) write(e Event) {
-	e.Sensor = g.Sensor
+	e.Sensor, e.Instance = g.Sensor, g.Instance
 	if e.V, e.ClientKeyType = AlertSchema, "ip"; e.TS.IsZero() { // emit has set the time already
 		e.TS = g.Now().UTC()
 	}
@@ -932,11 +959,8 @@ func (g *Guard) Clients() []Client {
 		if out[i].Allowed || !g.covered(standing{levelOf(out[i].Level), out[i].Trail != nil}) {
 			continue
 		}
-		if a, err := netip.ParseAddr(out[i].Addr); err == nil && g.spared(a) {
-			out[i].NotBlocked = NotBlockedProxy
-		} else {
-			out[i].Blocked = true
-		}
+		out[i].NotBlocked = g.clientNotBlocked(out[i].Addr)
+		out[i].Blocked = out[i].NotBlocked == ""
 	}
 	return out
 }

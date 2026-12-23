@@ -6,7 +6,7 @@
 type: trigger
 name: DogukanK/baitwire-confirmed
 description: "A client sent back a fake secret that baitwire made for it alone"
-filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.level == 'confirmed' && evt.Meta.no_renew != 'true' && evt.Meta.client_range == ''"
+filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.level == 'confirmed' && evt.Meta.no_renew != 'true' && evt.Meta.not_blocked == '' && evt.Meta.client_range == ''"
 groupby: evt.Meta.source_ip
 blackhole: 5m
 labels:

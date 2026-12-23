@@ -5,7 +5,7 @@
 type: trigger
 name: DogukanK/baitwire-trap-read
 description: "A client read a baitwire trap (a signal, no ban by default)"
-filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.signal == 'trap_hit' && evt.Meta.evidence != 'trail_followed' && evt.Meta.level == 'suspect' && evt.Meta.no_renew != 'true'"
+filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.signal == 'trap_hit' && evt.Meta.evidence != 'trail_followed' && evt.Meta.level == 'suspect' && evt.Meta.no_renew != 'true' && evt.Meta.not_blocked == ''"
 groupby: evt.Meta.source_ip
 blackhole: 5m
 labels:

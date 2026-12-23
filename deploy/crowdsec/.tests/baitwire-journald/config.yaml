@@ -7,6 +7,7 @@ scenarios:
   - ./scenarios/DogukanK/baitwire-confirmed-ipv6.yaml
   - ./scenarios/DogukanK/baitwire-trail.yaml
   - ./scenarios/DogukanK/baitwire-trap-read.yaml
+  - ./scenarios/DogukanK/baitwire-unlisted-proxy.yaml
 postoverflows:
   - ""
 log_file: baitwire-journald.log

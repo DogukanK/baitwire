@@ -163,9 +163,9 @@ To see a trap fire before clients do, `baitwire rehearse --upstream
 http://127.0.0.1:3000` plays the attacker against a throwaway copy.
 [Deploying](deploy.md) covers Docker, systemd, nginx, Caddy and CDNs.
 
-**Stacks:** Express, NestJS, Fastify, Flask, FastAPI, Django, Laravel, Go,
-Spring Boot, Rails and ASP.NET Core are recognised from their dependency
-files; `--stack generic` fits anything else, also Next.js, Nuxt and Remix. [Supported stacks](stacks.md)
+**Stacks:** Express, NestJS, Fastify, Next.js, Flask, FastAPI, Django, Laravel,
+Go, Spring Boot, Rails and ASP.NET Core are recognised from their dependency
+files; `--stack generic` fits anything else, also Nuxt and Remix. [Supported stacks](stacks.md)
 has what is read and served for each. You can
 [add traps of your own](traps.md#adding-your-own-traps) with `--add`.
 

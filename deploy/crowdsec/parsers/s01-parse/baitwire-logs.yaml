@@ -22,10 +22,10 @@ statics:
     value: http
   - target: evt.StrTime
     expression: evt.Unmarshaled.baitwire.ts
-  # An IPv6 client is a network, 2001:db8:1:2::/64, and the line does not say
-  # which address of it asked. source_ip must be one address, so it is the
-  # network's first, which is most likely nobody's. client_range has the
-  # network, and is what to ban.
+  # An IPv6 client is a network, 2001:db8:1:2::/64, and may ask from any
+  # address in it. source_ip must be one address, so it is the network's
+  # first, which is most likely nobody's. client_range has the network, and
+  # is what to ban.
   - meta: source_ip
     expression: "Split(evt.Unmarshaled.baitwire.client, '/')[0]"
   - meta: client_range
@@ -51,3 +51,10 @@ statics:
   # site's page may have sent. The scenarios pass over it.
   - meta: no_renew
     expression: "evt.Unmarshaled.baitwire.no_renew == true ? 'true' : ''"
+  # Why serve does not block this client, or would not: a proxy that every
+  # visitor comes through, or an address --observe-only names. A serve that
+  # blocks nobody still names the proxy, in unlisted_proxy. No
+  # scenario that can ban takes such a line, so no ban cuts off whom serve
+  # spares; baitwire-unlisted-proxy tells of the proxy.
+  - meta: not_blocked
+    expression: "evt.Unmarshaled.baitwire.not_blocked != nil ? evt.Unmarshaled.baitwire.not_blocked : (evt.Unmarshaled.baitwire.unlisted_proxy != nil ? 'unlisted_proxy' : '')"

@@ -194,19 +194,19 @@ func TestInitTakesItsAnswersFromFlags(t *testing.T) {
 	}
 }
 
-// A Next.js app goes on with generic without a question, and a monorepo
+// A Nuxt app goes on with generic without a question, and a monorepo
 // named by --dir is answered with the apps in it.
 func TestInitKnowsAFrameworkWithoutAProfile(t *testing.T) {
 	src := t.TempDir()
 	os.MkdirAll(filepath.Join(src, "apps", "web"), 0o755)
-	os.WriteFile(filepath.Join(src, "apps", "web", "package.json"), []byte(`{"dependencies":{"next":"16"}}`), 0o644)
+	os.WriteFile(filepath.Join(src, "apps", "web", "package.json"), []byte(`{"dependencies":{"nuxt":"4"}}`), 0o644)
 	t.Chdir(t.TempDir())
 	var out strings.Builder
-	if err := initCmd([]string{"--dir", src, "--yes"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "apps/web (Next.js)") {
+	if err := initCmd([]string{"--dir", src, "--yes"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "apps/web (Nuxt)") {
 		t.Errorf("a monorepo: %v", err)
 	}
 	out.Reset()
-	if err := initCmd([]string{"--dir", filepath.Join(src, "apps", "web"), "--yes"}, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "This looks like Next.js") {
+	if err := initCmd([]string{"--dir", filepath.Join(src, "apps", "web"), "--yes"}, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "This looks like Nuxt") {
 		t.Errorf("%v\n%s", err, out.String())
 	}
 }

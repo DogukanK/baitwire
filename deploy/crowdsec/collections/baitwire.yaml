@@ -10,6 +10,7 @@ scenarios:
   - DogukanK/baitwire-confirmed-ipv6
   - DogukanK/baitwire-trail
   - DogukanK/baitwire-trap-read
+  - DogukanK/baitwire-unlisted-proxy
 labels:
   label: "baitwire"
 tags:

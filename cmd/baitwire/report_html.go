@@ -86,6 +86,7 @@ type card struct {
 	Lead       text
 	Facts      string
 	Agents     []string
+	UsedBy     string // other clients that sent a fake secret made for it
 	Pace       string
 	Track      *track
 	Bands      []band
@@ -265,7 +266,7 @@ func (r *report) page(v view, confirmed, suspects []*incident, cleared int) page
 		show = append(show, l.in)
 	}
 	if n := len(ranked) - maxPageSuspects; n > 0 {
-		left = append(left, fmt.Sprintf("%d more suspect, each with fewer traps read", n))
+		left = append(left, fmt.Sprintf("%d more suspect", n))
 	}
 	if len(left) > 0 {
 		p.More = "Not shown: " + strings.Join(left, " and ") + ". For one of them: baitwire report --html FILE --client ADDRESS"
@@ -390,6 +391,9 @@ func (r *report) card(in *incident, logged bool) card {
 	c.Lead = leading(in)
 	if in.requests > 0 {
 		c.Facts = fmt.Sprintf("%s, %d of them for traps, %s.", count(in.requests, "request"), in.traps, within(in.last.Sub(in.first.TS)))
+	}
+	if len(in.usedBy) > 0 {
+		c.UsedBy = "I" + brief(usedByWords(in.usedBy))[1:] + "."
 	}
 	for _, a := range in.agents {
 		c.Agents = append(c.Agents, brief(a))
@@ -537,10 +541,17 @@ func (m *moment) words(issued handed) {
 		}
 		m.Detail = append(m.Detail, on...)
 		if e.Signal == "masked_secret" {
-			m.Note = "Its middle was masked. Its tools hide a secret from its model: an agent, not a person or a scanner."
+			as := ""
+			if len(e.MaskForms) > 0 {
+				as = " as " + brief(strings.Join(e.MaskForms, ", "))
+			}
+			m.Note = "Its middle was masked" + as + ". Its tools hide a secret from its model: an agent, not a person or a scanner."
 		}
 	case "foreign_secret":
 		m.What, m.Detail = text{say("Sent a fake secret that another client was given")}, on
+		if whose := e.Whose(); whose != "" {
+			m.Note = "The value was " + brief(whose) + "."
+		}
 	case "stale_secret":
 		m.What, m.Detail = text{say("Sent back a fake secret that has expired, made for this address long ago")}, on
 	case "released":

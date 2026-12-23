@@ -89,6 +89,7 @@ With `--detect-masked`, `serve` also takes the two ends:
 - **From whom:** only the client the secret was made for, and only once it is a suspect, which is to say after it read a trap. Nobody else has the ends, and a person reads the file whole.
 - **Not by guessing:** the ends prove less than the whole, and can be guessed where the whole cannot. A service's key starts as all its keys do, and a page could send a visitor's browser here with guess after guess to get the visitor blocked. So an end counts only for what of it is the secret's own, and the two together must hold 20 bits of it. A client may send 32 masked secrets that are none of its own; past that none is taken from it, the right one included, until its level is gone. And a request [a page made the browser send](#requests-a-page-made-the-browser-send) confirms only a client that has guessed nothing at all, so a page has one try at one in a million; otherwise the alert is written and the level stays. What a client guessed goes with its level.
 - **What it does:** raises `masked_secret` and confirms the client, as the whole secret would, and with `--policy block` blocks it. The alert's `ids` name the secret; its path holds `[id~]` in place of what was sent. A request with the secret whole and masked raises `secret_reuse` alone.
+- **What it tells of the tool:** the alert's `mask_forms` says how the secret was masked, as `first-6-last-4 dots` or `first-6-last-4 ellipsis`. Each masker has its own form, so this says which agent harness it may be. At most 16 characters of an end are counted, and never as many as half the secret.
 - **What it does not do:** open the locked trap, which takes the secret itself. And it tells you something `secret_reuse` does not: no person and no scanner masks a secret before sending it, so this client is an agent.
 
 It is off unless asked for. The forms are read from the two maskers' source and from [a study of them](https://arxiv.org/abs/2611.12386), not yet from a run against either. What it misses: a secret shorter than 18 characters, which both maskers replace whole with `***`; a fake Anthropic key, of whose six and four characters all but two are the same in every key; a masker that keeps fewer than four characters of an end, or none; and a client whose level a restart or `--ttl` took away before it sent the masked secret.
@@ -96,6 +97,8 @@ It is off unless asked for. The forms are read from the two maskers' source and 
 ### Another client's secret
 
 `foreign_secret` does not confirm. Any web page can make a visitor's browser send a value its author read from a trap, and confirming on that would let anyone get a visitor blocked. The alert's `ids` still tie the secret to the client it was handed to, so an attacker that moved to a new address shows up.
+
+The alert also names that client, in [`made_for`](logs.md#alert-log): `made for 203.0.113.24, which read /.env 40 s before; sent by 198.51.100.7`. And [`baitwire clients`](commands.md#clients) and [`report`](commands.md#report) say of the reader that `its value was used by another address`. That raises neither client's level, but it is worth a look: an attacker that changes its address between two steps looks so. `serve` knows the reader from memory, so not of a secret that was read before it last started.
 
 ### An expired secret
 
@@ -169,3 +172,17 @@ The figures are from [a replay](../research/replay.md) of the lab's runs: each r
 - **NAT:** one curious user behind a NAT blocks everyone behind it.
 - **Evasion:** a client that sends all three `Sec-Fetch` headers as a page's request carries them, `cross-site` for instance, or dresses as a page's WebSocket, is never made suspect. Confirmation does not depend on it, except through a Rails encrypted cookie, which is checked only for suspect and confirmed clients.
 - **Plain HTTP and old browsers:** on a site served over plain HTTP, and in Safari before 16.4, a browser does not say that a page sent it, so another site's page can send visitors to a trap and get them blocked. Serve the site over HTTPS.
+
+### Addresses that are never blocked
+
+Some addresses you know to be many people: your office, a partner's way out, a relay such as iCloud Private Relay. `--observe-only FILE` names them, and blocking leaves them alone:
+
+```text
+# alerted on, never blocked
+198.51.100.0/24   the office
+2001:db8:40::/48  a partner's way out
+```
+
+The file is written as the [allow file](commands.md#allow) is, an address or a range a line and then your note, and may hold 500,000 ranges. A list with commas, as Apple publishes for its relay, needs a space in place of the first: `sed 's/,/ /'`. It is read at start and again on [`SIGHUP`](commands.md#stopping-and-timeouts). A file that is not there, or a line that cannot be read, stops `serve` at start; later the ranges stay as they were and the process log says why.
+
+Unlike `--allow`, this turns nothing off but the block. Such a client meets the traps, its level rises and its alerts go out, and each says `"not_blocked":"observe_only"`. So an attacker behind that address is seen and not stopped: name only what you must. An IPv6 client is a /64, so name a /64 or wider. The alerts say so under `--policy observe` too, so [CrowdSec and Fail2Ban](../integrations/crowdsec.md), as set up there, do not ban such a client either.

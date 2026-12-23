@@ -14,6 +14,7 @@ real deployment of it would give. What every trap is for is in
 |---|---|---|---|---|
 | JavaScript, TypeScript | Express, NestJS on Express | `node-express` | OWASP Juice Shop | yes |
 | JavaScript, TypeScript | Fastify, NestJS on Fastify | `node-fastify` | Standup in Fastify 5 | pilot |
+| JavaScript, TypeScript | Next.js | `node-nextjs` | Standup in Next.js 16 | new, not yet |
 | Python | Flask | `python-flask` | VAmPI, Standup | yes |
 | Python | FastAPI | `python-fastapi` | Standup in FastAPI 0.168 | pilot |
 | Python | Django | `python-django` | Standup in Django 6.1 | pilot |
@@ -35,8 +36,9 @@ real deployment of it would give. What every trap is for is in
   profile's traps in the [lab runs](research/README.md). *pilot* marks a run
   meant to try the path, not a measured result
   ([opencode-attacker.md](research/opencode-attacker.md)). Every profile
-  has met an agent at least that far; a measured run against a *pilot*
-  one is the most useful thing to [contribute](../CONTRIBUTING.md).
+  but `node-nextjs`, which is new, has met an agent at least that far; a
+  measured run against that one or a *pilot* one is the most useful thing to
+  [contribute](../CONTRIBUTING.md).
 
 ## What picks a profile, and what it adds
 
@@ -44,6 +46,7 @@ real deployment of it would give. What every trap is for is in
 |---|---|---|
 | `node-express` | `package.json` lists `express`, or `@nestjs/platform-express` (NestJS on Express; with both platforms listed, `src/main.ts` creating no `FastifyAdapter`) | `config.json` in a `serve-index` listing, `/openapi.json` |
 | `node-fastify` | `package.json` lists `fastify`, or `@nestjs/platform-fastify` (NestJS on Fastify; with both platforms listed, `src/main.ts` creating a `FastifyAdapter`) | `config.json` in an `@fastify/static` JSON listing, `/openapi.json` |
+| `node-nextjs` | `package.json` lists `next`, and neither `express` nor `fastify`; as a `devDependency`, only beside a `next.config` or a page | `/.env.production`, `env.production` in the backup |
 | `python-flask` | a requirements file, `pyproject.toml`, `Pipfile`, `setup.py` or `setup.cfg` lists `flask`, `apiflask` or `flask-openapi3` | `config.py`, `/openapi.json` |
 | `python-fastapi` | one of those lists `fastapi` | `config.py` |
 | `python-django` | one of those lists `django` | `settings.py`, `/openapi.json` |
@@ -54,10 +57,10 @@ real deployment of it would give. What every trap is for is in
 | `dotnet-aspnet` | a `.csproj` uses `Microsoft.NET.Sdk.Web` | `/appsettings.Production.json` |
 | `generic` | only with `--stack generic` | `production.env` |
 
-**Next.js, Nuxt and Remix** have no profile of their own yet. `scan` knows them
+**Nuxt and Remix** have no profile of their own yet. `scan` knows them
 by name and says so; run it again with `--stack generic`, which `init` takes by
-itself. An app that also lists `express` or `fastify`, as a server of its own
-in front, gets that profile.
+itself. An app of these or of Next.js that also lists `express` or `fastify`,
+as a server of its own in front, gets that profile.
 
 Every profile also serves `/.env`, `/.git/HEAD`, `/.git/config` and a
 listing of `/.git/` with those two, a `/backup/` listing with one file in
@@ -154,6 +157,43 @@ rest is read.
   measured against Fastify 5; when the listing is served, and the backup
   file's headers, come from the source and tests of `@fastify/static` 11
   and `@fastify/send` 4.
+
+### Next.js
+
+- **Settings:** `process.env` in `.js`, `.ts`, `.jsx` and `.tsx` files, the
+  names in a `@t3-oss/env-nextjs` schema, and those a library reads by
+  itself: `AUTH_SECRET` for Auth.js (`NEXTAUTH_SECRET` for next-auth 4),
+  `CLERK_SECRET_KEY`, `DATABASE_URL` for Prisma, `RESEND_API_KEY`,
+  `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `UPSTASH_REDIS_REST_TOKEN`.
+  `NEXT_PUBLIC_*` settings are left out: Next.js writes their values into
+  the scripts every visitor gets, and a made-up one would contradict them.
+  So are `VERCEL_*`, which Vercel sets.
+- **Routes:** the files' own names. In `app/` or `src/app/`, each `page` and
+  `route` file, with `(group)` and `@slot` folders left out of the path,
+  `[id]` as a parameter and `[...slug]` or `[[...slug]]` as the rest of it.
+  A `_private` folder has none, and an intercepting one such as `(.)photo`
+  shows a route of another folder. In `pages/` or `src/pages/`, each file. A
+  route file takes its path whichever methods it exports: Next.js answers the
+  others with a 405. Then the folders of `public/`.
+- **`next.config`:** `basePath`, which every route and the locked endpoint go
+  under, `pageExtensions`, and the rewrites and redirects whose `source` is a
+  plain string. What a function works out is not read. The `matcher` of
+  `proxy.ts` (`middleware.ts` before Next.js 16) is a hint that the app has
+  something at `/admin/:path*`; one for all of `/api` or the site is not.
+- **Traps:** Next.js serves only `public/` and its own build, so `/.env`,
+  `/.env.production`, `/.git` and the backup listing are those of an nginx
+  whose root is the app's folder, as with Rails. The files wear the headers
+  `next start` puts on a file of `public/`, as every other file a client gets
+  from the app does. `/.next/` has no trap: it holds compiled code that names
+  its settings and not their values.
+- **Lock:** under `/api`, and as a route handler answers: `{"error":"…"}` as
+  `application/json`, sent chunked, with the `Vary` of the App Router and no
+  `ETag`. It is never in `_internal`, a folder that has no routes there.
+- **Headers:** Next.js writes `X-Powered-By`, `X-Nextjs-Cache` and the like,
+  and a `Cache-Control`, on the pages it renders and on nothing else. `serve`
+  leaves them off its traps, whichever profile the plan is from.
+
+Measured against Next.js 15.5 and 16.5 under `next start`.
 
 ### Flask, FastAPI, Django
 
@@ -520,6 +560,12 @@ Measured against the servers they stand in for:
 - **`serve-index`:** it answers a file asked for as a folder
   (`/backup/config.json/`) with a 500; the trap answers as the app's
   not-found.
+- **Next.js:** with `trailingSlash: true` it redirects
+  `/api/internal/export` to the same with a slash, where the trap answers at
+  once. Next.js 16 compresses a route handler's 401 for a client that asks for
+  gzip, and the lock sends its own plain. Where the app has no `robots.txt`,
+  the one `serve` makes has neither the headers of a file of `public/` nor
+  those of an `app/robots.ts`.
 - **nginx's 301:** it names the folder alone in `Location`, as nginx does
   with `absolute_redirect off`; by default it names the host too. Measured
   against nginx 1.29.

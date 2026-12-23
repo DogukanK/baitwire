@@ -251,6 +251,9 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 		}
 	}
 	g.n.trap.Add(1)
+	if r.Method != http.MethodHead { // which shows the client no secret
+		g.handed.note(issued, client, d, g.Now())
+	}
 	if d.Requires != "" && status == http.StatusOK {
 		g.emit(r, Event{Client: client, Signal: "trap_unlocked", Evidence: EvidenceLock, Decoy: d.ID, Method: r.Method, Path: at}, Confirmed)
 	}
@@ -283,6 +286,9 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 		defer sent()
 	}
 	g.ownHeaders(w, d.Requires != "" || d.Streamed, shape, near, live)
+	if d.Requires != "" {
+		g.Parity.nextRoute(w.Header())
+	}
 	if near != nil && near.hashETag && shape != nil && body != "" { // Express's res.redirect sends no ETag
 		w.Header().Set("Etag", hashETag([]byte(body)))
 	}
@@ -650,6 +656,9 @@ func (g *Guard) ownHeaders(w http.ResponseWriter, endpoint bool, body []byte, ne
 	}
 	if live != nil {
 		g.Parity.refresh(w.Header(), near, live.header)
+	}
+	if g.Parity != nil && nextPage(g.Parity.rootHeader) {
+		g.Parity.nextTrap(w.Header())
 	}
 	for k, v := range g.Plan.Headers {
 		w.Header().Set(k, v)

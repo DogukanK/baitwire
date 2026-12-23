@@ -44,7 +44,8 @@ A release is written to the alert log as signal `released`.
 |---|---|
 | `client`, `level`, `last_signal` | Who, at which level, and when it last gave a signal that renews it |
 | `until` | When the level ends if no signal renews it: `last_signal` and `--ttl` |
-| `not_blocked` | `unlisted_proxy` where the policy blocks a client at this level and `serve` lets this one through: its address looks like that of [a proxy that is not named](clients.md#a-proxy-that-is-not-named). Absent otherwise |
+| `not_blocked` | Why `serve` lets this client through where the policy blocks one at this level: `unlisted_proxy`, its address looks like that of [a proxy that is not named](clients.md#a-proxy-that-is-not-named), or `observe_only`, [`--observe-only`](signals.md#addresses-that-are-never-blocked) names it. Absent otherwise |
+| `value_used_by` | Other clients that sent a fake secret made for this one, five at most: often one attacker that changed its address. Counted since `serve` started. Absent if there are none |
 | `blocked` | Whether its requests for the app get the not-found answer now: `--policy block` for a confirmed client, `--block-from trail` for a suspect one with a `trail` too, and `--block-from suspect` for every suspect one. `false` for an address that `--allow` or the allow file names, which has `"allowed":true` in its place. An IPv6 client is its /64, and is listed as blocked though one address in it may be allowed, or spared as a proxy |
 | `reason` | The alert that raised it to this level: its `signal`, its `decoy` if a trap was read, when, and in `alert` the `id` of its line in the [alert log](logs.md#alert-log), which has the request. A later signal renews the level and does not replace the reason. After a restart with `--keep-levels` it is the line the level was read from |
 | `trail` | The alert that put it [on the trail](signals.md#the-trail), as `reason` has one. Absent if none did |

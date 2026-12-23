@@ -2,6 +2,7 @@ package guard
 
 import (
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -167,7 +168,13 @@ type tracked struct {
 	steps       Trail
 	trail       Reason
 	passedTrail int
+	// usedBy are the other clients that sent a fake secret made for this
+	// one, the first maxUsedBy of them.
+	usedBy []string
 }
+
+// maxUsedBy is how many clients are kept for that.
+const maxUsedBy = 5
 
 // Reason is the alert that put a client at its level: enough to find its
 // line in the alert log, and to say in a word what it was.
@@ -238,6 +245,17 @@ func (t *tracker) pass(client string, s standing) {
 		if s.trail && s.level == Suspect {
 			e.passedTrail = min(e.passedTrail+1, 1<<30)
 		}
+		t.m[client] = e
+	}
+}
+
+// used notes on a client above Normal that another one sent a fake secret
+// made for it. It raises neither.
+func (t *tracker) used(client, by string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, ok := t.m[client]; ok && t.current(client, t.now()) > Normal && len(e.usedBy) < maxUsedBy && !slices.Contains(e.usedBy, by) {
+		e.usedBy = append(slices.Clip(e.usedBy), by) // a list above handed out is not written to
 		t.m[client] = e
 	}
 }
@@ -414,13 +432,16 @@ type Client struct {
 	Blocked bool `json:"blocked"`
 	Allowed bool `json:"allowed,omitempty"`
 	// NotBlocked is why a client that the policy would block is not: see
-	// NotBlockedProxy.
+	// NotBlockedProxy and NotBlockedObserve.
 	NotBlocked string `json:"not_blocked,omitempty"`
 	// Reason is the alert that raised it to this level.
 	Reason *Reason `json:"reason,omitempty"`
 	// Trail is the alert that put it on the trail: it read a trap and went
 	// on to the next. Absent if it did not.
 	Trail *Reason `json:"trail,omitempty"`
+	// ValueUsedBy are other clients that sent a fake secret made for this
+	// one, five at most: often one attacker that changes its address.
+	ValueUsedBy []string `json:"value_used_by,omitempty"`
 	// FirstAlert is when it left normal. Since then the app answered
 	// Served of its requests. PassedAsSuspect and PassedAsConfirmed are
 	// its requests for the app that were passed on while it was at that
@@ -447,7 +468,7 @@ func (t *tracker) above() []Client {
 	for c, e := range t.m {
 		if l := t.current(c, now); l > Normal {
 			one := Client{Addr: c, Level: l.String(), LastSignal: e.at.UTC(), Until: e.at.Add(t.ttl).UTC(),
-				FirstAlert: e.first.UTC(), Served: e.served, PassedAsSuspect: e.passed[0], PassedAsConfirmed: e.passed[1], PassedOnTrail: e.passedTrail, Refused: e.refused}
+				FirstAlert: e.first.UTC(), Served: e.served, PassedAsSuspect: e.passed[0], PassedAsConfirmed: e.passed[1], PassedOnTrail: e.passedTrail, Refused: e.refused, ValueUsedBy: e.usedBy}
 			if e.why.Signal != "" {
 				why := e.why
 				one.Reason = &why

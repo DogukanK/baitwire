@@ -44,7 +44,7 @@ func clientsCmd(args []string, stdout io.Writer) error {
 	now := time.Now()
 	rows := [][5]string{{"client", "level", "now", "because", "until"}}
 	wide := [5]int{}
-	blocked, spared := 0, false
+	blocked, spared := 0, map[string]bool{}
 	var passed, passedOf [3]int // as a suspect, once confirmed, and of the first those once on the trail
 	for i, c := range list {
 		state := "served"
@@ -55,7 +55,7 @@ func clientsCmd(args []string, stdout io.Writer) error {
 			blocked++
 			state = "blocked, " + count(c.Refused, "request") + " refused"
 		case c.NotBlocked != "":
-			spared = true
+			spared[c.NotBlocked] = true
 			state = "served " + count(c.Served, "request") + ", not blocked: see below"
 		case c.Served > 0:
 			state = "served " + count(c.Served, "request")
@@ -66,11 +66,15 @@ func clientsCmd(args []string, stdout io.Writer) error {
 			}
 		}
 		if i < listed || *all {
-			level, why := legible(c.Level), c.Reason
+			level, reason := legible(c.Level), c.Reason
 			if c.Trail != nil && c.Level == guard.Suspect.String() {
-				level, why = level+", on the trail", c.Trail
+				level, reason = level+", on the trail", c.Trail
 			}
-			rows = append(rows, [5]string{legible(c.Addr), level, state, because(why), ends(c.Until, now)})
+			why := because(reason)
+			if len(c.ValueUsedBy) > 0 {
+				why += "; " + usedByWords(c.ValueUsedBy)
+			}
+			rows = append(rows, [5]string{legible(c.Addr), level, state, why, ends(c.Until, now)})
 		}
 	}
 	for _, r := range rows {
@@ -85,7 +89,10 @@ func clientsCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "and %d more, with earlier signals: --all lists them\n", more)
 	}
 	fmt.Fprintf(stdout, "\n%s above normal, %d blocked. Each goes back to normal at its \"until\" unless a signal renews it, or now with: baitwire clients --release CLIENT\n", count(len(list), "client"), blocked)
-	if spared {
+	if spared[guard.NotBlockedObserve] {
+		fmt.Fprintln(stdout, guard.WhyNotBlocked(guard.NotBlockedObserve))
+	}
+	if spared[guard.NotBlockedProxy] {
 		fmt.Fprintln(stdout, guard.WhyNotBlocked(guard.NotBlockedProxy)+" baitwire health names the address and the flag to add.")
 	}
 	// The dry run of a policy that is not on: what was passed on to the app
@@ -105,6 +112,24 @@ func clientsCmd(args []string, stdout io.Writer) error {
 	}
 	return nil
 }
+
+// usedByWords says that others sent a fake secret made for a client. One
+// attacker that changes its address between reading a value and using it
+// looks so.
+func usedByWords(by []string) string {
+	shown := make([]string, 0, maxUsersShown)
+	for _, c := range by[:min(len(by), maxUsersShown)] {
+		shown = append(shown, legible(c))
+	}
+	what := "its value was used by " + plural(len(by), "another address", "other addresses") + ": " + strings.Join(shown, ", ")
+	if more := len(by) - len(shown); more > 0 {
+		what += fmt.Sprintf(" and %d more", more)
+	}
+	return what
+}
+
+// maxUsersShown is how many addresses usedByWords names.
+const maxUsersShown = 5
 
 // clients asks serve for its list. It can be long, so it is read as it
 // comes, and an answer that is no list is quoted by its start.
