@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -25,7 +26,7 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 		return
 	}
 	var own, foreign, short []string
-	done, at := map[string]bool{}, g.masked(r.URL.Path)
+	done, at, form := map[string]bool{}, g.masked(r.URL.Path), map[string]string{}
 	for _, h := range seen {
 		if done[raisedAs(h)] {
 			continue
@@ -34,6 +35,7 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 		switch {
 		case h.Kind == maskedKind:
 			short = append(short, h.ID)
+			form[h.ID] = h.Value
 		case g.owns(client, h):
 			own = append(own, h.ID)
 		default:
@@ -53,10 +55,20 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 		if suspectUnlessSent(r) == Normal && g.state.guessed(client, 0) > 0 {
 			to = Normal
 		}
-		g.emit(r, Event{Client: client, Signal: "masked_secret", Evidence: EvidenceMasked, Method: r.Method, Path: g.unshortened(client, at), IDs: short}, to)
+		var forms []string
+		for _, id := range short {
+			if !slices.Contains(forms, form[id]) && len(forms) < maxMaskForms {
+				forms = append(forms, form[id])
+			}
+		}
+		g.emit(r, Event{Client: client, Signal: "masked_secret", MaskForms: forms, Evidence: EvidenceMasked, Method: r.Method, Path: g.unshortened(client, at), IDs: short}, to)
 	}
 	if foreign != nil {
-		g.emit(r, Event{Client: client, Signal: "foreign_secret", Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign}, suspectUnlessSent(r))
+		readers := g.handed.readers(foreign, g.Now(), g.TTL)
+		for _, o := range readers {
+			g.state.used(o.Client, client)
+		}
+		g.emit(r, Event{Client: client, Signal: "foreign_secret", MadeFor: readers[:min(len(readers), maxReaders)], Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign}, suspectUnlessSent(r))
 	}
 }
 
@@ -70,38 +82,41 @@ func raisedAs(h canary.Hit) string {
 }
 
 // maskedKind marks a hit that is no canary but the two ends of one around
-// a hidden middle. It verifies nothing and opens no lock; see shortened.
+// a hidden middle: its Value is how it was masked, as Event.MaskForms has
+// it. It verifies nothing and opens no lock; see shortened.
 const maskedKind canary.Kind = "masked"
 
 // keptMin is how many characters of each end of a fake secret must stand
 // around the mask for it to be told as that secret.
 const keptMin = 4
 
-// maskAt is the length of a mask at the start of b, or 0: what a tool that
+// maskAt is the length of a mask at the start of b, or 0, and what it is
+// made of: what a tool that
 // hides a secret's middle writes in its place. Three or more dots (Hermes
 // Agent's agent/redact.py keeps the first six and last four characters of
 // 18 or more around "..."), an ellipsis (OpenClaw's redact-mask.ts, the
 // same six and four), also as JSON writes it, or three or more asterisks.
-func maskAt(b []byte) int {
+func maskAt(b []byte) (n int, of string) {
 	switch b[0] {
 	case '.', '*':
-		n := 1
 		for n < len(b) && b[n] == b[0] {
 			n++
 		}
-		if n >= 3 {
-			return n
+		if n >= 3 && b[0] == '.' {
+			return n, "dots"
+		} else if n >= 3 {
+			return n, "asterisks"
 		}
 	case 0xe2:
 		if bytes.HasPrefix(b, []byte("\u2026")) {
-			return 3
+			return 3, "ellipsis"
 		}
 	case '\\':
 		if len(b) >= 6 && bytes.EqualFold(b[:6], []byte(`\u2026`)) {
-			return 6
+			return 6, "ellipsis"
 		}
 	}
-	return 0
+	return 0, ""
 }
 
 // shortened finds this client's fake secrets with their middle hidden: the
@@ -133,12 +148,12 @@ func (g *Guard) masks(client string, data []byte) (hits []canary.Hit, guesses in
 	if !g.DetectMasked || g.state.level(client) < Suspect {
 		return nil, 0
 	}
-	g.eachShortened(client, data, func(_, _ int, v *ownValue) {
+	g.eachShortened(client, data, func(_, _ int, form string, v *ownValue) {
 		switch {
 		case v == nil:
 			guesses++
 		case !slices.ContainsFunc(hits, func(h canary.Hit) bool { return h.ID == v.ID }):
-			hits = append(hits, canary.Hit{Kind: maskedKind, ID: v.ID})
+			hits = append(hits, canary.Hit{Kind: maskedKind, ID: v.ID, Value: form})
 		}
 	})
 	return hits, guesses
@@ -163,19 +178,20 @@ const (
 var isToken = charset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_+/=.")
 
 // eachShortened calls f for every masked spelling of one of the client's
-// fake secrets in data, with where it starts and ends, and with nil for a
+// fake secrets in data, with where it starts and ends and how it was
+// masked, and with nil for a
 // mask that stands between two runs a secret could be written in and is
 // none of the client's: a guess. The client's secrets are made only once
 // a mask is found: most requests hold none. A megabyte of nothing but
 // masks costs a few lookups for each, however many secrets the plan has:
 // the starts are found by what they begin with.
-func (g *Guard) eachShortened(client string, data []byte, f func(start, end int, v *ownValue)) {
+func (g *Guard) eachShortened(client string, data []byte, f func(start, end int, form string, v *ownValue)) {
 	var own *ownValues
 	for i := 0; i < len(data); i++ {
 		if c := data[i]; c != '.' && c != '*' && c != 0xe2 && c != '\\' {
 			continue
 		}
-		n := maskAt(data[i:])
+		n, of := maskAt(data[i:])
 		if n == 0 {
 			continue
 		}
@@ -196,14 +212,14 @@ func (g *Guard) eachShortened(client string, data []byte, f func(start, end int,
 					}
 					if (max(0, k-v.start)+max(0, t-v.end))*v.bits >= minOwnBits {
 						told = append(told, j)
-						f(i-k, i+n+t, v)
+						f(i-k, i+n+t, fmt.Sprintf("first-%d-last-%d %s", k, t, of), v)
 					}
 					break
 				}
 			}
 		}
 		if told == nil && i >= keptMin && len(after) >= keptMin && tokenRun(data[i-keptMin:i]) && tokenRun(after[:keptMin]) {
-			f(i-keptMin, i+n+keptMin, nil)
+			f(i-keptMin, i+n+keptMin, "", nil)
 		}
 		i += n - 1
 	}
@@ -264,7 +280,7 @@ func (g *Guard) values(client string) *ownValues {
 func (g *Guard) unshortened(client, path string) string {
 	var out []byte
 	from := 0
-	g.eachShortened(client, []byte(path), func(start, end int, v *ownValue) {
+	g.eachShortened(client, []byte(path), func(start, end int, _ string, v *ownValue) {
 		if v != nil && start >= from {
 			out = append(append(out, path[from:start]...), "["+v.ID+"~]"...)
 			from = end
@@ -276,11 +292,31 @@ func (g *Guard) unshortened(client, path string) string {
 // masked is a request's path with the id of each fake secret in it in place
 // of the secret: alerts carry no values. Of a long path it is the start.
 func (g *Guard) masked(path string) string {
-	path = path[:min(len(path), 2*maxAlertPath)]
+	return g.unvalued(path[:min(len(path), 2*maxAlertPath)])
+}
+
+func (g *Guard) unvalued(path string) string {
 	for _, h := range g.Minter.Find([]byte(path)) {
 		path = regexp.MustCompile("(?i)"+regexp.QuoteMeta(h.Value)).ReplaceAllLiteralString(path, "["+h.ID+"]")
 	}
 	return path
+}
+
+// said is what a client wrote in a header, as an alert carries it: with
+// the id of each fake secret in place of it, the client's own masked ones
+// too, and cut to maxAlertText. One that holds a secret only once it is
+// decoded is given decoded. What is looked at is so long that no secret cut
+// in two at its end is among what is kept, ids being a twelfth of the
+// longest secret.
+func (g *Guard) said(client, s string) string {
+	s = s[:min(len(s), 16*maxAlertText)]
+	safe := func(s string) string { return g.unshortened(client, g.unvalued(s)) }
+	if dec := string(unescape([]byte(s))); safe(dec) != dec {
+		s = safe(dec)
+	} else {
+		s = safe(s)
+	}
+	return strings.ToValidUTF8(s[:min(len(s), maxAlertText)], "")
 }
 
 // owns reports whether a fake secret was handed to this client. Only that

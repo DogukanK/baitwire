@@ -95,8 +95,8 @@ matter.
 The access log holds every client's address, the paths they asked for and
 their `User-Agent`: personal data in most places, and it now lives in the
 SIEM too, for as long as the SIEM keeps it. Query values are not in it
-unless `serve` was told to keep them. The alert log holds addresses, paths
-and the ids of fake secrets, never a secret's value.
+unless `serve` was told to keep them. The alert log holds addresses, paths,
+`User-Agent`s, hosts and the ids of fake secrets, never a secret's value.
 
 ## Rotation
 

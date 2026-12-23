@@ -22,10 +22,10 @@ statics:
     value: http
   - target: evt.StrTime
     expression: evt.Unmarshaled.baitwire.ts
-  # An IPv6 client is a network, 2001:db8:1:2::/64, and the line does not say
-  # which address of it asked. source_ip must be one address, so it is the
-  # network's first, which is most likely nobody's. client_range has the
-  # network, and is what to ban.
+  # An IPv6 client is a network, 2001:db8:1:2::/64, and may ask from any
+  # address in it. source_ip must be one address, so it is the network's
+  # first, which is most likely nobody's. client_range has the network, and
+  # is what to ban.
   - meta: source_ip
     expression: "Split(evt.Unmarshaled.baitwire.client, '/')[0]"
   - meta: client_range
