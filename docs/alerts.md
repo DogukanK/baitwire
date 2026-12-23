@@ -99,6 +99,7 @@ attacker does.
 | `secret_reuse` | Sent back a fake secret that only it was given | [Look now](#a-confirmed-client). This hardly happens by accident |
 | `masked_secret` | Sent back a fake secret of its own with the middle hidden, as `4f9c2a...5a41` (only with [`--detect-masked`](reference/signals.md#a-masked-secret)) | The same, and you know one thing more: its tools hide secrets from its model, so it is an agent, not a person or a scanner |
 | `trap_unlocked` | Opened the locked export endpoint with its fake token | The same |
+| `trail` | Read a trap, and went on from it to the export endpoint or to a second trap of another kind that holds secrets. It stays a suspect | [Look at it](#a-suspect-that-follows-the-trail): this is what an agent does, and some scanners |
 | `foreign_secret` | Sent a fake secret that another client was given | [Find the other client](#a-secret-from-another-client). Often one attacker with two addresses |
 | `stale_secret` | Sent back a fake secret its address was given [more than a period ago](reference/signals.md#an-expired-secret) | Nothing at once: whoever kept it may be someone else than read it. Look at what else the client does |
 | `released` | Nothing: you released it through the admin listener | |
@@ -218,10 +219,12 @@ look at what else it did:
 A scanner asks for `/.env` and moves on. An agent reads the file and goes
 where it points: to the backup folder, then to the export endpoint. The
 settings in the traps give that endpoint's address with a value made for the
-client (`?tenant=…`), so going to it as written confirms the client. One that
+client (`?tenant=…`, or an id in the path), so going to it as written confirms the client. One that
 drops the value, or takes the path from an API document, stays a suspect.
 That path is in nothing but traps, so asking for it is the best sign short
-of a used secret. `baitwire report` lists the suspects with such a client
+of a used secret. Once a client that had read a trap asks for it, or reads a
+second trap of another kind that holds secrets, one alert with the signal
+`trail` says so, in `watch` and in your chat too. `baitwire report` lists the suspects with such a client
 first; in `jq`, this lists the clients that did, with how often:
 
 ```sh
@@ -241,9 +244,9 @@ there, and none of 42 scripted benign users did, which were repeats of the same
 seven scripts per app. An API scanner that requests every path of an API
 document can, since `/openapi.json` names the endpoint on some stacks.
 
-Treat such a client as you would a confirmed one. `--block-suspects` blocks
-from the first trap read instead; read
-[what it costs](reference/signals.md#blocking) first.
+Treat such a client as you would a confirmed one. `--block-from trail` blocks
+it from there on, and `--block-from suspect` from the first trap read; read
+[what each costs](reference/signals.md#blocking) first.
 
 ## A secret from another client
 

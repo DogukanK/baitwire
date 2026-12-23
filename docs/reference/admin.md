@@ -37,7 +37,7 @@ A release is written to the alert log as signal `released`.
 ```json
 [{"client":"203.0.113.24","level":"confirmed","last_signal":"2026-12-07T13:30:45Z","until":"2026-12-08T13:30:45Z","blocked":true,
   "reason":{"alert":"9d1c0e55a7b2","ts":"2026-12-07T11:20:29Z","signal":"secret_reuse"},
-  "first_alert":"2026-12-07T11:19:17Z","served":2,"passed_as_suspect":2,"passed_as_confirmed":0,"refused":17}]
+  "first_alert":"2026-12-07T11:19:17Z","served":2,"passed_as_suspect":2,"passed_as_confirmed":0,"passed_on_trail":0,"refused":17}]
 ```
 
 | Field | Meaning |
@@ -45,11 +45,13 @@ A release is written to the alert log as signal `released`.
 | `client`, `level`, `last_signal` | Who, at which level, and when it last gave a signal that renews it |
 | `until` | When the level ends if no signal renews it: `last_signal` and `--ttl` |
 | `not_blocked` | `unlisted_proxy` where the policy blocks a client at this level and `serve` lets this one through: its address looks like that of [a proxy that is not named](clients.md#a-proxy-that-is-not-named). Absent otherwise |
-| `blocked` | Whether its requests for the app get the not-found answer now: `--policy block` for a confirmed client, and `--block-suspects` for a suspect one. `false` for an address that `--allow` or the allow file names, which has `"allowed":true` in its place. An IPv6 client is its /64, and is listed as blocked though one address in it may be allowed, or spared as a proxy |
+| `blocked` | Whether its requests for the app get the not-found answer now: `--policy block` for a confirmed client, `--block-from trail` for a suspect one with a `trail` too, and `--block-from suspect` for every suspect one. `false` for an address that `--allow` or the allow file names, which has `"allowed":true` in its place. An IPv6 client is its /64, and is listed as blocked though one address in it may be allowed, or spared as a proxy |
 | `reason` | The alert that raised it to this level: its `signal`, its `decoy` if a trap was read, when, and in `alert` the `id` of its line in the [alert log](logs.md#alert-log), which has the request. A later signal renews the level and does not replace the reason. After a restart with `--keep-levels` it is the line the level was read from |
+| `trail` | The alert that put it [on the trail](signals.md#the-trail), as `reason` has one. Absent if none did |
 | `first_alert` | When it left normal |
 | `served` | Requests the app answered it since then. A request a trap answered is not counted, nor is `robots.txt`, nor one the app took over as an upgraded connection |
-| `passed_as_suspect`, `passed_as_confirmed` | Its requests for the app that were passed on while it was at that level: what `--block-suspects` and `--policy block` would have refused. A request that sends a fake secret back in its headers or address is passed on as `confirmed`, since blocking refuses that very request; one that sends it in its body is passed on at the level before, since the body is read as the app reads it. Where blocking is on, the requests it covers are in `refused` and these stay at 0, but for a client with `not_blocked` |
+| `passed_as_suspect`, `passed_as_confirmed` | Its requests for the app that were passed on while it was at that level: what `--block-from suspect` and `--policy block` would have refused. A request that sends a fake secret back in its headers or address is passed on as `confirmed`, since blocking refuses that very request; one that sends it in its body is passed on at the level before, since the body is read as the app reads it. Where blocking is on, the requests it covers are in `refused` and these stay at 0, but for a client with `not_blocked` |
+| `passed_on_trail` | Those of `passed_as_suspect` it sent once on the trail: what `--block-from trail` would have refused |
 | `refused` | Requests that got the not-found answer in the app's place |
 
 The counts are of the level the client has now: they start again when a level has run out and the client comes back, after a release, and when `serve` restarts. A `reason` with `"renewal":true` is not the alert that raised the client but a later one that renewed its level: all that was left in the log `serve` read its levels back from. No field holds a path or a value the client sent.
@@ -90,7 +92,8 @@ A log is a problem while its last write failed, while a write has waited for 5 s
 |---|---|---|
 | `baitwire_requests_total{handled}` | counter | Requests, by who answered: `app`, `trap`, `blocked` (the not-found answer a blocked client gets) or `allowed` (an address in `--allow`, sent straight to the app). A request at a trap's path that the app answered after all, as when it [refuses there](commands.md#what-a-trap-takes-from-the-app-each-time), is `app` |
 | `baitwire_unlisted_proxy_requests_total` | counter | Requests that came through a proxy that `--trusted-proxies` [seems to leave out](clients.md#a-proxy-that-is-not-named). They are in `baitwire_requests_total` too. It should stay at 0 |
-| `baitwire_app_requests_above_normal_total{level}` | counter | Requests for the app that were passed on from a client above normal, by its level then: `suspect` or `confirmed`. `--policy block` would have refused those of `confirmed`, and `--block-suspects` those of both: this is their dry run. What blocking does refuse is `handled="blocked"`, and not here |
+| `baitwire_app_requests_above_normal_total{level}` | counter | Requests for the app that were passed on from a client above normal, by its level then: `suspect` or `confirmed`. `--policy block` would have refused those of `confirmed`, and `--block-from suspect` those of both: this is their dry run. What blocking does refuse is `handled="blocked"`, and not here |
+| `baitwire_app_requests_on_trail_total` | counter | Those of `suspect` above whose client was [on the trail](signals.md#the-trail): `--block-from trail` would have refused these and those of `confirmed` |
 | `baitwire_app_responses_total{code}` | counter | The app's answers to the `app` requests, by class, `2xx` to `5xx`. A `502` is also what the proxy answers when the app gives none. The answers to `allowed` requests are not counted |
 | `baitwire_alerts_total{signal}` | counter | Alert lines written, by [signal](signals.md#signals-and-levels); `other` counts a signal that is none of those |
 | `baitwire_confirmations_total` | counter | Clients raised to `confirmed` |

@@ -853,7 +853,8 @@ find the client's address [as above](#behind-cloudflare-or-another-cdn).
 
 In a cluster the edge is the ingress controller or the Gateway you already
 have. The app's own Ingress or route stays as it is, and a second one
-beside it names the trap paths alone, each as an exact path, with
+beside it names the trap paths alone, each as an exact path (or as a prefix, for the
+folder of an export endpoint with a value in its path), with
 baitwire's Service behind them:
 
 ```text
