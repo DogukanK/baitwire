@@ -155,9 +155,9 @@ func TestCheckPassesACleanPlan(t *testing.T) {
 
 // check's last line is its verdict, one of three, and its status says the
 // same: 0 for passed, 1 for a conflict. Where the app answers every unknown
-// path with a redirect, as behind a login, it could not judge: that is a
-// note and status 0, as it was, and status 3 for a script that asks with
-// --strict.
+// path with a redirect, as behind a login, it could not judge any: status 3,
+// since nothing was checked, and 0 for someone who asks with
+// --allow-unjudged.
 func TestCheckEndsInOneOfThreeVerdicts(t *testing.T) {
 	login := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/login" {
@@ -178,8 +178,9 @@ func TestCheckEndsInOneOfThreeVerdicts(t *testing.T) {
 		{"passed", []string{"--plan", clean, "--upstream", app(t).URL}, nil, 0, "passed: 1 traps and 1 robots.txt entries checked"},
 		{"passed, strict", []string{"--plan", clean, "--upstream", app(t).URL, "--strict"}, nil, 0, "passed: 1 traps and 1 robots.txt entries checked"},
 		{"conflict", []string{"--plan", write(t, "plan.json", testPlan), "--upstream", app(t).URL, "--strict"}, errFindings, 1, "conflict: 1 finding above"},
-		{"could not judge", []string{"--plan", clean, "--upstream", login.URL}, nil, 0, "could not judge: any of the 2 paths, named in the note above (1 traps and 1 robots.txt entries checked)"},
-		{"could not judge, strict", []string{"--plan", clean, "--upstream", login.URL, "--strict"}, errUnjudged, 3, "could not judge: any of the 2 paths, named in the note above (1 traps and 1 robots.txt entries checked)"},
+		{"could not judge", []string{"--plan", clean, "--upstream", login.URL}, errUnjudged, 3, "could not judge: any of the 2 paths, named in the note above (1 traps and 1 robots.txt entries checked). So nothing was checked, and the status is 3; --allow-unjudged ends with 0 once you have compared them yourself"},
+		{"could not judge, allowed", []string{"--plan", clean, "--upstream", login.URL, "--allow-unjudged"}, nil, 0, "could not judge: any of the 2 paths, named in the note above (1 traps and 1 robots.txt entries checked)"},
+		{"could not judge, strict", []string{"--plan", clean, "--upstream", login.URL, "--strict"}, errUnjudged, 3, "could not judge: any of the 2 paths, named in the note above (1 traps and 1 robots.txt entries checked). So nothing was checked, and the status is 3; --allow-unjudged ends with 0 once you have compared them yourself"},
 		{"a plan that does not parse", []string{"--plan", write(t, "plan.json", `{"decoys":[{"id":"x"}]}`), "--upstream", app(t).URL}, errFindings, 1, "conflict: 1 finding above"},
 	} {
 		var out bytes.Buffer
@@ -397,6 +398,11 @@ func TestTrustedProxiesTakeAddressesAndRanges(t *testing.T) {
 	if err != nil || len(p) != 3 || p[1].Bits() != 32 || p[2].Bits() != 128 {
 		t.Fatalf("got %v %v", p, err)
 	}
+	// An IPv4 address written as IPv6 is the IPv4 one, as requests are matched.
+	p, err = prefixes("::ffff:10.0.0.1,::ffff:192.168.0.0/112")
+	if err != nil || len(p) != 2 || p[0].String() != "10.0.0.1/32" || p[1].String() != "192.168.0.0/16" {
+		t.Fatalf("mapped: got %v %v", p, err)
+	}
 	if _, err := prefixes("10.0.0.0/8,lb.internal"); err == nil {
 		t.Fatal("a name is not an address")
 	}
@@ -580,7 +586,7 @@ func TestTheUsageAndReferenceNameEveryFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, cmd := range []string{"serve", "check", "scan", "report", "watch", "rehearse", "demo", "health", "webhook", "edge"} {
+	for _, cmd := range []string{"serve", "check", "scan", "report", "watch", "rehearse", "demo", "health", "webhook", "edge", "init"} {
 		var help strings.Builder
 		if err := run([]string{cmd, "-h"}, &help); !errors.Is(err, flag.ErrHelp) {
 			t.Fatalf("%s -h: %v", cmd, err)
@@ -1288,7 +1294,7 @@ func TestScanAgainstAPlanToldInOneVerdict(t *testing.T) {
 	if names, _ := os.ReadDir(dir); len(names) != 3 {
 		t.Errorf("files beside the plan, the secret and the app: %v", names)
 	}
-	if said, err = against("--plan-out", filepath.Join(dir, "new.json")); err == nil || said != "" || !strings.Contains(err.Error(), "scan --against writes nothing, so --plan-out has no place with it") {
+	if said, err = against("--plan-out", filepath.Join(dir, "new.json")); err == nil || said != "" || !strings.Contains(err.Error(), "scan --against writes nothing, so leave out --plan-out") {
 		t.Errorf("with --plan-out: %v\n%s", err, said)
 	}
 	// An empty name is no request for a plain scan, which would write.

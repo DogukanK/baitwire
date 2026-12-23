@@ -125,6 +125,7 @@ func demoCmd(args []string, stdout io.Writer) error {
 	t.say("")
 	t.say("  The sample app, the proxy and their files are gone now. With your own app:")
 	t.say("  start it, and run %s in an empty folder.", t.paint(bold, "baitwire init"))
+	t.say("  It asks where your app's source is, and does without it if you have only the URL.")
 	return nil
 }
 

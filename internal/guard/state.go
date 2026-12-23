@@ -247,8 +247,9 @@ func (t *tracker) refuse(client string) {
 // recall gives client the level a line of the alert log says it had at
 // at, as the raise that wrote the line did: for a table that has served
 // nothing yet, line by line in the order they were written. A level whose
-// ttl has run out since is not taken up.
-func (t *tracker) recall(client string, level Level, at time.Time, why Reason, rise bool) {
+// ttl has run out since is not taken up, nor one from before a release, and
+// then recall reports false.
+func (t *tracker) recall(client string, level Level, at time.Time, why Reason, rise bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -256,7 +257,7 @@ func (t *tracker) recall(client string, level Level, at time.Time, why Reason, r
 		at = now
 	}
 	if level == Normal || now.Sub(at) >= t.ttl || !at.After(t.released[client]) {
-		return
+		return false
 	}
 	e, ok := t.m[client]
 	if !ok || at.Sub(e.at) >= t.ttl { // none, or one that had run out by then
@@ -281,6 +282,7 @@ func (t *tracker) recall(client string, level Level, at time.Time, why Reason, r
 		e.at = at
 	}
 	t.m[client] = e
+	return true
 }
 
 // forget is a release read back from the log: the client is Normal, and
@@ -402,6 +404,9 @@ type Client struct {
 	// through all the same: an address the allow list names.
 	Blocked bool `json:"blocked"`
 	Allowed bool `json:"allowed,omitempty"`
+	// NotBlocked is why a client that the policy would block is not: see
+	// NotBlockedProxy.
+	NotBlocked string `json:"not_blocked,omitempty"`
 	// Reason is the alert that raised it to this level.
 	Reason *Reason `json:"reason,omitempty"`
 	// FirstAlert is when it left normal. Since then the app answered

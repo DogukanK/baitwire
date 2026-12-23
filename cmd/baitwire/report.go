@@ -177,6 +177,10 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 	for _, n := range r.unread() {
 		t.note("%s", n)
 	}
+	if len(r.unblocked) > 0 {
+		t.note("%s: not blocked, though the policy blocks a client at that level. It looks like the address of a proxy in front that --trusted-proxies did not name, so every visitor through it was this one client: what follows of it may be the doing of many.",
+			legible(strings.Join(r.unblocked, ", ")))
+	}
 	if r.lost > 0 {
 		t.note("the webhook did not take %s in the time of this log: its lines there say which alerts, and why.", count(r.lost, "message"))
 	}
@@ -432,10 +436,12 @@ type report struct {
 	piped   string // the file that holds standard input, if a log was read from it
 	one     bool   // both logs are one file: what is no line of serve's is counted once
 	sensor  bool   // a line of the access log is a sensor's
-	first   time.Time
-	last    time.Time
-	ranges  []ranged // the clients that are an IPv6 prefix
-	ended   bool     // the proxy is gone: nothing to release a client from
+	// unblocked are the clients an alert says blocking spared, five at most
+	unblocked []string
+	first     time.Time
+	last      time.Time
+	ranges    []ranged // the clients that are an IPv6 prefix
+	ended     bool     // the proxy is gone: nothing to release a client from
 	// What serve marked on requests for the app: those passed on from a
 	// suspect client and from a confirmed one, those refused, and whose.
 	passed    [2]int
@@ -560,6 +566,9 @@ func (r *report) alert(line []byte) {
 	}
 	in.events, in.level = append(in.events, e), e.Level
 	r.sensor, in.sensor = r.sensor || e.Sensor, in.sensor || e.Sensor
+	if e.NotBlocked != "" && !slices.Contains(r.unblocked, e.Client) && len(r.unblocked) < 5 {
+		r.unblocked = append(r.unblocked, e.Client)
+	}
 	if rank := map[string]int{"suspect": 1, "confirmed": 2}; e.Signal == "released" || rank[e.Level] > rank[in.peak] || in.peak == "" {
 		in.peak = e.Level
 	}

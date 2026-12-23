@@ -113,6 +113,9 @@ func (a *alertLines) show(l logged) {
 	if e.Rises() { // what the evidence is worth, where it changed the client's level
 		t.say("%s  %s", strings.Repeat(" ", 8), guard.Why(e.Rests()))
 	}
+	if e.NotBlocked != "" && e.From != e.Level {
+		t.say("%s  %s", strings.Repeat(" ", 8), guard.WhyNotBlocked(e.NotBlocked))
+	}
 	if e.Level == "confirmed" && e.From != "confirmed" {
 		if reach := e.Reach(); reach != "" && e.Served > 0 { // a client confirmed at its first alert got nowhere before
 			t.say("%s  since its first alert %s", strings.Repeat(" ", 8), reach)

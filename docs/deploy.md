@@ -35,6 +35,8 @@ baitwire runs on Linux and macOS, on amd64 and arm64.
 A release binary or image can be checked to come from the release
 workflow and its tag: `gh attestation verify FILE --repo DogukanK/baitwire`,
 or `gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.1.2 --repo DogukanK/baitwire`.
+You can also build the same bytes yourself: see
+[Verifying a release](reference/verify.md).
 
 ## Where it sits
 
@@ -77,7 +79,8 @@ Then check the client address: request any page from outside and read the
 access log. If every line names the same address, clients are not told
 apart, and blocking one blocks them all:
 
-- **A proxy's address:** name that proxy in `--trusted-proxies`.
+- **A proxy's address:** name that proxy in `--trusted-proxies`. `serve`
+  logs a warning when it sees [one left out](reference/clients.md#a-proxy-that-is-not-named).
 - **The gateway of baitwire's Docker network** (what
   `docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' myapp`
   prints): Docker hides the address of whoever
@@ -1027,6 +1030,9 @@ Add the cache rule for the trap paths [as above](#behind-cloudflare-or-another-c
   template the store needs first, and what arrives there and what does not. Every line starts with its version, `v`, and the
   [reference](reference/logs.md#log-versions) says what may change under one
   number: build a parser on that.
+- **To CrowdSec or Fail2Ban:** `deploy/crowdsec` and `deploy/fail2ban` hold
+  what they need to read the alert log and ban a confirmed client
+  ([how, and when CrowdSec alone is enough](integrations/crowdsec.md)).
 
 ## Health and metrics
 
@@ -1121,7 +1127,8 @@ place. Two commands notice, and `deploy/ci` runs both:
   [What it tells and what it cannot](reference/commands.md#when-the-app-moves).
 - `baitwire check --plan PLAN --upstream URL --strict` asks a running copy
   of the app, such as a preview deploy, and finds what the source does not
-  show.
+  show. Without `--strict` too it ends with status 3 when it could judge no
+  path at all.
 
 ```sh
 sh deploy/ci/plan-check.sh baitwire-plan.json                              # the source alone

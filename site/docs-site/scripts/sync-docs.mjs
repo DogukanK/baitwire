@@ -25,7 +25,7 @@ export function routes(root = repo) {
 		['docs/research/README.md', '/docs/research/'],
 		['docs/reference/README.md', '/docs/reference/'],
 	]);
-	for (const dir of ['docs', 'docs/research', 'docs/reference']) {
+	for (const dir of ['docs', 'docs/research', 'docs/reference', 'docs/integrations']) {
 		for (const f of readdirSync(join(root, dir))) {
 			if (f.endsWith('.md') && f !== 'README.md') map.set(`${dir}/${f}`, `/${dir}/${f.slice(0, -3)}/`);
 		}

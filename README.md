@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/DogukanK/baitwire/actions/workflows/ci.yml"><img src="https://github.com/DogukanK/baitwire/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/DogukanK/baitwire"><img src="https://api.scorecard.dev/projects/github.com/DogukanK/baitwire/badge" alt="OpenSSF Scorecard"></a>
   <a href="#status"><img src="https://img.shields.io/badge/status-research%20prototype-F2B632" alt="Status: research prototype"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/go-1.27.5%2B-00ADD8" alt="Go 1.27.5+"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/dependencies-none-0E4A4F" alt="Dependencies: none"></a>
@@ -143,7 +144,10 @@ baitwire serve --listen 127.0.0.1:8080 --upstream http://127.0.0.1:3000 \
 
 `127.0.0.1:8080` is reached from this machine alone, as behind your web
 server, and is where `serve` listens when not told; `:8080` listens on every
-interface.
+interface. **Behind nginx or Caddy on the same machine, add
+`--trusted-proxies 127.0.0.1`.** Without it every visitor looks like one
+client, and once `--policy block` is on, what one of them does can cut them
+all off.
 [Getting started](docs/getting-started.md) goes through each step, and
 [deploying](docs/deploy.md) covers Docker, systemd, nginx, Caddy and CDNs, and
 a [sensor mode](docs/deploy.md#sensor-mode-only-the-trap-paths) in which only
@@ -191,6 +195,7 @@ of these:
 | Java, Kotlin | Spring Boot |
 | Ruby | Rails |
 | C# | ASP.NET Core |
+| Next.js, Nuxt, Remix | the common traps, with `--stack generic`. No profile of their own yet |
 | anything else | the traps every stack has, with `--stack generic` |
 
 Every profile behind this table has been run against a real app of its
