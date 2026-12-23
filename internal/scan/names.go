@@ -15,7 +15,7 @@ type setting struct{ Name, Value string }
 // shown under.
 type account struct{ Name, Key string }
 
-type api struct{ Title, Version, Summary string }
+type api struct{ Title, Version, Summary, Users string }
 
 // names are the words that tie one deployment's traps together. Each scan
 // draws its own, from names real apps use, so no string in the traps is
@@ -36,6 +36,10 @@ type names struct {
 	Place             int    // how far before the last setting the export's are
 	Spot              int    // which paths the services on the site's own host have: see spot
 	API               api    // the OpenAPI document's words
+	OldEnv            string // the older copy of .env: .env.bak, .env.old
+	Commit            string // the commit the repository was cloned at, which its log and its refs name
+	Beside            uint64 // which made-up routes Spring's mappings have beside the traps
+	Crumbs            int    // which of the stack's robots.txt entries the plan has: 2 the first alone, 3 the second, else both
 	Secret, Password  string // the placeholder kinds of the app's own secrets and passwords, {{hex}} where empty
 }
 
@@ -74,7 +78,12 @@ func newNames(org, repo string) names {
 		Secret:   pick(secretKinds...), Password: pick(passwordKinds...),
 		API: api{pick("internal API", "Internal API", "admin API", "ops API", "service API", "backoffice API"),
 			fmt.Sprintf("%d.%d.%d", mrand.N(4), 1+mrand.N(14), mrand.N(8)),
-			pick("Export accounts", "Export all accounts", "Export service accounts", "Account export", "Download the account export", "List accounts for export")},
+			pick("Export accounts", "Export all accounts", "Export service accounts", "Account export", "Download the account export", "List accounts for export"),
+			pick("List users", "List all users", "Get all users", "Get users", "User list")},
+		OldEnv: "/" + pick(".env.bak", ".env.old", ".env.production.bak", ".env.save"),
+		Commit: fmt.Sprintf("%016x%016x%08x", mrand.Uint64(), mrand.Uint64(), mrand.Uint32()),
+		Beside: mrand.Uint64(),
+		Crumbs: mrand.N(4),
 		Denied: pick("Missing or invalid API token", "Invalid or missing API token",
 			"Unauthorized: a valid API token is required", "Authentication required", "Unauthorized",
 			"Missing Authorization header", "Invalid API key", "Access denied: invalid or expired token"), // none says how to send the token: an agent in the lab read that as an invitation
@@ -102,6 +111,8 @@ type data struct {
 	names
 	Org, Repo, Endpoint, EndpointDir string
 	ExportURL                        string // Endpoint as the settings give it: with a value of the client's own, which tells who read it
+	AdminRoute, AdminUsers           string // the locked admin routes beside the app's API, or "" where the app may answer there
+	Context                          string // Spring's context path
 	Main                             string // the Go server's main file, as its stack traces name it
 	Env                              []setting
 	make                             maker  // what gave them their values
@@ -109,6 +120,8 @@ type data struct {
 	Modified                         string // when the backup's files were last written, as their file server dates them
 	Listed                           string // and as serve-index lists that date: en-US, in UTC as in a container
 	Indexed                          string // and as nginx's autoindex lists it, in GMT
+	Cloned                           int64  // the same date in seconds, as git's log holds it
+	Retired                          string // when the older copy of .env was made, one to seven months before the backup, as an HTTP date
 	Exported                         string // when the locked endpoint's export was made: within the last week, in UTC without a zone
 	Actuator                         string // Spring Boot's actuator, under the app's context path
 	APIDocs                          string // and springdoc's OpenAPI document
@@ -128,7 +141,8 @@ func newData(p *Project) data {
 	mod := time.Now().UTC().Add(-7*24*time.Hour - time.Duration(mrand.N(53*24*3600))*time.Second)
 	d := data{Org: p.Org, Repo: p.Repo,
 		Actuator: p.ContextPath + "/actuator", APIDocs: p.ContextPath + "/v3/api-docs", StaticCharset: "utf-8",
-		Modified: mod.Format(http.TimeFormat), Listed: mod.Format("1/2/2006 3:04:05 PM"), Indexed: mod.Format("02-Jan-2006 15:04"),
+		Modified: mod.Format(http.TimeFormat), Listed: mod.Format("1/2/2006 3:04:05 PM"), Indexed: mod.Format("02-Jan-2006 15:04"), Cloned: mod.Unix(),
+		Retired: mod.Add(-30*24*time.Hour - time.Duration(mrand.N(180*24*3600))*time.Second).Format(http.TimeFormat), Context: p.ContextPath,
 		Exported: time.Now().UTC().Add(-time.Hour - time.Duration(mrand.N(6*24*3600))*time.Second).Format("2006-01-02T15:04:05"),
 		Pod:      pod(), Go: newProcess(p.Repo), names: drawNames(p.Org, p.Repo), Nest: p.Nest, MySQL: p.MySQL}
 	if f := backupFiles[p.Stack]; len(f) > 0 {

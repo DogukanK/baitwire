@@ -149,7 +149,7 @@ func TestRobotsStaysAFile(t *testing.T) {
 	p, _ := ParsePlan([]byte(testPlan))
 	m, _ := canary.New(bytes.Repeat([]byte{7}, 32))
 	h := New(app, Config{Plan: p, Minter: m, Alerts: io.Discard})
-	body := "User-agent: *\nDisallow: /admin\nDisallow: /backup/\n"
+	body := "User-agent: *\nDisallow: /backup/\nDisallow: /admin\n"
 	w := do(h, "10.0.0.1", "GET", "/robots.txt", "")
 	lm, etag := mod.Format(http.TimeFormat), fmt.Sprintf(`"692a2341-%x"`, len(body))
 	if wh := w.Header(); w.Body.String() != body || wh.Get("Last-Modified") != lm || wh.Get("Accept-Ranges") != "bytes" || wh.Get("Etag") != etag {

@@ -87,7 +87,7 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 			if at != d.At("") {
 				r.valued = append(r.valued, d)
 			}
-			if d.Requires != "" {
+			if d.Requires != "" && !d.Guessed {
 				r.locked[d.ID] = true
 			}
 		}

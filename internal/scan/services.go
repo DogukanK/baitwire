@@ -219,13 +219,19 @@ func (w *proposal) spot(service string, nth int) string {
 		for l := range lanes {
 			for i := range words {
 				at := lanes[(w.d.Spot+l)%len(lanes)] + words[(w.d.Spot>>(12+3*nth)+i)%len(words)]
-				if w.taker(at, firm) == "" {
+				if w.taker(at, firm) == "" && !w.holds(at) {
 					return at
 				}
 			}
 		}
 	}
 	return ""
+}
+
+// holds says whether a locked trap is at a folder or below it: a service
+// answers all of its own.
+func (w *proposal) holds(folder string) bool {
+	return slices.ContainsFunc([]string{w.d.Endpoint, w.d.AdminRoute, w.d.AdminUsers}, func(at string) bool { return at != "" && within(at, folder) })
 }
 
 // taker is the route of the app at a folder or below it, or the one that

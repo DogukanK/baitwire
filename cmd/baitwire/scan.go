@@ -259,7 +259,7 @@ func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) err
 	if len(p.Unread) > 0 { // a trap may sit on a route in there: check finds it against the app
 		fmt.Fprintf(stdout, "note: scan could not open %s, so routes and settings there were not read\n", strings.Join(p.Unread, ", "))
 	}
-	compared := fmt.Sprintf("%d traps and %d robots.txt entries compared with the source", d.Traps, d.Entries)
+	compared := fmt.Sprintf("%d traps and %d robots.txt %s compared with the source", d.Traps, d.Entries, plural(d.Entries, "entry", "entries"))
 	behind := len(d.Settings) + len(d.Unset) + len(d.Unlisted) + len(d.Moved)
 	switch n := len(d.Taken) + len(d.Robots); {
 	case n > 0:

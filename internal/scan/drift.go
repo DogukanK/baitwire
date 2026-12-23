@@ -83,6 +83,9 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 	if p.HasActuator && p.HidesEnv {
 		serves["hidden-env"] = "the app's settings expose actuator endpoints now, and env is not among them: a real one would answer 404 there"
 	}
+	if p.HasActuator && p.HidesMaps {
+		serves["hidden-mappings"] = "the app's settings expose actuator endpoints now, and mappings is not among them: a real one would answer 404 there"
+	}
 	gone := map[string]bool{}
 	for _, dc := range plan.Decoys {
 		x, known := ofProfile[dc.ID]
@@ -108,6 +111,11 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 				return slices.ContainsFunc(pl.Decoys, func(f guard.Decoy) bool { return f.ID == dc.ID && !strings.HasPrefix(f.Path, w.prefix+"/") })
 			}) {
 				d.Moved = append(d.Moved, Taken{dc.ID, dc.Path, "the app's API is under " + w.prefix + " now, and a scan would put it there"})
+			}
+		case known && placed(x.Path): // an admin route, which is under the app's API too
+			pre := strings.TrimSuffix(strings.TrimSuffix(dc.Path, "/users"), "/admin")
+			if found := w.clashes(pre, dc.Path, false); len(found) > 0 {
+				why = "the app has the route " + found[0] + " now"
 			}
 		case dc.Folder() != "":
 			if r := w.taker(dc.Folder(), true); r != "" {
@@ -149,8 +157,11 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 	}
 	// A robots.txt entry of the profile's is missed where every proposal
 	// wrote it and the plan has it under none of the names it was drawn
-	// with.
-	for _, r := range w.prof.Robots {
+	// with. Of the stack's own a scan may write one alone, so a plan that has
+	// one of them misses none.
+	var missed []string
+	some := false
+	for i, r := range w.prof.Robots {
 		var names []string
 		every, has := true, false
 		for _, wrote := range listed {
@@ -162,9 +173,15 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 				}
 			}
 		}
-		if sort.Strings(names); every && !has {
+		some = some || has && i < w.prof.stackRobots
+		if sort.Strings(names); every && !has && i < w.prof.stackRobots {
+			missed = append(missed, strings.Join(names, " or "))
+		} else if every && !has {
 			d.Unlisted = append(d.Unlisted, strings.Join(names, " or "))
 		}
+	}
+	if !some {
+		d.Unlisted = append(missed, d.Unlisted...)
 	}
 	// A setting is named where its name stands as a word in a trap's body.
 	// Only what every new scan's traps would name is asked of the plan's: a

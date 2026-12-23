@@ -71,7 +71,7 @@ func moved(t *testing.T, server, env string, files map[string]string) string {
 func TestCompareNamesWhereTheAppMoved(t *testing.T) {
 	drew := drawNames
 	drawNames = func(org, repo string) names {
-		n := newNames(org, repo)
+		n := bothEntries(org, repo)
 		n.Backup, n.Internal, n.File, n.InPath = "backup", "internal", 0, false
 		return n
 	}
@@ -107,7 +107,7 @@ func TestCompareNamesWhereTheAppMoved(t *testing.T) {
 	}
 	// An OpenAPI document of the app's own.
 	d = compared(t, plan, moved(t, "", "", map[string]string{"openapi.json": `{"openapi":"3.0.0","paths":{}}`}))
-	if paths(d.Taken) != "/openapi.json" || !strings.Contains(d.Taken[0].Why, "OpenAPI document of its own") {
+	if paths(d.Taken) != "/openapi.json /swagger.json" || !strings.Contains(d.Taken[0].Why, "OpenAPI document of its own") {
 		t.Errorf("an OpenAPI file: %+v", d)
 	}
 	// A setting the app gained: behind, and nothing in the way. One that a
@@ -190,7 +190,7 @@ func TestCompareNamesWhatEveryScanWouldHave(t *testing.T) {
 		t.Errorf("a plan without its robots.txt entries, which were %v: %+v", entries, d)
 	}
 	plan.RobotsDisallow = entries[:1]
-	if d = compared(t, plan, "testdata/node-app"); len(d.Unlisted) != 1 {
+	if d = compared(t, plan, "testdata/node-app"); len(d.Unlisted) != 0 { // a scan may write one alone
 		t.Errorf("a plan with one of its entries, %v: %+v", entries[:1], d)
 	}
 	plan.RobotsDisallow = entries

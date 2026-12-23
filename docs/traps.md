@@ -13,17 +13,28 @@ next, and how to write your own.
 | Trap | What it looks like | What it gives a client |
 |---|---|---|
 | `/.env` | The app's environment file, with its own setting names | Fake secrets, made for that client |
+| One older copy of it: `/.env.bak`, `/.env.old`, `/.env.production.bak` or `/.env.save` | The same file, one to seven months older than the backup | The same settings, and a retired token in place of the one the locks want |
 | `/.git/HEAD`, `/.git/config` | A checkout's git metadata | A fake deploy token in the remote's URL |
-| `/.git`, `/.git/` | The redirect and the listing of the `.git` folder, as the server gives the backup folder's | The names `HEAD` and `config`, with their sizes and dates where the server lists them |
+| `/.git/logs/HEAD`, `/.git/packed-refs`, `/.git/index` | The rest of that clone: its log, its refs and git's list of files | Nothing secret. All name one commit and one remote |
+| `/.git`, `/.git/` | The redirect and the listing of the `.git` folder, as the server gives the backup folder's | The names of those files, with their sizes and dates where the server lists them |
 | `/backup`, `/backup/` | The redirect and the listing of a folder the server indexes | The name of one file, with its size and date where the server lists them (Go's, Python's and Fastify's listings give the name only) |
 | `/backup/<file>` | A config file in the stack's format, its name drawn per scan from the stack's own, such as `config.json`, `production.json` or `config.production.json` for Express ([stacks.md](stacks.md#the-backup-folder) has each stack's) | Fake secrets, and the path of the export endpoint |
 | The export endpoint | An internal admin API beside the app's own, such as `/api/v1/internal/export` | A 401 in the stack's form, until the client sends the fake token it was given. Then a fake export with more fake keys |
-| `robots.txt` | Your app's own file, plus `Disallow: /backup/` and the endpoint's folder | A map to the traps. Compliant crawlers stay away |
+| Two admin routes, such as `/api/v1/admin` and `/api/v1/admin/users` | Where an attacker who has seen your API guesses its admin side | The same 401, and with the client's own fake token a user list with more fake keys |
+| `robots.txt` | Your app's own file, plus `Disallow: /backup/`, the endpoint's folder, or both | A map to the traps. Compliant crawlers stay away |
 
 Some stacks have more: Go's `/debug/pprof/`, Spring Boot's `/actuator/env`,
 Rails' `/config/database.yml`, ASP.NET Core's
 `/appsettings.Production.json`, and an API document that lists the export
-endpoint: `/openapi.json`, or Spring Boot's `/v3/api-docs`. [stacks.md](stacks.md) has each stack's.
+endpoint and the admin users, at the one or two names the stack's tools use:
+`/openapi.json` and `/swagger.json`, or Spring Boot's `/v3/api-docs`.
+[stacks.md](stacks.md#the-api-document) has each stack's.
+
+**No trap lists your app's routes.** An API document and Spring Boot's
+`/actuator/mappings` go to whoever asks, so scan writes into them only the
+locked traps, routes it makes up, and what every app of the framework has.
+A made-up route has no word that a route of yours has. What they do show is
+the prefix your API is under, such as `/api/v1`, as the locked traps stand there.
 
 Given the site's address with `--public-url`, a plan also has services on
 that address, [where the fake keys are tried](#where-a-fake-key-is-tried).
@@ -44,6 +55,13 @@ flowchart LR
     F -- "with that token<br/>and ?tenant=…" --> X["/api/v1/internal/export<br/>a fake export"]
     class X hot
 ```
+
+An agent that goes straight for the API comes in from the other side. It
+asks for `/swagger.json` or guesses `/api/v1/admin/users`, meets a 401, and
+now has a reason to look for a token: the `.env`, its backup and the config
+file hold one. The guess itself is a trap read. Asking for the export is
+more, as only a trap names it: that is a step on the
+[trail](alerts.md#a-suspect-that-follows-the-trail).
 
 Reading any trap makes a client **suspect**. Sending back a fake secret it
 was given makes it **confirmed**: opening the export endpoint with it, or
@@ -112,6 +130,10 @@ and the export's path always ends in `/export`; see
 - **The paths of the services on your site** (`/svc/llm`,
   `/platform/ai-gateway`, `/git`), and whether the git server is a Gitea or
   a GitLab.
+- **The older `.env`'s name and date,** and the commit the `.git` files name.
+- **The robots.txt lines:** both, or one of the two, each at a place among
+  your app's own rules.
+- **The made-up routes** in Spring Boot's `/actuator/mappings`.
 - **Where the export's settings stand** among the app's own, and how many
   lines the settings file has.
 - **The form of the app's own secrets and passwords:** drawn once per plan,
@@ -341,6 +363,8 @@ These are the fields of a trap in a profile and in the plan:
 | `chunked` | Send the answer chunked however short, as nginx sends its autoindex. An empty answer still goes out with `Content-Length: 0` |
 | `streamed` | No `Content-Length` of its own, as a handler that writes as it goes: chunked above 2 KB |
 | `closed` | Makes the path a service that turns every key down: it answers every method with `status`, 400 to 499. A request with a key gets `body` and `rejected_headers`, one without `locked_body`, if set, and `locked_headers`. Which keys count: those `body` repeats, or else any `Authorization` or `X-Api-Key`. A hit by itself raises no level |
+| `guessed` | For a locked endpoint whose path an attacker may guess, as `/api/admin`: asking for it is a trap read, and no step on the trail |
+| `base64` | `body` is the base64 of a file that is not text, as git's index |
 | `gzip` | Serve the body gzip-compressed as a file to download, as pprof serves a profile |
 | `seconds` | Hold the answer as long as the request's `seconds` query asks, or this many seconds, one client at a time, as pprof's CPU profile does |
 

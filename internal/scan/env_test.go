@@ -32,7 +32,7 @@ func TestMailSettingsNameAnAddress(t *testing.T) {
 		body := "\n" + decoy(p, "/.env").Body
 		domain := "shop.example"
 		if site == "" {
-			domain = regexp.MustCompile(`"email":"svc-[\w-]+@([\w.-]+)"`).FindStringSubmatch(p.Decoys[slices.IndexFunc(p.Decoys, func(d guard.Decoy) bool { return d.Requires != "" })].Body)[1]
+			domain = regexp.MustCompile(`"email":"svc-[\w-]+@([\w.-]+)"`).FindStringSubmatch(p.Decoys[slices.IndexFunc(p.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })].Body)[1]
 		}
 		for _, line := range []string{"FIRST_SUPERUSER=admin@" + domain, "EMAILS_FROM_EMAIL=noreply@" + domain, "MAIL_FROM_ADDRESS=noreply@" + domain,
 			"SUPPORT_EMAIL=support@" + domain, "SMTP_FROM=noreply@" + domain, "EMAILS_FROM_NAME=shop", "MAIL_USE_TLS=true", "EMAIL_PORT=587"} {

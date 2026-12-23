@@ -428,7 +428,7 @@ func (s *setup) traps() error {
 	}
 	if n := len(s.plan.RobotsDisallow); n > 0 {
 		t.say("")
-		t.say("  robots.txt gets %d more lines, the breadcrumbs. A crawler that obeys it stays away", n)
+		t.say("  robots.txt gets %d more %s, the breadcrumbs. A crawler that obeys it stays away", n, plural(n, "line", "lines"))
 		t.say("  from the traps; whatever reads it as a map is led to them:")
 		for _, r := range s.plan.RobotsDisallow {
 			t.say("    Disallow: %s", r)
@@ -532,6 +532,8 @@ func imitates(d guard.Decoy, p *guard.Plan) string {
 		return "that MCP server, which turns the fake token down"
 	case id == "env":
 		return "an exposed .env file"
+	case id == "env-old":
+		return "an older copy of the .env file"
 	case strings.HasPrefix(id, "git-"):
 		return "a .git folder published with the site"
 	case id == "backup-redirect":
@@ -540,7 +542,7 @@ func imitates(d guard.Decoy, p *guard.Plan) string {
 		return "a web server's listing of a backup folder"
 	case strings.HasPrefix(id, "backup-"):
 		return "a config file left in that backup"
-	case id == "openapi":
+	case strings.HasPrefix(id, "openapi"):
 		for _, o := range p.Decoys {
 			if at, _, _ := strings.Cut(o.Path, "?"); o.Requires != "" && strings.Contains(d.Body, at) {
 				return "the API's description, which names the internal endpoint"
@@ -555,6 +557,8 @@ func imitates(d guard.Decoy, p *guard.Plan) string {
 		return "Rails' database settings"
 	case id == "appsettings":
 		return "ASP.NET's settings file"
+	case d.Guessed:
+		return "a locked admin route: 401 until a fake token from another trap opens it"
 	case d.Requires != "":
 		return "a locked internal API: 401 until a fake token from another trap opens it"
 	}

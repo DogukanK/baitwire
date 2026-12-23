@@ -509,7 +509,7 @@ func TestLockedEndpointOpensOnlyForItsOwnClientsSecret(t *testing.T) {
 func TestRobotsGetsTheBreadcrumbs(t *testing.T) {
 	h, _, alerts, _ := setup(t)
 	w := do(h, "10.0.0.1", "GET", "/robots.txt", "", "Accept-Encoding", "gzip")
-	if w.Code != 200 || w.Body.String() != "User-agent: *\nDisallow: /ftp\nDisallow: /backup/\n" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
+	if w.Code != 200 || w.Body.String() != "User-agent: *\nDisallow: /backup/\nDisallow: /ftp\n" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
 		t.Fatalf("got %d %q %v", w.Code, w.Body.String(), w.Header())
 	}
 	if len(alerts.events(t)) != 0 {
@@ -525,14 +525,14 @@ func TestRobotsGetsTheBreadcrumbs(t *testing.T) {
 	}
 }
 
-// The breadcrumbs go in a group every crawler reads: after the app's last
-// group if that one is for all of them, else in a group of their own.
+// The breadcrumbs go in a group every crawler reads: among the rules of the
+// app's last one for all of them, above an Allow: /, else in one of their own.
 func TestRobotsBreadcrumbsReachEveryCrawler(t *testing.T) {
 	p, _ := ParsePlan([]byte(testPlan))
 	m, _ := canary.New(bytes.Repeat([]byte{7}, 32))
 	for file, want := range map[string]string{
-		"User-agent: *\nDisallow: /admin\n\nUser-agent: GPTBot\nDisallow: /\n": "User-agent: *\nDisallow: /admin\n\nUser-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nDisallow: /backup/\n",
-		"User-agent: GPTBot\nUser-Agent: * # all\nAllow: /\n":                  "User-agent: GPTBot\nUser-Agent: * # all\nAllow: /\nDisallow: /backup/\n",
+		"User-agent: *\nDisallow: /admin\n\nUser-agent: GPTBot\nDisallow: /\n": "User-agent: *\nDisallow: /backup/\nDisallow: /admin\n\nUser-agent: GPTBot\nDisallow: /\n",
+		"User-agent: GPTBot\nUser-Agent: * # all\nAllow: /\n":                  "User-agent: GPTBot\nUser-Agent: * # all\nDisallow: /backup/\nAllow: /\n",
 		"Sitemap: https://shop.example/sitemap.xml\n":                          "Sitemap: https://shop.example/sitemap.xml\n\nUser-agent: *\nDisallow: /backup/\n",
 		"": "User-agent: *\nDisallow: /backup/\n",
 	} {

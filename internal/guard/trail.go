@@ -63,7 +63,7 @@ func (t *Trail) add(kind string) {
 func (t *Trail) started() bool { return t.read[0] != "" }
 
 // reAPIDoc knows the path of an API document.
-var reAPIDoc = regexp.MustCompile(`(?i)openapi|swagger|api-docs`)
+var reAPIDoc = regexp.MustCompile(`(?i)openapi|swagger|api-docs|^/docs$`) // the last is Laravel's
 
 // TrapKind is what a trap's path is a leak of, by its first folder:
 // /.git/HEAD and /.git/config are one find, and so are /backup, /backup/
@@ -76,8 +76,13 @@ func TrapKind(path string) string {
 	return "/" + first
 }
 
-// holdsSecrets says whether a trap hands out fake secrets.
-func (d *Decoy) holdsSecrets() bool { return rePlaceholder.MatchString(d.Body) }
+// holdsSecrets says whether a trap hands out fake secrets to whoever asks. A
+// guessed lock does not: it refuses who has none yet.
+func (d *Decoy) holdsSecrets() bool { return !d.Guessed && rePlaceholder.MatchString(d.Body) }
+
+// followed says whether the trap is the locked one whose path only another
+// trap names, so that asking for it follows a trail.
+func (d *Decoy) followed() bool { return d.Requires != "" && !d.Guessed }
 
 // follow notes that the client asked for a trap, and raises the alert if
 // that puts it on the trail. It is for a request that says something of the
@@ -88,7 +93,7 @@ func (g *Guard) follow(client string, r *http.Request, d *Decoy, path string) {
 		return
 	}
 	rests := EvidenceSecondTrap
-	if d.Requires != "" {
+	if d.followed() {
 		rests = EvidenceTrail
 	}
 	g.emit(r, Event{ID: why.Alert, TS: why.TS, Client: client, Signal: SignalTrail, Evidence: rests, Decoy: d.ID, Method: r.Method, Path: path}, Suspect)
@@ -119,7 +124,7 @@ func (t *tracker) follow(client string, d *Decoy, why Reason) bool {
 		return false
 	}
 	e := t.m[client]
-	on := e.steps.Read(d.Path, d.Requires != "", d.holdsSecrets()) && level == Suspect && e.trail.Signal == ""
+	on := e.steps.Read(d.Path, d.followed(), d.holdsSecrets()) && level == Suspect && e.trail.Signal == ""
 	if on {
 		e.trail = why
 	}

@@ -1291,7 +1291,7 @@ func TestScanAgainstAPlanToldInOneVerdict(t *testing.T) {
 		return out.String(), err
 	}
 	said, err := against()
-	if err != nil || !strings.HasPrefix(said, "node-express project acme/order-desk: ") || !strings.HasSuffix(said, "\ncurrent: 10 traps and 2 robots.txt entries compared with the source\n") {
+	if err != nil || !strings.HasPrefix(said, "node-express project acme/order-desk: ") || !regexp.MustCompile(`\ncurrent: 19 traps and (?:1 robots.txt entry|2 robots.txt entries) compared with the source\n$`).MatchString(said) {
 		t.Errorf("the plan's own source: %v\n%s", err, said)
 	}
 	add := func(name, text string) {
@@ -1359,7 +1359,7 @@ func TestScanAgainstAPlanToldInOneVerdict(t *testing.T) {
 	said, err = against()
 	if err != nil || !strings.Contains(said, "\nunset    git-head: a scan would set this trap now, and the plan has none\n") ||
 		strings.Count(said, "\nunlisted /") != 2 || !strings.Contains(said, ": a scan would name it in robots.txt now, and the plan does not\n") ||
-		!strings.Contains(said, "\nbehind: nothing of the plan is in the app's way, and a new scan would hold more (9 traps and 0 robots.txt entries compared with the source)") {
+		!strings.Contains(said, "\nbehind: nothing of the plan is in the app's way, and a new scan would hold more (18 traps and 0 robots.txt entries compared with the source)") {
 		t.Errorf("a plan without a trap and its entries: %v\n%s", err, said)
 	}
 	// Entries alone, and the API under another prefix alone, are behind.

@@ -30,10 +30,11 @@ type Project struct {
 	Env         []Var           // in the order found, example files first
 	Routes      []string        // path patterns the app answers, params as {name}, rest-of-path as *
 	Mounts      []string        // prefixes routes are mounted at (Express, FastAPI, Flask blueprints, Django include, Laravel's API routes); the routes written there may be relative
-	HasSpec     bool            // an OpenAPI file is in the tree, or the build lists springdoc, springfox, APIFlask or flask-openapi3, so the app likely serves one
+	HasSpec     bool            // an OpenAPI file is in the tree, or the build lists a package that serves one, such as springdoc, APIFlask or Swashbuckle, so the app likely does
 	HasPprof    bool            // the app imports net/http/pprof, so it serves /debug/pprof/ itself
 	HasActuator bool            // the build lists Spring Boot's actuator, so the app serves /actuator and /actuator/health itself
 	HidesEnv    bool            // the settings name the actuator endpoints exposed, and env is not among them
+	HidesMaps   bool            // the same of the actuator's mappings
 	ContextPath string          // Spring's server.servlet.context-path, or Next.js's basePath: the app's routes, and Spring's actuator, are under it
 	KeyPair     bool            // the source names an algorithm that signs tokens with a key pair, as RS256
 	bare        map[string]bool // settings only the code names, and without a default
@@ -65,7 +66,6 @@ var (
 
 var (
 	reExampleEnv = regexp.MustCompile(`^\.?(?:[\w-]+\.)?env(?:[._-]\w+)*[._-](?:example|sample|template|dist)(?:[._-]\w+)*$|^(?:example|sample)[._-]env$`) // .env.example, .env.local.example, env-example-relational; never .env, .env.local or .env.production
-	reSpecDeps   = python(`(?:apiflask|flask-openapi3)`)
 	reSpec       = regexp.MustCompile(`(?i)^(openapi|swagger)[\w.-]*\.(json|ya?ml)$`)
 	reEnvLine    = regexp.MustCompile(`(?m)^[ \t]*(#[ \t]*)?(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*['"]?([^'"\r\n#]*)`) // [ \t], not \s: an empty value must not take the next line
 	reEnvOpen    = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*(['"])(.*)$`)                        // a value in quotes, and what follows the first
@@ -161,7 +161,7 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		in.nextApp()
 	}
 	b := builds(dir)
-	in.HasSpec = strings.HasPrefix(stack, "python-") && reSpecDeps.MatchString(b.python) // APIFlask serves /openapi.json itself
+	in.HasSpec = servesSpec(stack, b)
 	in.talksTo(b)
 	if err := filepath.WalkDir(dir, in.visit); err != nil {
 		return nil, err

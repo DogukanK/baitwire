@@ -250,11 +250,14 @@ func (s *setup) play() error {
 		}
 		crumbs := 0
 		for _, r := range s.plan.RobotsDisallow {
-			if strings.Contains(body, "Disallow: "+r) {
-				crumbs++
+			for line := range strings.Lines(body) { // written as the app writes its own: Disallow:/x too
+				if k, v, _ := strings.Cut(line, ":"); strings.EqualFold(strings.TrimSpace(k), "disallow") && strings.TrimSpace(v) == r {
+					crumbs++
+					break
+				}
 			}
 		}
-		told(len(alerts.since(0)), "%d, with %d lines that point at the traps. Reading it is no offence.", code, crumbs)
+		told(len(alerts.since(0)), "%d, with %d %s at the traps. Reading it is no offence.", code, crumbs, plural(crumbs, "line that points", "lines that point"))
 	}
 
 	trap, ok := s.bait()

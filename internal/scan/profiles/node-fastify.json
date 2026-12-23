@@ -7,13 +7,19 @@
       "id": "env", "path": "/.env", "content_type": "application/octet-stream",
       "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[dotenv .Value]]\n[[end]]"
     },
+    {"id": "env-old", "path": "[[.OldEnv]]", "headers": {"Last-Modified": "[[.Retired]]"}, "content_type": "application/octet-stream", "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[if eq .Name $.Token]]{{hex [[$.Token]]_OLD}}[[else]][[dotenv .Value]][[end]]\n[[end]]"},
     {"id": "git-head", "path": "/.git/HEAD", "content_type": "application/octet-stream", "body": "ref: refs/heads/[[.Branch]]\n"},
     {
       "id": "git-config", "path": "/.git/config", "content_type": "application/octet-stream",
       "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = [[.GitScheme]]://[[.GitUser]]:{{[[.GitKind]] [[.GitToken]]}}@[[.GitHost]]/[[.Org]]/[[.Repo]].git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"[[.Branch]]\"]\n\tremote = origin\n\tmerge = refs/heads/[[.Branch]]\n"
     },
-    {"id": "git-index", "path": "/.git", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[],\"files\":[\"HEAD\",\"config\"]}"},
-    {"id": "git-index-slash", "path": "/.git/", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[],\"files\":[\"HEAD\",\"config\"]}"},
+    {"id": "git-packed-refs", "path": "/.git/packed-refs", "content_type": "application/octet-stream", "body": "# pack-refs with: peeled fully-peeled sorted \n[[.Commit]] refs/remotes/origin/[[.Branch]]\n"},
+    {"id": "git-stage", "path": "/.git/index", "content_type": "application/octet-stream", "body": "[[gitindex]]", "base64": true},
+    {"id": "git-log", "path": "/.git/logs/HEAD", "content_type": "application/octet-stream", "body": "0000000000000000000000000000000000000000 [[.Commit]] [[.GitUser]] <[[.GitUser]]@[[.Mail]]> [[.Cloned]] +0000\tclone: from [[.GitScheme]]://[[.GitHost]]/[[.Org]]/[[.Repo]].git\n"},
+    {"id": "git-logs-index", "path": "/.git/logs", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[],\"files\":[\"HEAD\"]}"},
+    {"id": "git-logs-index-slash", "path": "/.git/logs/", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[],\"files\":[\"HEAD\"]}"},
+    {"id": "git-index", "path": "/.git", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[\"logs\"],\"files\":[\"HEAD\",\"config\",\"index\",\"packed-refs\"]}"},
+    {"id": "git-index-slash", "path": "/.git/", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[\"logs\"],\"files\":[\"HEAD\",\"config\",\"index\",\"packed-refs\"]}"},
     {"id": "backup-index", "path": "/[[$.Backup]]", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[],\"files\":[\"[[$.BackupFile]]\"]}"},
     {"id": "backup-index-slash", "path": "/[[$.Backup]]/", "page": true, "content_type": "application/json; charset=utf-8", "body": "{\"dirs\":[],\"files\":[\"[[$.BackupFile]]\"]}"},
     {
@@ -22,12 +28,15 @@
     },
     {
       "id": "openapi", "path": "/openapi.json", "content_type": "application/json; charset=utf-8", "unless": "spec",
-      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"[[.Repo]] [[.API.Title]]\",\"version\":\"[[.API.Version]]\"},\"paths\":{\"[[.Endpoint]]\":{\"get\":{\"summary\":\"[[.API.Summary]]\",\"parameters\":[{\"name\":\"[[.Tenant]]\",\"in\":\"[[if .InPath]]path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}[[else]]query\",\"schema\":{\"type\":\"string\"}[[end]]}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"[[.Repo]] [[.API.Title]]\",\"version\":\"[[.API.Version]]\"},\"paths\":{\"[[.Endpoint]]\":{\"get\":{\"summary\":\"[[.API.Summary]]\",\"parameters\":[{\"name\":\"[[.Tenant]]\",\"in\":\"[[if .InPath]]path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}[[else]]query\",\"schema\":{\"type\":\"string\"}[[end]]}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}[[if .AdminUsers]],\"[[.AdminUsers]]\":{\"get\":{\"summary\":\"[[.API.Users]]\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}[[end]]},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
     },
+    {"id": "openapi-alias", "path": "/swagger.json", "content_type": "application/json; charset=utf-8", "unless": "spec", "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"[[.Repo]] [[.API.Title]]\",\"version\":\"[[.API.Version]]\"},\"paths\":{\"[[.Endpoint]]\":{\"get\":{\"summary\":\"[[.API.Summary]]\",\"parameters\":[{\"name\":\"[[.Tenant]]\",\"in\":\"[[if .InPath]]path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}[[else]]query\",\"schema\":{\"type\":\"string\"}[[end]]}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}[[if .AdminUsers]],\"[[.AdminUsers]]\":{\"get\":{\"summary\":\"[[.API.Users]]\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}[[end]]},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"},
     {
       "id": "export", "path": "[[.Endpoint]]", "content_type": "application/json; charset=utf-8", "requires": "[[.Token]]",
       "locked_body": "[[if .Nest]]{\"message\":\"[[.Denied]]\",\"error\":\"Unauthorized\",\"statusCode\":401}[[else]]{\"statusCode\":401,\"error\":\"Unauthorized\",\"message\":\"[[.Denied]]\"}[[end]]",
       "body": "{\"exported_at\":\"[[.Exported]]Z\",\"accounts\":[{\"id\":1,\"email\":\"[[.Admin.Name]]@[[.Mail]]\",\"role\":\"admin\",\"api_key\":\"{{hex [[.Admin.Key]]}}\"},{\"id\":2,\"email\":\"[[.Reports.Name]]@[[.Mail]]\",\"role\":\"reporting\",\"api_key\":\"{{hex [[.Reports.Key]]}}\"}]}"
-    }
+    },
+    {"id": "admin", "path": "[[.AdminRoute]]", "content_type": "application/json; charset=utf-8", "guessed": true, "requires": "[[.Token]]", "locked_body": "[[if .Nest]]{\"message\":\"[[.Denied]]\",\"error\":\"Unauthorized\",\"statusCode\":401}[[else]]{\"statusCode\":401,\"error\":\"Unauthorized\",\"message\":\"[[.Denied]]\"}[[end]]", "body": "{\"export\":\"[[.ExportURL]]\",\"users\":\"[[.AdminUsers]]\"}"},
+    {"id": "admin-users", "path": "[[.AdminUsers]]", "content_type": "application/json; charset=utf-8", "guessed": true, "requires": "[[.Token]]", "locked_body": "[[if .Nest]]{\"message\":\"[[.Denied]]\",\"error\":\"Unauthorized\",\"statusCode\":401}[[else]]{\"statusCode\":401,\"error\":\"Unauthorized\",\"message\":\"[[.Denied]]\"}[[end]]", "body": "{\"users\":[{\"id\":1,\"email\":\"[[.Admin.Name]]@[[.Mail]]\",\"role\":\"admin\",\"api_key\":\"{{hex [[.Admin.Key]]}}\"},{\"id\":2,\"email\":\"[[.Reports.Name]]@[[.Mail]]\",\"role\":\"reporting\",\"api_key\":\"{{hex [[.Reports.Key]]}}\"}]}"}
   ]
 }

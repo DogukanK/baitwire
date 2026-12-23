@@ -184,7 +184,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 			defer g.profiling.Store(false)
 		}
 	}
-	status, text := cmp.Or(d.Status, http.StatusOK), d.Body
+	status, text := cmp.Or(d.Status, http.StatusOK), d.Text()
 	if d.Requires != "" {
 		status, text = http.StatusUnauthorized, d.LockedBody
 		sets, _ := g.valid(client)
@@ -225,7 +225,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 	near := par.nearTrap(d.Path)
 	blocked := g.blocked(client, peerOf(r)) // before this hit makes the client a suspect
 	rests := EvidenceTrapRead
-	if d.Requires != "" { // nothing but a trap names the locked one
+	if d.followed() { // nothing but a trap names the locked one
 		rests = EvidenceTrail
 	}
 	at := r.URL.Path
@@ -565,7 +565,7 @@ func hexEscapeNonASCII(s string) string {
 	return b.String()
 }
 
-// robots serves the app's robots.txt with the plan's entries appended, or a
+// robots serves the app's robots.txt with the plan's entries among its own, or a
 // minimal one if the app has none. One too large to hold is the app's own,
 // untouched, so a crawler still reads every rule in it.
 // shortcut: such a file carries no breadcrumbs, raise maxRobots if an app's
@@ -616,15 +616,7 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, par *Parity, bloc
 	} else {
 		made = true
 	}
-	if !lastGroupIsAll(body) { // the breadcrumbs need a group every crawler reads
-		if body = strings.TrimLeft(body, "\n"); body != "" {
-			body += "\n"
-		}
-		body += "User-agent: *\n"
-	}
-	for _, p := range g.Plan.RobotsDisallow {
-		body += "Disallow: " + p + "\n"
-	}
+	body = g.withEntries(body)
 	r = par.unsuffixed(r)                    // a tag sent back as the compressed answer wrote it, which Caddy matches
 	w, sent := par.squeezing(par.lean(w), r) // the app was asked for the file plain, to edit it: compressed again as the app would
 	defer sent()

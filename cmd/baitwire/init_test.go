@@ -515,7 +515,8 @@ func TestDemoShowsAnAttackAndItsReportAndLeavesNothing(t *testing.T) {
 		for _, want := range []string{
 			"in front of the sample app at 127.0.0.1:",
 			"1. GET /\n     200 from the sample app.",
-			"2. GET /robots.txt\n     200, with 2 lines that point at the traps.",
+			"2. GET /robots.txt\n     200, with ",
+			" at the traps. Reading it is no offence.",
 			"3. GET /.env\n",
 			"alert: trap_hit, trap env\n     level: normal -> suspect",
 			c.last,

@@ -30,11 +30,12 @@ type profile struct {
 	Robots      []string          `json:"robots_disallow"`
 	Omit        []string          `json:"omit"` // paths the app serves where scan cannot see, as check finds them: no trap goes there
 	Decoys      []trap            `json:"decoys"`
+	stackRobots int               // how many of Robots, the first, are the stack's own
 }
 
 type trap struct {
 	guard.Decoy
-	Unless string `json:"unless"` // spec, pprof or actuator: the app likely serves this path itself when it has one; hidden-env: its own /actuator lists no env
+	Unless string `json:"unless"` // spec, pprof or actuator: the app likely serves this path itself when it has one; hidden-env, hidden-mappings: its own /actuator lists no env, or no mappings
 	added  bool   // the operator's, from --add: it replaces the stack's at the path both render to
 }
 
@@ -47,6 +48,7 @@ type proposal struct {
 	examples map[string]string // each setting's example, "" where it has none
 	clash    string            // what of the app may answer at the locked endpoint all the same
 	prefix   string            // where the app's API is, as the locked endpoint is put under it
+	mount    string            // and as the admin routes are: /identity/api/v2 for /identity/api/v2/user/login
 	routes   []string          // the app's, also as written under each mount, and what the profile omits
 	mounts   []string          // the app's, also as written under each other mount
 	loose    map[string]bool   // those of routes and mounts that a part starting with a parameter makes: /{base}/* on its own, or under a mount
@@ -69,6 +71,9 @@ func Propose(p *Project, added ...[]byte) ([]byte, error) {
 		return nil, err
 	}
 	p.Clash = w.clash
+	if err := w.thin(plan); err != nil {
+		return nil, err
+	}
 	out, err := json.MarshalIndent(plan, "", "  ")
 	if err != nil {
 		return nil, err
@@ -120,6 +125,7 @@ func loadProfile(stack string, added [][]byte) (prof profile, err error) {
 		return prof, fmt.Errorf("profile %s: %w", stack, err)
 	}
 	prof.EnvDefaults = maps.Clone(prof.EnvDefaults)
+	prof.stackRobots = len(prof.Robots)
 	for i, raw := range added {
 		var own profile
 		if err := decode(raw, &own); err != nil {
@@ -231,6 +237,7 @@ func (w *proposal) placeEndpoint() error {
 	} else {
 		w.pickEndpoint(prefix)
 	}
+	w.placeAdmin(ctx, routes)
 	w.d.EndpointDir = path.Dir(w.d.Endpoint)
 	w.d.ExportURL = w.d.Endpoint + "?" + w.d.Tenant + "={{hex " + w.d.Export + "}}"
 	if w.d.InPath {
@@ -382,14 +389,14 @@ func within(pattern, folder string) bool {
 func (w *proposal) traps() (*guard.Plan, error) {
 	plan := &guard.Plan{}
 	var err error
-	serves := map[string]bool{"": false, "spec": w.p.HasSpec, "pprof": w.p.HasPprof, "actuator": w.p.HasActuator, "hidden-env": w.p.HasActuator && w.p.HidesEnv}
+	serves := map[string]bool{"": false, "spec": w.p.HasSpec, "pprof": w.p.HasPprof, "actuator": w.p.HasActuator, "hidden-env": w.p.HasActuator && w.p.HidesEnv, "hidden-mappings": w.p.HasActuator && w.p.HidesMaps}
 	for pass := range 2 { // the second knows every body, so a listing can give a file's size
 		plan.Decoys = nil
 		added := map[string]bool{}
 		for _, x := range w.prof.Decoys {
 			skip, ok := serves[x.Unless]
 			if !ok {
-				return nil, fmt.Errorf("profile %s, trap %s: unless %q is not spec, pprof, actuator or hidden-env", w.p.Stack, x.ID, x.Unless)
+				return nil, fmt.Errorf("profile %s, trap %s: unless %q is not spec, pprof, actuator, hidden-env or hidden-mappings", w.p.Stack, x.ID, x.Unless)
 			}
 			if skip {
 				continue
@@ -411,8 +418,11 @@ func (w *proposal) traps() (*guard.Plan, error) {
 					return nil, fmt.Errorf("profile %s, trap %s, header %s: %w", w.p.Stack, dc.ID, k, err)
 				}
 			}
-			// The locked endpoint was put where no route is.
-			if lost || !strings.Contains(x.Path, "[[.Endpoint]]") && served(dc.Path, w.routes, w.p.Mounts) {
+			if dc.Path == "" { // an admin route that found no free place
+				continue
+			}
+			// The locked endpoint and the admin routes were put where no route is.
+			if lost || !placed(x.Path) && served(dc.Path, w.routes, w.p.Mounts) {
 				w.gone[dc.Path] = true
 				continue
 			}
@@ -430,7 +440,7 @@ func (w *proposal) traps() (*guard.Plan, error) {
 		if pass == 0 {
 			w.bodies = map[string]string{}
 			for _, dc := range plan.Decoys {
-				w.bodies[dc.Path] = dc.Body
+				w.bodies[dc.Path] = dc.Text()
 			}
 		}
 	}
@@ -463,6 +473,28 @@ func (w *proposal) robots(plan *guard.Plan) error {
 	}
 	sort.Strings(plan.RobotsDisallow)
 	plan.RobotsDisallow = slices.Compact(plan.RobotsDisallow)
+	return nil
+}
+
+// thin leaves one of the stack's robots.txt entries out of some plans, so
+// that no two lines side by side mark every deployment. The operator's own
+// entries stay.
+func (w *proposal) thin(plan *guard.Plan) error {
+	var own []string // the stack's, as this plan has them
+	for i, r := range w.prof.Robots {
+		s, err := w.render(r)
+		if err != nil {
+			return err
+		}
+		if i >= w.prof.stackRobots {
+			own = slices.DeleteFunc(own, func(o string) bool { return o == s })
+		} else if slices.Contains(plan.RobotsDisallow, s) {
+			own = append(own, s)
+		}
+	}
+	if keep := w.d.Crumbs - 2; keep >= 0 && len(own) == 2 {
+		plan.RobotsDisallow = slices.DeleteFunc(plan.RobotsDisallow, func(s string) bool { return s == own[1-keep] })
+	}
 	return nil
 }
 
@@ -523,7 +555,7 @@ func matches(p, pattern string) bool {
 
 var (
 	errGone        = errors.New("the trap it names is left out")
-	reUnderContext = regexp.MustCompile(`\[\[\s*\.(Actuator|APIDocs)\b`) // the paths Spring serves under its context path
+	reUnderContext = regexp.MustCompile(`\[\[\s*\.(Actuator|APIDocs|Context)\b`) // the paths Spring serves under its context path
 	reHref         = regexp.MustCompile(`href=["']([^"'#?]*)`)
 )
 

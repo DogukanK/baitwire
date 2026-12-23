@@ -38,6 +38,8 @@ func (w *proposal) funcs() template.FuncMap {
 			}
 			return guard.Size(b), nil
 		},
+		"gitindex":    w.gitIndex,
+		"mappings":    w.mappings,
 		"lower":       strings.ToLower,
 		"upper":       strings.ToUpper,
 		"flag":        func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }, // DATABASE_URL as -database-url

@@ -222,6 +222,18 @@ client that compares closely can still tell:
   same token, as a real backup would, and one agent still read that as
   planted. The export's refusal no longer says how to send the token, which
   the same agent had named.
+- **Made-up routes that answer nothing:** Spring Boot's fake
+  `/actuator/mappings` names a few routes your app does not have, and a
+  client that asks for one gets the app's 404. Nor does it name the routes
+  your app does have, and a client that knows some of them can tell. That is
+  on purpose: with them, the trap would hand every attacker the app's real
+  map. The API document names the locked traps alone.
+- **Two names for one API document:** on some stacks `/openapi.json` and
+  `/swagger.json` give the same file, as an app may set up, but not every
+  app does.
+- **A `.git` with no objects:** its files agree and `git` reads the index,
+  but `/.git/objects/` is the app's 404, so a tool that dumps the
+  repository gets none of the files the index names.
 - **Services on the site's own host:** an agent may find it odd that an LLM
   gateway, an object store or a git server stands under a path of the shop
   itself, and take that for a sign. Many companies route them so behind one
