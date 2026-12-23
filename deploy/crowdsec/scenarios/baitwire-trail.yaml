@@ -1,0 +1,18 @@
+# A client asked for the locked trap, whose path only another trap names: it
+# read one and followed it. Strong, but not proof: anyone can send a user
+# that link. So it bans nobody unless you set remediation to true.
+type: trigger
+name: DogukanK/baitwire-trail
+description: "A client followed a path that only a baitwire trap names"
+filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.evidence == 'trail_followed' && evt.Meta.level == 'suspect' && evt.Meta.no_renew != 'true'"
+groupby: evt.Meta.source_ip
+blackhole: 5m
+labels:
+  remediation: false
+  classification:
+    - attack.T1552.001
+  behavior: "http:scan"
+  label: "Followed a planted path"
+  spoofable: 0
+  service: http
+  confidence: 2

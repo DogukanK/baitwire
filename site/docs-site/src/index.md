@@ -27,6 +27,7 @@ These pages are built from the Markdown in the repository, so they change with t
 
 - [Reference](/docs/reference/): every command, flag, signal and log line.
 - [Shipping the logs to a SIEM](/docs/deploy/shipping/).
+- [CrowdSec and Fail2Ban](/docs/integrations/crowdsec/): banning a client that used a fake secret, wherever they ban.
 
 ## Research
 

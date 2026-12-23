@@ -1027,6 +1027,9 @@ Add the cache rule for the trap paths [as above](#behind-cloudflare-or-another-c
   template the store needs first, and what arrives there and what does not. Every line starts with its version, `v`, and the
   [reference](reference/logs.md#log-versions) says what may change under one
   number: build a parser on that.
+- **To CrowdSec or Fail2Ban:** `deploy/crowdsec` and `deploy/fail2ban` hold
+  what they need to read the alert log and ban a confirmed client
+  ([how, and when CrowdSec alone is enough](integrations/crowdsec.md)).
 
 ## Health and metrics
 

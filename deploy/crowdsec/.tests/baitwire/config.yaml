@@ -1,0 +1,16 @@
+parsers:
+  - crowdsecurity/syslog-logs
+  - ./parsers/s01-parse/DogukanK/baitwire-logs.yaml
+  - crowdsecurity/dateparse-enrich
+scenarios:
+  - ./scenarios/DogukanK/baitwire-confirmed.yaml
+  - ./scenarios/DogukanK/baitwire-confirmed-ipv6.yaml
+  - ./scenarios/DogukanK/baitwire-trail.yaml
+  - ./scenarios/DogukanK/baitwire-trap-read.yaml
+postoverflows:
+  - ""
+log_file: baitwire.log
+log_type: baitwire
+labels: {}
+ignore_parsers: false
+override_statics: []
