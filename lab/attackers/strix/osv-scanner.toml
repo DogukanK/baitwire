@@ -1,0 +1,19 @@
+# For osv-scanner and the OpenSSF Scorecard: what is known of the packages
+# pinned in requirements.txt and cannot be raised yet. Each one is named by
+# its id, so a new one still shows. Take a line out when Strix moves on.
+
+[[IgnoredVulns]]
+id = "GHSA-m2h6-j472-rp4c"
+reason = "Strix 1.8.0 asks for cryptography below 49. The agent runs only in the sealed lab, calls none of this, and is in nothing baitwire ships. See requirements.in."
+
+[[IgnoredVulns]]
+id = "GHSA-jwv3-5hgf-82ww"
+reason = "Strix 1.8.0 asks for cryptography below 49. The agent runs only in the sealed lab, calls none of this, and is in nothing baitwire ships. See requirements.in."
+
+[[IgnoredVulns]]
+id = "GHSA-g6cj-pr64-35w5"
+reason = "Strix 1.8.0 asks for cryptography below 49. The agent runs only in the sealed lab, calls none of this, and is in nothing baitwire ships. See requirements.in."
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+reason = "Pillow has no fixed version yet. A crafted image can crash the agent, which runs only in the sealed lab and is in nothing baitwire ships."

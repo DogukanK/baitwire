@@ -21,6 +21,7 @@ export default [
 			{ slug: 'docs/reference/clients', label: 'Clients and the secret' },
 			{ slug: 'docs/deploy/shipping', label: 'Logs to a SIEM' },
 			'docs/integrations/crowdsec',
+			'docs/reference/verify',
 		],
 	},
 	{
