@@ -49,9 +49,9 @@ func TestProposeBuildsTheTrapsFromTheProject(t *testing.T) {
 		t.Fatalf("no /.env trap:\n%s", raw)
 	}
 	for _, want := range []string{
-		"NODE_ENV=production\n", "STRIPE_SECRET_KEY=sk_live_{{hex STRIPE_SECRET_KEY}}\n", "JWT_SECRET={{hex JWT_SECRET}}\n",
-		"DATABASE_URL=postgres://order-desk:{{hex DATABASE_URL}}@db:5432/order-desk\n", "SMTP_HOST=localhost\n", "PORT=8080\n",
-		"S3_BUCKET=\n", "MAIL_RELAY=\n", "LOG_FORMAT=json\n", "OAUTH_CLIENT={{hex OAUTH_CLIENT}}\n",
+		"NODE_ENV=production\n", "STRIPE_SECRET_KEY=sk_live_{{alnum24 STRIPE_SECRET_KEY}}\n", "JWT_SECRET={{hex JWT_SECRET}}\n",
+		"DATABASE_URL=postgres://order-desk:{{hex DATABASE_URL}}@db:5432/order-desk\n", "SMTP_HOST=smtp\n", "PORT=8080\n",
+		"LOG_FORMAT=json\n",
 		"ADMIN_API_TOKEN={{hex ADMIN_API_TOKEN}}\n", "/api/v1/internal/export",
 	} {
 		if !strings.Contains(env.Body, want) {

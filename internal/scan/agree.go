@@ -1,0 +1,249 @@
+package scan
+
+import (
+	"cmp"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+var (
+	reEngine = regexp.MustCompile(`(^|_)(DB|DATABASE|TYPEORM)_?(CONNECTION|ENGINE|DRIVER|DIALECT|CLIENT|TYPE|PROVIDER|ADAPTER)$`)
+	reDBPort = regexp.MustCompile(`^(DB|DATABASE)_?PORT$`)
+	// An account of its own beside the app's: a server's root, a mail service for bulk mail.
+	reOtherLogin = regexp.MustCompile(`(^|_)(ROOT|ADMIN|SUPERUSER|BULK|REPLICATION|READONLY)(_|$)`)
+	reFakeIn     = regexp.MustCompile(`\{\{\w+ (\w+)\}\}`)
+	reMadeLogin  = regexp.MustCompile(`://([^:/@]+):\{\{\w+ \w+\}\}@db:\d+/([\w-]+)`)
+	reDevMail    = regexp.MustCompile(`(?i)^(localhost|127\.0\.0\.1|0\.0\.0\.0|mailhog|mailpit|mailcatcher)$`)
+	reDevPort    = regexp.MustCompile(`^(1025|2525|8025)$`)
+)
+
+// family is the database an engine's name or a URL's scheme stands for.
+func family(engine string) string {
+	switch base, _, _ := strings.Cut(strings.ToLower(engine), "+"); base {
+	case "postgres", "postgresql", "pgsql", "pg", "postgis", "psql", "django.db.backends.postgresql":
+		return "postgresql"
+	case "mysql", "mysql2", "mariadb", "trilogy", "django.db.backends.mysql":
+		return "mysql"
+	case "sqlserver", "mssql", "sqlsrv":
+		return "sqlserver"
+	case "mongodb", "mongo":
+		return "mongodb"
+	}
+	return ""
+}
+
+// engine is the scheme of the app's database: its connection URL's example
+// says it, else a setting that names the engine, a port, or the adapter.
+func (w *proposal) engine() string {
+	byName, byPort := "", ""
+	for _, v := range w.p.Env {
+		key := upperSnake(v.Name)
+		m := reScheme.FindStringSubmatch(strings.TrimPrefix(v.Example, "jdbc:"))
+		switch {
+		case m != nil && reDBURL.MatchString(key) && family(m[1]) != "":
+			w.useEngine(family(m[1]))
+			return m[1]
+		case reEngine.MatchString(key):
+			byName = cmp.Or(byName, family(v.Example))
+		case strings.HasPrefix(key, "MYSQL_"), strings.HasPrefix(key, "MARIADB_"):
+			byPort = "mysql"
+		case reDBPort.MatchString(key):
+			byPort = cmp.Or(byPort, map[string]string{"5432": "postgresql", "3306": "mysql"}[v.Example])
+		}
+	}
+	engine := cmp.Or(w.p.MySQL, byName, family(w.defaults["DB_CONNECTION"]), byPort, "postgresql")
+	w.useEngine(family(engine))
+	return engine
+}
+
+// useEngine has the profile's own database settings name the app's engine:
+// Laravel's say the MySQL a new app is deployed with, Spring's PostgreSQL.
+func (w *proposal) useEngine(f string) {
+	if f == "mysql" && w.defaults["SPRING_DATASOURCE_URL"] != "" {
+		w.defaults["SPRING_DATASOURCE_URL"] = "jdbc:mysql://db:3306/" + w.p.Repo
+	}
+	if own := family(w.defaults["DB_CONNECTION"]); own != "" && own != f {
+		w.defaults["DB_CONNECTION"] = map[string]string{"postgresql": "pgsql", "sqlserver": "sqlsrv", "mongodb": "mongodb", "mysql": "mysql"}[f]
+		w.defaults["DB_PORT"] = dbPorts[f]
+	}
+}
+
+var dbPorts = map[string]string{"postgresql": "5432", "mysql": "3306", "sqlserver": "1433", "mongodb": "27017"}
+
+// agree makes the settings name one database, one login for each service, and
+// a mail server a live app would use, whichever of them the app gave an
+// example of.
+func (w *proposal) agree(held map[string]kind) {
+	w.agreeOnEngine()
+	env := w.d.Env
+	// A database host beside a made-up connection URL names the URL's host:
+	// DB_HOST=localhost beside postgresql://…@db:5432 would contradict it,
+	// and DATABASE_HOST=db beside a DATABASE_URL of mongodb://…@mongo:27017.
+	dbHost := ""
+	for _, s := range env {
+		if m := reMadeDB.FindStringSubmatch(s.Value); m != nil && (m[1] == "db" && dbHost == "" || reDBURL.MatchString(s.Name)) { // MONGO_URL is a service beside the database
+			dbHost = m[1]
+		}
+	}
+	for i, s := range env {
+		if dbHost != "" && reDBHost.MatchString(s.Name) && (s.Value == "localhost" || s.Value == "127.0.0.1" || s.Value == "db") {
+			env[i].Value = dbHost
+		}
+	}
+	for _, host := range []string{"db", "mongo", "redis", "rabbitmq", "smtp"} {
+		w.oneLogin(host, dbHost, held)
+	}
+	// The user and the database the URL names are the ones the parts do.
+	user, name := "", ""
+	for _, s := range env {
+		if m := reMadeLogin.FindStringSubmatch(s.Value); m != nil && user == "" {
+			user, name = m[1], m[2]
+		}
+	}
+	for i, s := range env {
+		key := upperSnake(s.Name)
+		if user == "" || service(key) != "db" || held[s.Name] != plainValue || s.Value != w.p.Repo {
+			continue
+		}
+		if strings.HasSuffix(key, "USER") || strings.HasSuffix(key, "USERNAME") {
+			env[i].Value = user
+		} else {
+			env[i].Value = name
+		}
+	}
+	// A mail catcher on the developer's machine sends no live app's mail.
+	for i, s := range env {
+		if key := upperSnake(s.Name); service(key) == "smtp" {
+			if reHostName.MatchString(key) && reDevMail.MatchString(s.Value) {
+				env[i].Value = "smtp"
+			} else if strings.HasSuffix(key, "PORT") && reDevPort.MatchString(s.Value) {
+				env[i].Value = "587"
+			}
+		}
+	}
+}
+
+// agreeOnEngine has an app that picks its database by a provider setting get
+// a connection string for that database, and a provider for a made-up one:
+// postgres or sqlite beside SQL Server's would contradict it.
+func (w *proposal) agreeOnEngine() {
+	env, f := w.d.Env, family(w.d.make.engine)
+	server := false // a database behind a host, not a file
+	for i, s := range env {
+		if form := map[string]string{"postgresql": "Host=", "mysql": "Port=3306"}[f]; form != "" && strings.HasPrefix(s.Value, "Server=db,1433;") && w.namesEngine() {
+			env[i].Value = connString(form, w.p.Repo, w.d.make.fake(password, s.Name))
+		}
+		if strings.HasPrefix(env[i].Value, "Server=db,1433;") {
+			f = "sqlserver"
+		}
+		server = server || reMadeDB.MatchString(env[i].Value) || reDBHost.MatchString(s.Name) && reHostName.MatchString("_"+s.Name)
+	}
+	if !server {
+		return
+	}
+	for i, s := range env {
+		key := upperSnake(s.Name)
+		switch {
+		case reEngine.MatchString(key) && (strings.EqualFold(s.Value, "sqlite") || family(s.Value) != "" && family(s.Value) != f):
+			env[i].Value = map[string]string{"postgresql": "postgres"}[f]
+			if env[i].Value == "" {
+				env[i].Value = f
+			}
+			if own := w.defaults[s.Name]; own != "" { // Laravel's own word for it
+				env[i].Value = own
+			}
+		case reDBPort.MatchString(key) && dbPorts[f] != "" && slices.Contains([]string{"5432", "3306", "1433"}, s.Value):
+			env[i].Value = dbPorts[f]
+		}
+	}
+}
+
+// namesEngine tells whether a setting's example names the app's database.
+func (w *proposal) namesEngine() bool {
+	return slices.ContainsFunc(w.p.Env, func(v Var) bool { return reEngine.MatchString(upperSnake(v.Name)) && family(v.Example) != "" })
+}
+
+// oneLogin gives the settings of the service at host one password: the parts
+// and the URL name the same account.
+func (w *proposal) oneLogin(host, dbHost string, held map[string]kind) {
+	env := w.d.Env
+	own := func(s setting) bool { // a password of this service's
+		key := upperSnake(s.Name)
+		at := service(key)
+		if at == "db" && dbHost != "" && reDBWord.MatchString(key) { // DATABASE_PASSWORD of an app on MongoDB
+			at = dbHost
+		}
+		return held[s.Name] == password && at == host && reFakeOnly.MatchString(s.Value) && !reOtherLogin.MatchString(key)
+	}
+	reaches := func(s setting) bool { // or a URL or a connection string to it, with one in it
+		at := strings.Contains(s.Value, "@"+host+":") || strings.Contains(s.Value, "Host="+host+";") || strings.Contains(s.Value, "Server="+host) ||
+			strings.Contains(s.Value, "//"+host+":1433;") || strings.HasPrefix(s.Value, host+":")
+		return at && reFakeIn.MatchString(s.Value) && !reOtherLogin.MatchString(upperSnake(s.Name))
+	}
+	pw := ""
+	if i := slices.IndexFunc(env, own); i >= 0 {
+		pw = env[i].Value
+	} else if i := slices.IndexFunc(env, reaches); i >= 0 {
+		pw = w.d.make.fake(password, reFakeIn.FindStringSubmatch(env[i].Value)[1])
+	} else {
+		return
+	}
+	for i, s := range env {
+		switch {
+		case own(s):
+			env[i].Value = pw
+		case reaches(s):
+			env[i].Value = reFakeIn.ReplaceAllLiteralString(s.Value, pw)
+		case host == "redis" && s.Value == "redis://redis:6379/0": // the profile's, of a server that asks for none
+			env[i].Value = "redis://:" + pw + "@redis:6379/0"
+		}
+	}
+}
+
+var reDBWord = regexp.MustCompile(`^(DB|DATABASE)_`)
+
+// railsDatabase is how the leaked config/database.yml says where production's
+// database is. Where the app's own reads the password from ENV, so does the
+// trap's, by the names the leaked .env has: a password written out would
+// contradict the app's file.
+func (w *proposal) railsDatabase(held map[string]kind) {
+	snake := strings.ReplaceAll(w.p.Repo, "-", "_")
+	pw := w.d.make.fake(password, strings.ToUpper(snake)+"_DATABASE_PASSWORD")
+	lines := []struct {
+		key, value string
+		name       *regexp.Regexp
+	}{{"host", "db", reHostName}, {"database", snake + "_production", regexp.MustCompile(`_(NAME|DATABASE)$`)},
+		{"username", snake, regexp.MustCompile(`_(USER|USERNAME)$`)}, {"password", pw, nil}}
+	fromEnv := func(name string) string { return `<%= ENV["` + name + `"] %>` }
+	url, has := "", false
+	for _, s := range w.d.Env {
+		key := upperSnake(s.Name)
+		if reDBURL.MatchString(key) && url == "" {
+			url = s.Name
+		}
+		if service(key) != "db" || reURLName.MatchString(key) {
+			continue
+		}
+		for i, l := range lines {
+			switch {
+			case strings.HasPrefix(l.value, "<%="):
+			case l.name == nil && held[s.Name] == password && !reOtherLogin.MatchString(key):
+				if has = true; w.p.bare[notesRailsDB] {
+					lines[i].value = fromEnv(s.Name)
+				} else {
+					lines[i].value = s.Value
+				}
+			case l.name != nil && l.name.MatchString(key) && w.p.bare[notesRailsDB]:
+				lines[i].value = fromEnv(s.Name)
+			}
+		}
+	}
+	if w.p.bare[notesRailsDB] && !has && url != "" {
+		w.d.Production = "  url: " + fromEnv(url) + "\n"
+		return
+	}
+	for _, l := range lines {
+		w.d.Production += "  " + l.key + ": " + l.value + "\n"
+	}
+}

@@ -184,8 +184,9 @@ func TestNodeSwitchesHoldTheirUnsetValue(t *testing.T) {
 			t.Errorf("%+v not in %+v", e, p.Env)
 		}
 	}
+	// No example file lists them, and nobody sets a switch to what it is unset.
 	plan := must(t, p)
-	if b := decoy(plan, "/.env").Body; !strings.Contains(b, "\nAUTH_UNIFORM_ERRORS=false\n") || !strings.Contains(b, "\nCACHE_ENABLED=true\n") {
+	if b := decoy(plan, "/.env").Body; strings.Contains(b, "AUTH_UNIFORM_ERRORS") || strings.Contains(b, "CACHE_ENABLED") {
 		t.Errorf("trap:\n%s", b)
 	}
 }

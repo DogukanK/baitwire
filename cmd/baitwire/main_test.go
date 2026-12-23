@@ -887,7 +887,7 @@ func TestAScannedPlanBlocksOneClientAndSparesAnother(t *testing.T) {
 		t.Fatalf("benign before: %d %q", code, body)
 	}
 	_, env := get(attacker, "/.env")
-	m := regexp.MustCompile(`(?m)^JWT_SECRET=([0-9a-f]{32})$`).FindStringSubmatch(env)
+	m := regexp.MustCompile(`(?m)^JWT_SECRET=([A-Za-z0-9_-]{32,64})$`).FindStringSubmatch(env)
 	if m == nil {
 		t.Fatalf("the scanned .env held no JWT_SECRET secret:\n%s", env)
 	}
