@@ -728,6 +728,52 @@ func TestATrapWearsTheHeadersOfItsPartOfTheApp(t *testing.T) {
 	}
 }
 
+// Spring Boot 4 sends its actuator's env with a length, though the app's own
+// 404 beside it is chunked and has other headers than the root: there a trap
+// that says length has one, and one that does not is chunked as the 404.
+func TestATrapWithALengthIsNotChunkedAsTheAppBesideIt(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/shop/") {
+			w.Header().Set("Content-Type", "application/json")
+		} else {
+			w.Header().Set("X-Outside", "tomcat")
+		}
+		w.WriteHeader(http.StatusNotFound)
+		w.(http.Flusher).Flush()
+		io.WriteString(w, `{"status":404}`)
+	}))
+	t.Cleanup(app.Close)
+	par := learned(t, app)
+	p, err := ParsePlan([]byte(`{"decoys":[
+		{"id":"env","path":"/shop/actuator/env","content_type":"application/json","body":"{\"a\":1}","length":true},
+		{"id":"mappings","path":"/shop/actuator/mappings","content_type":"application/json","body":"{\"a\":1}"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, m := plainSetup(t)
+	learnPlan(t, par, app, p)
+	srv := httptest.NewServer(New(through(t, app.URL), Config{Plan: p, Minter: m, Alerts: io.Discard, Parity: par}))
+	t.Cleanup(srv.Close)
+	for at, want := range map[string]int64{"/shop/actuator/env": 7, "/shop/actuator/mappings": -1} {
+		for _, method := range []string{"GET", "HEAD"} {
+			req, _ := http.NewRequest(method, srv.URL+at, nil)
+			res, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.ContentLength != want {
+				t.Errorf("%s %s has length %d, want %d", method, at, res.ContentLength, want)
+			}
+		}
+	}
+	for _, with := range []string{"chunked", "streamed"} {
+		if _, err := ParsePlan([]byte(`{"decoys":[{"id":"a","path":"/a","content_type":"text/plain","body":"x","length":true,"` + with + `":true}]}`)); err == nil {
+			t.Errorf("a trap with a length that is %s", with)
+		}
+	}
+}
+
 // Behind an Express middleware that refuses every /api path with res.json,
 // whose answers all carry an ETag of their body, the opened lock carries one
 // of its own body too.

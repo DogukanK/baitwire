@@ -7,12 +7,15 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 ### scan
 
 - Spring Boot's fake actuator follows the major version in the app's
-  `pom.xml` or Gradle build. On Spring Boot 4 its class names, the order of its
-  links and of its JSON's keys, and `/actuator/health` are version 4's. On
-  both, the mappings now name the root endpoint, `health-path`, `env-toMatch`
-  and the observation and WebSocket filters, and `env` the two sources after
-  the application's properties, as real apps on 3.5 and 4.2 do. To take it,
-  scan again into a new file.
+  `pom.xml` or Gradle build: 2, 3 or 4, each held to what a real app on 2.7,
+  3.5 and 4.2 answered. Class names, the order of the links and of the JSON's
+  keys, `/actuator/health` and which answers go out chunked are that
+  version's. On all three the mappings now name the root endpoint,
+  `health-path`, `env-toMatch` and two more filters. To take it, scan again
+  into a new file.
+- A trap can say `length`: it is then sent with a `Content-Length` also where
+  the app's JSON beside it goes out chunked, as Spring Boot 4 sends its `env`.
+  A plan for a Spring Boot 4 app has it, and baitwire 0.2.0 refuses that plan.
 
 ### Lab and research
 

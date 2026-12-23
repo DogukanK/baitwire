@@ -397,7 +397,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 			}
 		}
 	}
-	chunked := (d.Chunked || near != nil && near.chunked) && body != "" // an empty answer goes out with Content-Length: 0, as Tomcat and Kestrel send one
+	chunked := (d.Chunked || near != nil && near.chunked && !d.Length) && body != "" // an empty answer goes out with Content-Length: 0, as Tomcat and Kestrel send one
 	_, planned := d.Headers["Vary"]
 	if _, locked := d.LockedHeaders["Vary"]; locked && status == http.StatusUnauthorized {
 		planned = true

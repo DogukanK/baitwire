@@ -19,6 +19,11 @@ type (
 		Predicate string          `json:"predicate"`
 		Details   *mappingDetails `json:"details,omitempty"`
 	}
+	mappingNulls struct {
+		Handler   string          `json:"handler"`
+		Predicate string          `json:"predicate"`
+		Details   *mappingDetails `json:"details"`
+	}
 	mappingDetails struct {
 		Method struct {
 			Class      string `json:"className"`
@@ -38,11 +43,21 @@ type (
 
 // bootClasses are where Spring Boot keeps the classes that its actuator
 // names, and filters its web server's. Both are as a real app of that major
-// version answered, 3.5.16 and 4.2.1: see testdata/actuator.
+// version answered, 2.7.18, 3.5.16 and 4.2.1: see testdata/actuator.
+// The filter that times requests is another in 2, before Spring's own had one.
 type bootClasses struct{ endpoints, errors, filters string }
 
+// bootShape is the version whose actuator an app on this major version gets:
+// 3's where no build file says it.
+func bootShape(major int) int {
+	if major == 0 {
+		return 3
+	}
+	return min(max(major, 2), 4)
+}
+
 func (w *proposal) bootClasses() bootClasses {
-	if w.d.Boot4 {
+	if w.d.Boot == 4 {
 		return bootClasses{"org.springframework.boot.webmvc.actuate.endpoint.web.", "org.springframework.boot.webmvc.autoconfigure.error.", "org.springframework.boot.servlet.filter."}
 	}
 	return bootClasses{"org.springframework.boot.actuate.endpoint.web.servlet.", "org.springframework.boot.autoconfigure.web.servlet.error.", "org.springframework.boot.web.servlet.filter."}
@@ -55,7 +70,7 @@ func (w *proposal) actuator() string {
 	env := [][2]string{{"env", "/env"}, {"env-toMatch", "/env/{toMatch}"}}
 	info, mappings := [2]string{"info", "/info"}, [2]string{"mappings", "/mappings"}
 	links := append(append(append([][2]string{{"self", ""}}, health...), info), append(env, mappings)...)
-	if w.d.Boot4 {
+	if w.d.Boot == 4 {
 		links = append(append(append([][2]string{{"self", ""}}, env...), info, mappings), health...)
 	}
 	var out []string
@@ -69,7 +84,7 @@ func (w *proposal) actuator() string {
 // from. The value goes in as it is, with its placeholder.
 func (w *proposal) property(value, origin string) string {
 	from, _ := json.Marshal(origin)
-	if w.d.Boot4 {
+	if w.d.Boot == 4 {
 		return `{"origin":` + string(from) + `,"value":"` + value + `"}`
 	}
 	return `{"value":"` + value + `","origin":` + string(from) + `}`
@@ -158,6 +173,14 @@ func (w *proposal) mappings() (string, error) {
 		mapping{Handler: "ResourceHttpRequestHandler [classpath [META-INF/resources/webjars/]]", Predicate: "/webjars/**"},
 		mapping{Handler: "ResourceHttpRequestHandler [classpath [META-INF/resources/], classpath [resources/], classpath [static/], classpath [public/], ServletContext [/]]", Predicate: "/**"})
 
+	if w.d.Boot == 2 { // on Java EE's servlets
+		for _, m := range all {
+			if m.Details != nil {
+				m.Details.Method.Descriptor = strings.ReplaceAll(m.Details.Method.Descriptor, "Ljakarta/", "Ljavax/")
+			}
+		}
+	}
+
 	type filter struct {
 		Servlets []string `json:"servletNameMappings"`
 		URLs     []string `json:"urlPatternMappings"`
@@ -177,14 +200,17 @@ func (w *proposal) mappings() (string, error) {
 		{[]string{}, every, "characterEncodingFilter", boot.filters + "OrderedCharacterEncodingFilter"},
 		{[]string{}, every, "formContentFilter", boot.filters + "OrderedFormContentFilter"},
 	}
-	dispatchers := map[string][]mapping{"dispatcherServlet": all}
+	if w.d.Boot == 2 {
+		filters[0], filters[1] = filter{[]string{}, every, "webMvcMetricsFilter", "org.springframework.boot.actuate.metrics.web.servlet.WebMvcMetricsFilter"}, filters[0]
+	}
+	dispatchers := map[string]any{"dispatcherServlet": all}
 	servlets := []servlet{{[]string{"/"}, "dispatcherServlet", "org.springframework.web.servlet.DispatcherServlet"}}
 	var contents any = struct {
 		Dispatchers any `json:"dispatcherServlets"`
 		Filters     any `json:"servletFilters"`
 		Servlets    any `json:"servlets"`
 	}{dispatchers, filters, servlets}
-	if w.d.Boot4 { // the three are a map's there, in the order the app's context has them
+	if w.d.Boot == 4 { // the three are a map's there, in the order the app's context has them
 		var three [3]any
 		for i, v := range []any{filters, dispatchers, servlets} {
 			var err error
@@ -198,7 +224,19 @@ func (w *proposal) mappings() (string, error) {
 			Servlets    any `json:"servlets"`
 		}{three[0], three[1], three[2]}
 	}
-	doc := map[string]any{"contexts": map[string]any{w.d.Repo: map[string]any{"mappings": contents}}}
+	context := any(map[string]any{"mappings": contents})
+	if w.d.Boot == 2 { // it writes what is not there as null
+		withNulls := make([]mappingNulls, len(all))
+		for i, m := range all {
+			withNulls[i] = mappingNulls(m)
+		}
+		dispatchers["dispatcherServlet"] = withNulls
+		context = struct {
+			Mappings any     `json:"mappings"`
+			Parent   *string `json:"parentId"`
+		}{contents, nil}
+	}
+	doc := map[string]any{"contexts": map[string]any{w.d.Repo: context}}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)

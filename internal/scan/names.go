@@ -123,7 +123,7 @@ type data struct {
 	Retired                          string // when the older copy of .env was made, one to seven months before the backup, as an HTTP date
 	Exported                         string // when the locked endpoint's export was made: within the last week, in UTC without a zone
 	Actuator                         string // Spring Boot's actuator, under the app's context path
-	Boot4                            bool   // the app is on Spring Boot 4 or later, whose actuator sorts its JSON and names other classes
+	Boot                             int    // the Spring Boot whose actuator the traps have: 2, 3 or 4
 	OwnActuator                      bool   // the app has Spring Boot's actuator in its build
 	APIDocs                          string // and springdoc's OpenAPI document
 	StaticCharset                    string // how express.static names UTF-8: send writes UTF-8 up to Express 4, utf-8 from Express 5
@@ -141,7 +141,7 @@ func newData(p *Project) data {
 	// A week to two months before the scan, at a time of day of its own: one date per deployment, never baitwire's.
 	mod := time.Now().UTC().Add(-7*24*time.Hour - time.Duration(mrand.N(53*24*3600))*time.Second)
 	d := data{Org: p.Org, Repo: p.Repo,
-		Actuator: p.ContextPath + "/actuator", Boot4: p.SpringBoot >= 4, OwnActuator: p.HasActuator, APIDocs: p.ContextPath + "/v3/api-docs", StaticCharset: "utf-8",
+		Actuator: p.ContextPath + "/actuator", Boot: bootShape(p.SpringBoot), OwnActuator: p.HasActuator, APIDocs: p.ContextPath + "/v3/api-docs", StaticCharset: "utf-8",
 		Modified: mod.Format(http.TimeFormat), Listed: mod.Format("1/2/2006 3:04:05 PM"), Indexed: mod.Format("02-Jan-2006 15:04"), Cloned: mod.Unix(),
 		Retired: mod.Add(-30*24*time.Hour - time.Duration(mrand.N(180*24*3600))*time.Second).Format(http.TimeFormat), Context: p.ContextPath,
 		Exported: time.Now().UTC().Add(-time.Hour - time.Duration(mrand.N(6*24*3600))*time.Second).Format("2006-01-02T15:04:05"),

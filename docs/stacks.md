@@ -301,15 +301,19 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   no env beside it. They all go under the
   context path, as Spring serves its actuator there, and are left out
   when the context path holds a word that would give them away.
-- **Spring Boot 3 or 4:** the actuator's answers are those of the major
+- **Spring Boot 2, 3 or 4:** the actuator's answers are those of the major
   version in the build: the class names, the links and filters, the order of
-  the JSON's keys, and which answers go out chunked. Each was compared with a
-  real app, on 3.5.16 and 4.2.1. Scan reads the version from
-  `spring-boot-starter-parent` or a dependency of `org.springframework.boot`
-  in a `pom.xml`, or from the plugin or a coordinate in `build.gradle(.kts)`,
-  `settings.gradle(.kts)` or a version catalog, also where that names a
-  property. Where no file says it, as below a company's own parent, the
-  answers are those of version 3.
+  the JSON's keys, the settings that show values, and which answers go out
+  chunked. Each was compared with a real app, on 2.7.18, 3.5.16 and 4.2.1.
+- **Where that version is read:** from `spring-boot-starter-parent`, the
+  `spring-boot-dependencies` BOM or Spring Boot's plugin in a `pom.xml`,
+  `build.gradle(.kts)`, `settings.gradle(.kts)` or version catalog, then from
+  the usual names, `spring-boot.version`, `springBootVersion` and
+  `spring_boot_version`, `gradle.properties` included, and last from a single
+  dependency. A name is looked up in its own file and those above it, never in
+  a module beside it. Of several apps in one tree the one with the most routes
+  decides. Where no file says it, as below a company's own parent, the answers
+  are those of version 3.
 - **The app's own actuator index:** when the build lists the actuator,
   `/actuator` and `/actuator/health` stay the app's, as monitors ask for them.
   A default Spring Boot lists `health` alone at `/actuator`, and the traps

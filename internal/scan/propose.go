@@ -426,8 +426,10 @@ func (w *proposal) traps() (*guard.Plan, error) {
 				w.gone[dc.Path] = true
 				continue
 			}
-			if !x.added && !w.d.Boot4 && (dc.ID == "actuator-index" || dc.ID == "actuator-env") {
-				dc.Chunked = true // Spring Boot 4 sends these two with a length, 3 none of its actuator's
+			if !x.added && (dc.ID == "actuator-index" || dc.ID == "actuator-env") {
+				// Spring Boot 4 sends these two with a length where they fit in Tomcat's 8 KB, 3 none of its actuator's.
+				dc.Length = w.d.Boot == 4 && guard.Size(dc.Body) <= 8192
+				dc.Chunked = !dc.Length
 			}
 			plan.Decoys = append(plan.Decoys, dc)
 			if x.added {

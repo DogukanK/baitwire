@@ -343,11 +343,13 @@ and an internal folder are in many a real robots.txt. What it gives away:
   the app's own `/actuator` lists only `health`, and `/actuator/env` and
   `/actuator/mappings` answer though a real app would list them there. A client
   that reads the index first can tell. It stays so on purpose: baitwire
-  changes no answer of the app, and a trap at `/actuator` would take that page
-  from the monitors that read it and lead them into the traps;
-- `/actuator/env/{toMatch}`, which the index and the mappings name, is no
-  trap: `/actuator/env/PATH` gets the app's 404. The fake `env` also holds
-  fewer Java system properties than a real one, 6 of some 60;
+  changes no answer of the app, and Spring Boot Admin reads that index and then
+  polls every endpoint it lists. With the traps in it, a monitoring server
+  would ask for `/actuator/env` and be flagged or blocked;
+- `/actuator/env/{toMatch}` stands in the mappings, as a real app lists it, and
+  is no trap: `/actuator/env/PATH` gets the app's 404. On Spring Boot 2 so
+  does `/actuator/env/`, which a real one answers as `/actuator/env`;
+- the fake `env` holds fewer Java system properties than a real one, 6 of some 60;
 - where no build file says the app's Spring Boot version, the fake actuator is
   version 3's. In front of an app on 4, its class names are then the old ones.
 

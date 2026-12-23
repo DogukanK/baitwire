@@ -101,6 +101,10 @@ type Decoy struct {
 	// Chunked answers go out chunked however short, but not empty, and a HEAD answer
 	// without a length, as nginx sends the listing it builds.
 	Chunked bool `json:"chunked,omitempty"`
+	// Length sends the answer with a Content-Length also where the app's JSON
+	// beside the trap goes out chunked, as Spring Boot 4 sends its actuator's
+	// env and its own 404 for the path next to it.
+	Length bool `json:"length,omitempty"`
 	// Seconds holds the answer as long as the request's seconds query asks,
 	// or this long when it asks for none, as pprof's CPU profile records
 	// for that long before it answers.
@@ -258,6 +262,9 @@ func ParsePlan(raw []byte) (*Plan, error) {
 		}
 		if d.Requires != "" && (!reName.MatchString(d.Requires) || d.LockedBody == "" && len(d.LockedHeaders) == 0) {
 			bad("%s: requires must be a plain name and needs a locked_body or locked_headers", where)
+		}
+		if d.Length && (d.Chunked || d.Streamed) {
+			bad("%s: length is not for an answer that is chunked or streamed", where)
 		}
 		if d.Seconds < 0 {
 			bad("%s: seconds is negative", where)
