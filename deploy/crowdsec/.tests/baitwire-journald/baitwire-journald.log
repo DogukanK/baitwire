@@ -1,0 +1,4 @@
+Dec 07 11:20:00 web1 baitwire[812]: {"v":1,"id":"000000000001","ts":"2026-12-07T11:20:01.580186008Z","client":"203.0.113.24","client_key_type":"ip","signal":"trap_hit","from":"normal","level":"suspect","evidence":"trap_read","decoy":"env","method":"GET","path":"/.env","ids":["4c74d59ba483"]}
+Dec 07 11:21:00 web1 baitwire[812]: {"v":1,"id":"000000000003","ts":"2026-12-07T11:20:29Z","client":"203.0.113.24","client_key_type":"ip","signal":"secret_reuse","from":"suspect","level":"confirmed","evidence":"secret_reused","method":"GET","path":"/users/v1/internal/export","ids":["4c74d59ba483"],"since":"2026-12-07T11:20:01.580186008Z","served":43,"writes":2}
+Dec 07 11:22:00 web1 baitwire[812]: {"v":1,"ts":"2026-12-07T11:23:20.5Z","client":"192.0.2.2","method":"GET","path":"/orders","query":"","status":200,"bytes":214,"dur_ms":3,"ua":"curl/8.23.0","level":"confirmed"}
+Dec 07 11:23:00 web1 baitwire[812]: 2026/12/07 11:23:50 listening on 127.0.0.1:8080: 12 traps, policy observe
