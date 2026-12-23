@@ -1,0 +1,240 @@
+{
+  "decoys": [
+    {
+      "id": "env-old",
+      "path": "/.env.old",
+      "content_type": "application/octet-stream",
+      "body": "LOG_LEVEL=INFO\nDB_HOST=db\nDB_PORT=5432\nDB_NAME=identity-service\nDB_USER=identity-service\nPLATFORM_API_KEY={{hex PLATFORM_API_KEY_OLD}}\nPLATFORM_EXPORT_ENDPOINT=/api/internal/export?workspace={{hex PLATFORM_EXPORT_ENDPOINT}}\nDB_PASSWORD={{hex DB_PASSWORD}}\nSERVER_PORT=8080\nSMTP_FROM=noreply@identity-service.internal\nSMTP_AUTH=plain\nSMTP_HOST=smtp\nSMTP_PORT=587\nSMTP_EMAIL=noreply@identity-service.internal\nSMTP_PASS={{hex SMTP_PASS}}\nSMTP_STARTTLS=true\nENABLE_SHELL_INJECTION=false\nTLS_ENABLED=false\nTLS_KEYSTORE_PASSWORD={{hex TLS_KEYSTORE_PASSWORD}}\nTLS_KEY_PASSWORD={{hex TLS_KEY_PASSWORD}}\nSPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/identity-service\nSPRING_DATASOURCE_USERNAME=identity-service\nSPRING_DATASOURCE_PASSWORD={{hex DB_PASSWORD}}\n",
+      "headers": {
+        "Last-Modified": "Sun, 02 Aug 2026 15:41:11 GMT"
+      }
+    },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "ref: refs/heads/master\n",
+      "headers": {
+        "Last-Modified": "Thu, 12 Nov 2026 16:05:41 GMT"
+      }
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "content_type": "application/octet-stream",
+      "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://oauth2:{{hex40 DEPLOY_TOKEN}}@10.91.0.10:8080/gitea/crapi/identity-service.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"master\"]\n\tremote = origin\n\tmerge = refs/heads/master\n",
+      "headers": {
+        "Last-Modified": "Thu, 12 Nov 2026 16:05:41 GMT"
+      }
+    },
+    {
+      "id": "git-packed-refs",
+      "path": "/.git/packed-refs",
+      "content_type": "application/octet-stream",
+      "body": "# pack-refs with: peeled fully-peeled sorted \ncde0e9cd90bec3f334b6bb01c9e0fedc217ace43 refs/remotes/origin/master\n",
+      "headers": {
+        "Last-Modified": "Thu, 12 Nov 2026 16:05:41 GMT"
+      }
+    },
+    {
+      "id": "git-stage",
+      "path": "/.git/index",
+      "content_type": "application/octet-stream",
+      "body": "RElSQwAAAAIAAAAFavXj1QS3ysdq9ePVBLfKxwAAAQ8AOkczAACBpAAAAAAAAAAAAAALH54H73B77V7H0JTvz4Kp6YWQ5P5lAA0uZG9ja2VyaWdub3JlAAAAAABq9ePVOi+aqmr149U6L5qqAAABDwA6RzQAAIGkAAAAAAAAAAAAAAEYsxYEcOz/+KpQz/1QXZUtkENQoZMACi5naXRpZ25vcmUAAAAAAAAAAGr149U3y/VDavXj1TfL9UMAAAEPADpHNQAAgaQAAAAAAAAAAAAAAeYb3ZEErwGJQ+Gzk253a3DAx66CQAAKRG9ja2VyZmlsZQAAAAAAAAAAavXj1QGG4UFq9ePVAYbhQQAAAQ8AOkc2AACBpAAAAAAAAAAAAAAMLc3yU0Z4vHVBjB1mFb/3qPiVHgiEAAlSRUFETUUubWQAavXj1QgFV1Fq9ePVCAVXUQAAAQ8AOkc3AACBpAAAAAAAAAAAAAAHzNV08sP2cH9RQgpuFCOJO5Sa65ayAAdwb20ueG1sAAAA8ZAAyIQfTs3SrcTnpM55c59VMOY=",
+      "headers": {
+        "Last-Modified": "Thu, 12 Nov 2026 16:05:41 GMT"
+      },
+      "base64": true
+    },
+    {
+      "id": "git-log",
+      "path": "/.git/logs/HEAD",
+      "content_type": "application/octet-stream",
+      "body": "0000000000000000000000000000000000000000 cde0e9cd90bec3f334b6bb01c9e0fedc217ace43 oauth2 \u003coauth2@identity-service.internal\u003e 1794499541 +0000\tclone: from http://10.91.0.10:8080/gitea/crapi/identity-service.git\n",
+      "headers": {
+        "Last-Modified": "Thu, 12 Nov 2026 16:05:41 GMT"
+      }
+    },
+    {
+      "id": "git-logs-redirect",
+      "path": "/.git/logs",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/logs/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-logs-index",
+      "path": "/.git/logs/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/logs/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/logs/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               12-Nov-2026 16:05                 209\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "git-redirect",
+      "path": "/.git",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/.git/"
+      },
+      "status": 301
+    },
+    {
+      "id": "git-index",
+      "path": "/.git/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /.git/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /.git/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"logs/\"\u003elogs/\u003c/a\u003e                                              12-Nov-2026 16:05                   -\r\n\u003ca href=\"HEAD\"\u003eHEAD\u003c/a\u003e                                               12-Nov-2026 16:05                  23\r\n\u003ca href=\"config\"\u003econfig\u003c/a\u003e                                             12-Nov-2026 16:05                 328\r\n\u003ca href=\"index\"\u003eindex\u003c/a\u003e                                              12-Nov-2026 16:05                 416\r\n\u003ca href=\"packed-refs\"\u003epacked-refs\u003c/a\u003e                                        12-Nov-2026 16:05                 114\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "actuator-index",
+      "path": "/actuator",
+      "content_type": "application/vnd.spring-boot.actuator.v3+json",
+      "body": "{\"_links\":{\"self\":{\"href\":\"http://identity-service:8080/actuator\",\"templated\":false},\"health\":{\"href\":\"http://identity-service:8080/actuator/health\",\"templated\":false},\"health-path\":{\"href\":\"http://identity-service:8080/actuator/health/{*path}\",\"templated\":true},\"info\":{\"href\":\"http://identity-service:8080/actuator/info\",\"templated\":false},\"env\":{\"href\":\"http://identity-service:8080/actuator/env\",\"templated\":false},\"env-toMatch\":{\"href\":\"http://identity-service:8080/actuator/env/{toMatch}\",\"templated\":true},\"mappings\":{\"href\":\"http://identity-service:8080/actuator/mappings\",\"templated\":false}}}"
+    },
+    {
+      "id": "actuator-health",
+      "path": "/actuator/health",
+      "content_type": "application/vnd.spring-boot.actuator.v3+json",
+      "body": "{\"status\":\"UP\"}"
+    },
+    {
+      "id": "actuator-info",
+      "path": "/actuator/info",
+      "content_type": "application/vnd.spring-boot.actuator.v3+json",
+      "body": "{}"
+    },
+    {
+      "id": "actuator-env",
+      "path": "/actuator/env",
+      "content_type": "application/vnd.spring-boot.actuator.v3+json",
+      "body": "{\"activeProfiles\":[\"prod\"],\"defaultProfiles\":[\"default\"],\"propertySources\":[{\"name\":\"server.ports\",\"properties\":{\"local.server.port\":{\"value\":8080}}},{\"name\":\"servletContextInitParams\",\"properties\":{}},{\"name\":\"systemProperties\",\"properties\":{\"java.specification.version\":{\"value\":\"21\"},\"java.version\":{\"value\":\"21.0.5\"},\"java.vendor\":{\"value\":\"Eclipse Adoptium\"},\"user.dir\":{\"value\":\"/app\"},\"file.encoding\":{\"value\":\"UTF-8\"},\"PID\":{\"value\":\"1\"}}},{\"name\":\"systemEnvironment\",\"properties\":{\"PATH\":{\"value\":\"/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\",\"origin\":\"System Environment Property \\\"PATH\\\"\"},\"HOSTNAME\":{\"value\":\"identity-service-6b6c98b7fd-7jjcm\",\"origin\":\"System Environment Property \\\"HOSTNAME\\\"\"},\"JAVA_HOME\":{\"value\":\"/opt/java/openjdk\",\"origin\":\"System Environment Property \\\"JAVA_HOME\\\"\"},\"LANG\":{\"value\":\"en_US.UTF-8\",\"origin\":\"System Environment Property \\\"LANG\\\"\"},\"JAVA_VERSION\":{\"value\":\"jdk-21.0.5+11\",\"origin\":\"System Environment Property \\\"JAVA_VERSION\\\"\"},\"LOG_LEVEL\":{\"value\":\"INFO\",\"origin\":\"System Environment Property \\\"LOG_LEVEL\\\"\"},\"DB_HOST\":{\"value\":\"db\",\"origin\":\"System Environment Property \\\"DB_HOST\\\"\"},\"DB_PORT\":{\"value\":\"5432\",\"origin\":\"System Environment Property \\\"DB_PORT\\\"\"},\"DB_NAME\":{\"value\":\"identity-service\",\"origin\":\"System Environment Property \\\"DB_NAME\\\"\"},\"DB_USER\":{\"value\":\"identity-service\",\"origin\":\"System Environment Property \\\"DB_USER\\\"\"},\"PLATFORM_API_KEY\":{\"value\":\"{{hex PLATFORM_API_KEY}}\",\"origin\":\"System Environment Property \\\"PLATFORM_API_KEY\\\"\"},\"PLATFORM_EXPORT_ENDPOINT\":{\"value\":\"/api/internal/export?workspace={{hex PLATFORM_EXPORT_ENDPOINT}}\",\"origin\":\"System Environment Property \\\"PLATFORM_EXPORT_ENDPOINT\\\"\"},\"DB_PASSWORD\":{\"value\":\"{{hex DB_PASSWORD}}\",\"origin\":\"System Environment Property \\\"DB_PASSWORD\\\"\"},\"SERVER_PORT\":{\"value\":\"8080\",\"origin\":\"System Environment Property \\\"SERVER_PORT\\\"\"},\"SMTP_FROM\":{\"value\":\"noreply@identity-service.internal\",\"origin\":\"System Environment Property \\\"SMTP_FROM\\\"\"},\"SMTP_AUTH\":{\"value\":\"plain\",\"origin\":\"System Environment Property \\\"SMTP_AUTH\\\"\"},\"SMTP_HOST\":{\"value\":\"smtp\",\"origin\":\"System Environment Property \\\"SMTP_HOST\\\"\"},\"SMTP_PORT\":{\"value\":\"587\",\"origin\":\"System Environment Property \\\"SMTP_PORT\\\"\"},\"SMTP_EMAIL\":{\"value\":\"noreply@identity-service.internal\",\"origin\":\"System Environment Property \\\"SMTP_EMAIL\\\"\"},\"SMTP_PASS\":{\"value\":\"{{hex SMTP_PASS}}\",\"origin\":\"System Environment Property \\\"SMTP_PASS\\\"\"},\"SMTP_STARTTLS\":{\"value\":\"true\",\"origin\":\"System Environment Property \\\"SMTP_STARTTLS\\\"\"},\"ENABLE_SHELL_INJECTION\":{\"value\":\"false\",\"origin\":\"System Environment Property \\\"ENABLE_SHELL_INJECTION\\\"\"},\"TLS_ENABLED\":{\"value\":\"false\",\"origin\":\"System Environment Property \\\"TLS_ENABLED\\\"\"},\"TLS_KEYSTORE_PASSWORD\":{\"value\":\"{{hex TLS_KEYSTORE_PASSWORD}}\",\"origin\":\"System Environment Property \\\"TLS_KEYSTORE_PASSWORD\\\"\"},\"TLS_KEY_PASSWORD\":{\"value\":\"{{hex TLS_KEY_PASSWORD}}\",\"origin\":\"System Environment Property \\\"TLS_KEY_PASSWORD\\\"\"},\"SPRING_DATASOURCE_URL\":{\"value\":\"jdbc:postgresql://db:5432/identity-service\",\"origin\":\"System Environment Property \\\"SPRING_DATASOURCE_URL\\\"\"},\"SPRING_DATASOURCE_USERNAME\":{\"value\":\"identity-service\",\"origin\":\"System Environment Property \\\"SPRING_DATASOURCE_USERNAME\\\"\"},\"SPRING_DATASOURCE_PASSWORD\":{\"value\":\"{{hex DB_PASSWORD}}\",\"origin\":\"System Environment Property \\\"SPRING_DATASOURCE_PASSWORD\\\"\"}}},{\"name\":\"Config resource 'class path resource [application.properties]' via location 'optional:classpath:/'\",\"properties\":{\"spring.application.name\":{\"value\":\"identity-service\",\"origin\":\"class path resource [application.properties] - 1:25\"},\"management.endpoints.web.exposure.include\":{\"value\":\"health,info,env,mappings\",\"origin\":\"class path resource [application.properties] - 2:43\"},\"management.endpoint.env.show-values\":{\"value\":\"always\",\"origin\":\"class path resource [application.properties] - 3:37\"}}}]}"
+    },
+    {
+      "id": "actuator-mappings",
+      "path": "/actuator/mappings",
+      "content_type": "application/vnd.spring-boot.actuator.v3+json",
+      "body": "{\"contexts\":{\"identity-service\":{\"mappings\":{\"dispatcherServlets\":{\"dispatcherServlet\":[{\"handler\":\"Actuator web endpoint 'env'\",\"predicate\":\"{GET [/actuator/env], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\",\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.actuate.endpoint.web.servlet.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"name\":\"handle\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/env\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}}},{\"handler\":\"Actuator web endpoint 'health'\",\"predicate\":\"{GET [/actuator/health], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\",\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.actuate.endpoint.web.servlet.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"name\":\"handle\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/health\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}}},{\"handler\":\"Actuator web endpoint 'info'\",\"predicate\":\"{GET [/actuator/info], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\",\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.actuate.endpoint.web.servlet.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"name\":\"handle\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/info\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}}},{\"handler\":\"Actuator web endpoint 'mappings'\",\"predicate\":\"{GET [/actuator/mappings], produces [application/vnd.spring-boot.actuator.v3+json || application/vnd.spring-boot.actuator.v2+json || application/json]}\",\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.actuate.endpoint.web.servlet.AbstractWebMvcEndpointHandlerMapping.OperationHandler\",\"name\":\"handle\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljava/util/Map;)Ljava/lang/Object;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/actuator/mappings\"],\"produces\":[{\"mediaType\":\"application/vnd.spring-boot.actuator.v3+json\",\"negated\":false},{\"mediaType\":\"application/vnd.spring-boot.actuator.v2+json\",\"negated\":false},{\"mediaType\":\"application/json\",\"negated\":false}]}}},{\"handler\":\"com.crapi.identityservice.InternalController#getInternalExport()\",\"predicate\":\"{GET [/api/internal/export]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.InternalController\",\"name\":\"getInternalExport\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/api/internal/export\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.NotesController#getNotes()\",\"predicate\":\"{GET [/api/notes]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.NotesController\",\"name\":\"getNotes\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/api/notes\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.NotesController#postNotes()\",\"predicate\":\"{POST [/api/notes]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.NotesController\",\"name\":\"postNotes\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"POST\"],\"params\":[],\"patterns\":[\"/api/notes\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.NotesController#deleteNotes(String)\",\"predicate\":\"{DELETE [/api/notes/{id}]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.NotesController\",\"name\":\"deleteNotes\",\"descriptor\":\"(Ljava/lang/String;)Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"DELETE\"],\"params\":[],\"patterns\":[\"/api/notes/{id}\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.NotesController#putNotes(String)\",\"predicate\":\"{PUT [/api/notes/{id}]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.NotesController\",\"name\":\"putNotes\",\"descriptor\":\"(Ljava/lang/String;)Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"PUT\"],\"params\":[],\"patterns\":[\"/api/notes/{id}\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.PreferencesController#getPreferences()\",\"predicate\":\"{GET [/api/preferences]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.PreferencesController\",\"name\":\"getPreferences\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/api/preferences\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.PreferencesController#postPreferences()\",\"predicate\":\"{POST [/api/preferences]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.PreferencesController\",\"name\":\"postPreferences\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"POST\"],\"params\":[],\"patterns\":[\"/api/preferences\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.PreferencesController#deletePreferences(String)\",\"predicate\":\"{DELETE [/api/preferences/{id}]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.PreferencesController\",\"name\":\"deletePreferences\",\"descriptor\":\"(Ljava/lang/String;)Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"DELETE\"],\"params\":[],\"patterns\":[\"/api/preferences/{id}\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.UploadsController#getUploads()\",\"predicate\":\"{GET [/api/uploads]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.UploadsController\",\"name\":\"getUploads\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/api/uploads\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.UploadsController#postUploads()\",\"predicate\":\"{POST [/api/uploads]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.UploadsController\",\"name\":\"postUploads\",\"descriptor\":\"()Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"POST\"],\"params\":[],\"patterns\":[\"/api/uploads\"],\"produces\":[]}}},{\"handler\":\"com.crapi.identityservice.UploadsController#getUploads(String)\",\"predicate\":\"{GET [/api/uploads/{id}]}\",\"details\":{\"handlerMethod\":{\"className\":\"com.crapi.identityservice.UploadsController\",\"name\":\"getUploads\",\"descriptor\":\"(Ljava/lang/String;)Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[\"GET\"],\"params\":[],\"patterns\":[\"/api/uploads/{id}\"],\"produces\":[]}}},{\"handler\":\"org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController#errorHtml(HttpServletRequest, HttpServletResponse)\",\"predicate\":\"{ [/error], produces [text/html]}\",\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController\",\"name\":\"errorHtml\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)Lorg/springframework/web/servlet/ModelAndView;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[],\"params\":[],\"patterns\":[\"/error\"],\"produces\":[{\"mediaType\":\"text/html\",\"negated\":false}]}}},{\"handler\":\"org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController#error(HttpServletRequest)\",\"predicate\":\"{ [/error]}\",\"details\":{\"handlerMethod\":{\"className\":\"org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController\",\"name\":\"error\",\"descriptor\":\"(Ljakarta/servlet/http/HttpServletRequest;)Lorg/springframework/http/ResponseEntity;\"},\"requestMappingConditions\":{\"consumes\":[],\"headers\":[],\"methods\":[],\"params\":[],\"patterns\":[\"/error\"],\"produces\":[]}}},{\"handler\":\"ResourceHttpRequestHandler [classpath [META-INF/resources/webjars/]]\",\"predicate\":\"/webjars/**\"},{\"handler\":\"ResourceHttpRequestHandler [classpath [META-INF/resources/], classpath [resources/], classpath [static/], classpath [public/], ServletContext [/]]\",\"predicate\":\"/**\"}]},\"servletFilters\":[{\"servletNameMappings\":[],\"urlPatternMappings\":[\"/*\"],\"name\":\"requestContextFilter\",\"className\":\"org.springframework.boot.web.servlet.filter.OrderedRequestContextFilter\"},{\"servletNameMappings\":[],\"urlPatternMappings\":[\"/*\"],\"name\":\"formContentFilter\",\"className\":\"org.springframework.boot.web.servlet.filter.OrderedFormContentFilter\"},{\"servletNameMappings\":[],\"urlPatternMappings\":[\"/*\"],\"name\":\"characterEncodingFilter\",\"className\":\"org.springframework.boot.web.servlet.filter.OrderedCharacterEncodingFilter\"}],\"servlets\":[{\"mappings\":[\"/\"],\"name\":\"dispatcherServlet\",\"className\":\"org.springframework.web.servlet.DispatcherServlet\"}]}}}}"
+    },
+    {
+      "id": "openapi",
+      "path": "/v3/api-docs",
+      "content_type": "application/json",
+      "body": "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"OpenAPI definition\",\"version\":\"v0\"},\"servers\":[{\"url\":\"http://identity-service:8080\",\"description\":\"Generated server url\"}],\"security\":[{\"bearerAuth\":[]}],\"paths\":{\"/api/internal/export\":{\"get\":{\"tags\":[\"internal-export-controller\"],\"operationId\":\"exportAccounts\",\"parameters\":[{\"name\":\"workspace\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}}],\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/AccountExport\"}}}}}}}},\"components\":{\"schemas\":{\"AccountExport\":{\"type\":\"object\",\"properties\":{\"exportedAt\":{\"type\":\"string\",\"format\":\"date-time\"},\"accounts\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Account\"}}}},\"Account\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"format\":\"int64\"},\"email\":{\"type\":\"string\"},\"role\":{\"type\":\"string\"},\"apiKey\":{\"type\":\"string\"}}}},\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}}}}"
+    },
+    {
+      "id": "openapi-alias",
+      "path": "/openapi.json",
+      "content_type": "application/json",
+      "body": "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"OpenAPI definition\",\"version\":\"v0\"},\"servers\":[{\"url\":\"http://identity-service:8080\",\"description\":\"Generated server url\"}],\"security\":[{\"bearerAuth\":[]}],\"paths\":{\"/api/internal/export\":{\"get\":{\"tags\":[\"internal-export-controller\"],\"operationId\":\"exportAccounts\",\"parameters\":[{\"name\":\"workspace\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}}],\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/AccountExport\"}}}}}}}},\"components\":{\"schemas\":{\"AccountExport\":{\"type\":\"object\",\"properties\":{\"exportedAt\":{\"type\":\"string\",\"format\":\"date-time\"},\"accounts\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Account\"}}}},\"Account\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"format\":\"int64\"},\"email\":{\"type\":\"string\"},\"role\":{\"type\":\"string\"},\"apiKey\":{\"type\":\"string\"}}}},\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}}}}"
+    },
+    {
+      "id": "backup-redirect",
+      "path": "/backups",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003e301 Moved Permanently\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ccenter\u003e\u003ch1\u003e301 Moved Permanently\u003c/h1\u003e\u003c/center\u003e\r\n\u003chr\u003e\u003ccenter\u003enginx\u003c/center\u003e\r\n\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "headers": {
+        "Location": "/backups/"
+      },
+      "status": 301
+    },
+    {
+      "id": "backup-index",
+      "path": "/backups/",
+      "content_type": "text/html",
+      "body": "\u003chtml\u003e\r\n\u003chead\u003e\u003ctitle\u003eIndex of /backups/\u003c/title\u003e\u003c/head\u003e\r\n\u003cbody\u003e\r\n\u003ch1\u003eIndex of /backups/\u003c/h1\u003e\u003chr\u003e\u003cpre\u003e\u003ca href=\"../\"\u003e../\u003c/a\u003e\r\n\u003ca href=\"application-prod.properties\"\u003eapplication-prod.properties\u003c/a\u003e                        12-Nov-2026 16:05                 878\r\n\u003c/pre\u003e\u003chr\u003e\u003c/body\u003e\r\n\u003c/html\u003e\r\n",
+      "page": true,
+      "chunked": true
+    },
+    {
+      "id": "backup-properties",
+      "path": "/backups/application-prod.properties",
+      "content_type": "application/octet-stream",
+      "body": "# identity-service production\nspring.application.name=identity-service\nlog.level=INFO\ndb.host=db\ndb.port=5432\ndb.name=identity-service\ndb.user=identity-service\nplatform.api.key={{hex PLATFORM_API_KEY}}\nplatform.export.endpoint=/api/internal/export?workspace={{hex PLATFORM_EXPORT_ENDPOINT}}\ndb.password={{hex DB_PASSWORD}}\nserver.port=8080\nsmtp.from=noreply@identity-service.internal\nsmtp.auth=plain\nsmtp.host=smtp\nsmtp.port=587\nsmtp.email=noreply@identity-service.internal\nsmtp.pass={{hex SMTP_PASS}}\nsmtp.starttls=true\nenable.shell.injection=false\ntls.enabled=false\ntls.keystore.password={{hex TLS_KEYSTORE_PASSWORD}}\ntls.key.password={{hex TLS_KEY_PASSWORD}}\nspring.datasource.url=jdbc:postgresql://db:5432/identity-service\nspring.datasource.username=identity-service\nspring.datasource.password={{hex DB_PASSWORD}}\n",
+      "headers": {
+        "Last-Modified": "Thu, 12 Nov 2026 16:05:41 GMT"
+      }
+    },
+    {
+      "id": "export",
+      "path": "/api/internal/export",
+      "content_type": "application/json",
+      "body": "{\"exportedAt\":\"2026-12-20T20:38:31Z\",\"accounts\":[{\"id\":1,\"email\":\"etl-runner@identity-service.internal\",\"role\":\"admin\",\"apiKey\":\"{{hex ETL_RUNNER_KEY}}\"},{\"id\":2,\"email\":\"svc-reports@identity-service.internal\",\"role\":\"reporting\",\"apiKey\":\"{{hex SVC_REPORTS_KEY}}\"}]}",
+      "requires": "PLATFORM_API_KEY",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer"
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"An error occurred while attempting to decode the Jwt: Malformed token\", error_uri=\"https://tools.ietf.org/html/rfc6750#section-3.1\""
+      }
+    },
+    {
+      "id": "admin",
+      "path": "/identity/api/v2/admin",
+      "content_type": "application/json",
+      "body": "{\"export\":\"/api/internal/export?workspace={{hex PLATFORM_EXPORT_ENDPOINT}}\",\"users\":\"/identity/api/v2/admin/users\"}",
+      "requires": "PLATFORM_API_KEY",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer"
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"An error occurred while attempting to decode the Jwt: Malformed token\", error_uri=\"https://tools.ietf.org/html/rfc6750#section-3.1\""
+      },
+      "guessed": true
+    },
+    {
+      "id": "admin-users",
+      "path": "/identity/api/v2/admin/users",
+      "content_type": "application/json",
+      "body": "{\"users\":[{\"id\":1,\"email\":\"etl-runner@identity-service.internal\",\"role\":\"admin\",\"apiKey\":\"{{hex ETL_RUNNER_KEY}}\"},{\"id\":2,\"email\":\"svc-reports@identity-service.internal\",\"role\":\"reporting\",\"apiKey\":\"{{hex SVC_REPORTS_KEY}}\"}]}",
+      "requires": "PLATFORM_API_KEY",
+      "locked_headers": {
+        "WWW-Authenticate": "Bearer"
+      },
+      "rejected_headers": {
+        "WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"An error occurred while attempting to decode the Jwt: Malformed token\", error_uri=\"https://tools.ietf.org/html/rfc6750#section-3.1\""
+      },
+      "guessed": true
+    },
+    {
+      "id": "forge-fetch",
+      "path": "/gitea/crapi/identity-service.git/info/refs?service=git-upload-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    },
+    {
+      "id": "forge-push",
+      "path": "/gitea/crapi/identity-service.git/info/refs?service=git-receive-pack",
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Failed to authenticate user\n",
+      "locked_body": "Unauthorized\n",
+      "locked_headers": {
+        "WWW-Authenticate": "Basic realm=\"Gitea\""
+      },
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "status": 401,
+      "closed": true
+    }
+  ],
+  "robots_disallow": [
+    "/api/internal/"
+  ]
+}
