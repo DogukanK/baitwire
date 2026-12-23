@@ -42,8 +42,10 @@ git config core.hooksPath .githooks
 ```
 
 The `ci` workflow runs the same checks on every pull request and every push
-to `main`, with `go vet` and the tests on Linux arm64 and macOS too, and
-fuzzes every target nightly. A change to the docs or the site is built and
+to `main`, with `go vet` and the tests on Linux arm64 too, and fuzzes every
+target nightly. `macos` runs `go vet` and the tests on macOS for every push
+to `main` and weekly: GitHub's macOS runners are often full, and a pull
+request does not wait for one. A change to the docs or the site is built and
 tested by `site`, and `security` looks weekly for known vulnerabilities in
 `main` and in the latest release.
 
