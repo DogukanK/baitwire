@@ -9,7 +9,6 @@ import (
 )
 
 var (
-	reClass      = regexp.MustCompile(`(?m)^[ \t]*(?:(?:export|default|public|private|protected|internal|open|final|abstract|sealed|static|partial|data|inner)[ \t]+)*(?:class|interface)[ \t]+(\w+)`)
 	reKeyPair    = regexp.MustCompile(`\b(?:SigningMethod)?(?:RS|PS|ES)(?:256K?|384|512)\b|\bEdDSA\b`)                                                                                                          // algorithms that sign a JWT with a key pair; SigningMethod is golang-jwt's
 	reEnvCall    = regexp.MustCompile(`\b(?:env(?:\.\w+)?|config)\(\s*['"]([A-Z_][A-Z0-9_]*)['"]`)                                                                                                              // django-environ and python-decouple
 	reEnvDefault = regexp.MustCompile(`\b(?:env(?:\.\w+)?|config|os\.environ\.get|os\.getenv)\(\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*,\s*(?:default\s*=\s*)?(?:['"]([^'"]*)['"]|(true|false|True|False|\d[\d.]*)\b)`) // env('SESSION_SECURE_COOKIE', false): a literal default, not null or another call
@@ -105,7 +104,7 @@ func (in *inspection) source(path, text string) {
 		return
 	case ext == ".java" || ext == ".kt":
 		had := len(in.annotated)
-		in.javaSource(text)
+		in.javaSource(ext, text)
 		if n := len(in.annotated) - had; n > 0 {
 			if in.spring.routesIn == nil {
 				in.spring.routesIn = map[string]int{}
@@ -174,58 +173,4 @@ func opensPath(text string) bool {
 		i = strings.IndexByte(text, '(')
 	}
 	return false
-}
-
-type class struct{ name, above, body string }
-
-// classesWith are the classes of a file that holds word, and none of
-// another: without it nothing is looked for in them.
-func classesWith(text, word string) []class {
-	if !has(text, word) {
-		return nil
-	}
-	return classes(text)
-}
-
-// classes splits a Java, Kotlin or C# file at each class or interface, each
-// with the annotations or attributes written right above it: a mapping
-// there is the class's own, one in its body a method's.
-func classes(text string) []class {
-	// Only the outermost classes split the file: a nested DTO or exception
-	// class is part of its controller's body.
-	var at [][]int
-	depth, from, outer := 0, 0, -1
-	for _, i := range reClass.FindAllStringSubmatchIndex(text, -1) {
-		depth += strings.Count(text[from:i[0]], "{") - strings.Count(text[from:i[0]], "}")
-		from = i[0]
-		if outer == -1 || depth < outer {
-			at, outer = nil, depth
-		}
-		if depth == outer {
-			at = append(at, i)
-		}
-	}
-	starts := make([]int, len(at))
-	for k, i := range at {
-		s, open := i[0], 0 // a line's start, and the brackets of a decorator above still open: @Controller({ over lines })
-		for s > 0 {
-			prev := strings.LastIndex(text[:s-1], "\n") + 1
-			l := strings.TrimSpace(text[prev : s-1])
-			open += strings.Count(l, ")") + strings.Count(l, "]") - strings.Count(l, "(") - strings.Count(l, "[")
-			if open <= 0 && l != "" && !strings.HasPrefix(l, "@") && !strings.HasPrefix(l, "[") && !strings.HasPrefix(l, "//") && !strings.HasPrefix(l, "/*") && !strings.HasPrefix(l, "*") && !strings.HasPrefix(l, ")") {
-				break
-			}
-			s = prev
-		}
-		starts[k] = s
-	}
-	var out []class
-	for k, i := range at {
-		end := len(text)
-		if k+1 < len(at) {
-			end = max(starts[k+1], i[0])
-		}
-		out = append(out, class{text[i[2]:i[3]], text[starts[k]:i[0]], text[i[0]:end]})
-	}
-	return out
 }

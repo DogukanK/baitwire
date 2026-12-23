@@ -487,7 +487,7 @@ func TestAnAnnotatedClassOnOneLineAboveAController(t *testing.T) {
 		"C.kt":   "@Serializable data class Dto(val a: Int)\n@RestController\n@RequestMapping(\"/api/r\")\nclass R {\n@GetMapping(\"/{id}\") fun x() = 1\n}\n",
 	} {
 		p := inspectDir(t, app(t, map[string]string{"pom.xml": springPom, "src/main/java/" + file: src}))
-		if file != "A.java" && !slices.Equal(p.Routes, []string{"/api/r/{id}"}) {
+		if !slices.Equal(p.Routes, []string{"/api/r/{id}"}) {
 			t.Errorf("%s: routes %v", file, p.Routes)
 		}
 	}

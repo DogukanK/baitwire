@@ -367,8 +367,8 @@ and an internal folder are in many a real robots.txt. What it gives away:
   unknown path with a refusal or a redirect, `check` cannot see a real page at
   a trap's path, and names the paths it could not judge. A login page sent with
   status 200 hides them without such a note.
-  Scan may miss a route too: of a Spring controller whose annotations stand on
-  the class's own line, it reads none, so run `check` before `serve`.
+  Scan may miss a route too, as one whose path is a constant's name and not a
+  string, so run `check` before `serve`.
 - **No Windows sign-in (NTLM) in the app.** It signs in a connection, and
   baitwire shares its connections to the app among clients. So it ends each
   one that carried such a sign-in, and NTLM, which needs two requests on one

@@ -23,6 +23,10 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - A trap can say `length`: it is then sent with a `Content-Length` also where
   the app's JSON beside it goes out chunked, as Spring Boot 4 sends its `env`.
   A plan for a Spring Boot 4 app has it, and baitwire 0.2.0 refuses that plan.
+- Controllers whose annotations stand on the class's own line are read, in
+  Java, Kotlin, NestJS and ASP.NET Core, and so are Java's record controllers
+  and annotations written with their full Spring name. A mapping in a comment
+  above a class is no longer taken for the class's.
 
 ### Lab and research
 

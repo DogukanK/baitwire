@@ -13,7 +13,7 @@ var (
 	// @RequestMapping, ${NAME} placeholders in application.properties and
 	// application.yml and in @Value, System.getenv, and the project's name
 	// from settings.gradle or pom.xml (not its parent's).
-	reSpringMapping = regexp.MustCompile(`@(?:Get|Post|Put|Patch|Delete|Request)Mapping\b(?:\(([^)]*)\))?`)
+	reSpringMapping = regexp.MustCompile(`@(?:org\.springframework\.web\.bind\.annotation\.)?(?:Get|Post|Put|Patch|Delete|Request)Mapping\b(?:\(([^)]*)\))?`)
 	reSpringKey     = regexp.MustCompile(`\b(?:value|path)\s*=\s*`)
 	reSpringList    = regexp.MustCompile(`^\s*(?:[\[{](?:"[^"]*"|[^"\]}])*[\]}]|"[^"]*"(?:\s*,\s*"[^"]*")*)`) // {"/a", "/b"} in Java, ["/a", "/b"] or "/a", "/b" in Kotlin
 	reQuoted        = regexp.MustCompile(`"([^"]*)"`)
@@ -104,13 +104,13 @@ func (in *inspection) springExposure(_, text string) {
 	}
 }
 
-func (in *inspection) javaSource(text string) {
+func (in *inspection) javaSource(ext, text string) {
 	if has(text, "System.getenv(", "${") {
 		for _, m := range reJavaEnv.FindAllStringSubmatch(text, -1) {
 			in.fromSource = append(in.fromSource, m[1]+m[2])
 		}
 	}
-	for _, c := range classesWith(text, "Mapping") {
+	for _, c := range classesWith(text, ext, "Mapping") {
 		base := ""
 		for _, m := range reSpringMapping.FindAllStringSubmatch(c.above, -1) {
 			base = springPaths(m[1])[0] // the class's own @RequestMapping

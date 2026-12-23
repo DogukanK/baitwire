@@ -250,11 +250,11 @@ func TestEnvHiddenByTheExposureHasNoTrap(t *testing.T) {
 // An annotation or attribute whose arguments span lines is still above its
 // class: Spring's @RequestMapping as Java and Kotlin wrap it, and C#'s [Route].
 func TestClassesKeepAnAnnotationOverLines(t *testing.T) {
-	for _, src := range []string{
-		"import x;\n\n@RestController\n@RequestMapping(\n    value = \"/api/invoices\",\n    produces = \"application/json\"\n)\npublic class InvoiceController {\n}\n",
-		"using X;\n\n[ApiController]\n[Route(\n    \"api/invoices\"\n)]\npublic class InvoiceController : ControllerBase\n{\n}\n",
+	for ext, src := range map[string]string{
+		".java": "import x;\n\n@RestController\n@RequestMapping(\n    value = \"/api/invoices\",\n    produces = \"application/json\"\n)\npublic class InvoiceController {\n}\n",
+		".cs":   "using X;\n\n[ApiController]\n[Route(\n    \"api/invoices\"\n)]\npublic class InvoiceController : ControllerBase\n{\n}\n",
 	} {
-		c := classes(src)
+		c := classes(src, ext)
 		if len(c) != 1 || !strings.Contains(c[0].above, "invoices") || strings.Contains(c[0].above, "import") || strings.Contains(c[0].above, "using") {
 			t.Errorf("got %+v", c)
 		}
