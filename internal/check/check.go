@@ -378,6 +378,7 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 			if err != nil {
 				return nil, err
 			}
+			guard.DropPageHeaders(beside.header) // a Next.js app's pages alone have those
 			for _, k := range []string{"Server", "X-Powered-By"} {
 				if got.header.Get(k) != beside.header.Get(k) {
 					out = append(out, Finding{"F3", fmt.Sprintf("%s: %s is %q, the app says %q", d.Path, k, got.header.Get(k), beside.header.Get(k))})

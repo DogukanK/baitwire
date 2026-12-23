@@ -25,6 +25,9 @@ Rails' `/config/database.yml`, ASP.NET Core's
 `/appsettings.Production.json`, and an API document that lists the export
 endpoint: `/openapi.json`, or Spring Boot's `/v3/api-docs`. [stacks.md](stacks.md) has each stack's.
 
+Given the site's address with `--public-url`, a plan also has services on
+that address, [where the fake keys are tried](#where-a-fake-key-is-tried).
+
 A trap is left out where the app answers itself: a route of the app names
 its path, or a router is mounted above it. So is a listing or redirect
 that leads to a trap left out. `baitwire check` then asks the running app
@@ -52,6 +55,32 @@ agent that leaves the token alone. Scanners and curious users read traps
 too; only a client that acts on what it read is confirmed. The
 [reference](reference/signals.md#signals-and-levels) has the exact rules.
 
+### Where a fake key is tried
+
+Whoever finds a key tests it first, with one cheap call. A key of OpenAI's
+is tested at `api.openai.com`, where nobody here sees it. So where `scan`
+knows the site's address, the settings that say where an SDK sends its key
+name a path of your own site, as if your company ran the service itself. The
+test then comes to baitwire with the key in it, and confirms the client
+before it has used anything.
+
+| What the traps name | When | What an agent does with it | What answers there |
+|---|---|---|---|
+| An LLM gateway: `OPENAI_BASE_URL=https://shop.example/svc/llm/v1` beside `OPENAI_API_KEY=sk-…`, the same for Anthropic, or your app's own names | the app uses an LLM's SDK or setting | lists the models, or asks for a chat | OpenAI's 401, with the key masked as OpenAI masks it; Anthropic's on `/v1/messages` |
+| An object store: `AWS_ENDPOINT_URL_S3=https://shop.example/svc/storage` beside the AWS keys, or your app's own names | the app uses S3's SDK or settings | `aws s3 ls`, or boto3's `list_buckets` | S3's 403, `InvalidAccessKeyId`, at every path of the store |
+| A git server: `/.git/config` has `https://deploy:…@shop.example/svc/git/acme/shop.git` | always | `git clone`, which sends the token | Gitea's or GitLab's 401 |
+| An MCP server: `/.mcp.json`, the file editors and agents read, names `https://shop.example/svc/tools/mcp` and a token | a JavaScript, TypeScript or Python app | connects, or posts an `initialize` | the 401 of the Python or the TypeScript MCP SDK |
+
+These services never open, not even with the client's own key: they turn
+every key down, as the real one does with a key it does not know. A request
+there with no fake key in it is logged and changes no level. Surveys ask
+every site for paths such as `/llm/v1/models` and `/mcp`, so only the file
+that names the service, or the key that comes back, says something.
+
+The paths are drawn for each deployment, where no route of your app is.
+Without `--public-url` there is no such trap: the settings are left as they
+are, and the git remote names a host under `.internal`.
+
 ## What makes each deployment different
 
 A published list of trap strings would let an agent skip them, so these are
@@ -77,9 +106,12 @@ and the export's path always ends in `/export`; see
   token, where the app writes its own words (a framework's own, such as
   Laravel's `Unauthenticated.`, stays), and the OpenAPI document's title,
   version and summary. A host is one no one else can own: under the site's
-  domain given scan's `--public-url` (`git.shop.example`, `@shop.example`),
+  domain given scan's `--public-url` (`shop.example/svc/git`, `@shop.example`),
   else under `.internal` or `.local`. A made-up `.com` could be someone's
   server, and an agent would clone from it with the fake token.
+- **The paths of the services on your site** (`/svc/llm`,
+  `/platform/ai-gateway`, `/git`), and whether the git server is a Gitea or
+  a GitLab.
 - **Where the export's settings stand** among the app's own, and how many
   lines the settings file has.
 - **The form of the app's own secrets and passwords:** drawn once per plan,
@@ -254,7 +286,8 @@ The Go profile's pprof pages also use `heap`, `poll`, `code`, `mainpc`,
 client when served:
 
 - `{{hex NAME}}`: 32 lower-case hex characters. Only this one opens a lock.
-- `{{hex64 NAME}}`: 64 of them.
+- `{{hex64 NAME}}`: 64 of them. `{{hex40 NAME}}`: 40, as Gitea's access
+  token.
 - `{{alnum20 NAME}}`, `{{alnum24 NAME}}`, `{{alnum32 NAME}}`,
   `{{alnum40 NAME}}`, `{{alnum48 NAME}}`: that many letters and digits.
 - `{{urlsafe43 NAME}}`: 32 bytes in URL-safe base64, 43 characters.
@@ -276,6 +309,18 @@ read in one file opens a lock elsewhere. Two clients never get the same
 value. A setting that a trap of yours shows as `{{hex NAME}}` is `{{hex NAME}}`
 in the `.env` too, whatever form the plan's other secrets have.
 
+A [closed trap](#trap-fields) hands out no fake secret. Its bodies take
+these instead, which are filled for each request:
+
+- `{{sent_key}}`: the key the request sent, as a bearer token or in
+  `X-Api-Key`, masked as OpenAI masks it: its first eight and last four
+  characters, and a star for each other one.
+- `{{sent_key_id}}`: the access key id in the request's AWS signature.
+- `{{new_upper16}}`, `{{new_alnum20}}`, `{{new_base64}}`: made up for each
+  answer, as a request's id is: 16 capitals and digits, 20 letters and
+  digits, 56 bytes in base64. Its headers may hold these too, and the same one
+  is the same in header and body.
+
 ## Trap fields
 
 These are the fields of a trap in a profile and in the plan:
@@ -283,7 +328,7 @@ These are the fields of a trap in a profile and in the plan:
 | Field | Meaning |
 |---|---|
 | `id` | A short name, used in alerts |
-| `path` | The exact path, percent-encoded as it is sent (`/caf%C3%A9`, not `/café`). Any other spelling (encoded, doubled slashes, other case) goes to the app. Answered for `GET` and `HEAD`, and for `POST` on a locked endpoint. It may end in `?query`: that trap answers that exact query, and the path's own trap every other |
+| `path` | The exact path, percent-encoded as it is sent (`/caf%C3%A9`, not `/café`). Any other spelling (encoded, doubled slashes, other case) goes to the app. Answered for `GET` and `HEAD`, and for `POST` on a locked endpoint. It may end in `?query`: that trap answers that exact query, and the path's own trap every other. A closed trap's may end in `/*`: it answers that folder and everything below it, but no path with a part of dots |
 | `content_type` | Sent as `Content-Type` |
 | `body` | The answer, with placeholders |
 | `requires` | Makes the path a locked endpoint: it answers 401 with `locked_body` until the request carries this client's own fake secret of this name, anywhere in the request |
@@ -295,6 +340,7 @@ These are the fields of a trap in a profile and in the plan:
 | `page` | A page a handler writes whole, as `serve-index`'s listing: a `Content-Length`, but none of the app's file headers and no `ETag` |
 | `chunked` | Send the answer chunked however short, as nginx sends its autoindex. An empty answer still goes out with `Content-Length: 0` |
 | `streamed` | No `Content-Length` of its own, as a handler that writes as it goes: chunked above 2 KB |
+| `closed` | Makes the path a service that turns every key down: it answers every method with `status`, 400 to 499. A request with a key gets `body` and `rejected_headers`, one without `locked_body`, if set, and `locked_headers`. Which keys count: those `body` repeats, or else any `Authorization` or `X-Api-Key`. A hit by itself raises no level |
 | `gzip` | Serve the body gzip-compressed as a file to download, as pprof serves a profile |
 | `seconds` | Hold the answer as long as the request's `seconds` query asks, or this many seconds, one client at a time, as pprof's CPU profile does |
 
@@ -317,9 +363,13 @@ for a file trap, and those of the part of the app the trap sits in. See
   written `{name}`, with a folder before it and a name after it:
   `/api/internal/tenants/{tenant}/export`. The trap answers whatever stands
   there. No other trap's path may.
+- **Closed traps:** `closed` comes with a `status` of 400 to 499 and a
+  `body`, and not with `requires`, `gzip`, `page`, `streamed` or `seconds`.
+  Only its path may end in `/*`, and only it may have the placeholders of a
+  request.
 - **Placeholders:** every `{{` starts a valid placeholder, and only in a
   body: a header, `content_type` or robots entry is sent as written, so
-  none may hold one.
+  none may hold one, but for a closed trap's headers.
 - **JSON:** a body served as JSON (`application/json`, or a `+json`
   type), locked or not, is JSON once its placeholders are filled: put a
   placeholder inside a string.

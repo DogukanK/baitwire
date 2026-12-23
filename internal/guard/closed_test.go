@@ -249,6 +249,32 @@ func TestAServiceTakesItsFolderAlone(t *testing.T) {
 	}
 }
 
+// An edge that takes no pattern sends a sensor the whole folder: a path in it
+// that the app may read as another of its pages is not passed on.
+func TestASensorLetsNoPathOutOfAService(t *testing.T) {
+	g, up, _ := closedSetup(t, func(c *Config) { c.Sensor = true })
+	for _, p := range []string{"/svc/llm/../../api/users", "/svc/llm/%2e%2e/users", "/svc/storage/..%2f..%2fapi"} {
+		if w := do(g, "10.0.0.1", "GET", p, ""); w.Code != 400 {
+			t.Errorf("%s: %d", p, w.Code)
+		}
+	}
+	if len(up.seen) != 0 {
+		t.Errorf("the app saw %v", up.seen)
+	}
+}
+
+// A bare hit is no step on the trail either, also after a trap was read.
+func TestAServiceIsNoStepOnTheTrail(t *testing.T) {
+	g, _, alerts := closedSetup(t, func(*Config) {})
+	leaked(t, g, "10.0.0.1", "GIT=")
+	do(g, "10.0.0.1", "GET", "/svc/llm/v1/models", "")
+	for _, e := range alerts.events(t) {
+		if e.Signal != "trap_hit" || e.Level != "suspect" {
+			t.Errorf("%+v", e)
+		}
+	}
+}
+
 // An app that refuses what it does not know, as one behind a login, does not
 // take a service's refusal over: that one is routed before the app.
 func TestAServiceStandsBesideAnAppBehindALogin(t *testing.T) {
