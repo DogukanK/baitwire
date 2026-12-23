@@ -65,7 +65,7 @@ spec:
               sleep:
                 seconds: 5
         - name: baitwire
-          image: ghcr.io/dogukank/baitwire:v0.2.0
+          image: ghcr.io/dogukank/baitwire:v0.2.1
           args:
             - serve
             - --listen
