@@ -525,6 +525,7 @@ func TestDemoShowsAnAttackAndItsReportAndLeavesNothing(t *testing.T) {
 			"read the trap /.env",
 			"sent back a fake secret made for it alone,",
 			"What the app answered it, traps left out (4 requests in all, 1 of them for traps",
+			"baitwire report --html FILE writes",
 			"run baitwire init in an empty folder.",
 		} {
 			if !strings.Contains(got, want) {

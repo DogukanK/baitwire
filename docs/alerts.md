@@ -194,6 +194,7 @@ look at what else it did:
    An IPv6 client is a /64 in the alerts and a full address in the access
    log: `report` joins them, and in `jq` use
    `(.client | startswith("2001:db8:1:2:"))`.
+   To show it to others, see [Share what happened](#share-what-happened).
 
 2. **Stop it, if it is not yours.** Block the address in your firewall or in
    the proxy in front (`deny 203.0.113.24;` in nginx), which works at once.
@@ -304,6 +305,26 @@ baitwire report --client 203.0.113.24 --export md > incident.md
 
 If something benign was confirmed, please
 [tell us](../CONTRIBUTING.md): it should not happen.
+
+## Share what happened
+
+The people who have to act on an attack were not at your terminal. This
+writes the report as a page they can read in a minute:
+
+```sh
+baitwire report --html incident.html
+```
+
+It opens with the one line that matters, then shows each client as a
+timeline: the traps it read, the fake secrets it sent back and how soon, what
+your app answered it before and after, and what `--policy block` would have
+refused. It is one file. It runs no script and loads nothing, and what the
+attacker sent is shown as text, so it is safe to open and to attach.
+
+It names addresses and paths. For someone outside your team, add `--redact`:
+each client is then its network, and what may be a secret in a path is cut.
+Read the page before you send it.
+[What it holds](reference/commands.md#a-page-to-share).
 
 ## Keeping the logs
 
