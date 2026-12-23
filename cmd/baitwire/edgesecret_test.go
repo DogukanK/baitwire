@@ -1,0 +1,415 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/DogukanK/baitwire/internal/guard"
+)
+
+const (
+	edgeKey    = "9f3c1b7a5e2d8046c1f0b39d7a6e5528b4d1f7093ac68e2d5b70914fe3a8c6d2"
+	oldEdgeKey = "1b7e4c9035ad68f2e07c5b1948d3fa6627c0e98b5f14a3d7806be2c59f7d3a41"
+)
+
+// sensorArgs is a serve in sensor mode whose files are in dir, but for how
+// it knows its edge.
+func sensorArgs(t *testing.T, dir, upstream string, more ...string) []string {
+	t.Helper()
+	for name, text := range map[string]string{"plan.json": edgePlan, "secret": testSecret, "edge": edgeKey + "\n", "old": oldEdgeKey} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return append([]string{"serve", "--upstream", upstream, "--sensor", "--plan", filepath.Join(dir, "plan.json"), "--secret-file", filepath.Join(dir, "secret"),
+		"--alert-log", filepath.Join(dir, "alerts.jsonl"), "--access-log", filepath.Join(dir, "access.jsonl")}, more...)
+}
+
+func TestServeTakesASensorsEdgeByItsSecret(t *testing.T) {
+	dir := t.TempDir()
+	var sent locked
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Write(&sent)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(app.Close)
+	opened := make(chan net.Listener, 2)
+	listen = func(network, _ string) (net.Listener, error) {
+		l, err := net.Listen(network, "127.0.0.1:0")
+		opened <- l
+		return l, err
+	}
+	t.Cleanup(func() { listen = net.Listen })
+	said := &locked{}
+	log.SetOutput(said)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	done := make(chan error, 1)
+	args := sensorArgs(t, dir, app.URL, "--edge-secret", filepath.Join(dir, "edge"), "--previous-edge-secret", filepath.Join(dir, "old"), "--admin", "127.0.0.1:9091")
+	go func() { done <- run(args, os.Stderr) }()
+	admin, l := <-opened, <-opened
+	ask := func(path, secret, client, bearer string) string {
+		t.Helper()
+		req, _ := http.NewRequest("GET", "http://"+l.Addr().String()+path, nil)
+		req.Header.Set("X-Forwarded-For", client)
+		req.Header.Set("X-Forwarded-Host", "shop.example")
+		if secret != "" {
+			req.Header.Set("X-Baitwire-Edge", secret)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	key := strings.TrimSpace(strings.TrimPrefix(ask("/.env", edgeKey, "203.0.113.24", ""), "KEY="))
+	ask("/api/internal/export", edgeKey, "203.0.113.24", key)
+	ask("/.env", oldEdgeKey, "203.0.113.25", "") // an edge that has not got the new one yet
+	ask("/.env", "", "192.0.2.66", "")
+	ask("/.env", edgeKey[:63]+"3", "192.0.2.67", "")
+	ask("/robots.txt", edgeKey, "203.0.113.24", "")
+	for _, path := range []string{"/clients", "/metrics", "/health"} {
+		res, err := http.Get("http://" + admin.Addr().String() + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if strings.Contains(string(b), edgeKey) || strings.Contains(string(b), oldEdgeKey) {
+			t.Errorf("the admin listener's %s has the secret:\n%s", path, b)
+		}
+	}
+	l.Close()
+	<-done
+	alerts, _ := os.ReadFile(filepath.Join(dir, "alerts.jsonl"))
+	access, _ := os.ReadFile(filepath.Join(dir, "access.jsonl"))
+	levels := map[string]string{}
+	for line := range strings.Lines(string(alerts)) {
+		var e guard.Event
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		levels[e.Client] = e.Level
+		if (e.Host == "shop.example") != (e.Client != "127.0.0.1") {
+			t.Errorf("%s asked for %q", e.Client, e.Host)
+		}
+	}
+	if len(levels) != 3 || levels["203.0.113.24"] != "confirmed" || levels["203.0.113.25"] != "suspect" || levels["127.0.0.1"] != "suspect" {
+		t.Errorf("the clients are %v:\n%s", levels, alerts)
+	}
+	var reports strings.Builder
+	base := []string{"report", "--alert-log", filepath.Join(dir, "alerts.jsonl"), "--access-log", filepath.Join(dir, "access.jsonl"), "--plan", filepath.Join(dir, "plan.json")}
+	for _, more := range [][]string{nil, {"--client", "203.0.113.24", "--export", "json", "--show-address"}, {"--html", filepath.Join(dir, "report.html")}} {
+		if err := run(append(slices.Clone(base), more...), &reports); err != nil {
+			t.Fatal(err)
+		}
+	}
+	html, _ := os.ReadFile(filepath.Join(dir, "report.html"))
+	if !strings.Contains(sent.String(), "GET /robots.txt") {
+		t.Errorf("the app was not asked for robots.txt:\n%s", sent.String())
+	}
+	for name, text := range map[string]string{"serve's own log": said.String(), "the alert log": string(alerts), "the access log": string(access), "the reports": reports.String() + string(html), "what the app got": sent.String()} {
+		if text == "" {
+			t.Errorf("%s is empty", name)
+		}
+		if strings.Contains(text, edgeKey) || strings.Contains(text, edgeKey[:63]) || strings.Contains(text, oldEdgeKey) || strings.Contains(strings.ToLower(text), "x-baitwire-edge:") {
+			t.Errorf("%s has the secret:\n%s", name, text)
+		}
+	}
+}
+
+func TestServeRefusesAnEdgeSecretThatIsNone(t *testing.T) {
+	dir := t.TempDir()
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	listen = func(string, string) (net.Listener, error) { return nil, errors.New("serve got as far as listening") }
+	t.Cleanup(func() { listen = net.Listen })
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	base := sensorArgs(t, dir, app.URL)
+	file := func(name, text string, mode os.FileMode) string {
+		at := filepath.Join(dir, name)
+		if err := os.WriteFile(at, []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(at, mode) // whatever the umask
+		return at
+	}
+	raw := make([]byte, 48)
+	for i := range raw {
+		raw[i] = byte(i*37 + 129)
+	}
+	wrapped := base64.StdEncoding.EncodeToString(raw)
+	edge, old := filepath.Join(dir, "edge"), filepath.Join(dir, "old")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--edge-secret", edge}, "as far as listening"},
+		{[]string{"--edge-secret", edge, "--previous-edge-secret", old}, "as far as listening"},
+		{[]string{"--edge-secret", edge, "--trusted-proxies", "127.0.0.1"}, "as far as listening"},
+		{[]string{"--edge-secret", file("b64", wrapped, 0o600)}, "as far as listening"},
+		{[]string{"--previous-edge-secret", old}, "needs --edge-secret"},
+		{[]string{"--edge-secret", edge, "--previous-edge-secret", edge}, "holds the same secret as --edge-secret"},
+		{[]string{"--edge-secret", filepath.Join(dir, "secret")}, "holds the same secret as --secret-file"},
+		{[]string{"--edge-secret", file("open", edgeKey, 0o644)}, "is open to others"},
+		{[]string{"--edge-secret", file("short", edgeKey[:31], 0o600)}, "at least 32 bytes"},
+		{[]string{"--edge-secret", file("weak", strings.Repeat("deadbeef", 8), 0o600)}, "could be guessed: it repeats"},
+		{[]string{"--edge-secret", file("phrase", "correct horse battery staple correct horse", 0o600)}, "could be guessed"},
+		{[]string{"--edge-secret", file("raw", string(raw), 0o600)}, "one line of hex or base64"},
+		{[]string{"--edge-secret", file("lines", wrapped[:40]+"\n"+wrapped[40:], 0o600)}, "one line of hex or base64"},
+		{[]string{"--edge-secret", edge, "--tap", "127.0.0.1:8091"}, "in --trusted-proxies alone"},
+		{[]string{"--edge-secret", filepath.Join(dir, "none")}, "--edge-secret: stat"},
+	} {
+		if err := run(append(slices.Clone(base), c.args...), os.Stderr); err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), edgeKey) {
+			t.Errorf("%v: got %v, want an error about %q", c.args, err, c.want)
+		}
+	}
+}
+
+// nginx and Caddy hold the secret, and say so; it goes to serve alone.
+func TestEdgeWritesTheSecretIntoAPiece(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "edge-secret")
+	if err := os.WriteFile(file, []byte(edgeKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := edge(t, edgePlan, "--for", "nginx", "--app", "127.0.0.1:3000", "--edge-secret", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := `    proxy_set_header X-Baitwire-Edge "` + edgeKey + `";`
+	for _, block := range regexp.MustCompile(`(?s)location [^\n]* \{.*?\n\}`).FindAllString(out, -1) {
+		if strings.Contains(block, line) != strings.Contains(block, "http://127.0.0.1:8080;") {
+			t.Errorf("the secret is not with the requests for serve alone:\n%s", block)
+		}
+	}
+	if strings.Count(out, line) != 5 || strings.Count(out, edgeKey) != 5 || !strings.Contains(out, "THIS FILE HOLDS A SECRET") || !strings.Contains(out, "0600") || !strings.Contains(out, " --edge-secret "+file+"\n") {
+		t.Errorf("nginx:\n%s", out)
+	}
+	out, err = edge(t, edgePlan, "--for", "caddy", "--edge-secret", file)
+	if err != nil || !strings.Contains(out, "\treverse_proxy 127.0.0.1:8080 {\n\t\theader_up X-Baitwire-Edge \""+edgeKey+"\"\n\t}\n}\n") || !strings.Contains(out, "THIS FILE HOLDS A SECRET") {
+		t.Errorf("caddy: %v\n%s", err, out)
+	}
+	for _, c := range [][]string{
+		{"so the app would be sent the secret", "--for", "caddy", "--app", "127.0.0.1:3000"},
+		{"wrangler secret put", "--for", "worker", "--to", "https://t.example"},
+		{"environment variable BAITWIRE_EDGE_SECRET", "--for", "nextjs", "--to", "https://t.example"},
+		{"for --trusted-proxies", "--for", "ingress", "--host", "shop.example"},
+		{"for --trusted-proxies", "--for", "httproute", "--host", "shop.example", "--gateway", "web"},
+		{"for --trusted-proxies", "--for", "helm"},
+		{"only lists", "--for", "paths"},
+	} {
+		if out, err := edge(t, edgePlan, append(c[1:], "--edge-secret", file)...); err == nil || !strings.Contains(err.Error(), c[0]) || out != "" {
+			t.Errorf("%v: %v", c, err)
+		}
+	}
+	// Without the flag nothing speaks of one.
+	for _, kind := range []string{"nginx", "caddy"} {
+		if out, _ := edge(t, edgePlan, "--for", kind); strings.Contains(out, "HOLDS A SECRET") || strings.Contains(out, "X-Baitwire-Edge") {
+			t.Errorf("%s without --edge-secret:\n%s", kind, out)
+		}
+	}
+}
+
+// Next.js reads the matcher where it builds the app, so it is plain text,
+// and its own syntax is escaped in it.
+func TestEdgeWritesTheMatcherOfNextjs(t *testing.T) {
+	plan := `{"robots_disallow":["/backup/"],"decoys":[
+{"id":"env","path":"/.env","content_type":"text/plain","body":"KEY={{hex KEY}}\n"},
+{"id":"odd","path":"/a:b+c%20d","content_type":"text/plain","body":"x"},
+{"id":"git","path":"/.git/","content_type":"text/html","body":"x"},
+{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},
+{"id":"export","path":"/api/tenants/{tenant}/export","content_type":"application/json","body":"{}","requires":"KEY","locked_body":"{}"}]}`
+	out, err := edge(t, plan, "--for", "nextjs", "--to", "https://traps.shop.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)\nexport const config = \{\n  matcher: (\[.*?\n  \]),\n\};\n$`).FindStringSubmatch(out)
+	var got []string
+	if m == nil || json.Unmarshal([]byte(m[1]), &got) != nil {
+		t.Fatalf("no matcher of plain strings in\n%s", out)
+	}
+	const one = `[A-Za-z0-9_~-][A-Za-z0-9_.~-]*`
+	want := []string{"/.env", "/.git/", `/a\:b\+c%20d`, "/api/tenants/(" + one + ")/export", "/robots.txt", "/svc/llm((?:/" + one + ")*/?)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("matcher %q, want %q", got, want)
+	}
+	for _, want := range []string{
+		"\nexport async function proxy(request: NextRequest) {", // the name Next.js 16 asks for
+		"skipTrailingSlashRedirect: true,",
+		`source: "/:path((?!(?:\\.git)/$).+)/"`,
+		"process.env.BAITWIRE_EDGE_SECRET",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	if out, err = edge(t, strings.Replace(plan, `"/.git/"`, `"/.git/HEAD"`, 1), "--for", "nextjs", "--to", "https://t.example"); err != nil || strings.Contains(out, "skipTrailingSlashRedirect") {
+		t.Errorf("no trap ends in a slash: %v\n%s", err, out)
+	}
+	if _, err = edge(t, plan, "--for", "nextjs", "--to", "127.0.0.1:8080"); err == nil || !strings.Contains(err.Error(), "the Next.js app reaches serve, as https://HOST") {
+		t.Errorf("an address that is no https one: %v", err)
+	}
+}
+
+// nextHarness runs proxy.ts as it was written, with stand-ins for Next.js
+// and for the way to serve.
+const nextHarness = `import { proxy } from "./proxy.ts";
+const calls = [];
+let mode = "ok";
+globalThis.fetch = async (url, init) => {
+  const h = init.headers;
+  calls.push({ method: init.method, url, redirect: init.redirect, body: init.body ? new TextDecoder().decode(init.body) : "",
+    xff: h.get("x-forwarded-for"), xfh: h.get("x-forwarded-host"), xfp: h.get("x-forwarded-proto"), edge: h.get("x-baitwire-edge"),
+    coding: h.get("accept-encoding"), left: ["connection", "upgrade", "expect", "x-vercel-oidc-token", "host"].filter((k) => h.has(k)).join() });
+  if (mode === "throw") throw new TypeError("connect failed: " + h.get("x-baitwire-edge"));
+  if (mode === "redirect") return new Response("MOVED", { status: 301, headers: { location: "/.git/" } });
+  return new Response("TRAP", { status: mode === "ok" ? 200 : mode, headers: { etag: "W/1" } });
+};
+const said = [];
+for (const k of ["log", "error", "warn"]) { const to = console[k]; console[k] = (...a) => { said.push(a.join(" ")); }; if (k === "log") globalThis.print = to; }
+const out = {};
+async function run(name, answers, path, init = {}, more = {}) {
+  calls.length = 0;
+  mode = answers;
+  const url = "https://shop.example" + path;
+  const req = new Request(url, { ...init, headers: { Host: "shop.example", "X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "https", "Accept-Encoding": "gzip",
+    "X-Baitwire-Edge": "the client's", "X-Vercel-Oidc-Token": "t", ...more } });
+  const u = new URL(url);
+  Object.defineProperty(req, "nextUrl", { value: { basePath: "", pathname: u.pathname, search: u.search, protocol: u.protocol } });
+  const res = await proxy(req);
+  out[name] = { got: res === "NEXT" ? res : res.status + " " + (await res.text()) + " " + (res.headers.get("location") ?? res.headers.get("etag")), calls: [...calls] };
+}
+const { BAITWIRE_EDGE_SECRET: secret, MARKS } = process.env;
+const [mine, both, other] = MARKS.split(";");
+await run("trap", "ok", "/.env?a=b");
+await run("page", "ok", "/cart");
+await run("json", "ok", "/.env.json");
+await run("in a folder", "ok", "/svc/llm/v1/models");
+await run("beside a folder", "ok", "/svc/llmx");
+await run("post", "ok", "/api/internal/export", { method: "POST", body: "key=abc" });
+await run("redirect", "redirect", "/backup/");
+await run("odd headers", "ok", "/.env", {}, { Upgrade: "h2c", Connection: "x" });
+await run("away", "throw", "/.env");
+for (const status of [404, 500, 502, 503, 504]) await run("status " + status, status, "/.env");
+await run("serve asks", "ok", "/robots.txt", {}, { "X-Loop-Check": mine });
+await run("serve asks, rotated", "ok", "/robots.txt", {}, { "X-Loop-Check": both });
+await run("another serve", "ok", "/robots.txt", {}, { "X-Loop-Check": other });
+await run("a guess", "ok", "/robots.txt", {}, { "X-Loop-Check": "zz,,0" });
+delete process.env.BAITWIRE_EDGE_SECRET;
+await run("no secret", "ok", "/.env");
+out.said = { got: said.join("\n"), calls: [] };
+print(JSON.stringify(out));
+`
+
+// The proxy.ts, run: under Node, which strips its types, and not in Next.js.
+func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node here to run proxy.ts in")
+	}
+	if b, _ := exec.Command(node, "-p", "process.features.typescript").Output(); strings.TrimSpace(string(b)) != "strip" {
+		t.Skip("this node does not run TypeScript")
+	}
+	plan := strings.Replace(edgePlan, `{"id":"backup",`, `{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},{"id":"backup",`, 1)
+	ts, err := edge(t, plan, "--for", "nextjs", "--to", "https://traps.shop.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"proxy.ts": ts, "harness.mjs": nextHarness, "package.json": `{"type":"module"}`,
+		"node_modules/next/package.json": `{"type":"module","exports":{"./server":"./server.js"}}`,
+		"node_modules/next/server.js":    `export const NextResponse = { next: () => "NEXT" };`,
+	} {
+		at := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The marks are serve's own: what it puts on a request and what proxy.ts makes of it are held together here.
+	marks := []string{newCircle([]byte(edgeKey)).mark, newCircle([]byte(oldEdgeKey), []byte(edgeKey)).mark, newCircle([]byte(oldEdgeKey)).mark}
+	if strings.Contains(strings.Join(marks, ""), edgeKey) {
+		t.Fatal("a mark holds the secret")
+	}
+	cmd := exec.Command(node, "harness.mjs")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "BAITWIRE_EDGE_SECRET="+edgeKey+"\n", "MARKS="+strings.Join(marks, ";"))
+	raw, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			t.Fatalf("node: %v\n%s", err, exit.Stderr)
+		}
+		t.Fatal(err)
+	}
+	type call struct{ Method, URL, Redirect, Body, Xff, Xfh, Xfp, Edge, Coding, Left string }
+	var out map[string]struct {
+		Got   string
+		Calls []call
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	for name, want := range map[string]struct {
+		got   string
+		asked int
+	}{
+		"trap": {"200 TRAP W/1", 1}, "page": {"NEXT", 0}, "json": {"NEXT", 0},
+		"in a folder": {"200 TRAP W/1", 1}, "beside a folder": {"NEXT", 0}, "post": {"200 TRAP W/1", 1},
+		"redirect":    {"301 MOVED https://shop.example/.git/", 1}, // Next.js takes a whole URL alone, and sends it as a path
+		"odd headers": {"200 TRAP W/1", 1},
+		"away":        {"NEXT", 1}, "status 404": {"404 TRAP W/1", 1}, "status 500": {"500 TRAP W/1", 1},
+		"status 502": {"NEXT", 1}, "status 503": {"NEXT", 1}, "status 504": {"NEXT", 1},
+		"serve asks": {"NEXT", 0}, "serve asks, rotated": {"NEXT", 0}, "another serve": {"200 TRAP W/1", 1}, "a guess": {"200 TRAP W/1", 1},
+		"no secret": {"NEXT", 0}, "said": {"", 0},
+	} {
+		if got := out[name]; got.Got != want.got || len(got.Calls) != want.asked {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	if c := out["trap"].Calls[0]; c != (call{"GET", "https://traps.shop.example/.env?a=b", "manual", "", "203.0.113.9", "shop.example", "https", edgeKey, "identity", ""}) {
+		t.Errorf("a trap was asked for as %+v", c)
+	}
+	if c := out["post"].Calls[0]; c.Method != "POST" || c.Body != "key=abc" {
+		t.Errorf("a POST to a trap: %+v", c)
+	}
+	if c := out["odd headers"].Calls[0]; c.Left != "" {
+		t.Errorf("sent on: %s", c.Left)
+	}
+}
+
+// An upstream that is a Next.js app with another secret sends serve's own
+// requests back: the message at the end names that too.
+func TestServeSaysThatTheAppMayHaveAnotherSecret(t *testing.T) {
+	if s := nextHint(true); !strings.Contains(s, "BAITWIRE_EDGE_SECRET") || nextHint(false) != "" {
+		t.Errorf("got %q", s)
+	}
+	a, b := newCircle([]byte(edgeKey)), newCircle([]byte(edgeKey))
+	if a.mark != b.mark { // two instances with one secret know each other's requests
+		t.Errorf("marks %q and %q", a.mark, b.mark)
+	}
+}

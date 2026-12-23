@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 // edgeCmd writes the piece of an edge's configuration that sends the
@@ -29,13 +32,14 @@ import (
 func edgeCmd(args []string, stdout io.Writer) error {
 	fs := flags("edge")
 	planFile := fs.String("plan", "baitwire-plan.json", "the trap plan: its paths are the ones sent to baitwire")
-	kind := fs.String("for", "", "what routes the requests: nginx, caddy, worker (a Cloudflare Worker), on Kubernetes ingress, httproute or helm (values for the chart), or paths for the bare list")
-	to := fs.String("to", "", "where serve listens, as the edge reaches it: host:port for nginx and caddy (127.0.0.1:8080 if left out), an https:// URL for worker, baitwire's Service as NAME:PORT for ingress and httproute (baitwire:80 if left out)")
+	kind := fs.String("for", "", "what routes the requests: nginx, caddy, worker (a Cloudflare Worker), nextjs (the proxy.ts of a Next.js 16 app), on Kubernetes ingress, httproute or helm (values for the chart), or paths for the bare list")
+	to := fs.String("to", "", "where serve listens, as the edge reaches it: host:port for nginx and caddy (127.0.0.1:8080 if left out), an https:// URL for worker and nextjs, baitwire's Service as NAME:PORT for ingress and httproute (baitwire:80 if left out)")
 	host := fs.String("host", "", "for ingress and httproute, which need it: the site's name, as the app's own Ingress or route has it, shop.example or *.shop.example")
 	class := fs.String("class", "", "for ingress: its ingressClassName, as the app's own Ingress has it")
 	tls := fs.String("tls", "", "for ingress: the Secret with the site's certificate, as the app's own Ingress names it under tls")
 	gateway := fs.String("gateway", "", "for httproute: the Gateway the site is on, as NAME or NAMESPACE/NAME")
 	tap := fs.String("tap", "", "where serve's --tap listens: every request but those for the trap paths is then also copied there, to be searched for fake secrets. For nginx an address and port, as 127.0.0.1:8091; for httproute baitwire's Service and the port it has for the tap, as baitwire:8091, and the piece says what to add to the app's own route")
+	edgeSecret := fs.String("edge-secret", "", "for nginx and caddy: the file serve's --edge-secret names. The piece then sends that secret with each request and so holds it: keep the piece as private as the file. A worker and nextjs read it from BAITWIRE_EDGE_SECRET at run time, and are made without this flag")
 	app := fs.String("app", "", "where the app listens, as host:port (for nginx and caddy): with it a trap path's request goes to the app while serve cannot be reached, so robots.txt stays up and a trap is the app's not-found answer; without it those paths answer 502 meanwhile")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -68,6 +72,17 @@ func edgeCmd(args []string, stdout io.Writer) error {
 		if why := noTap[*kind]; why != "" {
 			return errors.New("--tap is for nginx and httproute: " + why)
 		}
+	}
+	var secret string
+	if *edgeSecret != "" {
+		if why := noEdgeSecret[*kind]; why != "" {
+			return errors.New("--edge-secret is for nginx and caddy: " + why)
+		}
+		b, err := guard.LoadEdgeSecret(*edgeSecret)
+		if err != nil {
+			return fmt.Errorf("--edge-secret: %w", err)
+		}
+		secret = string(b)
 	}
 	switch *kind {
 	case "paths":
@@ -208,39 +223,60 @@ func edgeCmd(args []string, stdout io.Writer) error {
 				return fmt.Errorf("--tap is %s, and so is --to or --app: the copies go to a port of their own, the one serve's --tap has", *tap)
 			}
 		}
+		if *kind == "caddy" && *app != "" && secret != "" {
+			return errors.New("with --app, Caddy sends a request to serve or to the app from one place and with the same headers, so the app would be sent the secret: leave --app or --edge-secret out")
+		}
 		made := madeBy(*planFile, *kind, *to, *app)
+		if secret != "" {
+			made += " --edge-secret " + cmdWord(*edgeSecret)
+		}
 		if *tap != "" {
 			made += " --tap " + *tap
 		}
 		if *kind == "nginx" {
-			nginxEdge(stdout, made, *to, *app, *tap, paths)
+			nginxEdge(stdout, made, *to, *app, *tap, secret, paths)
 		} else {
-			caddyEdge(stdout, made, *to, *app, paths)
+			caddyEdge(stdout, made, *to, *app, secret, paths)
 		}
 		return nil
-	case "worker":
+	case "worker", "nextjs":
 		if *app != "" {
-			return errors.New("--app is for nginx and caddy: a Worker sends what serve does not take to your origin, which it knows")
+			return errors.New("--app is for nginx and caddy: a Worker sends what serve does not take to your origin, which it knows, and a Next.js app answers it itself")
 		}
 		u, err := url.Parse(*to)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.User != nil || u.Fragment != "" {
-			return fmt.Errorf("--to is where a Cloudflare Worker reaches serve, as https://HOST, got %q", *to)
+			return fmt.Errorf("--to is where %s reaches serve, as https://HOST, got %q", map[string]string{"worker": "a Cloudflare Worker", "nextjs": "the Next.js app"}[*kind], *to)
+		}
+		if *kind == "nextjs" {
+			nextEdge(stdout, madeBy(*planFile, *kind, "https://"+u.Host, ""), "https://"+u.Host, paths)
+			return nil
 		}
 		workerEdge(stdout, madeBy(*planFile, *kind, "https://"+u.Host, ""), "https://"+u.Host, paths)
 		return nil
 	case "":
-		return errors.New("--for says what routes the requests: nginx, caddy, worker, ingress, httproute, helm, or paths")
+		return errors.New("--for says what routes the requests: nginx, caddy, worker, nextjs, ingress, httproute, helm, or paths")
 	}
-	return fmt.Errorf("--for is nginx, caddy, worker, ingress, httproute, helm or paths, got %q", *kind)
+	return fmt.Errorf("--for is nginx, caddy, worker, nextjs, ingress, httproute, helm or paths, got %q", *kind)
 }
 
 // noTap is why --tap is not taken for an edge.
 var noTap = map[string]string{
 	"caddy":   "Caddy has no directive that sends a copy of a request to a second place, only plugins do. Put nginx in front for that, or all requests through serve",
 	"worker":  "a Worker would send each request of the site a second time, through Cloudflare, and that was not tried",
+	"nextjs":  "proxy.ts would have to run for every request of the site, and that was not tried",
 	"ingress": "an Ingress has no field for a copy of a request. Where your controller has a way of its own, set it up on the app's own Ingress, to send to the port serve's --tap has: the deploy guide says what the copy must carry",
 	"helm":    "the chart gives serve no port for copies yet",
 	"paths":   "--for paths only lists the paths. Copy every other request, and none for these",
+}
+
+// noEdgeSecret is why --edge-secret is not taken for an edge.
+var noEdgeSecret = map[string]string{
+	"worker":    "a Worker reads the secret from its binding BAITWIRE_EDGE_SECRET, which wrangler secret put sets, so that no file of the Worker's holds it. Leave the flag out",
+	"nextjs":    "proxy.ts reads the secret from the environment variable BAITWIRE_EDGE_SECRET, so that no file of the app's holds it. Leave the flag out",
+	"ingress":   "the controller's pods have addresses of their own, for --trusted-proxies",
+	"httproute": "the Gateway's pods have addresses of their own, for --trusted-proxies",
+	"helm":      "the controller's pods have addresses of their own, for --trusted-proxies",
+	"paths":     "--for paths only lists the paths",
 }
 
 // special finds in a word the first character that would not stand in an
@@ -352,7 +388,7 @@ func edgeHead(w io.Writer, mark, made string, lines ...string) {
 	}
 }
 
-func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
+func nginxEdge(w io.Writer, made, to, app, tap, secret string, paths []string) {
 	lines := []string{
 		"",
 		"Include it in the server block. serve runs with",
@@ -363,6 +399,9 @@ func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
 		"A location the server has already for one of these paths, as for",
 		"robots.txt, is a duplicate to nginx, which then will not load: take",
 		"yours out.",
+	}
+	if secret != "" {
+		lines = append(lines, holdsSecret...)
 	}
 	if slices.ContainsFunc(paths, func(p string) bool { _, ok := guard.Shape(p); return ok }) {
 		lines = append(lines, "",
@@ -458,6 +497,9 @@ func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
 		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-For $remote_addr;")
 		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Host $host;")
 		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Proto $scheme;")
+		if secret != "" { // hex or base64, so a plain word: see guard.LoadEdgeSecret
+			fmt.Fprintf(w, "    proxy_set_header %s \"%s\";\n", proxy.EdgeHeader, secret)
+		}
 		fmt.Fprintln(w, "    proxy_buffering off;")
 		fmt.Fprintln(w, "    proxy_cache off;") // a trap's answer is made for one client
 		if app != "" {
@@ -496,7 +538,16 @@ func nginxEdge(w io.Writer, made, to, app, tap string, paths []string) {
 // file with those that add a slash to every other path.
 const tapLocation = "baitwire.tap"
 
-func caddyEdge(w io.Writer, made, to, app string, paths []string) {
+// holdsSecret is said at the head of a piece that has the edge's secret.
+var holdsSecret = []string{
+	"",
+	"THIS FILE HOLDS A SECRET, the one serve reads with --edge-secret: whoever",
+	"has it can tell serve that a request came from any address. Keep it mode",
+	"0600 and owned by who loads the configuration, as root, and out of version",
+	"control. With it serve needs no --trusted-proxies for this edge.",
+}
+
+func caddyEdge(w io.Writer, made, to, app, secret string, paths []string) {
 	lines := []string{
 		"",
 		"Import it in the site block, before any handle block of your own: of",
@@ -507,6 +558,9 @@ func caddyEdge(w io.Writer, made, to, app string, paths []string) {
 		"",
 		"The paths are matched as the client sent them, so a try_files or a",
 		"rewrite of the site's does not take a trap's request elsewhere first.",
+	}
+	if secret != "" {
+		lines = append(lines, holdsSecret...)
 	}
 	if app == "" {
 		lines = append(lines, "", "While serve cannot be reached these paths answer 502, robots.txt among", "them: --app HOST:PORT sends them to the app meanwhile.")
@@ -528,7 +582,11 @@ func caddyEdge(w io.Writer, made, to, app string, paths []string) {
 	fmt.Fprintln(w, "handle @baitwire {")
 	fmt.Fprintln(w, "\trewrite * {http.request.orig_uri}")
 	if app == "" {
-		fmt.Fprintf(w, "\treverse_proxy %s\n", to)
+		if secret != "" {
+			fmt.Fprintf(w, "\treverse_proxy %s {\n\t\theader_up %s \"%s\"\n\t}\n", to, proxy.EdgeHeader, secret)
+		} else {
+			fmt.Fprintf(w, "\treverse_proxy %s\n", to)
+		}
 		fmt.Fprintln(w, "}")
 		return
 	}
@@ -568,11 +626,26 @@ type circle struct {
 	said atomic.Int64 // when one was last logged, in seconds
 }
 
-func newCircle() *circle {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return &circle{mark: hex.EncodeToString(b)}
+// With edge secrets the mark is made from them: an edge that is part of the
+// app itself, as a Next.js proxy.ts, can then tell serve's own requests and
+// leave them to the app. The app sees the mark, and learns no secret by it.
+func newCircle(secrets ...[]byte) *circle {
+	if len(secrets) == 0 {
+		b := make([]byte, 16)
+		rand.Read(b)
+		return &circle{mark: hex.EncodeToString(b)}
+	}
+	marks := make([]string, len(secrets)) // the old one too: an edge may still have it
+	for i, s := range secrets {
+		m := hmac.New(sha256.New, s)
+		m.Write([]byte(circleWord))
+		marks[i] = hex.EncodeToString(m.Sum(nil))
+	}
+	return &circle{mark: strings.Join(marks, ",")}
 }
+
+// circleWord is what such a mark is the HMAC-SHA256 of, under the secret.
+const circleWord = "baitwire upstream"
 
 // out marks what serve passes on to its upstream.
 func (c *circle) out(next http.Handler) http.Handler {
@@ -624,19 +697,9 @@ func (c *circle) ask(cl *http.Client, upstream *url.URL, paths []string) (back b
 	return c.seen.Load(), err
 }
 
-func workerEdge(w io.Writer, made, to string, paths []string) {
-	edgeHead(w, "//", made,
-		"",
-		"Deploy it on the route of your site, as shop.example/*. serve must be",
-		"reached at the address below through Cloudflare alone, as by a Cloudflare",
-		"Tunnel, and be asked with your site's Host. It runs with",
-		"  --sensor --trusted-proxies ADDRESS",
-		"where ADDRESS is the one the request reaches it from, 127.0.0.1 behind a",
-		"tunnel on its machine, and with your origin as its --upstream.",
-		"",
-		"Tried in workerd on one machine, and not on Cloudflare: the deploy guide",
-		"says what to check there before you rely on it.")
-	var exact, shapes []string
+// exactAndShapes tells the paths a script compares as they are from those it
+// matches with a pattern, which it returns whole.
+func exactAndShapes(paths []string) (exact, shapes []string) {
 	for _, p := range paths {
 		if shape, ok := guard.Shape(p); ok {
 			shapes = append(shapes, "^"+shape+"$")
@@ -644,6 +707,24 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
 			exact = append(exact, p)
 		}
 	}
+	return exact, shapes
+}
+
+func workerEdge(w io.Writer, made, to string, paths []string) {
+	edgeHead(w, "//", made,
+		"",
+		"Deploy it on the route of your site, as shop.example/*, and give it the",
+		"secret serve has, which is not in this file:",
+		"  wrangler secret put BAITWIRE_EDGE_SECRET < baitwire-edge-secret",
+		"serve is reached at the address below, over HTTPS, and runs with",
+		"  --sensor --edge-secret baitwire-edge-secret",
+		"with your origin as its --upstream, and without --trusted-proxies: an",
+		"address there, as a tunnel's 127.0.0.1, is believed without the secret,",
+		"and other customers' Workers come from it too.",
+		"",
+		"Tried in workerd on one machine, and not on Cloudflare: the deploy guide",
+		"says what to check there before you rely on it.")
+	exact, shapes := exactAndShapes(paths)
 	list, _ := json.MarshalIndent(exact, "", "  ")
 	fmt.Fprintf(w, "const BAITWIRE = %q;\n", to)
 	fmt.Fprintf(w, "const TRAPS = new Set(%s);\n", list)
@@ -661,7 +742,7 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
 	fmt.Fprintln(w, "const AWAY = new Set([502, 520, 521, 522, 523, 530]);")
 	fmt.Fprintln(w)
 	fmt.Fprint(w, `export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     if (!`+routes+`) {
       return fetch(request); // to your origin, as before
@@ -671,6 +752,10 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
     trap.headers.set("X-Forwarded-For", request.headers.get("CF-Connecting-IP") ?? "");
     trap.headers.set("X-Forwarded-Host", url.host);
     trap.headers.set("X-Forwarded-Proto", url.protocol.replace(":", ""));
+    trap.headers.delete("X-Baitwire-Edge");
+    if (env?.BAITWIRE_EDGE_SECRET) {
+      trap.headers.set("X-Baitwire-Edge", env.BAITWIRE_EDGE_SECRET.trim());
+    }
     let answer = null;
     try {
       answer = await fetch(trap, { redirect: "manual" });
@@ -687,6 +772,178 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
 };
 `)
 }
+
+// rePathSyntax is what path-to-regexp, which reads a matcher of Next.js,
+// takes for more than a plain character of a path.
+var rePathSyntax = regexp.MustCompile(`[{}()\[\]:*+?\\]`)
+
+// nextMatchers are the paths as config.matcher of a Next.js proxy has them:
+// see https://nextjs.org/docs/app/api-reference/file-conventions/proxy.
+func nextMatchers(paths []string) []string {
+	out := make([]string, len(paths))
+	plain := func(s string) string { return rePathSyntax.ReplaceAllString(s, `\$0`) }
+	for i, p := range paths {
+		out[i] = plain(p)
+		if shape, ok := guard.Shape(p); ok { // its pattern goes in a group, between the plain parts
+			before, after := strings.TrimSuffix(p, "/*"), ""
+			if before == p {
+				before, after, _ = strings.Cut(p, "{")
+				_, after, _ = strings.Cut(after, "}")
+			}
+			group := strings.TrimSuffix(strings.TrimPrefix(shape, regexp.QuoteMeta(before)), regexp.QuoteMeta(after))
+			out[i] = plain(before) + "(" + group + ")" + plain(after)
+		}
+	}
+	return out
+}
+
+// slashed are the paths that end in a slash, which a Next.js app redirects
+// before its proxy runs.
+func slashed(paths []string) (out []string) {
+	for _, p := range paths {
+		if bare := strings.TrimSuffix(p, "/"); bare != p && bare != "" {
+			out = append(out, bare)
+		}
+	}
+	return out
+}
+
+func nextEdge(w io.Writer, made, to string, paths []string) {
+	lines := []string{
+		"",
+		"Next.js 16: save it as proxy.ts beside the folder app or pages, in src",
+		"where that is. Set the environment variable BAITWIRE_EDGE_SECRET to the",
+		"secret serve has, which is not in this file: without it every request",
+		"is the app's. serve is reached at the address below and runs with",
+		"  --sensor --edge-secret baitwire-edge-secret",
+		"and with the app itself as its --upstream.",
+		"",
+		"The app has a proxy.ts or a middleware.ts already? Next.js takes one:",
+		"copy all but proxy and config into it, begin its function with",
+		"  const trap = await baitwire(request);",
+		"  if (trap) return trap;",
+		"and add the paths of the matcher below to its own, if it has one.",
+	}
+	if dirs := slashed(paths); dirs != nil {
+		for i, d := range dirs {
+			dirs[i] = regexp.QuoteMeta(strings.TrimPrefix(d, "/"))
+		}
+		source, _ := json.Marshal("/:path((?!(?:" + strings.Join(dirs, "|") + ")/$).+)/")
+		lines = append(lines, "",
+			"NOTE: a trap here ends in a slash, and Next.js takes the slash off with a",
+			"redirect before this runs: a client would go round between the two. Put",
+			"this in next.config, which redirects every other path as before:",
+			"  skipTrailingSlashRedirect: true,",
+			"  async redirects() {",
+			"    return [{ source: "+string(source)+", destination: \"/:path\", permanent: true }];",
+			"  },")
+	}
+	edgeHead(w, "//", made, lines...)
+	exact, shapes := exactAndShapes(paths)
+	js := func(v any) string {
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		enc.Encode(v)
+		return strings.TrimSpace(b.String())
+	}
+	fmt.Fprint(w, "import { NextResponse } from \"next/server\";\nimport type { NextRequest } from \"next/server\";\n\n")
+	fmt.Fprintf(w, "const BAITWIRE = %q;\n", to)
+	fmt.Fprintf(w, "const TRAPS = new Set<string>(%s);\n", js(append([]string{}, exact...))) // [], where there is none
+	routed := "TRAPS.has(path)"
+	if shapes != nil {
+		fmt.Fprintln(w, "// And a trap with a value of the client's own in its path, or one that answers a folder.")
+		fmt.Fprintf(w, "const SHAPES = %s.map((shape) => new RegExp(shape));\n", js(shapes))
+		routed = "(" + routed + " || SHAPES.some((shape) => shape.test(path)))"
+	}
+	fmt.Fprint(w, strings.Replace(nextBody, "ROUTED", routed, 1))
+	list := strings.ReplaceAll(js(nextMatchers(paths)), "\n", "\n  ")
+	fmt.Fprintf(w, "// Next.js reads this when it builds, so it must stay as plain text. It also\n// matches a trap's path with .json after it, which baitwire() leaves to the app.\nexport const config = {\n  matcher: %s,\n};\n", list)
+}
+
+// nextBody is the rest of proxy.ts, with ROUTED for the test of a path.
+const nextBody = `// Of one connection, or set anew by fetch, which refuses some of them.
+const NOT_SENT = new Set([
+  "connection", "content-length", "expect", "host", "keep-alive", "proxy-connection",
+  "te", "trailer", "transfer-encoding", "upgrade",
+]);
+// baitwire was not reached, or did not reach the app.
+const AWAY = new Set([502, 503, 504]);
+
+export async function proxy(request: NextRequest) {
+  return (await baitwire(request)) ?? NextResponse.next();
+}
+
+// baitwire's answer to a request for a trap, or null: the app's to answer.
+async function baitwire(request: NextRequest): Promise<Response | null> {
+  const { basePath, pathname, search } = request.nextUrl;
+  const path = basePath + pathname;
+  const secret = process.env.BAITWIRE_EDGE_SECRET?.trim();
+  if (!secret || !ROUTED) {
+    return null;
+  }
+  if (await asksTheApp(request.headers.get("x-loop-check"), secret)) {
+    return null;
+  }
+  // The same request, to baitwire. X-Forwarded-For goes on as the platform or
+  // the proxy in front of the app wrote it: its last address is the client.
+  const headers = new Headers(request.headers);
+  for (const name of [...headers.keys()]) {
+    if (NOT_SENT.has(name) || name.startsWith("x-vercel-")) {
+      headers.delete(name);
+    }
+  }
+  headers.set("accept-encoding", "identity"); // fetch would unpack the answer
+  headers.set("x-forwarded-host", request.headers.get("host") ?? "");
+  headers.set("x-forwarded-proto", request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", ""));
+  headers.set("x-baitwire-edge", secret);
+  try {
+    const bare = request.method === "GET" || request.method === "HEAD";
+    const answer = await fetch(BAITWIRE + path + search, {
+      method: request.method,
+      headers,
+      body: bare ? undefined : await request.arrayBuffer(),
+      redirect: "manual",
+      cache: "no-store",
+    });
+    if (AWAY.has(answer.status)) {
+      await answer.body?.cancel();
+      return null;
+    }
+    const sent = new Headers(answer.headers);
+    for (const name of ["connection", "keep-alive", "transfer-encoding"]) {
+      sent.delete(name);
+    }
+    const to = sent.get("location");
+    if (to !== null) {
+      sent.set("location", new URL(to, request.url).href); // Next.js takes no other, and sends it as a path
+    }
+    return new Response(answer.body, { status: answer.status, headers: sent });
+  } catch {
+    return null; // not reached. The error may quote a header, so it is not logged.
+  }
+}
+
+// serve asks the app too, as for its robots.txt, and marks what it asks with
+// an HMAC under the secret. That request is the app's: sent back to serve, it
+// would go round.
+async function asksTheApp(mark: string | null, secret: string): Promise<boolean> {
+  if (!mark) {
+    return false;
+  }
+  const text = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  for (const hex of mark.split(",")) {
+    const mac = Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
+    if (await crypto.subtle.verify("HMAC", key, mac, text.encode("` + circleWord + `"))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+`
 
 // What one HTTPRoute holds in every version of the Gateway API: 16 rules,
 // and 8 matches in a rule before version 1.2 raised that to 64.

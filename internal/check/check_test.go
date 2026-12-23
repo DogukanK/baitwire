@@ -315,6 +315,32 @@ func TestAProxysOwnServerHeaderIsNoFinding(t *testing.T) {
 	}
 }
 
+// next start puts Vary: Accept-Encoding on every answer of a type it
+// compresses, a trap's too that comes through the app's own proxy.ts. Where
+// the app's pages do not have it, it sets the trap apart.
+func TestTheVaryOfAServerThatCompressesIsNoFinding(t *testing.T) {
+	for page, clean := range map[string]bool{"rsc, next-router-state-tree, Accept-Encoding": true, "rsc, next-router-state-tree": false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/.env" {
+				w.Header().Set("Vary", "Accept-Encoding")
+				io.WriteString(w, "KEY=1")
+				return
+			}
+			w.Header().Set("Vary", page)
+			w.Header().Set("X-Powered-By", "Next.js")
+			if r.URL.Path != "/" {
+				w.WriteHeader(http.StatusNotFound)
+			}
+			io.WriteString(w, "a page")
+		}))
+		f := fingerprint(t, plan(t, envDecoy, ""), srv)
+		srv.Close()
+		if has(f, "F2") == clean {
+			t.Errorf("the app's pages have Vary %q: %+v", page, f)
+		}
+	}
+}
+
 // Where the app refuses every unknown path, as behind a login or where
 // Django does not know the Host, a real route looks like none: the gates
 // pass, and Hidden names what they could not judge.

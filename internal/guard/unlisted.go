@@ -122,7 +122,7 @@ func (u *unlistedPeers) problems(now time.Time, ttl time.Duration, spares bool) 
 	var out []string
 	for i, p := range peers {
 		if i == maxUnlistedTold {
-			out = append(out, fmt.Sprintf("%d more addresses send such a header, and --trusted-proxies does not name them", len(peers)-i))
+			out = append(out, fmt.Sprintf("%d more addresses send such a header, and serve does not know them as your edge", len(peers)-i))
 			break
 		}
 		line := p.String()

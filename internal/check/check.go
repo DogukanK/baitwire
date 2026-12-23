@@ -431,6 +431,9 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 			own.Del(k)
 			app.Del(k)
 		}
+		if app["Vary"] == nil && own.Get("Vary") == "Accept-Encoding" && variesByCoding(base.header) {
+			own.Del("Vary") // whatever compresses the app's answers put it there: see variesByCoding
+		}
 		for k := range d.Headers { // the plan gives this trap these on purpose: neither side counts them
 			own.Del(k)
 			app.Del(k)
@@ -479,6 +482,14 @@ const browser = "gzip, deflate, br"
 func coded(h http.Header) bool {
 	e := h.Get("Content-Encoding")
 	return e != "" && !strings.EqualFold(e, "identity")
+}
+
+// variesByCoding says that the app's page names Accept-Encoding in its Vary.
+// next start adds that to every answer of a type it compresses, a trap's too
+// where the app's own proxy.ts passes it on. DropPageHeaders takes the Vary
+// off the page, so without this the trap would seem to have one more.
+func variesByCoding(h http.Header) bool {
+	return strings.Contains(strings.ToLower(strings.Join(h.Values("Vary"), ",")), "accept-encoding")
 }
 
 // mediaType is an answer's Content-Type without its parameters.

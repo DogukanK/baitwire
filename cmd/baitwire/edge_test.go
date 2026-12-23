@@ -380,7 +380,7 @@ func TestEdgeAsksForWhatItNeeds(t *testing.T) {
 		want string
 	}{
 		{nil, "--for says what routes the requests"},
-		{[]string{"--for", "apache"}, "--for is nginx, caddy, worker, ingress, httproute, helm or paths"},
+		{[]string{"--for", "apache"}, "--for is nginx, caddy, worker, nextjs, ingress, httproute, helm or paths"},
 		{[]string{"--for", "worker"}, "as https://HOST"},
 		{[]string{"--for", "worker", "--to", "http://traps.example"}, "as https://HOST"},
 		{[]string{"--for", "worker", "--to", "https://traps.example/sub"}, "as https://HOST"},
@@ -913,20 +913,20 @@ globalThis.fetch = async (input, init) => {
   const trap = req.url.startsWith("https://traps.shop.example");
   const body = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
   calls.push({ to: trap ? "baitwire" : "origin", method: req.method, url: req.url, redirect: init?.redirect ?? req.redirect,
-    xff: req.headers.get("x-forwarded-for"), xfh: req.headers.get("x-forwarded-host"), xfp: req.headers.get("x-forwarded-proto"), body });
+    xff: req.headers.get("x-forwarded-for"), xfh: req.headers.get("x-forwarded-host"), xfp: req.headers.get("x-forwarded-proto"), edge: req.headers.get("x-baitwire-edge"), body });
   if (!trap) return new Response("ORIGIN", { status: 200 });
   if (mode === "throw") throw new TypeError("connect failed");
   if (typeof mode === "number") return new Response("ITS OWN", { status: mode });
   return new Response("TRAP", { status: 200 });
 };
 const out = {};
-async function run(name, answers, url, init = {}) {
+async function run(name, answers, url, init = {}, env = { BAITWIRE_EDGE_SECRET: "the-secret\n" }) {
   calls.length = 0;
   mode = answers;
-  const req = new Request(url, { ...init, headers: { "CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "10.9.9.9" } });
+  const req = new Request(url, { ...init, headers: { "CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "10.9.9.9", "X-Baitwire-Edge": "the client's" } });
   let got;
   try {
-    const res = await worker.fetch(req);
+    const res = await worker.fetch(req, env);
     got = res.status + " " + (await res.text());
   } catch (e) {
     got = "THROWS " + e;
@@ -940,6 +940,7 @@ await run("in a folder", "ok", "https://shop.example/svc/llm/v1/models");
 await run("beside a folder", "ok", "https://shop.example/svc/llmx");
 await run("post", "ok", "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
 await run("post, away", "throw", "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
+await run("no binding", "ok", "https://shop.example/.env", {}, {});
 for (const status of [404, 500, 502, 503, 504, 520, 521, 522, 523, 524, 530]) {
   await run("status " + status, status, "https://shop.example/robots.txt");
 }
@@ -975,7 +976,7 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	type call struct{ To, Method, URL, Redirect, Xff, Xfh, Xfp, Body string }
+	type call struct{ To, Method, URL, Redirect, Xff, Xfh, Xfp, Edge, Body string }
 	var out map[string]struct {
 		Got   string
 		Calls []call
@@ -1004,8 +1005,20 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 	if trap.Got != "200 TRAP" || len(trap.Calls) != 1 {
 		t.Fatalf("a trap: %+v", trap)
 	}
-	if c := trap.Calls[0]; c != (call{"baitwire", "GET", "https://traps.shop.example/.env?a=b", "manual", "203.0.113.9", "shop.example", "https", ""}) {
+	if c := trap.Calls[0]; c != (call{"baitwire", "GET", "https://traps.shop.example/.env?a=b", "manual", "203.0.113.9", "shop.example", "https", "the-secret", ""}) {
 		t.Errorf("a trap was asked for as %+v", c)
+	}
+	// The origin is never sent the secret, and without the binding the
+	// client's own word for it is dropped.
+	for name, got := range out {
+		for _, c := range got.Calls {
+			if c.To == "origin" && c.Edge == "the-secret" || name == "no binding" && c.Edge != "" {
+				t.Errorf("%s: %s was sent %q", name, c.To, c.Edge)
+			}
+		}
+	}
+	if !strings.Contains(js, "wrangler secret put BAITWIRE_EDGE_SECRET") {
+		t.Errorf("the head does not say where the secret comes from:\n%s", js)
 	}
 	if c := out["post"].Calls; len(c) != 1 || c[0].Method != "POST" || c[0].Body != "key=abc" {
 		t.Errorf("a POST to a trap: %+v", out["post"])

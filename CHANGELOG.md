@@ -14,6 +14,29 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - `baitwire edge --for nginx` turns `proxy_cache` off for the trap paths. A
   cache set for the whole server could hand one client's fake secrets to the
   next. Make the piece again if your server has one.
+- `--edge-secret FILE` takes an edge by a secret it sends, for one with no
+  address of its own: a Worker, or an app on Vercel. A request without it is
+  named by its own address, so a made-up `X-Forwarded-For` gains nothing.
+  `--previous-edge-secret` is for a rotation
+  ([how](docs/deploy.md#an-edge-with-no-address-of-its-own-the-edge-secret)).
+- `serve` takes the header `X-Baitwire-Edge` off every request, with the flag or
+  without it.
+
+### edge
+
+- `--for nextjs` writes a `proxy.ts` for Next.js 16 that sends the trap paths to
+  `serve` ([how](docs/deploy.md#a-nextjs-app-as-the-edge)). Tried under
+  `next start`, not on Vercel.
+- The Worker sends the edge secret from its binding `BAITWIRE_EDGE_SECRET`. With
+  it another customer's Worker can no longer raise an alert on an address it
+  chooses. Make the Worker again, set the binding, and run `serve` with
+  `--edge-secret` in place of `--trusted-proxies`.
+- `--edge-secret` writes the secret into the nginx or Caddy piece.
+
+### check
+
+- `check --served` no longer reports F2 for the `Vary: Accept-Encoding` that
+  `next start` puts on traps that come through the app's `proxy.ts`.
 
 ### Lab and research
 

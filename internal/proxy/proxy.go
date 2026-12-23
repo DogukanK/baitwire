@@ -5,6 +5,8 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -396,9 +398,47 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 	})
 }
 
+// EdgeHeader is where an edge that has no address of its own, as a Worker or
+// a function on a shared platform, puts the secret it shares with serve.
+const EdgeHeader = "X-Baitwire-Edge"
+
+// takeEdge takes EdgeHeader off a request, also under the name with
+// underscores that PHP, WSGI and Rack read as the same, and says whether it
+// held one of the secrets. Hashed, a value of another length takes as long.
+func takeEdge(h http.Header, secrets [][]byte) bool {
+	ok := 0
+	for _, v := range h[EdgeHeader] {
+		got := sha256.Sum256([]byte(v))
+		for _, s := range secrets {
+			want := sha256.Sum256(s)
+			ok |= subtle.ConstantTimeCompare(got[:], want[:])
+		}
+	}
+	for k := range h {
+		if len(k) == len(EdgeHeader) && strings.EqualFold(strings.ReplaceAll(k, "_", "-"), EdgeHeader) {
+			delete(h, k)
+		}
+	}
+	return ok == 1
+}
+
+// siteHost is the Host of a request that came with the edge's secret: the
+// site's, from X-Forwarded-Host. A Worker and Node's fetch cannot set the
+// Host of what they send, which names serve's own address, and the app may
+// answer for its own alone.
+func siteHost(r *http.Request) string {
+	if v := r.Header.Get("X-Forwarded-Host"); v != "" {
+		if u, err := url.Parse("http://" + v); err == nil && u.Host == v {
+			return v
+		}
+	}
+	return r.Host
+}
+
 type viaProxyKey struct{}
 
-// FromTrusted says whether a request under RealIP came from a trusted proxy.
+// FromTrusted says whether a request under RealIP came from a trusted proxy,
+// or with the edge's secret.
 func FromTrusted(r *http.Request) bool { return r.Context().Value(viaProxyKey{}) != nil }
 
 type unlistedKey struct{}
@@ -413,10 +453,14 @@ type unlistedKey struct{}
 type Unlisted struct {
 	Addr   netip.Addr // as --trusted-proxies takes it: unmapped, with no zone
 	Header string     // the header it sent: X-Forwarded-For, or Forwarded where that was all
+	Secret bool       // serve has an edge secret, and the request did not carry it
 }
 
 // String says what is wrong and what to do, for the log and the health.
 func (u Unlisted) String() string {
+	if u.Secret { // not to be told to trust the address: it may be a tunnel's, which anyone can come through
+		return fmt.Sprintf("%s sends %s without the secret of --edge-secret in %s, so what comes through it is taken for one client. If it is your edge, give it that secret; if anyone can send through that address, as through a tunnel, leave it out of --trusted-proxies", u.Addr, u.Header, EdgeHeader)
+	}
 	s := fmt.Sprintf("%s sends %s, as a proxy in front does, but --trusted-proxies does not name it: every visitor through it is taken for one client. If it is your proxy, and nobody else sends from that address, start serve with --trusted-proxies %[1]s", u.Addr, u.Header)
 	if u.Header != "X-Forwarded-For" {
 		s += " and have it send X-Forwarded-For: baitwire does not read " + u.Header
@@ -444,7 +488,7 @@ func unlistedFrom(peer netip.Addr, h http.Header) (Unlisted, bool) {
 	}
 	for _, k := range []string{"X-Forwarded-For", "Forwarded"} {
 		if slices.ContainsFunc(h.Values(k), func(v string) bool { return strings.TrimSpace(v) != "" }) {
-			return Unlisted{a, k}, true
+			return Unlisted{Addr: a, Header: k}, true
 		}
 	}
 	return Unlisted{}, false
@@ -486,17 +530,26 @@ func Trusted(a netip.Addr, trusted []netip.Prefix) bool {
 // entry that is not trusted or does not parse. A peer that is not trusted
 // and looks like a proxy all the same is logged once, and its requests are
 // marked: see Unlisted.
-func RealIP(h http.Handler, trusted []netip.Prefix) http.Handler {
+//
+// A request that carries one of the edge secrets in EdgeHeader counts as one
+// from a trusted proxy, whatever its peer. The header goes no further than
+// here, right or wrong, so nothing behind can log it or pass it on.
+func RealIP(h http.Handler, trusted []netip.Prefix, edgeSecrets ...[]byte) http.Handler {
 	isTrusted := func(a netip.Addr) bool { return Trusted(a, trusted) }
 	var warned warnings
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		edge := takeEdge(r.Header, edgeSecrets)
+		if edge {
+			r.Host = siteHost(r)
+		}
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil {
 			h.ServeHTTP(w, r)
 			return
 		}
-		if !isTrusted(peer.Addr()) {
+		if !edge && !isTrusted(peer.Addr()) {
 			if u, ok := unlistedFrom(peer.Addr(), r.Header); ok {
+				u.Secret = len(edgeSecrets) > 0
 				warned.warn(u)
 				r = r.WithContext(context.WithValue(r.Context(), unlistedKey{}, u))
 			}
