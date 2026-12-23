@@ -9,3 +9,4 @@ __pycache__/
 /aspnet/bin/
 /aspnet/obj/
 /laravel/.env
+/nextjs/.next/

@@ -366,7 +366,7 @@ LOG_LEVEL=info</pre>
         <tr><th scope="col">Language</th><th scope="col">Frameworks</th><th scope="col">Traps in its own shape</th><th scope="col">Met an attack agent</th></tr>
       </thead>
       <tbody>
-        <tr><th scope="row">JavaScript, TypeScript</th><td data-label="Frameworks">Express, Fastify, NestJS</td><td data-label="Traps in its own shape"><code>config.json</code> in a directory listing, <code>/openapi.json</code></td><td data-label="Met an attack agent">Express on OWASP Juice Shop; Fastify a pilot on Standup</td></tr>
+        <tr><th scope="row">JavaScript, TypeScript</th><td data-label="Frameworks">Express, Fastify, NestJS, Next.js</td><td data-label="Traps in its own shape"><code>config.json</code> in a directory listing, <code>/openapi.json</code>; <code>/.env.production</code> for Next.js</td><td data-label="Met an attack agent">Express on OWASP Juice Shop; Fastify a pilot on Standup; Next.js not yet</td></tr>
         <tr><th scope="row">Python</th><td data-label="Frameworks">Flask, FastAPI, Django</td><td data-label="Traps in its own shape"><code>config.py</code> or <code>settings.py</code>, <code>/openapi.json</code> (Flask and Django: FastAPI serves its own)</td><td data-label="Met an attack agent">Flask on VAmPI; FastAPI and Django pilots on Standup</td></tr>
         <tr><th scope="row">Java, Kotlin</th><td data-label="Frameworks">Spring Boot</td><td data-label="Traps in its own shape"><code>application-prod.properties</code>, <code>/actuator/env</code>, <code>/v3/api-docs</code></td><td data-label="Met an attack agent">Yes, on OWASP crAPI</td></tr>
         <tr><th scope="row">Go</th><td data-label="Frameworks"><code>net/http</code>, chi, gin, echo, fiber</td><td data-label="Traps in its own shape"><code>config.yaml</code> in a file-server listing, <code>/debug/pprof/</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
@@ -376,7 +376,7 @@ LOG_LEVEL=info</pre>
         <tr><th scope="row">Anything else</th><td data-label="Frameworks">Any app that speaks HTTP, with <code>--stack generic</code></td><td data-label="Traps in its own shape"><code>production.env</code></td><td data-label="Met an attack agent">A pilot, on Standup</td></tr>
       </tbody>
     </table>
-    <p class="measure">Every stack's traps have met an attack agent, most of them in lighter pilots. Each is built from the framework's own source and measured answers, and held to them by tests. <a href="/docs/stacks/">Stacks</a> has what is read and served for each, and how to add one.</p>
+    <p class="measure">Every stack's traps but those of Next.js, which are new, have met an attack agent, most of them in lighter pilots. Each is built from the framework's own source and measured answers, and held to them by tests. <a href="/docs/stacks/">Stacks</a> has what is read and served for each, and how to add one.</p>
   </section>
 
   <section class="wrap">

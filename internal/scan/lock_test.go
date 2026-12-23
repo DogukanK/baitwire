@@ -76,7 +76,7 @@ func TestEveryLockOpensWithASecretATrapShows(t *testing.T) {
 	t.Cleanup(func() { drawNames = fixedNames })
 	tokens := map[string]bool{}
 	for _, c := range slices.Repeat([][2]string{{"node-app", ""}, {"flask-app", ""}, {"fastapi-app", ""}, {"django-app", ""}, {"laravel-app", ""},
-		{"go-app", ""}, {"spring-app", ""}, {"rails-app", ""}, {"dotnet-app", ""}, {"fastify-app", ""}, {"nest-app", ""}, {"node-app", "generic"}}, 3) {
+		{"go-app", ""}, {"spring-app", ""}, {"rails-app", ""}, {"dotnet-app", ""}, {"fastify-app", ""}, {"nest-app", ""}, {"nextjs-app", ""}, {"node-app", "generic"}}, 3) {
 		p, err := Inspect(filepath.Join("testdata", c[0]), c[1])
 		if err != nil {
 			t.Fatal(err)

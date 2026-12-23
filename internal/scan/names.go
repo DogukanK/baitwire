@@ -80,6 +80,7 @@ func newNames(org, repo string) names {
 var backupFiles = map[string][]string{
 	"node-express":   {"config.json", "production.json", "config.production.json"},
 	"node-fastify":   {"config.json", "production.json", "config.production.json"},
+	"node-nextjs":    {"env.production", "production.env", "env.local"},
 	"go-http":        {"config.yaml", "config.prod.yaml", "production.yaml"},
 	"php-laravel":    {"env.backup", "env.production", "production.env"},
 	"python-django":  {"settings.py", "production.py", "settings_prod.py"},
@@ -121,6 +122,9 @@ func newData(p *Project) data {
 		Pod:      pod(), Go: newProcess(p.Repo), names: drawNames(p.Org, p.Repo), Nest: p.Nest, MySQL: p.MySQL}
 	if f := backupFiles[p.Stack]; len(f) > 0 {
 		d.BackupFile = f[d.File%len(f)]
+	}
+	if p.Stack == "node-nextjs" && d.Internal == "_internal" { // a folder of the App Router whose name starts so is no route
+		d.Internal = "internal"
 	}
 	if p.Express > 0 && p.Express < 5 { // npm installs Express 5 where no version is named
 		d.StaticCharset = "UTF-8"

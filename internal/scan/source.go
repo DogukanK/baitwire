@@ -35,6 +35,9 @@ func (in *inspection) source(path, text string) {
 	case ext == ".java" || ext == ".kt":
 		in.javaSource(text)
 		return
+	case in.Stack == "node-nextjs":
+		in.nextSource(path, text)
+		in.nodeDefaults(text)
 	case ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts":
 		in.nestSource(text)
 		in.nodeDefaults(text)
@@ -60,10 +63,11 @@ func (in *inspection) source(path, text string) {
 			in.settings = append(in.settings, Var{m[1], m[2] + m[3]})
 		}
 	}
-	switch filepath.Ext(path) {
-	case ".py":
+	switch ext := filepath.Ext(path); {
+	case in.Stack == "node-nextjs": // its routes are its files
+	case ext == ".py":
 		in.pythonSource(path, text)
-	case ".php":
+	case ext == ".php":
 		in.laravelSource(path, text)
 	default:
 		in.expressSource(path, text)

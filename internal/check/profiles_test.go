@@ -59,7 +59,19 @@ func TestEveryProfilePassesTheFingerprint(t *testing.T) {
 		io.WriteString(w, "<html>The page you were looking for doesn't exist.</html>")
 	}))
 	t.Cleanup(rails.Close)
-	for name, up := range map[string]*httptest.Server{"an app": app(t, 5*time.Millisecond), "a Go file server": fs, "nginx": nginx, "express": express, "rails": rails} {
+	// Next.js marks its pages, and no file or JSON of the app's.
+	nextjs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Vary", "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch, Accept-Encoding")
+		w.Header().Set("X-Nextjs-Cache", "HIT")
+		w.Header().Set("X-Powered-By", "Next.js")
+		if r.URL.Path != "/" {
+			w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate")
+			w.WriteHeader(http.StatusNotFound)
+		}
+		io.WriteString(w, "<html>a page</html>")
+	}))
+	t.Cleanup(nextjs.Close)
+	for name, up := range map[string]*httptest.Server{"an app": app(t, 5*time.Millisecond), "a Go file server": fs, "nginx": nginx, "express": express, "rails": rails, "next.js": nextjs} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel() // pprof's CPU profile holds each answer a second
 			profiles(t, name, up)
@@ -70,7 +82,7 @@ func TestEveryProfilePassesTheFingerprint(t *testing.T) {
 func profiles(t *testing.T, name string, up *httptest.Server) {
 	t.Helper()
 	for _, c := range [][2]string{{"node-app", ""}, {"flask-app", ""}, {"fastapi-app", ""}, {"django-app", ""}, {"laravel-app", ""},
-		{"go-app", ""}, {"spring-app", ""}, {"rails-app", ""}, {"dotnet-app", ""}, {"node-app", "generic"}} {
+		{"go-app", ""}, {"spring-app", ""}, {"rails-app", ""}, {"dotnet-app", ""}, {"nextjs-app", ""}, {"node-app", "generic"}} {
 		p, err := scan.Inspect(filepath.Join("..", "scan", "testdata", c[0]), c[1])
 		if err != nil {
 			t.Fatal(err)
