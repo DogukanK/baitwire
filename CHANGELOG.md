@@ -2,7 +2,14 @@
 
 Notable changes, newest first. Releases follow [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.2.1 (2026-12-23)
+
+Fixes, and a Spring Boot actuator that follows the app's own version.
+
+### Upgrading
+
+- A plan made by 0.2.0 works as it is. A plan 0.2.1 makes for a Spring Boot 4
+  app has a field 0.2.0 refuses: update `serve` before you use it.
 
 ### serve
 
