@@ -350,6 +350,10 @@ and an internal folder are in many a real robots.txt. What it gives away:
   is no trap: `/actuator/env/PATH` gets the app's 404. On Spring Boot 2 so
   does `/actuator/env/`, which a real one answers as `/actuator/env`;
 - the fake `env` holds fewer Java system properties than a real one, 6 of some 60;
+- Spring Boot 1 and 2.0 to 2.3 get the actuator of 2.7. Before 2.4 the `env`
+  names its property files `applicationConfig: [...]`, where the fake has
+  `Config resource '...'`, and the actuator of Spring Boot 1 was another one,
+  at other paths and with other answers;
 - where no build file says the app's Spring Boot version, the fake actuator is
   version 3's. In front of an app on 4, its class names are then the old ones.
 

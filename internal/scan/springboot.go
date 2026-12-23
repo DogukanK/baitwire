@@ -25,6 +25,7 @@ var (
 	reBootCoords    = regexp.MustCompile(`org\.springframework\.boot:(?:([a-z][\w-]*):)?` + gradleNamed + `([$\w][^\s"'@:)\]]*)`)
 	reBootCatalog   = regexp.MustCompile(`["']org\.springframework\.boot(?::([\w-]+))?["'][^}\n]*?\bversion(?:\.ref)?\s*=\s*(?:\{[^}\n]*?\b(?:strictly|require|prefer|ref)\s*=\s*)?["']([^"']+)["']`)
 	reGradleVersion = regexp.MustCompile(`([A-Za-z][\w.-]*)(?:\s*:\s*String)?["']?\]?\s*[=,]\s*(?:\{\s*(?:strictly|require|prefer)\s*=\s*)?(?:["']?(\[?\d+\.[\w.-]+)|["'](\$\{?[\w.-]+\}?)["'])`)
+	reIncludeBuild  = regexp.MustCompile(`\bincludeBuild\s*\(?\s*["']([^"']+)["']`)
 	reBootMajor     = regexp.MustCompile(`^\[?(\d+)(?:\.|$)`)
 )
 
@@ -38,6 +39,7 @@ type buildFile struct {
 	path     string            // in the project, with slashes
 	dir      string            // whose build it is: a catalog in gradle/ is that of the folder above
 	parent   string            // the pom its parent is read from, as a path in the project; "" where it names none
+	includes []string          // the folders of the builds a settings.gradle includes, where convention plugins are
 	versions map[string]string // the names it gives versions, as versionName spells them
 	strong   []string          // the parent, the BOM or the plugin: each a version, or a name of one
 	weak     []string          // one dependency's own, which may be pinned apart from the rest
@@ -93,6 +95,9 @@ func (in *inspection) springVersion(file, text string) {
 	} else {
 		if text = ungradled(text, !strings.Contains(path.Base(b.path), ".gradle")); path.Base(b.dir) == "gradle" {
 			b.dir = path.Dir(b.dir)
+		}
+		for _, m := range reIncludeBuild.FindAllStringSubmatch(text, -1) {
+			b.includes = append(b.includes, path.Join(b.dir, m[1]))
 		}
 		for _, m := range reGradleVersion.FindAllStringSubmatch(text, -1) {
 			name(m[1], m[2]+m[3])
@@ -168,8 +173,10 @@ func versionName(s string) string {
 }
 
 // above are the build files that speak for the one at i: itself, its folder's
-// others, the poms its parents are read from, and those of every folder above.
-// A module beside it is none of them.
+// others, the poms its parents are read from, and those of every folder above,
+// each with the builds that give its modules their convention plugins:
+// Gradle's buildSrc, build-logic, and those it includes. A module beside it is
+// none of them.
 func above(builds []*buildFile, from *buildFile) []*buildFile {
 	out := []*buildFile{from}
 	add := func(b *buildFile) {
@@ -186,9 +193,18 @@ func above(builds []*buildFile, from *buildFile) []*buildFile {
 		add(b)
 	}
 	for dir := from.dir; ; dir = path.Dir(dir) {
+		plugins := []string{path.Join(dir, "buildSrc"), path.Join(dir, "build-logic")}
 		for _, b := range builds {
 			if b.dir == dir {
 				add(b)
+				plugins = append(plugins, b.includes...)
+			}
+		}
+		for _, p := range plugins {
+			for _, b := range builds {
+				if b.dir == p || strings.HasPrefix(b.dir, p+"/") {
+					add(b)
+				}
 			}
 		}
 		if dir == "." || dir == "/" {
@@ -227,10 +243,18 @@ func (s *springApp) bootMajor() int {
 	slices.SortStableFunc(builds, func(a, b *buildFile) int {
 		return cmp.Or(cmp.Compare(depth(a.dir), depth(b.dir)), strings.Compare(a.dir, b.dir))
 	})
+	var app []*buildFile
+	if b := s.app(builds); b != nil {
+		app = above(builds, b)
+	}
 	says := func(files []*buildFile, of func(*buildFile) []string) int {
 		for _, b := range files {
 			for _, v := range of(b) {
-				if n := major(above(builds, b), v); n > 0 {
+				names := above(builds, b)
+				if slices.Contains(app, b) { // the app's module may set its parent's property anew, as Maven has it
+					names = append(slices.Clone(app), names...)
+				}
+				if n := major(names, v); n > 0 {
 					return n
 				}
 			}
@@ -238,10 +262,6 @@ func (s *springApp) bootMajor() int {
 		return 0
 	}
 	strong, weak := func(b *buildFile) []string { return b.strong }, func(b *buildFile) []string { return b.weak }
-	var app []*buildFile
-	if b := s.app(builds); b != nil {
-		app = above(builds, b)
-	}
 	return cmp.Or(says(app, strong), says(app, weak), says(builds, strong), says(builds, weak))
 }
 
