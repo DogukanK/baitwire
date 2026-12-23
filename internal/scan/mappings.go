@@ -75,13 +75,18 @@ func (w *proposal) beside(api string) []handler {
 // map from it. The controllers' names are made up from the routes.
 func (w *proposal) mappings() (string, error) {
 	below := func(p string) string { return strings.TrimPrefix(p, w.d.Context) } // a pattern has no context path
-	api := below(w.mount)
+	// The admin routes' mount may have a service's name before it, which
+	// this listing, served to whoever asks, does not say.
+	api := below(w.prefix)
+	if w.d.AdminListed {
+		api = below(w.mount)
+	}
 	own := w.beside(api)
 	if dir := path.Dir(api); reVersion.MatchString(path.Base(api)) && dir != "/" {
 		api = dir // the export may be under /api beside /api/v2
 	}
-	for _, at := range []string{w.d.Endpoint, w.d.AdminRoute, w.d.AdminUsers} {
-		if at != "" {
+	for i, at := range []string{w.d.Endpoint, w.d.AdminRoute, w.d.AdminUsers} {
+		if at != "" && (i == 0 || w.d.AdminListed) {
 			own = append(own, handler{"GET", below(at)})
 		}
 	}

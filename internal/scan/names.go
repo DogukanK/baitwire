@@ -112,6 +112,7 @@ type data struct {
 	Org, Repo, Endpoint, EndpointDir string
 	ExportURL                        string // Endpoint as the settings give it: with a value of the client's own, which tells who read it
 	AdminRoute, AdminUsers           string // the locked admin routes beside the app's API, or "" where the app may answer there
+	AdminListed                      bool   // whether the API document and the mappings may name them: not below a service's name
 	Context                          string // Spring's context path
 	Main                             string // the Go server's main file, as its stack traces name it
 	Env                              []setting
