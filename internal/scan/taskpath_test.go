@@ -84,15 +84,16 @@ func TestAPackageThatServesADocumentCounts(t *testing.T) {
 	}
 }
 
-// The admin routes stand beside the API the app has, never where a route of
-// the app answers, and never below a service's name: the API document names
-// them to whoever asks, and the app may keep that name to itself.
+// The admin routes stand beside the API the app has, also below a service's
+// name, and never where a route of the app answers. The API document names
+// them only beside an API that reads as a public one: it goes to whoever
+// asks, and the app may keep a service's name to itself.
 func TestTheAdminRoutesAreBesideTheAPI(t *testing.T) {
 	for _, c := range []struct {
 		routes, mounts []string
 		admin, users   string
 	}{
-		{[]string{"/identity/api/v2/user/login", "/identity/api/v2/user/dashboard", "/identity/api/auth/signup"}, nil, "/api/admin", "/api/admin/users"},
+		{[]string{"/identity/api/v2/user/login", "/identity/api/v2/user/dashboard", "/identity/api/auth/signup"}, nil, "/identity/api/v2/admin", "/identity/api/v2/admin/users"},
 		{[]string{"/api/v1/orders", "/api/v1/orders/{id}"}, nil, "/api/v1/admin", "/api/v1/admin/users"},
 		{nil, []string{"/api/v2"}, "/api/v2/admin", "/api/v2/admin/users"},
 		{[]string{"/api/v1/orders", "/api/v1/admin"}, nil, "", "/api/v1/admin/users"},
@@ -109,6 +110,12 @@ func TestTheAdminRoutesAreBesideTheAPI(t *testing.T) {
 		}
 		if got["admin"] != c.admin || got["admin-users"] != c.users {
 			t.Errorf("%v %v: %v, want %q and %q", c.routes, c.mounts, got, c.admin, c.users)
+		}
+		listed := c.users != "" && !strings.HasPrefix(c.users, "/identity/")
+		for _, d := range plan.Decoys { // the admin routes' own answer goes only to whoever has the token
+			if d.ID == "openapi" && strings.Contains(d.Body, "/admin/users") != listed || !d.Guessed && strings.Contains(d.Body, "/identity") {
+				t.Errorf("%v %v: the trap %s says %s", c.routes, c.mounts, d.ID, d.Body)
+			}
 		}
 	}
 }
@@ -155,6 +162,31 @@ func TestAnAdminRouteOpensWithTheClientsOwnToken(t *testing.T) {
 		if code := ask(own); code != 200 || !strings.Contains(alerts.String(), `"trap_unlocked"`) {
 			t.Errorf("%s: the client's own token answers %d", stack, code)
 		}
+	}
+}
+
+// A Spring service below a gateway's name gets its admin routes there, and
+// neither the mappings nor the API document say that name.
+func TestAServicesNameIsInNoServedDocument(t *testing.T) {
+	controller := "@RestController\n@RequestMapping(\"/identity/api/v2\")\nclass Users {\n"
+	for _, r := range []string{"/user/login", "/user/dashboard", "/user/verify"} {
+		controller += "@PostMapping(\"" + r + "\")\nString x() { return null; }\n"
+	}
+	p := inspectDir(t, app(t, map[string]string{"pom.xml": springPom, "src/main/java/com/acme/Users.java": controller + "}\n"}))
+	plan := must(t, p)
+	admin := 0
+	for _, d := range plan.Decoys {
+		if d.Guessed {
+			admin++
+			if !strings.HasPrefix(d.Path, "/identity/api/v2/admin") {
+				t.Errorf("the admin route %s is not beside the service's API", d.Path)
+			}
+		} else if strings.Contains(d.Body, "identity") {
+			t.Errorf("%s at %s names the service: %s", d.ID, d.Path, d.Body)
+		}
+	}
+	if admin != 2 {
+		t.Errorf("%d admin routes", admin)
 	}
 }
 

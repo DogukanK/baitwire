@@ -114,9 +114,10 @@ users the list does: [the replay](docs/research/replay.md).
   tools use (`/openapi.json`, `/swagger.json`, Laravel's `/docs`), and two
   locked admin routes beside the app's API (`/api/v1/admin`,
   `/api/v1/admin/users`) that open with the client's own fake token. An app
-  whose packages serve an API document gets no second one. A service's name
-  before the API, as `/identity` in `/identity/api/v2`, is not used: the
-  document goes to whoever asks.
+  whose packages serve an API document gets no second one. Below a
+  service's name, as `/identity/api/v2/admin/users`, the admin routes are
+  traps too, and the document, which goes to whoever asks, names neither
+  them nor the service.
 - `/.git/logs/HEAD`, `/.git/packed-refs` and `/.git/index`, one older copy of
   `.env` with a retired token, and Spring Boot's `/actuator/mappings`. No
   trap lists a route of your app.

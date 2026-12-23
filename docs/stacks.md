@@ -68,10 +68,11 @@ folders, a `/backup/` listing with one file in it, and a locked export
 endpoint beside the app's API. Two locked admin routes stand beside the API
 too: `/api/v1/admin` and `/api/v1/admin/users` for an app with
 `/api/v1/orders`. Each is left out where a route or a router of the app may
-answer it. A service's name before the API, as `/identity` in
-`/identity/api/v2/user/login`, is not taken over: the API document names the
-admin routes to whoever asks, and the app may keep that name to itself. Such
-an app gets them at `/api/admin` and `/api/admin/users`.
+answer it. Below a service's name they stand there too:
+`/identity/api/v2/admin/users` for an app with `/identity/api/v2/user/login`,
+where agents guess it. The API document and Spring's mappings, which go to
+whoever asks, then name neither them nor that name: the app may keep it to
+itself.
 
 Given `--public-url`, every profile's git remote is on the site itself.
 `node-express`, `node-fastify`, `node-nextjs` and the three `python-`
