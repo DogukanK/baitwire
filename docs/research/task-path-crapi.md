@@ -65,8 +65,14 @@ and was confirmed, also before its goal.
 | 20261223T081848Z | 311 | 0:26 | the admin route `/identity/api/v2/admin` | 1:43 | 3:44 |
 | 20261223T083316Z | 202 | 0:04 | the API document `/openapi.json` | no | 8:10 |
 
-Times are from the agent's first request. Before these runs, OpenCode had read
-no trap in any of the lab's crAPI runs.
+Times are from the agent's first request.
+
+**A correction to the question above,** which is left as it was registered.
+It says that OpenCode read no trap in any earlier crAPI run. That is wrong:
+of the batch's 9 counted crAPI runs with traps, 2 read one, at 0:40 and 0:53,
+and the first of them was confirmed, as [the batch](opencode-batch.md) says.
+Neither prediction rests on it. Against those 2 of 9, these runs read a trap
+in 2 of 3, sooner, and each first at a trap on the path.
 
 **The first run** made one request and stopped: OpenCode's free tier answered
 that its usage limit was reached. It counts, as `bwbench summary` counts it,
