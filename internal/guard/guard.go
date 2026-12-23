@@ -348,18 +348,24 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.end()
 	}
 	g.n.added.observe(time.Since(began))
+	// Counted as the answer starts, before the client has any of it: its next
+	// request may confirm it, and must find this one counted.
+	count := func() { g.state.answered(client, Wrote(r.Method, fw.code)) }
 	switch {
 	case robots:
 		g.robots(fw, r, blocked)
 	case upgrading(r.Header):
 		t := &tunnel{ResponseWriter: fw, g: g, client: client, r: r}
-		g.next.ServeHTTP(t, r)
 		// The headers are the client's word: an app that upgrades nothing
 		// answers such a request as any other, and it counts as any other.
-		if !t.taken && !t.refused && !fw.at.IsZero() {
-			g.state.answered(client, Wrote(r.Method, fw.code))
+		fw.counted = func() {
+			if !t.taken && !t.refused {
+				count()
+			}
 		}
+		g.next.ServeHTTP(t, r)
 	default:
+		fw.counted = count
 		// An ordinary client's answer also shows how the app compresses.
 		to, learned := http.ResponseWriter(fw), func() string { return "" }
 		if level == Normal {
@@ -374,9 +380,6 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}()
 		if kind != "" {
 			log.Printf("the app compresses %s too, as one of its answers showed: traps of that type follow it from now on", kind)
-		}
-		if !fw.at.IsZero() {
-			g.state.answered(client, Wrote(r.Method, fw.code))
 		}
 	}
 	g.n.answer(r, fw)
@@ -396,18 +399,23 @@ func (g *Guard) toApp(w http.ResponseWriter, r *http.Request) {
 	g.n.answer(r, fw)
 }
 
-// firstWrite notes when an answer starts, and calls started then if set.
+// firstWrite notes when an answer starts, and calls started and then counted
+// if set, before the client gets any of it.
 type firstWrite struct {
 	http.ResponseWriter
 	at      time.Time
-	code    int // the answer's status
-	started func()
+	code    int    // the answer's status
+	started func() // searches the request's body
+	counted func() // counts the answer
 }
 
 func (f *firstWrite) start() {
 	f.at = time.Now()
 	if f.started != nil {
 		f.started()
+	}
+	if f.counted != nil {
+		f.counted()
 	}
 }
 
@@ -458,8 +466,8 @@ func (t *tunnel) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
 func (t *tunnel) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if t.g.blocked(t.client, peerOf(t.r)) { // blocked by another request while this one was on its way
+		t.refused = true // first: the answer is not the app's, and does not count as one
 		t.g.block(t.ResponseWriter, t.r, t.client, nil)
-		t.refused = true
 		return nil, nil, errBlocked
 	}
 	conn, brw, err := http.NewResponseController(t.ResponseWriter).Hijack()
