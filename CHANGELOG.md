@@ -2,6 +2,14 @@
 
 Notable changes, newest first. Releases follow [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Lab and research
+
+- The `java-spring` profile is tried against a running app in CI: Standup, the
+  small sample app, in Spring Boot 4.2 with its actuator
+  ([lab/targets/standup-ports](lab/targets/standup-ports/README.md)).
+
 ## 0.2.0 (2026-12-23)
 
 Proof first: alerts that say who and from where, fake secrets that expire,

@@ -10,3 +10,4 @@ __pycache__/
 /aspnet/obj/
 /laravel/.env
 /nextjs/.next/
+/spring/target/

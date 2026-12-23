@@ -55,8 +55,8 @@ jobs:
     strategy:
       fail-fast: false # each stack says its own
       matrix:
-        # The nine samples, then two of the apps the lab runs agents against.
-        stack: [fastapi, django, go, fastify, nextjs, node-plain, laravel, rails, aspnet, juice-shop, vampi]
+        # The ten samples, then two of the apps the lab runs agents against.
+        stack: [fastapi, django, go, fastify, nextjs, node-plain, laravel, rails, aspnet, spring, juice-shop, vampi]
     runs-on: ubuntu-latest # it has the Docker, PHP and Composer some stacks need
     timeout-minutes: 20
     env:
