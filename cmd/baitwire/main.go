@@ -454,11 +454,11 @@ func serve(args []string) error {
 		}
 	}
 
-	var out io.Writer
-	if alerts != nil && filepath.Clean(*accessLog) == filepath.Clean(*alertLog) {
-		out = alerts // one log for both: a piece of a line of the one is kept from the other's
-	} else if out, err = appendTo(*accessLog); err != nil {
-		return err
+	out := alerts // one log for both: a piece of a line of the one is kept from the other's
+	if alerts == nil || filepath.Clean(*accessLog) != filepath.Clean(*alertLog) {
+		if out, err = openAccessLog(*accessLog); err != nil {
+			return err
+		}
 	}
 	access := proxy.NewAccessLog(out)
 	defer func() {
@@ -862,6 +862,23 @@ func appendTo(path string) (*os.File, error) {
 		return nil, err
 	}
 	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+}
+
+// openAccessLog opens the access log, and ends a last line left torn in it.
+// Where that fails, as on a full disk, serve starts all the same: the app is
+// behind it, and the log is not worth the site.
+func openAccessLog(path string) (io.Writer, error) {
+	f, err := appendTo(path)
+	if err != nil {
+		return nil, err
+	}
+	out := proxy.Whole(f)
+	if path != "-" {
+		if err := endLastLine(path, out); err != nil {
+			log.Printf("access log: %v", err)
+		}
+	}
+	return out, nil
 }
 
 // unreadable adds what to do to a file serve may not read, as the plan and

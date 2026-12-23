@@ -443,10 +443,10 @@ func (w *webhook) run() {
 			queue, wait = nil, time.After(d)
 		}
 		select {
-		case <-w.stopping: // the others go while none has to wait for the pace
+		case <-w.stopping: // the pace keeps room for confirmations to come: none will
 			select {
-			case line := <-queue:
-				next = time.Now().Add(max(w.deliver(line, 1), w.pace))
+			case line := <-w.queue:
+				w.deliver(line, 1)
 			default:
 				return
 			}

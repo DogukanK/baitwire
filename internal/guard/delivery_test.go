@@ -201,7 +201,7 @@ func newSlow(t *testing.T, each time.Duration) *slow {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		for _, c := range []string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"} {
+		for _, c := range []string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5", "10.0.0.6"} {
 			if bytes.Contains(body, []byte("`"+c+"`")) {
 				s.got = append(s.got, c)
 			}
@@ -218,24 +218,31 @@ func TestCloseSendsTheConfirmationsFirst(t *testing.T) {
 	hook := newSlow(t, 200*time.Millisecond)
 	g, _, alerts, m := setupWith(t, func(c *Config) { c.Webhook, c.WebhookFormat = hook.URL, FormatSlack })
 	do(g, "10.0.0.3", "GET", "/.env", "") // on its way, or waiting
-	do(g, "10.0.0.4", "GET", "/.env", "") // waits for the chat's pace
+	do(g, "10.0.0.4", "GET", "/.env", "") // waits for the chat's pace, which ends with serve
+	do(g, "10.0.0.5", "GET", "/.env", "") // and more than one does
+	do(g, "10.0.0.6", "GET", "/.env", "")
 	for _, c := range []string{"10.0.0.1", "10.0.0.2"} {
 		tok, _ := m.Mint(canary.Hex, c, "", "ADMIN_API_TOKEN")
 		do(g, c, "GET", "/api/x", "", "Authorization", "Bearer "+tok)
 	}
 	start := time.Now()
-	g.Close(10 * time.Second)
-	if d := time.Since(start); d > 8*time.Second {
+	g.Close(5 * time.Second)
+	if d := time.Since(start); d > 4*time.Second {
 		t.Errorf("took %s, with little to send", d)
 	}
 	got := hook.seen()
-	for _, c := range []string{"10.0.0.1", "10.0.0.2"} {
-		if strings.Count(got, c) != 1 {
-			t.Errorf("the webhook got %s", got)
+	for i := range 6 {
+		if c := fmt.Sprintf("10.0.0.%d", i+1); strings.Count(got, c) != 1 {
+			t.Errorf("%s was sent %d times: the webhook got %s", c, strings.Count(got, c), got)
 		}
 	}
-	if sent, lost := len(strings.Split(got, ", ")), lostIn(alerts); sent+lost != 4 || lost == 0 {
-		t.Errorf("sent %d (%s) and %d noted as lost, of 4", sent, got, lost)
+	// Two at most go before the last confirmation: the one on its way, and
+	// one beside the confirmation this side of stop sends.
+	if at := max(strings.Index(got, "10.0.0.1"), strings.Index(got, "10.0.0.2")); strings.Count(got[:max(at, 0)], ",") > 3 {
+		t.Errorf("the confirmations did not go first: %s", got)
+	}
+	if lost := lostIn(alerts); lost != 0 {
+		t.Errorf("%d noted as lost, with time left", lost)
 	}
 	// An alert raised later, by a handler that was cut, is noted at once.
 	tok, _ := m.Mint(canary.Hex, "10.0.0.9", "", "ADMIN_API_TOKEN")
@@ -243,6 +250,10 @@ func TestCloseSendsTheConfirmationsFirst(t *testing.T) {
 	do(g, "10.0.0.9", "GET", "/api/x", "", "Authorization", "Bearer "+tok)
 	if n := lostIn(alerts); n != before+1 {
 		t.Errorf("a confirmation after the end: %d lines more", n-before)
+	}
+	do(g, "10.0.0.8", "GET", "/.env", "") // no timer outlives serve to count it
+	if n := lostIn(alerts); n != before+2 {
+		t.Errorf("a trap read after the end: %d lines more, want one", n-before-1)
 	}
 }
 

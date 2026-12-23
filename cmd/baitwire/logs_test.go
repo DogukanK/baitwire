@@ -14,6 +14,21 @@ import (
 	"time"
 )
 
+// The first line after a start is not joined to what a killed serve left.
+func TestATornAccessLogIsEndedAtStart(t *testing.T) {
+	for had, want := range map[string]string{"": "", "{}\n": "{}\n", "{}\n{\"v\":1,": "{}\n{\"v\":1,\n"} {
+		file := write(t, "access.jsonl", had)
+		out, err := openAccessLog(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(out, "{\"next\":1}\n")
+		if raw, _ := os.ReadFile(file); string(raw) != want+"{\"next\":1}\n" {
+			t.Errorf("after %q the log is %q", had, raw)
+		}
+	}
+}
+
 // Told to stop, serve ends with both logs written, here to one file, and
 // with a confirmation sent that waited for a slow webhook.
 func TestServeStopsWithItsLogsWrittenAndItsConfirmationSent(t *testing.T) {

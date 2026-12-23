@@ -172,6 +172,7 @@ type Guard struct {
 	lostSkipped int
 	lostLast    Undelivered // the last message that got no line of its own
 	lostTimer   *time.Timer // writes the line for those, if no other does
+	lostOver    bool        // Close has written the last count: each lost now gets its line at once
 
 	latMu sync.Mutex
 	lat   [256]time.Duration // the app's recent answer times
@@ -531,6 +532,7 @@ func (g *Guard) Close(within time.Duration) {
 		defer close(done)
 		left := g.hook.stop(within)
 		g.lostMu.Lock()
+		g.lostOver = true
 		if g.lostTimer != nil { // the process does not live to see it
 			g.lostTimer.Stop()
 		}
@@ -643,7 +645,7 @@ func (g *Guard) undelivered(line []byte, why string) {
 	json.Unmarshal(line, &e)
 	g.lostMu.Lock()
 	now := g.Now().UTC()
-	if since := now.Sub(g.lostAt); !confirms(line) && since < g.lostEvery {
+	if since := now.Sub(g.lostAt); !confirms(line) && !g.lostOver && since < g.lostEvery {
 		g.lostSkipped++
 		g.lostLast = Undelivered{Alert: e.ID, Reason: why}
 		if g.lostTimer == nil {

@@ -114,7 +114,7 @@ A log that fails never fails a request: the client gets its answer. `serve` trie
 | A write fails, as on a full disk | the alert goes to the process log, whole, with the error | the line is lost and counted; the process log says so at most once in ten seconds |
 | Nothing takes the lines, as when whoever reads standard output has stopped | a request that raises an alert waits until something does | lines wait in the queue; when it is full, new ones are dropped and counted |
 
-**A torn line.** A disk that fills up can take the start of a line and no more. The next line then starts on a line of its own, so one piece that is no JSON is all that is left behind, and no other line is joined to it. A reader should pass over a line it cannot parse, as `report`, `watch` and `serve --keep-levels` do. At start `serve` also ends a last line that a killed process left torn in the alert log.
+**A torn line.** A disk that fills up can take the start of a line and no more. The next line then starts on a line of its own, so one piece that is no JSON is all that is left behind, and no other line is joined to it. A reader should pass over a line it cannot parse, as `report`, `watch` and `serve --keep-levels` do. At start `serve` also ends a last line that a killed process left torn in either log.
 
 With `--alert-log -` in a place where the reader may stop, a client that raises alerts can hold its requests open: give the alert log a file there.
 
