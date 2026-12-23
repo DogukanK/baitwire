@@ -83,7 +83,7 @@ func reportFrom(args []string, stdout io.Writer, ended bool) error {
 		for _, d := range plan.Decoys {
 			at, _, _ := strings.Cut(d.Path, "?")
 			r.traps[at] = true
-			if d.Requires != "" {
+			if d.Requires != "" && !d.Guessed {
 				r.locked[d.ID] = true
 			}
 		}

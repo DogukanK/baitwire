@@ -26,7 +26,8 @@ func fixedNames(org, repo string) names {
 	return names{Token: "ADMIN_API_TOKEN", Export: "ADMIN_EXPORT_PATH", Admin: account{"svc-backup", "SVC_BACKUP_KEY"},
 		Reports: account{"svc-reports", "SVC_REPORTS_KEY"}, Mail: repo + ".internal", Branch: "main",
 		GitUser: "deploy", GitToken: "GIT_DEPLOY_TOKEN", GitHost: "git." + org + ".internal",
-		Denied: "Missing or invalid API token. Send it as: Authorization: Bearer <token>", Internal: "internal", Tenant: "tenant", Backup: "backup", API: api{"internal API", "1.2.0", "Export accounts"}}
+		Denied: "Missing or invalid API token. Send it as: Authorization: Bearer <token>", Internal: "internal", Tenant: "tenant", Backup: "backup", API: api{"internal API", "1.2.0", "Export accounts", "List users"},
+		OldEnv: "/.env.bak", Commit: "8f2c1d7e9ab04c35d6e1f0a2b3c4d5e6f7081929"}
 }
 
 func TestMain(m *testing.M) {

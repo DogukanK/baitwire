@@ -3,6 +3,7 @@ package guard
 import (
 	"bytes"
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,6 +98,22 @@ type Decoy struct {
 	// or this long when it asks for none, as pprof's CPU profile records
 	// for that long before it answers.
 	Seconds int `json:"seconds,omitempty"`
+	// Base64 says that Body is the base64 of a file that is not text, such
+	// as git's index: JSON holds no bytes that are not UTF-8.
+	Base64 bool `json:"base64,omitempty"`
+	// Guessed is a locked trap whose path a client may ask for without
+	// having read another trap, such as an admin route beside the app's API:
+	// asking for it is a trap read, not a trail followed.
+	Guessed bool `json:"guessed,omitempty"`
+}
+
+// Text is the trap's body as a client gets it, but for its placeholders.
+func (d *Decoy) Text() string {
+	if !d.Base64 {
+		return d.Body
+	}
+	b, _ := base64.StdEncoding.DecodeString(d.Body) // ParsePlan has read it once
+	return string(b)
 }
 
 // ParsePlan reads and validates a plan.
@@ -178,6 +195,12 @@ func ParsePlan(raw []byte) (*Plan, error) {
 		if d.Gzip && (d.Body == "" || d.Requires != "" || d.Status != 0) {
 			bad("%s: gzip needs a body, and is not for a locked endpoint or another status", where)
 		}
+		if d.Guessed && d.Requires == "" {
+			bad("%s: guessed is for a locked endpoint", where)
+		}
+		if _, err := base64.StdEncoding.DecodeString(d.Body); d.Base64 && (err != nil || d.Requires != "" || d.Gzip) {
+			bad("%s: base64 needs a body in base64, and is not for a locked endpoint or one with gzip", where)
+		}
 		if d.Requires == "" && (d.LockedBody != "" || len(d.LockedHeaders) != 0 || len(d.RejectedHeaders) != 0) {
 			bad("%s: locked_body, locked_headers and rejected_headers need requires", where)
 		}
@@ -192,7 +215,7 @@ func ParsePlan(raw []byte) (*Plan, error) {
 				bad("%s: a body served as %s must be JSON", where, mt)
 			}
 		}
-		served(where, d.Path+"\n"+d.Body+"\n"+d.LockedBody+"\n"+d.ContentType)
+		served(where, d.Path+"\n"+d.Text()+"\n"+d.LockedBody+"\n"+d.ContentType)
 		p.Decoys[i].Headers = headers(where+" header", d.Headers)
 		p.Decoys[i].LockedHeaders = headers(where+" locked header", d.LockedHeaders)
 		p.Decoys[i].RejectedHeaders = headers(where+" rejected header", d.RejectedHeaders)
@@ -259,27 +282,6 @@ func Size(body string) int {
 		v, _ := m.Mint(kindOf(rePlaceholder.FindStringSubmatch(ph)[1]), "", "", "")
 		return v
 	}))
-}
-
-// lastGroupIsAll says whether a robots.txt ends in a group for every
-// crawler, User-agent: * among its user agents, so that rules added at its
-// end apply to all of them.
-func lastGroupIsAll(file string) bool {
-	all, agents := false, false
-	for _, line := range strings.Split(file, "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		k, v, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(k), "user-agent") {
-			all = agents && all || strings.TrimSpace(v) == "*" // a user agent after a rule starts a new group
-			agents = true
-		} else {
-			agents = false
-		}
-	}
-	return all
 }
 
 // canonical keys a plan's headers as net/http does.

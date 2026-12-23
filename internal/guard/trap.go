@@ -169,7 +169,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 			defer g.profiling.Store(false)
 		}
 	}
-	status, text := cmp.Or(d.Status, http.StatusOK), d.Body
+	status, text := cmp.Or(d.Status, http.StatusOK), d.Text()
 	if d.Requires != "" {
 		want, _ := g.Minter.Mint(canary.Hex, client, "", d.Requires)
 		status, text = http.StatusUnauthorized, d.LockedBody
@@ -200,7 +200,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	near := g.Parity.nearTrap(d.Path)
 	blocked := g.blocked(client) // before this hit makes the client a suspect
 	rests := EvidenceTrapRead
-	if d.Requires != "" { // nothing but a trap names the locked one
+	if d.Requires != "" && !d.Guessed { // nothing but a trap names the locked one
 		rests = EvidenceTrail
 	}
 	g.emit(Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: r.URL.Path, IDs: issued}, suspectForTrap(r))
@@ -517,7 +517,7 @@ func hexEscapeNonASCII(s string) string {
 	return b.String()
 }
 
-// robots serves the app's robots.txt with the plan's entries appended, or a
+// robots serves the app's robots.txt with the plan's entries among its own, or a
 // minimal one if the app has none. One too large to hold is the app's own,
 // untouched, so a crawler still reads every rule in it.
 // shortcut: such a file carries no breadcrumbs, raise maxRobots if an app's
@@ -568,15 +568,7 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, blocked bool) {
 	} else {
 		made = true
 	}
-	if !lastGroupIsAll(body) { // the breadcrumbs need a group every crawler reads
-		if body = strings.TrimLeft(body, "\n"); body != "" {
-			body += "\n"
-		}
-		body += "User-agent: *\n"
-	}
-	for _, p := range g.Plan.RobotsDisallow {
-		body += "Disallow: " + p + "\n"
-	}
+	body = g.withEntries(body)
 	r = g.Parity.unsuffixed(r)                         // a tag sent back as the compressed answer wrote it, which Caddy matches
 	w, sent := g.Parity.squeezing(g.Parity.lean(w), r) // the app was asked for the file plain, to edit it: compressed again as the app would
 	defer sent()

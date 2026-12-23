@@ -111,6 +111,33 @@ func builds(dir string) *build {
 	return b
 }
 
+// specDeps are the packages that serve an API document of the app's own, at
+// a path of their choosing: a trap's document beside it would contradict it.
+var specDeps = map[string]func(*build) bool{
+	"node":   npmLists("swagger-ui-express", "swagger-jsdoc", "@nestjs/swagger", "@fastify/swagger", "@fastify/swagger-ui", "express-jsdoc-swagger", "tsoa"),
+	"python": pythonLists(`(?:apiflask|flask-openapi3|flask-restx|flask-smorest|flasgger|connexion|drf-spectacular|drf-yasg|django-ninja)`),
+	"php": func(b *build) bool {
+		return b.composer["darkaonline/l5-swagger"] || b.composer["dedoc/scramble"] || b.composer["knuckleswtf/scribe"]
+	},
+	"go":     func(b *build) bool { return reSpecGo.MatchString(b.goMod) },
+	"ruby":   func(b *build) bool { return reSpecGem.MatchString(b.gemfile) },
+	"dotnet": func(b *build) bool { return reSpecNuGet.MatchString(b.csproj) },
+}
+
+var (
+	reSpecGo    = regexp.MustCompile(`github\.com/(?:swaggo/|go-swagger/|danielgtaylor/huma)`)
+	reSpecGem   = regexp.MustCompile(`(?m)^\s*gem\s+['"](?:rswag(?:-api)?|grape-swagger|swagger-blocks|apipie-rails)['"]`)
+	reSpecNuGet = regexp.MustCompile(`(?i)"(?:Swashbuckle\.AspNetCore|NSwag\.AspNetCore|Microsoft\.AspNetCore\.OpenApi|FastEndpoints\.Swagger)`)
+)
+
+// servesSpec tells whether the build of an app of that stack lists such a
+// package. Spring's is looked for in every build file of the walk.
+func servesSpec(stack string, b *build) bool {
+	lang, _, _ := strings.Cut(stack, "-")
+	shows := specDeps[lang]
+	return shows != nil && shows(b)
+}
+
 // manifest is a package.json or composer.json, or nil for a file that is
 // not there or not JSON.
 func manifest(text string) (m map[string]json.RawMessage) {

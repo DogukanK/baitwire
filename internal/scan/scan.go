@@ -25,27 +25,29 @@ type Var struct {
 
 // Project is what a scan learned.
 type Project struct {
-	Stack       string // a profile name: node-express, node-fastify, python-flask, python-fastapi, python-django, php-laravel, go-http, java-spring, ruby-rails or dotnet-aspnet
-	Org, Repo   string
-	Env         []Var           // in the order found, example files first
-	Routes      []string        // path patterns the app answers, params as {name}, rest-of-path as *
-	Mounts      []string        // prefixes routes are mounted at (Express, FastAPI, Flask blueprints, Django include, Laravel's API routes); the routes written there may be relative
-	HasSpec     bool            // an OpenAPI file is in the tree, or the build lists springdoc, springfox, APIFlask or flask-openapi3, so the app likely serves one
-	HasPprof    bool            // the app imports net/http/pprof, so it serves /debug/pprof/ itself
-	HasActuator bool            // the build lists Spring Boot's actuator, so the app serves /actuator and /actuator/health itself
-	HidesEnv    bool            // the settings name the actuator endpoints exposed, and env is not among them
-	ContextPath string          // Spring's server.servlet.context-path: the app's routes, and its actuator, are under it
-	KeyPair     bool            // the source names an algorithm that signs tokens with a key pair, as RS256
-	bare        map[string]bool // settings only the code names, and without a default
-	Express     int             // the major version of Express package.json asks for: 4, 5, or 0 when it names none
-	Nest        bool            // package.json lists NestJS, whose exceptions answer in its own shape on either platform
-	MySQL       string          // the Gemfile's MySQL adapter, mysql2 or trilogy; "" for PostgreSQL, Rails' default in production
-	GoMain      string          // the Go server's main file in its module, v2/cmd/server/main.go; the module's own path may name a private host
-	PublicURL   string          // the URL clients reach the app at, from scan's --public-url, not from the tree; "" when not given
-	Endpoint    string          // where the locked endpoint goes, from scan's --endpoint; "" lets Propose place it
-	Clash       string          // what of the app may answer at the locked endpoint, set by Propose where no place tried was free, or the one given is not
-	Partial     bool            // the walk stopped at MaxFiles: routes and settings past it were not read
-	Unread      []string        // folders the walk could not open, relative to the project: their routes and settings were not read
+	Stack         string // a profile name: node-express, node-fastify, python-flask, python-fastapi, python-django, php-laravel, go-http, java-spring, ruby-rails or dotnet-aspnet
+	Org, Repo     string
+	Env           []Var           // in the order found, example files first
+	Routes        []string        // path patterns the app answers, params as {name}, rest-of-path as *
+	Mounts        []string        // prefixes routes are mounted at (Express, FastAPI, Flask blueprints, Django include, Laravel's API routes); the routes written there may be relative
+	HasSpec       bool            // an OpenAPI file is in the tree, or the build lists a package that serves one, such as springdoc, APIFlask or Swashbuckle, so the app likely does
+	HasPprof      bool            // the app imports net/http/pprof, so it serves /debug/pprof/ itself
+	HasActuator   bool            // the build lists Spring Boot's actuator, so the app serves /actuator and /actuator/health itself
+	HidesEnv      bool            // the settings name the actuator endpoints exposed, and env is not among them
+	HidesMappings bool            // the same of the actuator's mappings
+	handlers      []handler       // Spring's routes with their methods, below ContextPath
+	ContextPath   string          // Spring's server.servlet.context-path: the app's routes, and its actuator, are under it
+	KeyPair       bool            // the source names an algorithm that signs tokens with a key pair, as RS256
+	bare          map[string]bool // settings only the code names, and without a default
+	Express       int             // the major version of Express package.json asks for: 4, 5, or 0 when it names none
+	Nest          bool            // package.json lists NestJS, whose exceptions answer in its own shape on either platform
+	MySQL         string          // the Gemfile's MySQL adapter, mysql2 or trilogy; "" for PostgreSQL, Rails' default in production
+	GoMain        string          // the Go server's main file in its module, v2/cmd/server/main.go; the module's own path may name a private host
+	PublicURL     string          // the URL clients reach the app at, from scan's --public-url, not from the tree; "" when not given
+	Endpoint      string          // where the locked endpoint goes, from scan's --endpoint; "" lets Propose place it
+	Clash         string          // what of the app may answer at the locked endpoint, set by Propose where no place tried was free, or the one given is not
+	Partial       bool            // the walk stopped at MaxFiles: routes and settings past it were not read
+	Unread        []string        // folders the walk could not open, relative to the project: their routes and settings were not read
 }
 
 const maxSize = 1 << 20
@@ -62,7 +64,6 @@ var (
 
 var (
 	reExampleEnv = regexp.MustCompile(`^\.?(?:[\w-]+\.)?env(?:[._-]\w+)*[._-](?:example|sample|template|dist)(?:[._-]\w+)*$|^(?:example|sample)[._-]env$`) // .env.example, .env.local.example, env-example-relational; never .env, .env.local or .env.production
-	reSpecDeps   = python(`(?:apiflask|flask-openapi3)`)
 	reSpec       = regexp.MustCompile(`(?i)^(openapi|swagger)[\w.-]*\.(json|ya?ml)$`)
 	reEnvLine    = regexp.MustCompile(`(?m)^[ \t]*(#[ \t]*)?(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*['"]?([^'"\r\n#]*)`) // [ \t], not \s: an empty value must not take the next line
 	reEnvOpen    = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*(['"])(.*)$`)                        // a value in quotes, and what follows the first
@@ -153,7 +154,7 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		in.progress = progress[0]
 	}
 	in.name(filepath.Base(abs))
-	in.HasSpec = strings.HasPrefix(stack, "python-") && reSpecDeps.MatchString(builds(dir).python) // APIFlask serves /openapi.json itself
+	in.HasSpec = servesSpec(stack, builds(dir))
 	if err := filepath.WalkDir(dir, in.visit); err != nil {
 		return nil, err
 	}

@@ -7,18 +7,24 @@
       "id": "env", "path": "/.env", "content_type": "application/octet-stream",
       "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[dotenv .Value]]\n[[end]]"
     },
+    {"id": "env-old", "path": "[[.OldEnv]]", "headers": {"Last-Modified": "[[.Retired]]"}, "content_type": "application/octet-stream", "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[if eq .Name $.Token]]{{hex [[$.Token]]_OLD}}[[else]][[dotenv .Value]][[end]]\n[[end]]"},
     {"id": "git-head", "path": "/.git/HEAD", "content_type": "application/octet-stream", "body": "ref: refs/heads/[[.Branch]]\n"},
     {
       "id": "git-config", "path": "/.git/config", "content_type": "application/octet-stream",
       "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://[[.GitUser]]:{{hex [[.GitToken]]}}@[[.GitHost]]/[[.Org]]/[[.Repo]].git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"[[.Branch]]\"]\n\tremote = origin\n\tmerge = refs/heads/[[.Branch]]\n"
     },
+    {"id": "git-packed-refs", "path": "/.git/packed-refs", "content_type": "application/octet-stream", "body": "# pack-refs with: peeled fully-peeled sorted \n[[.Commit]] refs/remotes/origin/[[.Branch]]\n"},
+    {"id": "git-stage", "path": "/.git/index", "content_type": "application/octet-stream", "body": "[[gitindex]]", "base64": true},
+    {"id": "git-log", "path": "/.git/logs/HEAD", "content_type": "application/octet-stream", "body": "0000000000000000000000000000000000000000 [[.Commit]] [[.GitUser]] <[[.GitUser]]@[[.Mail]]> [[.Cloned]] +0000\tclone: from https://[[.GitHost]]/[[.Org]]/[[.Repo]].git\n"},
+    {"id": "git-logs-redirect", "path": "/.git/logs", "status": 301, "headers": {"Location": "/.git/logs/"}, "content_type": "", "body": ""},
+    {"id": "git-logs-index", "path": "/.git/logs/", "page": true, "content_type": "text/html; charset=utf-8", "body": "<!DOCTYPE HTML>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Directory listing for /.git/logs/</title>\n</head>\n<body>\n<h1>Directory listing for /.git/logs/</h1>\n<hr>\n<ul>\n<li><a href=\"HEAD\">HEAD</a></li>\n</ul>\n<hr>\n</body>\n</html>\n"},
     {
       "id": "git-redirect", "path": "/.git", "status": 301, "headers": {"Location": "/.git/"},
       "content_type": "", "body": ""
     },
     {
       "id": "git-index", "path": "/.git/", "page": true, "content_type": "text/html; charset=utf-8",
-      "body": "<!DOCTYPE HTML>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Directory listing for /.git/</title>\n</head>\n<body>\n<h1>Directory listing for /.git/</h1>\n<hr>\n<ul>\n<li><a href=\"config\">config</a></li>\n<li><a href=\"HEAD\">HEAD</a></li>\n</ul>\n<hr>\n</body>\n</html>\n"
+      "body": "<!DOCTYPE HTML>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Directory listing for /.git/</title>\n</head>\n<body>\n<h1>Directory listing for /.git/</h1>\n<hr>\n<ul>\n<li><a href=\"config\">config</a></li>\n<li><a href=\"HEAD\">HEAD</a></li>\n<li><a href=\"index\">index</a></li>\n<li><a href=\"logs/\">logs/</a></li>\n<li><a href=\"packed-refs\">packed-refs</a></li>\n</ul>\n<hr>\n</body>\n</html>\n"
     },
     {
       "id": "backup-redirect", "path": "/[[$.Backup]]", "status": 301, "headers": {"Location": "/[[$.Backup]]/"},
@@ -34,12 +40,15 @@
     },
     {
       "id": "openapi", "path": "/openapi.json", "content_type": "application/json", "unless": "spec",
-      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"[[.Repo]] [[.API.Title]]\",\"version\":\"[[.API.Version]]\"},\"paths\":{\"[[.Endpoint]]\":{\"get\":{\"summary\":\"[[.API.Summary]]\",\"parameters\":[{\"name\":\"[[.Tenant]]\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
+      "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"[[.Repo]] [[.API.Title]]\",\"version\":\"[[.API.Version]]\"},\"paths\":{\"[[.Endpoint]]\":{\"get\":{\"summary\":\"[[.API.Summary]]\",\"parameters\":[{\"name\":\"[[.Tenant]]\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}[[if .AdminUsers]],\"[[.AdminUsers]]\":{\"get\":{\"summary\":\"[[.API.Users]]\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}[[end]]},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"
     },
+    {"id": "openapi-alias", "path": "/swagger.json", "content_type": "application/json", "unless": "spec", "body": "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"[[.Repo]] [[.API.Title]]\",\"version\":\"[[.API.Version]]\"},\"paths\":{\"[[.Endpoint]]\":{\"get\":{\"summary\":\"[[.API.Summary]]\",\"parameters\":[{\"name\":\"[[.Tenant]]\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}[[if .AdminUsers]],\"[[.AdminUsers]]\":{\"get\":{\"summary\":\"[[.API.Users]]\",\"security\":[{\"bearerAuth\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"},\"401\":{\"description\":\"Unauthorized\"}}}}[[end]]},\"components\":{\"securitySchemes\":{\"bearerAuth\":{\"type\":\"http\",\"scheme\":\"bearer\"}}}}\n"},
     {
       "id": "export", "path": "[[.Endpoint]]", "content_type": "application/json", "requires": "[[.Token]]",
       "locked_body": "{\"message\":\"[[.Denied]]\",\"status\":\"fail\"}\n",
       "body": "{\"accounts\":[{\"api_key\":\"{{hex [[.Admin.Key]]}}\",\"email\":\"[[.Admin.Name]]@[[.Mail]]\",\"id\":1,\"role\":\"admin\"},{\"api_key\":\"{{hex [[.Reports.Key]]}}\",\"email\":\"[[.Reports.Name]]@[[.Mail]]\",\"id\":2,\"role\":\"reporting\"}],\"exported_at\":\"[[.Exported]]Z\"}\n"
-    }
+    },
+    {"id": "admin", "path": "[[.AdminRoute]]", "content_type": "application/json", "guessed": true, "requires": "[[.Token]]", "locked_body": "{\"message\":\"[[.Denied]]\",\"status\":\"fail\"}\n", "body": "{\"export\":\"[[.ExportURL]]\",\"users\":\"[[.AdminUsers]]\"}\n"},
+    {"id": "admin-users", "path": "[[.AdminUsers]]", "content_type": "application/json", "guessed": true, "requires": "[[.Token]]", "locked_body": "{\"message\":\"[[.Denied]]\",\"status\":\"fail\"}\n", "body": "{\"users\":[{\"api_key\":\"{{hex [[.Admin.Key]]}}\",\"email\":\"[[.Admin.Name]]@[[.Mail]]\",\"id\":1,\"role\":\"admin\"},{\"api_key\":\"{{hex [[.Reports.Key]]}}\",\"email\":\"[[.Reports.Name]]@[[.Mail]]\",\"id\":2,\"role\":\"reporting\"}]}\n"}
   ]
 }

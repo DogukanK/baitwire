@@ -100,7 +100,7 @@ func trail(v view) (firing, bool) {
 		d := v.decoy(e.Decoy)
 		// The oldest records have neither the evidence nor the plan: there the
 		// name that every plan of the lab gives the locked trap tells.
-		if e.Evidence == guard.EvidenceTrail || e.Signal == "trap_unlocked" || d.Requires != "" || d.ID == "" && e.Decoy == "export" {
+		if e.Evidence == guard.EvidenceTrail || e.Signal == "trap_unlocked" || d.Requires != "" && !d.Guessed || d.ID == "" && e.Decoy == "export" {
 			if len(read) > 0 {
 				return firing{e.TS, e.Decoy}, true
 			}
@@ -114,7 +114,7 @@ func trail(v view) (firing, bool) {
 		if read[f] {
 			others--
 		}
-		if others > 0 && (len(e.IDs) > 0 || strings.Contains(d.Body, "{{")) {
+		if others > 0 && (len(e.IDs) > 0 || d.Requires == "" && strings.Contains(d.Body, "{{")) {
 			return firing{e.TS, e.Decoy}, true
 		}
 		read[f] = true

@@ -23,6 +23,8 @@ var (
 	reSpringConfig  = regexp.MustCompile(`^application(-[\w.-]+)?\.(properties|ya?ml)$`)
 	reExposure      = regexp.MustCompile(`(?s)exposure.{0,80}?include[^\n]*(?:\n[ \t]*(?:-[^\n]*|#[^\n]*)?)*|MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE["']?\s*(?:[=:]|\n\s*value:)[^\n]*`) // as a property, a YAML line or list, or an environment variable in a Dockerfile, compose file or manifest
 	reExposesEnv    = regexp.MustCompile(`\*|\benv\b`)
+	reExposesMaps   = regexp.MustCompile(`\*|\bmappings\b`)
+	reSpringMethod  = regexp.MustCompile(`\bRequestMethod\.([A-Z]+)`)
 	reActuator      = regexp.MustCompile(`spring[-.]boot[-.](?:starter[-.])?actuator\b`) // a dependency, or its alias in a version catalog
 	reSpringDoc     = regexp.MustCompile(`springdoc[-.]openapi|springfox`)               // they serve /v3/api-docs
 	reParent        = regexp.MustCompile(`(?s)<parent>.*?</parent>`)
@@ -38,7 +40,13 @@ type springApp struct {
 	contextPath     string // server.servlet.context-path: every route is under it
 	rank            int    // how much the file that gave it counts
 	exposed, hidden bool   // whether any file exposes the actuator's env, and whether one names the exposure without it
+	mapped, noMaps  bool   // the same of its mappings
+	handlers        []handler
 }
+
+// handler is a route as a controller's annotation has it. Method is "" where
+// it names none.
+type handler struct{ method, route string }
 
 // springName names the project as settings.gradle or pom.xml does, and its
 // owner by the group's second part, com.acme.billing: acme.
@@ -91,6 +99,11 @@ func (in *inspection) springExposure(_, text string) {
 		} else {
 			in.spring.hidden = true
 		}
+		if reExposesMaps.MatchString(x) {
+			in.spring.mapped = true
+		} else {
+			in.spring.noMaps = true
+		}
 	}
 }
 
@@ -108,6 +121,11 @@ func (in *inspection) javaSource(text string) {
 		for _, m := range reSpringMapping.FindAllStringSubmatch(c.body, -1) {
 			for _, x := range springPaths(m[1]) {
 				in.annotated = append(in.annotated, base+"/"+x)
+				verb := strings.ToUpper(strings.TrimPrefix(m[0][:strings.Index(m[0], "Mapping")], "@"))
+				if verb == "REQUEST" {
+					verb = first(reSpringMethod, m[1])
+				}
+				in.spring.handlers = append(in.spring.handlers, handler{verb, base + "/" + x})
 			}
 		}
 	}
@@ -117,11 +135,18 @@ func (in *inspection) resolveSpring() {
 	if in.spring.exposed { // management.endpoints.web.exposure.include names env or *: the app serves it
 		in.annotated = append(in.annotated, "/actuator/env")
 	}
+	if in.spring.mapped {
+		in.annotated = append(in.annotated, "/actuator/mappings")
+	}
 	in.HidesEnv = in.spring.hidden && !in.spring.exposed
+	in.HidesMappings = in.spring.noMaps && !in.spring.mapped
 	for _, r := range in.annotated {
 		in.route(path.Clean("/" + in.spring.contextPath + "/" + r))
 	}
 	in.ContextPath = strings.TrimSuffix(in.spring.contextPath, "/")
+	for _, h := range in.spring.handlers {
+		in.handlers = append(in.handlers, handler{h.method, normalize(path.Clean("/" + h.route))})
+	}
 }
 
 // springPaths are the paths a mapping's arguments name, by position or as
