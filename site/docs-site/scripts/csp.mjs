@@ -12,8 +12,8 @@ export function withCsp(html) {
 		if (/\bsrc=/.test(attrs) || /type="application\/(ld\+)?json"/.test(attrs)) continue;
 		hashes.add(`'sha256-${createHash('sha256').update(body).digest('base64')}'`);
 	}
-	// Cloudflare Web Analytics: the zone adds its beacon to every page. GA and PostHog: /analytics.js loads them.
-	const policy = ["script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com https://www.googletagmanager.com https://eu-assets.i.posthog.com", ...hashes].join(' ');
+	// Cloudflare Web Analytics: the zone adds its beacon to every page. PostHog: /analytics.js loads it.
+	const policy = ["script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com https://eu-assets.i.posthog.com", ...hashes].join(' ');
 	if (!/<head>/.test(html)) throw new Error('no <head> to put the policy in');
 	return html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`);
 }

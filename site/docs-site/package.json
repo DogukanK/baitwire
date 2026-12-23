@@ -5,7 +5,7 @@
   "scripts": {
     "sync": "node scripts/sync-docs.mjs",
     "dev": "npm run sync && astro dev",
-    "build": "npm run sync && astro build && node scripts/csp.mjs dist && node scripts/check-links.mjs dist",
+    "build": "npm run sync && astro build && node scripts/csp.mjs dist && node scripts/keep-emails.mjs dist && node scripts/check-links.mjs dist",
     "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
