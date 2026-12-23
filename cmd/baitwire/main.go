@@ -533,6 +533,7 @@ func serve(args []string) error {
 			go adminSrv.Serve(admin)
 		}
 	}
+	onAsked := upstreamAsked // taken before the port opens, which a test waits for
 	l, err := listen("tcp", *listenAddr)
 	if err != nil {
 		return err
@@ -613,6 +614,7 @@ func serve(args []string) error {
 				return
 			}
 			round.live.Store(true)
+			onAsked()
 			if err != nil {
 				log.Printf("could not ask the upstream whether it sends the trap paths back here, as an edge named in place of the app would (%v). A request that does come back is answered 508 and logged", err)
 			}
@@ -684,6 +686,10 @@ func drain(d time.Duration, servers ...*http.Server) error {
 }
 
 var listen = net.Listen // a test sends localhost elsewhere
+
+// upstreamAsked is called once serve has asked its upstream whether the trap paths
+// come back, and found that they do not: a test waits for it.
+var upstreamAsked = func() {}
 
 // defaultListen is where serve listens when it is not told: on loopback, so
 // that a first run puts neither the traps nor the app behind them on the
