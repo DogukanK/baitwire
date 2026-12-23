@@ -17,12 +17,14 @@ import (
 // clients above normal, which read a trap. The last two take from the first
 // when their own is used up, and nobody else takes from theirs.
 //
-// Small ones are read even when there is no time left, on credit: that is
-// how a secret is mostly sent, and one costs less to search than the
-// request around it. So nobody can flood first and then send a secret in
-// one unseen. And when the first pool runs short, no client gets more than
-// a quarter of the whole. While it does not, a client's own use is no
-// reason to look away.
+// Small ones are read on credit when there is no time left: that is how a
+// secret is mostly sent, and one costs less to search than the request
+// around it. So nobody can flood first and then send a secret in one
+// unseen. The credit ends for a client at twice its share, and for all
+// together at as much as the budget saves up, so the flood itself is no way
+// to take the machine. When the first pool runs short, no client gets more
+// than its share, a quarter of the whole. While it does not, a client's own
+// use is no reason to look away.
 //
 // The time is the clock's, which on a busy machine is more than the CPU's:
 // the search then gives way sooner.
@@ -47,7 +49,7 @@ type spending struct {
 // The pools.
 const (
 	byAny   = iota
-	bySmall // for what is no longer than smallBody
+	bySmall // for bodies no longer than smallBody
 	byAbove // for clients above normal
 )
 
@@ -67,7 +69,7 @@ const (
 	// ordinary one a fifth: what was not used is given back.
 	searchCost = 100 * time.Nanosecond
 	// smallBody is a body as a login or an API call sends one. Reading it
-	// takes well under a millisecond, whatever is in it.
+	// takes a few milliseconds at most, whatever is in it.
 	smallBody = 4 << 10
 	// share is the part of the budget one client may have: one in four.
 	share = 4
@@ -120,48 +122,67 @@ func (b *budget) fill() time.Time {
 	return now
 }
 
-// take sets time aside for reading n bytes of a client's body, above saying
-// that it is above normal, or says why it does not. Call what it returns
-// when they are read; it is nil where they are not to be.
-func (b *budget) take(client string, above bool, n int) (done func(), why cut) {
+// deepest is how far below zero a pool goes. Only small bodies are read on
+// credit; the others get there when a search took longer than was set aside.
+func (b *budget) deepest(pool int) time.Duration {
+	if pool == bySmall {
+		return -b.most()
+	}
+	return -b.holds(pool)
+}
+
+// take sets time aside for reading n bytes of a client's body, or says why
+// it does not. above says that the client is above normal, and small that
+// the body is no longer than smallBody: n is then all its readings
+// together. Call what it returns when they are read; it is nil where they
+// are not to be.
+func (b *budget) take(client string, above, small bool, n int) (done func(), why cut) {
 	if b.rate <= 0 {
 		return func() {}, notCut
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	start, aside, most := b.fill(), time.Duration(n)*searchCost, b.most()/share
-	level, pool := 0, byAny
+	level := 0
 	if above { // apart: a flood from clients at level normal must not fill the slot of one that is not
-		level, pool = 1, byAbove
-	}
-	small := n <= smallBody
-	if small {
-		pool = bySmall
+		level = 1
 	}
 	s := &b.spent[level][maphash.String(b.seed, client)%clientSlots]
 	back := func(now time.Time) {
 		s.used, s.at = max(0, s.used-time.Duration(b.rate/share*float64(max(0, now.Sub(s.at))))), now
 	}
 	back(start)
-	if short := b.left[byAny]-aside < b.holds(byAny)/2; short && !small && s.used+aside > most {
+	within, short := s.used+aside <= most, b.left[byAny]-aside < b.holds(byAny)/2
+	pool := byAny
+	switch {
+	case small && b.left[bySmall] >= aside:
+		pool = bySmall
+	case small && within && above && b.left[byAbove] >= aside:
+		pool = byAbove
+	case small && within && !short:
+	case small: // on credit, and never out of what large bodies have
+		if pool = bySmall; s.used+aside > 2*most {
+			return nil, cutShare
+		} else if b.left[bySmall]-aside < b.deepest(bySmall) {
+			return nil, cutPool
+		}
+	case short && !within:
 		return nil, cutShare
-	}
-	if b.left[pool] < aside && b.left[byAny] >= aside {
-		pool = byAny
-	}
-	if b.left[pool] < aside && !small {
+	case above && b.left[byAbove] >= aside:
+		pool = byAbove
+	case b.left[byAny] < aside:
 		return nil, cutPool
 	}
-	b.left[pool] = max(-b.holds(pool), b.left[pool]-aside)
+	b.left[pool] -= aside
 	s.used += aside
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		// No deeper than what is saved up: a process that was stopped for a
-		// while must not go without a search for as long.
+		// No deeper than that: a process that was stopped for a while must
+		// not go without a search for as long.
 		now := b.fill()
 		took := now.Sub(start)
-		b.left[pool] = min(b.holds(pool), max(-b.holds(pool), b.left[pool]+aside-took))
+		b.left[pool] = min(b.holds(pool), max(b.deepest(pool), b.left[pool]+aside-took))
 		back(now)
 		s.used = min(2*most, max(0, s.used-aside+took))
 	}, notCut

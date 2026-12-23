@@ -541,37 +541,58 @@ func (g *Guard) findBody(client, encoding string, body []byte) (hits []canary.Hi
 // The inflated body is another reading of the same bytes, so its masks are
 // counted once with theirs.
 //
-// A body of up to smallBody is always read as sent, with its escapes
-// decoded and its soft breaks taken out; inflated, it may be longer, and is
-// then read if there is time.
+// Time is set aside once for all the readings of a body of up to
+// smallBody. Inflated, it may be longer, and is then read as a large one is:
+// each reading if there is time.
 func (g *Guard) searchBody(client, encoding string, body []byte) (hits []canary.Hit, guesses int, why cut) {
-	above, small := g.state.level(client) > Normal, len(body) <= smallBody
+	above := g.state.level(client) > Normal
 	read := func(data []byte) {
-		if len(data) == 0 || why != notCut && !small {
-			return
-		}
-		done, refused := g.search.take(client, above, len(data))
-		if done == nil {
-			why = max(why, refused)
-			return
-		}
-		defer done()
 		more, n := g.read(client, data)
 		hits, guesses = append(hits, more...), max(guesses, n)
 	}
-	for _, as := range []func() []byte{
-		func() []byte { return body },
-		func() []byte { return inflated(encoding, body) },
-		func() []byte { return softBroken(body) },
-	} {
-		if why != notCut && !small { // nor is the next reading made
-			break
+	// each reads data as it stands and with its escapes decoded, by way of read or paid.
+	each := func(data []byte, by func([]byte)) {
+		if len(data) == 0 {
+			return
 		}
-		data := as()
-		read(data)
+		by(data)
 		if dec := unescape(data); !bytes.Equal(dec, data) {
-			read(dec)
+			by(dec)
 		}
+	}
+	paid := func(data []byte) {
+		if why != notCut {
+			return
+		}
+		done, refused := g.search.take(client, above, false, len(data))
+		if why = refused; done != nil {
+			read(data)
+			done()
+		}
+	}
+	if len(body) <= smallBody {
+		done, refused := g.search.take(client, above, true, 4*len(body)) // as sent and without soft breaks, each decoded too
+		if done == nil {
+			return nil, 0, refused
+		}
+		each(body, read)
+		each(softBroken(body), read)
+		unpacked := inflated(encoding, body)
+		if len(unpacked) <= smallBody {
+			each(unpacked, read)
+		}
+		done()
+		if len(unpacked) > smallBody {
+			each(unpacked, paid)
+		}
+		return hits, guesses, why
+	}
+	each(body, paid)
+	if why == notCut { // nor is the next reading made
+		each(inflated(encoding, body), paid)
+	}
+	if why == notCut {
+		each(softBroken(body), paid)
 	}
 	return hits, guesses, why
 }

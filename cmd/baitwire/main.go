@@ -846,7 +846,7 @@ var (
 // learnLater asks the app until it can be learned, and gives the guard what
 // it learned. It ends with ctx.
 func learnLater(ctx context.Context, g *guard.Guard, u, as *url.URL, plan *guard.Plan) {
-	for wait, most := learnAgain, learnMost; ; wait = min(2*wait, most) {
+	for wait := learnAgain; ; {
 		select {
 		case <-ctx.Done():
 			return
@@ -864,9 +864,11 @@ func learnLater(ctx context.Context, g *guard.Guard, u, as *url.URL, plan *guard
 			return
 		}
 		g.NotLearned(err)
-		if most = learnMost; errors.Is(err, guard.ErrUnstable) {
+		most := learnMost
+		if errors.Is(err, guard.ErrUnstable) {
 			most = learnRare
 		}
+		wait = min(2*wait, most)
 	}
 }
 

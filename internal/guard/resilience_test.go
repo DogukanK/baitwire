@@ -79,7 +79,7 @@ func TestTheShapeIsTakenUpWhileServing(t *testing.T) {
 func spend(t *testing.T, b *budget, above bool) (dones []func()) {
 	t.Helper()
 	for i := range 100 {
-		done, why := b.take(fmt.Sprintf("192.0.2.%d", i), above, int(b.most()/share/2/searchCost))
+		done, why := b.take(fmt.Sprintf("192.0.2.%d", i), above, false, int(b.most()/share/2/searchCost))
 		if why != notCut {
 			b.mu.Lock()
 			b.left[bySmall] = 0
@@ -188,22 +188,22 @@ func TestTheBudgetRefillsAndForgetsALongDebt(t *testing.T) {
 	now := time.Now()
 	b := newBudget(0.5)
 	b.now = func() time.Time { return now }
-	done, why := b.take("a", false, 10_000)
+	done, why := b.take("a", false, false, 10_000)
 	if why != notCut {
 		t.Fatal("a fresh budget is empty")
 	}
 	now = now.Add(time.Hour) // a search that took an hour, by the clock
 	done()
-	if _, why := b.take("b", false, 10_000); why != cutPool {
+	if _, why := b.take("b", false, false, 10_000); why != cutPool {
 		t.Errorf("after an hour was spent: %v", why)
 	}
 	now = now.Add(5 * time.Second)
 	for _, client := range []string{"a", "b"} {
-		if _, why := b.take(client, false, 10_000); why != notCut {
+		if _, why := b.take(client, false, false, 10_000); why != notCut {
 			t.Errorf("the debt outlives what may be saved up, for %s", client)
 		}
 	}
-	if done, why := newBudget(0).take("a", false, 1<<30); why != notCut {
+	if done, why := newBudget(0).take("a", false, false, 1<<30); why != notCut {
 		t.Error("no limit limits")
 	} else {
 		done()
@@ -220,21 +220,21 @@ func TestAClientsShareCountsOnlyWhenTimeIsShort(t *testing.T) {
 		b.now = func() time.Time { return now }
 		piece := int(b.most() / 100 / searchCost)
 		for i := range 500 { // five times what is saved up, at nine tenths of the rate, where its share is a quarter
-			if _, why := b.take("alone", above, piece); why != notCut {
+			if _, why := b.take("alone", above, false, piece); why != notCut {
 				t.Fatalf("above %v: cut at piece %d with time to spare: %v", above, i, why)
 			}
 			now = now.Add(time.Duration(float64(b.most()) / 100 / 2 / 0.9))
 		}
 		why := notCut
 		for range 200 { // and now all at once
-			if _, why = b.take("alone", above, piece); why != notCut {
+			if _, why = b.take("alone", above, false, piece); why != notCut {
 				break
 			}
 		}
 		if why != cutShare {
 			t.Errorf("above %v: a flood from one client ends with %v", above, why)
 		}
-		if _, why := b.take("other", above, piece); why != notCut {
+		if _, why := b.take("other", above, false, piece); why != notCut {
 			t.Errorf("above %v: nothing is left for another: %v", above, why)
 		}
 	}
@@ -247,19 +247,64 @@ func TestNoFloodTakesWhatIsKeptForSuspects(t *testing.T) {
 	b := newBudget(2)
 	b.now = func() time.Time { return now }
 	spend(t, b, false)
-	for i := range 10_000 {
-		if _, why := b.take(fmt.Sprintf("n%d", i), false, smallBody); why != notCut {
-			t.Fatalf("a small body was cut: %v", why)
-		}
+	read, why := 0, notCut
+	for ; read < 100_000 && why == notCut; read++ {
+		_, why = b.take(fmt.Sprintf("n%d", read), false, true, 4*smallBody)
 	}
+	// On credit, up to as much as the budget saves up.
+	if most := int(b.most() / (4 * smallBody * searchCost)); why != cutPool || read < most || read > most+2 {
+		t.Errorf("%d small bodies on credit, want %d, and then %v", read, most, why)
+	}
+	if _, why := b.take("s", true, true, 4*smallBody); why != notCut {
+		t.Errorf("a small body of a client above normal: %v", why)
+	}
+	b.mu.Lock()
+	b.left[byAbove] = b.holds(byAbove)
+	b.mu.Unlock()
 	piece, got := int(b.most()/100/searchCost), 0
 	for i := range 100 {
-		if _, why := b.take(fmt.Sprintf("s%d", i), true, piece); why == notCut {
+		if _, why := b.take(fmt.Sprintf("s%d", i), true, false, piece); why == notCut {
 			got++
 		}
 	}
 	if got != 25 {
 		t.Errorf("clients above normal got %d hundredths, want 25", got)
+	}
+}
+
+// One client that floods small bodies gets to twice its share, on credit
+// from what is kept for small ones, and leaves the rest alone: another's
+// large body is still searched, and so is its small one.
+func TestAFloodOfSmallBodiesHasACeiling(t *testing.T) {
+	now := time.Now()
+	g, _, alerts, m := setupWith(t, func(c *Config) { c.SearchBudget = 0.5 })
+	b := g.search
+	b.now = func() time.Time { return now }
+	var spent time.Duration
+	why := notCut
+	for range 100_000 {
+		if _, why = b.take("10.0.0.1", false, true, 4*smallBody); why != notCut {
+			break
+		}
+		spent += 4 * smallBody * searchCost
+	}
+	if most := b.most() / share; why != cutShare || spent > 2*most || spent < 2*most-5*time.Millisecond {
+		t.Errorf("the flood got %s of a share of %s, and then %v", spent, most, why)
+	}
+	if b.left[byAny] != b.holds(byAny) || b.left[byAbove] != b.holds(byAbove) {
+		t.Errorf("the flood took from the others' time: %v", b.left)
+	}
+	do(g, "10.0.0.1", "POST", "/api/x", strings.Repeat("x", smallBody))
+	if ev := alerts.events(t); len(ev) != 1 || ev[0].Signal != "body_unsearched" || ev[0].Client != "10.0.0.1" || ev[0].Level != "normal" {
+		t.Errorf("the flooder is not named: %+v", ev)
+	}
+	for i, pad := range []int{0, 32 << 10} {
+		client := fmt.Sprintf("10.0.0.%d", i+2)
+		tok, _ := m.Mint(canary.Hex, client, "", "ADMIN_API_TOKEN")
+		do(g, client, "POST", "/api/x", strings.Repeat("x ", pad)+tok)
+		if ev := alerts.events(t); ev[len(ev)-1].Signal != "secret_reuse" || ev[len(ev)-1].Client != client {
+			t.Errorf("another client's body, padded by %d: %+v", pad, ev[len(ev)-1])
+		}
 	}
 }
 
@@ -275,7 +320,7 @@ func TestAFloodDoesNotHideWhatFollowsIt(t *testing.T) {
 	})
 	g.search.now = func() time.Time { return now }
 	for range 2000 {
-		if _, why := g.search.take("10.0.0.1", false, 10_000); why == cutShare {
+		if _, why := g.search.take("10.0.0.1", false, false, 10_000); why == cutShare {
 			break
 		} else if why != notCut {
 			t.Fatalf("one client ran into %v", why)

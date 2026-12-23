@@ -40,15 +40,24 @@ run it. If you find one that is not here, please
   its trap reads are logged, but its level stays, and what needs a suspect,
   `--detect-masked` and the check of Rails cookies, does not look at it. A
   fake secret of its own, sent back whole, still confirms it.
-- **A fake secret in a large body, during a flood.** The search of bodies
-  has a [budget of CPU time](reference/commands.md#what-searching-costs). An
-  attacker who sends enough bodies made to be slow to search uses it up, and
-  bodies over 4 KiB, or that unpack to more, are then passed on unsearched.
-  Smaller ones are always searched, and so are the URL and headers. A part
-  is kept for clients that read a trap, but several addresses that each read
-  one can use that up too. A metric counts the bodies left out, and the
-  alert log names a client that used up its own share, and each above
-  normal.
+- **A fake secret in a body, during a flood from many addresses.** The
+  search of bodies has a
+  [budget of CPU time](reference/commands.md#what-searching-costs). What one
+  address sends cannot use it up: past its share its own bodies are left out,
+  and it is named. An attacker with many addresses can:
+  - about four of them, with bodies made to be slow to search, use up the
+    time for bodies over 4 KiB. Then one more sends its secret in such a
+    body, and it is passed on unsearched;
+  - more of them, with many small bodies, use up the credit for those too,
+    and then small bodies are passed on unsearched as well;
+  - addresses that each read a trap first can also use up the part kept for
+    clients above normal.
+
+  All of this lasts only as long as the flood does. A metric counts the
+  bodies left out. The alert log names each client that used up its share,
+  and each above normal whose body was left out, but not an address at level
+  normal that sent only the one body. The URL and headers are always
+  searched, so a secret sent there is seen whatever the flood.
 - **What happens after a login or on the server.** baitwire sees requests,
   not whether an attack worked.
 
