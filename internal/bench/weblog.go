@@ -63,7 +63,7 @@ func declaredCrawler(ua string) bool {
 type logLine struct {
 	client, method, target, referer, ua string
 	at                                  time.Time
-	status                              int
+	status                              uint16
 }
 
 const logTime = "02/Jan/2006:15:04:05 -0700"
@@ -93,9 +93,11 @@ func parseLogLine(s string) (l logLine, ok bool) {
 		return l, false
 	}
 	status, s, _ := strings.Cut(strings.TrimSpace(s), " ")
-	if l.status, err = strconv.Atoi(status); err != nil {
+	code, err := strconv.ParseUint(status, 10, 16)
+	if err != nil {
 		return l, false
 	}
+	l.status = uint16(code)
 	_, s, _ = strings.Cut(s, " ") // the size
 	if l.referer, s, ok = quoted(s); !ok {
 		return l, false
@@ -202,7 +204,7 @@ func (r *weblogReader) add(l logLine) {
 		key = strings.Clone(key)
 	}
 	r.clients[key] = append(r.clients[key], logRequest{
-		at: l.at.Unix(), target: r.id(l.target), method: r.id(l.method), status: uint16(l.status), crawler: crawler,
+		at: l.at.Unix(), target: r.id(l.target), method: r.id(l.method), status: l.status, crawler: crawler,
 		asset: loaded && l.referer != "" && l.referer != "-" && slices.Contains(pageAssets, strings.ToLower(path.Ext(p))),
 	})
 	if r.from.IsZero() || l.at.Before(r.from) {

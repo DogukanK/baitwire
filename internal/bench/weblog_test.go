@@ -42,7 +42,7 @@ func TestParseLogLine(t *testing.T) {
 			t.Errorf("%q: target %q, status %d, %v; want %q", request, l.target, l.status, ok, want)
 		}
 	}
-	for _, bad := range []string{"", "x", `192.0.2.1 - - [no time] "GET / HTTP/1.1" 200 1 "-" "-"`, `192.0.2.1 - - [01/Jan/2026:00:00:00 +0000] "GET / HTTP/1.1" 200 1`} {
+	for _, bad := range []string{"", "x", combined("192.0.2.1", 0, "GET / HTTP/1.1", 65736, "-", "-"), `192.0.2.1 - - [no time] "GET / HTTP/1.1" 200 1 "-" "-"`, `192.0.2.1 - - [01/Jan/2026:00:00:00 +0000] "GET / HTTP/1.1" 200 1`} {
 		if _, ok := parseLogLine(bad); ok {
 			t.Errorf("%q was read as a line", bad)
 		}
