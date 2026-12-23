@@ -363,6 +363,7 @@ func TestReportNamesClientsOnASchedule(t *testing.T) {
 // serve reads the allow file at start and when it is sent SIGHUP, and does
 // not start with one it cannot read.
 func TestServeReadsTheAllowFile(t *testing.T) {
+	withTerminal(t, false)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/account" {
 			io.WriteString(w, "the account")

@@ -1,0 +1,20 @@
+# A fake secret came back from the client it was made for. Only that client
+# was ever given the value, so one line is enough.
+#
+# This one bans IPv4 clients, by address. An IPv6 client is a network, and
+# baitwire-confirmed-ipv6 bans it as one.
+type: trigger
+name: DogukanK/baitwire-confirmed
+description: "A client sent back a fake secret that baitwire made for it alone"
+filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.level == 'confirmed' && evt.Meta.no_renew != 'true' && evt.Meta.client_range == ''"
+groupby: evt.Meta.source_ip
+blackhole: 5m
+labels:
+  remediation: true
+  classification:
+    - attack.T1552.001
+  behavior: "http:exploit"
+  label: "Use of a planted secret"
+  spoofable: 0
+  service: http
+  confidence: 3

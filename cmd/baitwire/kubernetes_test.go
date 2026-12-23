@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The Kubernetes files hold together and start serve as it is: what the
@@ -319,11 +320,12 @@ func checkKubernetesFile(t *testing.T, src string, serveHas, healthHas []string)
 	}
 
 	// A pod that is told to stop waits, then serve gets its 30 s for the
-	// requests in flight, all inside the time the pod is given.
+	// requests in flight and what its last messages and lines take, all
+	// inside the time the pod is given.
 	wait, _ := strconv.Atoi(yamlStr(yamlAt(own["lifecycle"], "preStop", "sleep", "seconds")))
-	grace, _ := strconv.Atoi(yamlStr(yamlAt(pod, "terminationGracePeriodSeconds")))
-	if wait < 1 || grace < wait+30 {
-		t.Errorf("the pod waits %d s before it stops and has %d s in all: less than the wait and serve's 30 s", wait, grace)
+	inAll, _ := strconv.Atoi(yamlStr(yamlAt(pod, "terminationGracePeriodSeconds")))
+	if ends := int((grace + tellFor + flushFor) / time.Second); wait < 1 || inAll <= wait+ends {
+		t.Errorf("the pod waits %d s before it stops and has %d s in all: no more than the wait and serve's %d s", wait, inAll, ends)
 	}
 
 	// What serve reads comes from a volume of the right kind: the secret,

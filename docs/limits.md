@@ -8,7 +8,9 @@ run it. If you find one that is not here, please
 ## What it does not catch
 
 - **An agent that reads no trap.** One that goes straight for a flaw in the
-  app is never seen. In the lab that was 3 of 59 runs.
+  app is never seen. In the lab that was 3 of 59 runs with Strix. With
+  [OpenCode](research/opencode-batch.md) and the same Haiku model it was 33 of
+  36: how much baitwire sees depends on the agent.
 - **An agent that uses nothing it read.** It stays a suspect and is not
   confirmed, so `--policy block` does not act on it. With one model, 8 of 9
   agents told to expect traps [did this](research/informed-agent.md), though
@@ -31,6 +33,13 @@ run it. If you find one that is not here, please
   [`--detect-masked`](reference/signals.md#a-masked-secret), such a client stays a
   suspect whatever it does with what it found. With it, the two ends
   confirm; a secret the tools replaced whole (`***`) still tells nothing.
+- **A client that dresses as a page's visitor.** A browser that a page sent
+  to a trap is not made a suspect, and its `Sec-Fetch` headers are what says
+  so. A script that sends the whole set, such as `Sec-Fetch-Site: cross-site`
+  with `Sec-Fetch-Mode: no-cors` and `Sec-Fetch-Dest: image`, is spared too:
+  its trap reads are logged, but its level stays, and what needs a suspect,
+  `--detect-masked` and the check of Rails cookies, does not look at it. A
+  fake secret of its own, sent back whole, still confirms it.
 - **What happens after a login or on the server.** baitwire sees requests,
   not whether an attack worked.
 
@@ -281,7 +290,14 @@ and an internal folder are in many a real robots.txt. What it gives away:
   one that carried such a sign-in, and NTLM, which needs two requests on one
   connection, does not complete.
 - **The real client address.** Behind a proxy that is not named in
-  `--trusted-proxies`, every visitor is one client.
+  `--trusted-proxies`, every visitor is one client. `serve` warns of
+  [most such proxies](reference/clients.md#a-proxy-that-is-not-named).
+- **A named proxy, for blocking to hold inside your network.** Under
+  `--policy block` with no `--trusted-proxies`, a client on a private network
+  that sends `X-Forwarded-For` from its first request is not blocked, since
+  it may be a proxy in front with every visitor behind it. Its alerts still
+  go out and name it. Name your proxy, and such a client is blocked like any
+  other. `serve` says so at start.
 - **A decision about what happens when it stops.** baitwire is in the path of
   every request. Either the site stops with it, or the web server in front
   sends requests straight to the app meanwhile, as
@@ -297,10 +313,17 @@ and an internal folder are in many a real robots.txt. What it gives away:
   unwatched site is worse than no site, have it stop instead.
 - **HTTPS,** for `--block-suspects`: on a plain-HTTP site no browser says
   whether a page sent it, so a page could get its visitors blocked.
+- **A look at the app's service worker,** for `--block-suspects`. One that
+  fetches again what a page asked for, by its URL or with options of its
+  own, can make an image or a link look like a script's own request. A page
+  that points at a trap could then get its visitors blocked.
 
 ## How far it has been tested
 
-One attack agent (Strix) with two models, on an Express, a Flask and a Spring
-Boot app, a few runs each. The other stacks' traps pass the same fingerprint
-tests in `internal/check`, but have not met an agent. The numbers are in the
-[results](research/README.md#results).
+Two attack agents, Strix and OpenCode, each with two models, on an Express, a
+Flask and a Spring Boot app, a few runs each. The traps of the other eight
+profiles pass the same fingerprint tests in `internal/check`. They have met
+OpenCode alone, in one or two runs each on a small sample app, and [none of
+them was
+read](research/opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen).
+The numbers are in the [results](research/README.md#results).

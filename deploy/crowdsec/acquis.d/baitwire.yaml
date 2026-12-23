@@ -1,0 +1,17 @@
+# Where CrowdSec finds baitwire's alerts. Keep the block that fits how serve
+# runs and delete the other.
+
+# serve writes a file: --alert-log /var/log/baitwire/alerts.jsonl
+source: file
+filenames:
+  - /var/log/baitwire/alerts.jsonl
+labels:
+  type: baitwire
+---
+# serve runs under systemd as baitwire.service and logs to the journal:
+# --alert-log -
+source: journalctl
+journalctl_filter:
+  - "_SYSTEMD_UNIT=baitwire.service"
+labels:
+  type: syslog

@@ -154,7 +154,7 @@ func TestInspectNamesNoVendoredApp(t *testing.T) {
 // Detect says what Inspect would make of a directory before it is asked
 // to: the one profile of an app, or the apps below a root that holds none.
 func TestDetectNamesTheStackOrTheAppsBelow(t *testing.T) {
-	if stacks, apps := Detect("testdata/node-app"); !slices.Equal(stacks, []string{"node-express"}) || apps != nil {
+	if stacks, _, apps := Detect("testdata/node-app"); !slices.Equal(stacks, []string{"node-express"}) || apps != nil {
 		t.Errorf("an app: stacks %v, apps %v", stacks, apps)
 	}
 	root := t.TempDir()
@@ -170,11 +170,11 @@ func TestDetectNamesTheStackOrTheAppsBelow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stacks, apps := Detect(root)
-	if want := []App{{"web", "python-flask"}, {"services/api", "node-express"}}; len(stacks) != 0 || !slices.Equal(apps, want) {
+	stacks, _, apps := Detect(root)
+	if want := []App{{Dir: "web", Stack: "python-flask"}, {Dir: "services/api", Stack: "node-express"}}; len(stacks) != 0 || !slices.Equal(apps, want) {
 		t.Errorf("a root over two apps: stacks %v, apps %v, want %v", stacks, apps, want)
 	}
-	if stacks, apps := Detect(t.TempDir()); stacks != nil || apps != nil {
+	if stacks, _, apps := Detect(t.TempDir()); stacks != nil || apps != nil {
 		t.Errorf("an empty directory: stacks %v, apps %v", stacks, apps)
 	}
 }

@@ -44,14 +44,24 @@ type djangoApp struct {
 }
 
 func (in *inspection) pythonSource(path, text string) {
-	for _, m := range rePyRoute.FindAllStringSubmatch(text, -1) {
-		in.route(m[1])
+	if opensPath(text) {
+		for _, m := range rePyRoute.FindAllStringSubmatch(text, -1) {
+			in.route(m[1])
+		}
 	}
-	for _, m := range rePyPrefix.FindAllStringSubmatch(text, -1) {
+	var prefixes [][]string
+	if has(text, "APIRouter(", "include_router(", "Blueprint(", "register_blueprint(") {
+		prefixes = rePyPrefix.FindAllStringSubmatch(text, -1)
+	}
+	for _, m := range prefixes {
 		onApp := !strings.Contains(strings.ToLower(m[1]), "router") // app.include_router; api_router.include_router(x, prefix="/articles") is a section under it
 		in.python = append(in.python, pyPrefix{(m[2] == "include_router" || m[2] == "register_blueprint") && onApp, m[3], m[4]})
 	}
-	for _, m := range rePyURLs.FindAllStringSubmatch(text, -1) {
+	var urls [][]string
+	if has(text, "_url.config(", "env.") {
+		urls = rePyURLs.FindAllStringSubmatch(text, -1)
+	}
+	for _, m := range urls {
 		name := map[string]string{"dj_email_url": "EMAIL_URL", "email": "EMAIL_URL", "email_url": "EMAIL_URL",
 			"django_cache_url": "CACHE_URL", "cache": "CACHE_URL", "cache_url": "CACHE_URL"}[m[1]+m[3]]
 		scheme := "" // all an example URL gives
@@ -60,7 +70,11 @@ func (in *inspection) pythonSource(path, text string) {
 		}
 		in.settings = append(in.settings, Var{cmp.Or(first(rePyURLEnv, m[2]), name, "DATABASE_URL"), scheme})
 	}
-	for _, body := range reSettings.FindAllStringSubmatch(text, -1) {
+	var settings [][]string
+	if has(text, "Settings") {
+		settings = reSettings.FindAllStringSubmatch(text, -1)
+	}
+	for _, body := range settings {
 		prefix := first(reEnvPrefix, body[1])
 		for _, m := range reField.FindAllStringSubmatch(body[1], -1) {
 			if ex := m[2]; m[1] != "model_config" {
@@ -71,8 +85,10 @@ func (in *inspection) pythonSource(path, text string) {
 			}
 		}
 	}
-	if m := reRootConf.FindStringSubmatch(text); m != nil {
-		in.django.rootConf = strings.ReplaceAll(m[1], ".", "/") + ".py"
+	if has(text, "ROOT_URLCONF") {
+		if m := reRootConf.FindStringSubmatch(text); m != nil {
+			in.django.rootConf = strings.ReplaceAll(m[1], ".", "/") + ".py"
+		}
 	}
 	if filepath.Base(path) == "urls.py" {
 		in.djangoURLs(path, text)

@@ -42,7 +42,7 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 	}
 	short = slices.DeleteFunc(short, func(id string) bool { return slices.Contains(own, id) }) // whole says more
 	if own != nil {
-		g.emit(Event{Client: client, Signal: "secret_reuse", Evidence: EvidenceSecret, Method: r.Method, Path: at, IDs: own}, Confirmed)
+		g.emit(r, Event{Client: client, Signal: "secret_reuse", Evidence: EvidenceSecret, Method: r.Method, Path: at, IDs: own}, Confirmed)
 	}
 	if len(short) > 0 {
 		// A page can send a browser here with a guess, and would need many:
@@ -53,10 +53,10 @@ func (g *Guard) reuse(client string, r *http.Request, seen []canary.Hit) {
 		if suspectUnlessSent(r) == Normal && g.state.guessed(client, 0) > 0 {
 			to = Normal
 		}
-		g.emit(Event{Client: client, Signal: "masked_secret", Evidence: EvidenceMasked, Method: r.Method, Path: g.unshortened(client, at), IDs: short}, to)
+		g.emit(r, Event{Client: client, Signal: "masked_secret", Evidence: EvidenceMasked, Method: r.Method, Path: g.unshortened(client, at), IDs: short}, to)
 	}
 	if foreign != nil {
-		g.emit(Event{Client: client, Signal: "foreign_secret", Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign}, suspectUnlessSent(r))
+		g.emit(r, Event{Client: client, Signal: "foreign_secret", Evidence: EvidenceForeign, Method: r.Method, Path: at, IDs: foreign}, suspectUnlessSent(r))
 	}
 }
 
@@ -311,19 +311,40 @@ func (g *Guard) owns(client string, h canary.Hit) bool {
 // the app's own (an image in a user's post), did not choose to go: the hit
 // is still logged, but the visitor stays as it was, so a page cannot get its
 // visitors blocked with --block-suspects. A typed URL, curl or an agent
-// sends Sec-Fetch-Site none or nothing. Origin alone is not enough: a
-// browser that sends it sends Sec-Fetch-Site too, and an agent could add it.
+// sends Sec-Fetch-Site none or nothing. A browser that sends Sec-Fetch-Site
+// sends Sec-Fetch-Mode and Sec-Fetch-Dest with it, so without both it counts
+// as not sent. Origin alone is not enough: a browser that sends it sends
+// Sec-Fetch-Site too, and an agent could add it.
 // Only a WebSocket's handshake comes from Chrome with an Origin and no
 // Sec-Fetch-Site, and only a page opens one.
 // shortcut: browsers without Fetch Metadata (Safari before 16.4), and any
 // browser on a plain-HTTP site, can still be sent; nothing in their requests
-// tells.
+// tells. And an agent that forges all three headers is spared.
 func suspectUnlessSent(r *http.Request) Level {
 	s := r.Header.Get("Sec-Fetch-Site")
+	if r.Header.Get("Sec-Fetch-Mode") == "" || r.Header.Get("Sec-Fetch-Dest") == "" {
+		s = ""
+	}
 	if s != "" && s != "none" || s == "" && r.Header.Get("Origin") != "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		return Normal
 	}
 	return Suspect
+}
+
+// suspectForTrap is suspectUnlessSent for a trap hit, where a script on the
+// app's own origin does not spare the client either: the app's scripts never
+// ask for a trap, so the client runs its own, as an agent that drives a
+// browser does with fetch. It does not hold for a secret: the app's own
+// script may send on what a link put in the page's address, and whoever
+// wrote the link would get the visitor blocked.
+func suspectForTrap(r *http.Request) Level {
+	if r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("Sec-Fetch-Dest") == "empty" {
+		switch r.Header.Get("Sec-Fetch-Mode") {
+		case "cors", "same-origin":
+			return Suspect
+		}
+	}
+	return suspectUnlessSent(r)
 }
 
 // fromAnotherSite reports a request a browser made for a page of another

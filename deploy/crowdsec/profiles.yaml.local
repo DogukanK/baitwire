@@ -1,0 +1,13 @@
+# How long CrowdSec bans a client that used a planted secret. CrowdSec reads
+# this file before profiles.yaml, whose own ban lasts 4 hours.
+#
+# A week, since the signal is proof and a banned client gives no more of them.
+# Everyone behind the same address is banned with it: shorten it where many
+# users share one. baitwire's own block lasts 24 hours after the last signal.
+name: baitwire_confirmed
+filters:
+  - Alert.Remediation == true && Alert.GetScenario() in ["DogukanK/baitwire-confirmed", "DogukanK/baitwire-confirmed-ipv6"]
+decisions:
+  - type: ban
+    duration: 168h
+on_success: break

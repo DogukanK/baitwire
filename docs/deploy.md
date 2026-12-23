@@ -35,6 +35,8 @@ baitwire runs on Linux and macOS, on amd64 and arm64.
 A release binary or image can be checked to come from the release
 workflow and its tag: `gh attestation verify FILE --repo DogukanK/baitwire`,
 or `gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.1.2 --repo DogukanK/baitwire`.
+You can also build the same bytes yourself: see
+[Verifying a release](reference/verify.md).
 
 ## Where it sits
 
@@ -77,7 +79,8 @@ Then check the client address: request any page from outside and read the
 access log. If every line names the same address, clients are not told
 apart, and blocking one blocks them all:
 
-- **A proxy's address:** name that proxy in `--trusted-proxies`.
+- **A proxy's address:** name that proxy in `--trusted-proxies`. `serve`
+  logs a warning when it sees [one left out](reference/clients.md#a-proxy-that-is-not-named).
 - **The gateway of baitwire's Docker network** (what
   `docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' myapp`
   prints): Docker hides the address of whoever
@@ -251,6 +254,35 @@ and not from a socket.
 A webhook's URL goes the same way as the secret: put it in
 `/etc/baitwire/webhook`, add `LoadCredential=webhook:/etc/baitwire/webhook`,
 and give `serve` `--webhook @%d/webhook`.
+
+**Rotating the logs.** The journal rotates what goes to it. For the alert
+log, and for the access log where `--access-log
+/var/log/baitwire/access.jsonl` makes it a file, a logrotate piece:
+
+```text
+# /etc/logrotate.d/baitwire
+/var/log/baitwire/alerts.jsonl /var/log/baitwire/access.jsonl {
+    size 100M
+    rotate 8
+    compress
+    missingok
+    notifempty
+    copytruncate
+}
+```
+
+`copytruncate` is needed: `serve` keeps its files open, and would go on
+writing to the one that was moved away. A line written between the copy and
+the cut is lost. With `--keep-levels` give the alert log a piece of its own
+that rotates rarely ([why](reference/signals.md#levels-across-a-restart)).
+
+**When a log cannot be written,** as on a full disk, `serve` goes on
+answering: a log never fails a request. An alert that could not be written
+goes to the journal instead, and an access-log line is lost. `baitwire
+health` says so and ends with 1, and both logs go on by themselves once
+there is room. A start is stricter: `serve` ends if it cannot open one of
+its logs. The [reference](reference/logs.md#when-a-log-cannot-be-written) has
+the rest.
 
 ## On Kubernetes
 
@@ -998,6 +1030,9 @@ Add the cache rule for the trap paths [as above](#behind-cloudflare-or-another-c
   template the store needs first, and what arrives there and what does not. Every line starts with its version, `v`, and the
   [reference](reference/logs.md#log-versions) says what may change under one
   number: build a parser on that.
+- **To CrowdSec or Fail2Ban:** `deploy/crowdsec` and `deploy/fail2ban` hold
+  what they need to read the alert log and ban a confirmed client
+  ([how, and when CrowdSec alone is enough](integrations/crowdsec.md)).
 
 ## Health and metrics
 
@@ -1012,8 +1047,8 @@ That asks at `127.0.0.1:9091`. Where the listener is elsewhere, name it as
 `serve` does: `sudo baitwire health --admin unix:/run/baitwire/admin.sock`
 for the systemd unit above.
 
-It says whether the app takes a connection and whether the webhook took its
-last message, and ends with 2 when `serve` gives no answer at all
+It says whether the app takes a connection, whether the webhook took its
+last message and whether the logs are written, and ends with 2 when `serve` gives no answer at all
 ([reference](reference/commands.md#health)). Have something run it, or fetch
 `GET /health` on the admin listener, and tell you when it fails: a cron job,
 your uptime monitor's agent on the host, or the container's own health
@@ -1092,7 +1127,8 @@ place. Two commands notice, and `deploy/ci` runs both:
   [What it tells and what it cannot](reference/commands.md#when-the-app-moves).
 - `baitwire check --plan PLAN --upstream URL --strict` asks a running copy
   of the app, such as a preview deploy, and finds what the source does not
-  show.
+  show. Without `--strict` too it ends with status 3 when it could judge no
+  path at all.
 
 ```sh
 sh deploy/ci/plan-check.sh baitwire-plan.json                              # the source alone

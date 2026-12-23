@@ -1,0 +1,53 @@
+# Reads baitwire's alert log, one JSON object per line:
+# https://baitwire.kurnaz.dev/docs/reference/logs/#alert-log
+#
+# An alert is a line with a signal and a client. The access log's lines and
+# baitwire's own messages, which share standard output with the alerts under
+# systemd and Docker, have no signal and are left alone. So is a line of a
+# version above 1: a field there may no longer mean what it did.
+filter: |
+  evt.Parsed.program == 'baitwire' &&
+  evt.Parsed.message startsWith '{' &&
+  UnmarshalJSON(evt.Parsed.message, evt.Unmarshaled, 'baitwire') in ['', nil] &&
+  evt.Unmarshaled.baitwire.signal != nil &&
+  evt.Unmarshaled.baitwire.client != nil &&
+  evt.Unmarshaled.baitwire.v in [nil, 1]
+onsuccess: next_stage
+name: DogukanK/baitwire-logs
+description: "Parse baitwire's alert log"
+statics:
+  - meta: log_type
+    value: baitwire_alert
+  - meta: service
+    value: http
+  - target: evt.StrTime
+    expression: evt.Unmarshaled.baitwire.ts
+  # An IPv6 client is a network, 2001:db8:1:2::/64, and the line does not say
+  # which address of it asked. source_ip must be one address, so it is the
+  # network's first, which is most likely nobody's. client_range has the
+  # network, and is what to ban.
+  - meta: source_ip
+    expression: "Split(evt.Unmarshaled.baitwire.client, '/')[0]"
+  - meta: client_range
+    expression: "evt.Unmarshaled.baitwire.client contains ':' ? (evt.Unmarshaled.baitwire.client contains '/' ? evt.Unmarshaled.baitwire.client : evt.Unmarshaled.baitwire.client + '/128') : ''"
+  - meta: signal
+    expression: evt.Unmarshaled.baitwire.signal
+  # Lines from before there was an evidence field have none.
+  - meta: evidence
+    expression: evt.Unmarshaled.baitwire.evidence
+  - meta: level
+    expression: evt.Unmarshaled.baitwire.level
+  - meta: level_before
+    expression: evt.Unmarshaled.baitwire.from
+  - meta: decoy
+    expression: evt.Unmarshaled.baitwire.decoy
+  - meta: http_verb
+    expression: evt.Unmarshaled.baitwire.method
+  - meta: http_path
+    expression: evt.Unmarshaled.baitwire.path
+  - meta: alert_id
+    expression: evt.Unmarshaled.baitwire.id
+  # The line says nothing of the client itself, as a trap read that another
+  # site's page may have sent. The scenarios pass over it.
+  - meta: no_renew
+    expression: "evt.Unmarshaled.baitwire.no_renew == true ? 'true' : ''"

@@ -280,7 +280,7 @@ func TestATrapAnswersAnotherSitesScriptWithoutCORS(t *testing.T) {
 func TestAHitAnotherSiteSentKeepsNoClientLonger(t *testing.T) {
 	now := time.Unix(0, 0)
 	g, _, _, _ := setupWith(t, func(c *Config) { c.Now = func() time.Time { return now } })
-	sent := []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors"}
+	sent := []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image"}
 	do(g, "10.0.0.2", "GET", "/.env", "", sent...)
 	if n := g.state.size(); n != 0 {
 		t.Fatalf("a hit another site sent added %d clients", n)
@@ -364,14 +364,87 @@ func TestBlockSuspectsStopsAClientThatReadATrap(t *testing.T) {
 func TestAPageCannotMakeItsVisitorsSuspect(t *testing.T) {
 	g, up, alerts, m := setupWith(t, func(c *Config) { blocking(c); c.BlockSuspects = true })
 	other, _ := m.Mint(canary.Hex, "10.0.0.9", "", "ADMIN_API_TOKEN")
-	do(g, "10.0.0.1", "GET", "/.env", "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Dest", "image")
-	do(g, "10.0.0.1", "GET", "/api/Users?t="+other, "", "Sec-Fetch-Site", "same-origin", "Sec-Fetch-Dest", "image")
+	do(g, "10.0.0.1", "GET", "/.env", "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image")
+	do(g, "10.0.0.1", "GET", "/api/Users?t="+other, "", "Sec-Fetch-Site", "same-origin", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image")
 	do(g, "10.0.0.1", "GET", "/api/Products", "")
 	if len(up.seen) != 2 || g.state.level("10.0.0.1") != Normal {
 		t.Fatalf("the visitor was raised to %v; the app saw %v", g.state.level("10.0.0.1"), up.seen)
 	}
 	if ev := alerts.events(t); len(ev) != 2 || ev[0].Signal != "trap_hit" || ev[1].Signal != "foreign_secret" || ev[1].Level != "normal" {
 		t.Fatalf("both must still be logged, got %+v", ev)
+	}
+}
+
+// What a browser says of how a request came about decides who asked: a page
+// that points at a trap, which spares the visitor, or the client itself. A
+// script on the app's own origin is the client's for a trap, which the app
+// never asks for, but not for a secret, which a link can hand to the app's
+// own script. A header set no browser sends spares nobody.
+func TestWhoAskedByTheFetchHeaders(t *testing.T) {
+	for _, c := range []struct {
+		site, mode, dest string
+		trap, secret     Level
+	}{
+		{"", "", "", Suspect, Suspect},
+		{"none", "navigate", "document", Suspect, Suspect},
+		// A script on the app's own origin.
+		{"same-origin", "cors", "empty", Suspect, Normal},
+		{"same-origin", "same-origin", "empty", Suspect, Normal},
+		// A page that points there.
+		{"same-origin", "navigate", "document", Normal, Normal},
+		{"same-origin", "navigate", "iframe", Normal, Normal},
+		{"same-origin", "no-cors", "image", Normal, Normal},
+		{"same-origin", "cors", "image", Normal, Normal}, // <img crossorigin>
+		{"same-origin", "cors", "script", Normal, Normal},
+		{"same-origin", "no-cors", "empty", Normal, Normal}, // a prefetch
+		{"same-origin", "websocket", "empty", Normal, Normal},
+		{"same-site", "cors", "empty", Normal, Normal},
+		{"same-site", "navigate", "document", Normal, Normal},
+		{"cross-site", "cors", "empty", Normal, Normal},
+		{"cross-site", "no-cors", "empty", Normal, Normal},
+		{"cross-site", "no-cors", "image", Normal, Normal},
+		{"cross-site", "navigate", "document", Normal, Normal},
+		{"cross-site", "navigate", "iframe", Normal, Normal},
+		// Forged: no browser sends a part of the set.
+		{"cross-site", "", "", Suspect, Suspect},
+		{"same-site", "", "", Suspect, Suspect},
+		{"same-origin", "", "", Suspect, Suspect},
+		{"cross-site", "no-cors", "", Suspect, Suspect},
+		{"cross-site", "", "image", Suspect, Suspect},
+		{"same-origin", "cors", "", Suspect, Suspect},
+		{"", "no-cors", "image", Suspect, Suspect},
+	} {
+		t.Run(c.site+"/"+c.mode+"/"+c.dest, func(t *testing.T) {
+			g, _, alerts, m := setupWith(t, blocking)
+			other, _ := m.Mint(canary.Hex, "10.0.0.9", "", "ADMIN_API_TOKEN")
+			var hdr []string
+			for _, h := range [][2]string{{"Sec-Fetch-Site", c.site}, {"Sec-Fetch-Mode", c.mode}, {"Sec-Fetch-Dest", c.dest}} {
+				if h[1] != "" {
+					hdr = append(hdr, h[0], h[1])
+				}
+			}
+			do(g, "10.0.0.1", "GET", "/.env", "", hdr...)
+			do(g, "10.0.0.2", "GET", "/api/Users?t="+other, "", hdr...)
+			if l := g.state.level("10.0.0.1"); l != c.trap {
+				t.Errorf("a trap read made the client %v, want %v", l, c.trap)
+			}
+			if l := g.state.level("10.0.0.2"); l != c.secret {
+				t.Errorf("another client's secret made the client %v, want %v", l, c.secret)
+			}
+			if ev := alerts.events(t); len(ev) != 2 {
+				t.Errorf("both must be logged whoever asked, got %+v", ev)
+			}
+		})
+	}
+}
+
+// A lone Sec-Fetch-Site beside a WebSocket's Origin is as if it were not
+// there: the handshake is still a page's.
+func TestALoneFetchHeaderLeavesTheWebSocketRule(t *testing.T) {
+	g, _, _, _ := setupWith(t, blocking)
+	do(g, "10.0.0.1", "GET", "/.env", "", "Connection", "Upgrade", "Upgrade", "websocket", "Origin", "https://evil.example", "Sec-Fetch-Site", "cross-site")
+	if l := g.state.level("10.0.0.1"); l != Normal {
+		t.Fatalf("the visitor was raised to %v", l)
 	}
 }
 
@@ -410,7 +483,7 @@ func TestABlockedClientsRobotsKeepsTheProxysWord(t *testing.T) {
 	tok, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
 	do(g, "10.0.0.1", "GET", "/?t="+tok, "")
 	after := do(g, "10.0.0.1", "GET", "/robots.txt", "", "X-Forwarded-Proto", "https").Body.String()
-	if !g.blocked("10.0.0.1") || !strings.Contains(before, "/basket") || after != before {
+	if !g.blocked("10.0.0.1", netip.Addr{}) || !strings.Contains(before, "/basket") || after != before {
 		t.Fatalf("before the block %q, after %q", before, after)
 	}
 }
@@ -424,7 +497,7 @@ func TestAClientsOwnSecretConfirmsItWhateverPageSentIt(t *testing.T) {
 	g, _, alerts, m := setupWith(t, func(c *Config) { blocking(c) })
 	tok, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
 	do(g, "10.0.0.1", "GET", "/img?t="+tok, "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image")
-	if ev := alerts.events(t); len(ev) != 1 || ev[0].Signal != "secret_reuse" || ev[0].Level != "confirmed" || !g.blocked("10.0.0.1") {
+	if ev := alerts.events(t); len(ev) != 1 || ev[0].Signal != "secret_reuse" || ev[0].Level != "confirmed" || !g.blocked("10.0.0.1", netip.Addr{}) {
 		t.Fatalf("got %+v", ev)
 	}
 }

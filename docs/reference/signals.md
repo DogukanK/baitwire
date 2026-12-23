@@ -20,6 +20,7 @@ Levels live in memory, and the alert log is the only record of them. With `--kee
 
 - a client gets the highest level its lines say since it was last released, and keeps it until `--ttl` after the last of those lines: the time it had left, not a new one. Lines older than `--ttl` count for nothing;
 - a client that was released since stays released;
+- [a proxy that is not named](clients.md#a-proxy-that-is-not-named), which blocking left alone, is left alone still, unless you name a proxy at that start;
 - a line marked `no_renew` gives no time: its signal renewed nothing when it happened, and does not now;
 - `serve` says what it took up in the line it logs at start: `listening on … : 12 traps, policy block, 3 confirmed and 41 suspect from the alert log`.
 
@@ -80,9 +81,11 @@ It is off unless asked for. The forms are read from the two maskers' source and 
 
 ### Requests a page made the browser send
 
-A page can send its visitors' browsers to a trap, with an image for instance. A browser says so in `Sec-Fetch-Site`, so:
+A page can send its visitors' browsers to a trap, with an image for instance. A browser says so in three headers it sends together, `Sec-Fetch-Site`, `Sec-Fetch-Mode` and `Sec-Fetch-Dest`, so:
 
 - **It does not make the visitor suspect.** A `trap_hit` or `foreign_secret` with `Sec-Fetch-Site` other than `none` (another site's page, or the app's own, such as an image in a user's post) is logged, but the level stays. So is one that opens a WebSocket from a page, which Chrome sends with an `Origin` alone.
+- **A script on the app's own origin that reads a trap does make the client suspect.** Its request has `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and `Sec-Fetch-Mode: cors` or `same-origin`. The app's own scripts never ask for a trap, so the client ran one: an agent that drives a browser does so with `fetch('/.env')`. This holds for `trap_hit` alone. The app's script may send a `foreign_secret` that it took from a link the visitor opened, so that one still leaves the level.
+- **A part of the set spares nobody.** `Sec-Fetch-Site` without both of the other two is what no browser sends, so it counts as if it were not there.
 - **The page cannot read the answer.** To a request for another site's page (an `Origin` header, or `Sec-Fetch-Site: cross-site` or `same-site`) a trap answers without the app's `Access-Control-*` headers.
 - **The client's own secret still confirms it,** whatever the header says. The header is the client's word, so an agent could send `cross-site` on every request, and a page does not know the visitor's own secret.
 
@@ -104,7 +107,7 @@ With `--policy block`, every request of a confirmed client that would go to the 
 - **The confirming request:** a fake secret in the URL or headers is found before the app is asked, so the request that uses it is already blocked; a forged token never reaches the app. A secret that only appears in a body reaches the app, and confirms once the app has read the body (to its end or its first MiB) or starts to answer, whichever comes first, not when a long answer ends; what the app reads after it starts to answer is searched again when it is done.
 - **What is still searched:** a blocked request's body, as if it went to the app.
 
-A client is an IP address, or an IPv6 /64 (see [Client identity](clients.md#client-identity)), so behind a NAT, blocking one confirmed client blocks everyone behind it. It lasts until `--ttl` passes without a new signal, or until you release it: [`baitwire clients`](commands.md#clients) lists who is blocked, why and until when, and releases one.
+A client is an IP address, or an IPv6 /64 (see [Client identity](clients.md#client-identity)), so behind a NAT, blocking one confirmed client blocks everyone behind it. It lasts until `--ttl` passes without a new signal, or until you release it: [`baitwire clients`](commands.md#clients) lists who is blocked, why and until when, and releases one. One address is spared while `--trusted-proxies` names no proxy: one that [looks like a proxy](clients.md#a-proxy-that-is-not-named), since every visitor through it is that client.
 
 **Before you turn it on,** run without it and look at what it would have done. `serve` decides for every request for the app whether blocking refuses it, by the client's level at that moment, and where blocking is off it passes the request on and notes the level: on the request's line in the [access log](logs.md#access-log) (`"level":"confirmed"`), in the metric `baitwire_app_requests_above_normal_total`, and with the client in [`baitwire clients`](commands.md#clients). `--policy block` would have refused the requests noted as `confirmed`, the one that sent the fake secret back in its headers or address among them, and `--block-suspects` those noted as `suspect` too. [`report`](commands.md#report) adds them up from the access log, for as far back as it reaches. A count that holds your own monitor, or an office's whole address, is the false alarm you would have had.
 
@@ -112,5 +115,5 @@ A client is an IP address, or an IPv6 /64 (see [Client identity](clients.md#clie
 - **Crawlers and scanners:** a crawler that ignores `robots.txt` and a scanner probing for `/.env` read traps too, so they are blocked along with the agents. Ordinary users, mistyped URLs and polite crawlers never touch a trap of their own accord.
 - **Links:** anyone can send a user a link to a trap, or to any page of the app with a fake secret they read in its query. Opened from mail, chat or a document, it counts as typed (see [Signals and levels](#signals-and-levels)), so it blocks the user who opens it, and everyone behind the same address, until `--ttl` passes or you release them. Only a link on a web page is held back.
 - **NAT:** one curious user behind a NAT blocks everyone behind it.
-- **Evasion:** a client that sends `Sec-Fetch-Site` with a value other than `none`, or dresses as a page's WebSocket, is never made suspect. Confirmation does not depend on it, except through a Rails encrypted cookie, which is checked only for suspect and confirmed clients.
+- **Evasion:** a client that sends all three `Sec-Fetch` headers as a page's request carries them, `cross-site` for instance, or dresses as a page's WebSocket, is never made suspect. Confirmation does not depend on it, except through a Rails encrypted cookie, which is checked only for suspect and confirmed clients.
 - **Plain HTTP and old browsers:** on a site served over plain HTTP, and in Safari before 16.4, a browser does not say that a page sent it, so another site's page can send visitors to a trap and get them blocked. Serve the site over HTTPS.

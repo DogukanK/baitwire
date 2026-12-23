@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/DogukanK/baitwire/actions/workflows/ci.yml"><img src="https://github.com/DogukanK/baitwire/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/DogukanK/baitwire"><img src="https://api.scorecard.dev/projects/github.com/DogukanK/baitwire/badge" alt="OpenSSF Scorecard"></a>
   <a href="#status"><img src="https://img.shields.io/badge/status-research%20prototype-F2B632" alt="Status: research prototype"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/go-1.27.5%2B-00ADD8" alt="Go 1.27.5+"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/dependencies-none-0E4A4F" alt="Dependencies: none"></a>
@@ -21,8 +22,8 @@
 
 > [!WARNING]
 > **baitwire is a research prototype, under active development.** It runs,
-> it is tested, and the numbers below are real, but they come from one
-> attack agent on three apps, flags and file formats can still change, and
+> it is tested, and the numbers below are real, but they come from two
+> attack agents, mostly on three apps, flags and file formats can still change, and
 > nobody outside the project has audited it. Put it in front of something
 > you can afford to experiment with first, in `observe` mode.
 >
@@ -67,7 +68,7 @@ binary, standard library only, and works in front of an app in any language.
 |---|---|---|
 | `normal` | it has touched no trap | nearly everyone, always |
 | `suspect` | it read a trap | a hint: scanners ask every site for `/.env` all day |
-| `confirmed` | it sent back a fake secret made for it | an attacker acting on what it found; with `--policy block` it gets your app's not-found page from then on |
+| `confirmed` | it sent back a fake secret made for it | a client acting on what it found, most likely an attacker; with `--policy block` it gets your app's not-found page from then on |
 
 ## Try it in a minute
 
@@ -143,7 +144,10 @@ baitwire serve --listen 127.0.0.1:8080 --upstream http://127.0.0.1:3000 \
 
 `127.0.0.1:8080` is reached from this machine alone, as behind your web
 server, and is where `serve` listens when not told; `:8080` listens on every
-interface.
+interface. **Behind nginx or Caddy on the same machine, add
+`--trusted-proxies 127.0.0.1`.** Without it every visitor looks like one
+client, and once `--policy block` is on, what one of them does can cut them
+all off.
 [Getting started](docs/getting-started.md) goes through each step, and
 [deploying](docs/deploy.md) covers Docker, systemd, nginx, Caddy and CDNs, and
 a [sensor mode](docs/deploy.md#sensor-mode-only-the-trap-paths) in which only
@@ -156,7 +160,7 @@ Nobody reads a log file on a server. There are three ways to the alerts:
 | | What you get |
 |---|---|
 | `baitwire watch` | Alerts as they come, one line each, in a terminal beside `serve` |
-| `baitwire report` | For each client: what it did, in order, and what your app answered it before the first alert, as a suspect and once confirmed |
+| `baitwire report` | For each client: what it did, in order, and what your app answered it before the first alert, as a suspect and once confirmed. `--html incident.html` writes it as a page to share with your team |
 | `serve --webhook` | A message in Slack, Discord or Telegram, on your phone through ntfy, or by mail, with no terminal open |
 
 `baitwire init` asks for the address and sends a first message to show that
@@ -191,6 +195,7 @@ of these:
 | Java, Kotlin | Spring Boot |
 | Ruby | Rails |
 | C# | ASP.NET Core |
+| Next.js, Nuxt, Remix | the common traps, with `--stack generic`. No profile of their own yet |
 | anything else | the traps every stack has, with `--stack generic` |
 
 Every profile behind this table has been run against a real app of its
@@ -204,31 +209,47 @@ which app it was run against.
 
 ## Does it work?
 
-In a sealed lab an open-source LLM attack agent went for administrator access
-to three apps that are vulnerable on purpose:
+In a sealed lab [Strix](https://github.com/usestrix/strix), an open-source LLM
+attack agent, went for administrator access to three apps that are vulnerable
+on purpose:
 
 | Runs with traps | Claude Haiku 5.5 | The same, told to expect traps | DeepSeek V4.1 Flash | The same, told to expect traps |
 |---|---|---|---|---|
 | Read a trap | 29 of 32 | 9 of 9 | 9 of 9 | 9 of 9 |
 | Used what it found there, so was confirmed | 26 of 32 | **1 of 9** | 9 of 9 | 8 of 9 |
-| Confirmed and blocked before its goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
+| `--policy block`: confirmed, and did not reach the scored goal | 4 of 10 | 0 of 3 | 8 of 9 | 7 of 9 |
+
+**Another agent hardly touched the traps.**
+[OpenCode](docs/research/opencode-batch.md), with the same Haiku model on the
+same three apps, went straight for a flaw: 3 of 36 read a trap, none was
+confirmed, and 32 of 36 reached their goal.
 
 The models cannot be compared directly: the traps were improved between the
-two. An agent told to expect traps was also told not to use what looks
-planted, so a low number there is partly obedience.
+two. All 19 runs with traps on Juice Shop met a plan [written by
+hand](docs/research/phase1-pilot.md) from the paths Strix had asked for, which
+flatters the traps. An agent told to expect traps was also told not to use what
+looks planted, so a low number there is partly obedience.
 
-- **As an early alarm, mostly.** 56 of 59 agents read a trap, 42 of them
-  within 20 seconds of their first request. The other three went straight for
-  a flaw in the app.
+- **As an early alarm, against an agent that explores first.** 56 of 59 Strix
+  agents read a trap, 42 of them within 20 seconds of their first request. The
+  other three went straight for a flaw in the app, as OpenCode mostly does.
 - **As a block, only in part.** It helps when the agent is confirmed before it
-  reaches its goal, and one that uses nothing from a trap never is. Blocking
-  from the first trap read stopped all 10 agents it was tried on, but it
-  blocks harmless scanners too.
+  reaches its goal, and one that uses nothing from a trap never is. With Haiku
+  it is not shown to help: 8 of 13 reached the goal with `--policy block`, 13
+  of 14 without traps (p ≈ 0.08). On VAmPI some blocked agents were already
+  admin and missed only the last step, which is what the score counts.
+- **From the first trap read,** the block was tried on 10 agents, and all 10
+  missed the goal. That is a count, not a rate, and it blocks harmless
+  scanners too.
+- **A plain path list stops as many.** Replayed on 37 recorded runs, blocking at
+  the first trap read and a list of 52 well-known paths stopped the same 14 agents
+  before their goal. What baitwire adds is proof that a client used a fake
+  secret it was given, not more blocking: [the replay](docs/research/replay.md).
 - **It can be recognised** by someone who knows it, and a client is an IP
   address, so a block hits everyone behind it. [Limits](docs/limits.md) has
   the rest.
 
-This is one agent with two models, 1 to 5 runs per app and setup.
+The table is one agent with two models, 1 to 5 runs per app and setup.
 [All results and reports](docs/research/README.md), and the
 [lab](lab/README.md) to run it yourself.
 

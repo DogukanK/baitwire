@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,13 +42,17 @@ type Project struct {
 	MySQL       string          // the Gemfile's MySQL adapter, mysql2 or trilogy; "" for PostgreSQL, Rails' default in production
 	GoMain      string          // the Go server's main file in its module, v2/cmd/server/main.go; the module's own path may name a private host
 	PublicURL   string          // the URL clients reach the app at, from scan's --public-url, not from the tree; "" when not given
-	Partial     bool            // the walk stopped at maxFiles: routes and settings past it were not read
+	Endpoint    string          // where the locked endpoint goes, from scan's --endpoint; "" lets Propose place it
+	Clash       string          // what of the app may answer at the locked endpoint, set by Propose where no place tried was free, or the one given is not
+	Partial     bool            // the walk stopped at MaxFiles: routes and settings past it were not read
 	Unread      []string        // folders the walk could not open, relative to the project: their routes and settings were not read
 }
 
 const maxSize = 1 << 20
 
-var maxFiles = 20_000 // a var so a test can reach it
+// MaxFiles is how many files the walk reads. A file of no kind scan reads,
+// such as an image, does not count. A var so a test can reach it.
+var MaxFiles = 20_000
 
 var (
 	skipDirs = map[string]bool{"node_modules": true, ".git": true, "venv": true, ".venv": true, "env": true,
@@ -83,7 +88,8 @@ var shellVars = map[string]bool{"PWD": true, "OLDPWD": true, "HOME": true, "PATH
 type inspection struct {
 	*Project
 	dir       string
-	files     int             // seen so far
+	files     int             // read so far
+	progress  func(files int) // told of each file read, if anyone asked
 	exampleIn map[string]bool // directories an example env file was read in
 
 	seen       map[string]int // each setting's place in Env
@@ -104,9 +110,20 @@ type inspection struct {
 	goMain          goMain
 }
 
+// NoSource is an app known by its address alone, for the generic profile:
+// no routes, no settings, and a name from its host.
+func NoSource(host string) *Project {
+	name := "app"
+	if labels := strings.Split(strings.TrimPrefix(strings.ToLower(host), "www."), "."); len(labels) > 1 && net.ParseIP(host) == nil {
+		name = slug(labels[0], name)
+	}
+	return &Project{Stack: "generic", Org: name, Repo: name, bare: map[string]bool{}}
+}
+
 // Inspect reads the project rooted at dir with the profile stack names,
-// or, with stack empty, the one its dependencies show.
-func Inspect(dir, stack string) (*Project, error) {
+// or, with stack empty, the one its dependencies show. progress, if given,
+// is told how many files were read after each one.
+func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 	if fi, err := os.Stat(dir); err != nil {
 		return nil, err
 	} else if !fi.IsDir() {
@@ -132,8 +149,11 @@ func Inspect(dir, stack string) (*Project, error) {
 		laravel: laravelApp{api: "api"},
 		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}},
 	}
+	if len(progress) > 0 {
+		in.progress = progress[0]
+	}
 	in.name(filepath.Base(abs))
-	in.HasSpec = strings.HasPrefix(stack, "python-") && reSpecDeps.MatchString(dependencies(dir)) // APIFlask serves /openapi.json itself
+	in.HasSpec = strings.HasPrefix(stack, "python-") && reSpecDeps.MatchString(builds(dir).python) // APIFlask serves /openapi.json itself
 	if err := filepath.WalkDir(dir, in.visit); err != nil {
 		return nil, err
 	}
@@ -190,14 +210,10 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 	if d.IsDir() {
 		// RSpec's spec/ is a Rails app's tests; elsewhere spec/ may hold the app's OpenAPI file.
 		rspec := name == "spec" && in.Stack == "ruby-rails"
-		if path != in.dir && (skipDirs[name] || strings.HasPrefix(name, ".") || reTestDir.MatchString(name) || reCsTests.MatchString(name) || rspec) { // src/test, tests: a test's routes and settings are not the app's
+		if path != in.dir && (passedOver(name) || rspec) {
 			return filepath.SkipDir
 		}
 		return nil
-	}
-	if in.files++; in.files > maxFiles {
-		in.Partial = true
-		return fs.SkipAll
 	}
 	ext := filepath.Ext(name)
 	spring := in.Stack == "java-spring"
@@ -225,10 +241,60 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 	if info, err := d.Info(); err != nil || !info.Mode().IsRegular() || info.Size() > maxSize {
 		return nil
 	}
+	if in.files++; in.files > MaxFiles {
+		in.Partial = true
+		return fs.SkipAll
+	}
 	if b, err := os.ReadFile(path); err == nil {
 		read(path, string(b))
 	}
+	if in.progress != nil {
+		in.progress(in.files)
+	}
 	return nil
+}
+
+// passedOver tells a folder the walk does not go into: what a tool put
+// there, a hidden one, and src/test, tests and the like, whose routes and
+// settings are not the app's.
+func passedOver(name string) bool {
+	return skipDirs[name] || strings.HasPrefix(name, ".") || reTestDir.MatchString(name) || reCsTests.MatchString(name)
+}
+
+// pageExt are the kinds of file an app may be made of that scan reads
+// nothing from.
+var pageExt = map[string]bool{".html": true, ".htm": true, ".jsx": true, ".tsx": true, ".vue": true, ".svelte": true, ".astro": true, ".erb": true, ".scala": true,
+	".groovy": true, ".ex": true, ".exs": true, ".erl": true, ".clj": true, ".rs": true, ".swift": true, ".dart": true, ".lua": true, ".pl": true, ".c": true, ".cc": true, ".cpp": true,
+	".cshtml": true, ".razor": true, ".vb": true, ".fs": true, ".cr": true, ".nim": true, ".zig": true, ".hs": true, ".ml": true, ".jl": true, ".r": true}
+
+// HasSource tells whether dir holds an app's source: a build file, or a
+// file of code or a page, in a folder the walk goes into. An empty folder
+// made for baitwire's own files holds none.
+func HasSource(dir string) bool {
+	found, seen := false, 0
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		name := ""
+		if d != nil {
+			name = d.Name()
+		}
+		switch seen++; {
+		case err != nil && d != nil && d.IsDir():
+			return filepath.SkipDir
+		case err != nil:
+			return nil
+		case seen > MaxFiles:
+			return fs.SkipAll
+		case d.IsDir():
+			if p != dir && passedOver(name) {
+				return filepath.SkipDir
+			}
+		case buildFiles[name], sourceExt[filepath.Ext(name)], pageExt[filepath.Ext(name)], reExampleEnv.MatchString(name), reSpec.MatchString(name):
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 // resolve puts together what the files gave one by one.

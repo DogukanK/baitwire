@@ -3,9 +3,11 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -160,21 +162,21 @@ type buffers struct{ sync.Pool }
 func (b *buffers) Get() []byte  { return *b.Pool.Get().(*[]byte) }
 func (b *buffers) Put(p []byte) { b.Pool.Put(&p) }
 
-// failures logs why the app gave no answer, at most once in ten seconds.
+// failures logs what goes wrong again and again, at most once in ten seconds.
 type failures struct {
 	mu   sync.Mutex
 	last time.Time
 	more int
 }
 
-func (f *failures) log(err error) {
+func (f *failures) log(what string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if time.Since(f.last) < 10*time.Second {
 		f.more++
 		return
 	}
-	log.Printf("answered 502: %v (%d more since the last such line)", err, f.more)
+	log.Printf("%s: %v (%d more since the last such line)", what, err, f.more)
 	f.last, f.more = time.Now(), 0
 }
 
@@ -242,7 +244,7 @@ func Forward(upstream *url.URL) http.Handler {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() == nil { // the client is still there
-				failed.log(err)
+				failed.log("answered 502", err)
 			}
 			if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
 				rec.noAnswer = true
@@ -295,12 +297,12 @@ func names(query string) string {
 	return b.String()
 }
 
-// Logged wraps h and writes one JSON Entry per request to accessLog. A
-// query's values are left out of it, see names, unless queryValues is set.
+// Logged wraps h and writes one JSON Entry per request to accessLog, a line
+// at each Write. A query's values are left out of it, see names, unless
+// queryValues is set. The request waits for the write: give it an AccessLog
+// where whoever reads the log may stop.
 func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler {
 	var mu sync.Mutex
-	enc := json.NewEncoder(accessLog)
-	enc.SetEscapeHTML(false) // < as itself: escaped, a line of < is six times the request
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		query := names
@@ -332,8 +334,14 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 				Blocked: rec.blocked,
 				Sensor:  rec.sensor,
 			}
-			mu.Lock()
+			// An encoder for each line: one that has met a write error gives
+			// it again for every line after, and writes none of them.
+			var line bytes.Buffer
+			enc := json.NewEncoder(&line)
+			enc.SetEscapeHTML(false) // < as itself: escaped, a line of < is six times the request
 			enc.Encode(e)
+			mu.Lock()
+			accessLog.Write(line.Bytes())
 			mu.Unlock()
 		}()
 		h.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), recorderKey{}, rec)))
@@ -343,22 +351,102 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 
 type viaProxyKey struct{}
 
+type unlistedKey struct{}
+
+// Unlisted is a peer that looks like a proxy in front which the operator did
+// not name: it is not trusted, its address is of this machine or a private
+// network, and it sent a header that says whom it forwards for. Whoever
+// comes through it is then taken for the one client it is.
+//
+// A public address is never one. Any client can write the header, and what
+// it says of the peer must not help an attacker.
+type Unlisted struct {
+	Addr   netip.Addr // as --trusted-proxies takes it: unmapped, with no zone
+	Header string     // the header it sent: X-Forwarded-For, or Forwarded where that was all
+}
+
+// String says what is wrong and what to do, for the log and the health.
+func (u Unlisted) String() string {
+	s := fmt.Sprintf("%s sends %s, as a proxy in front does, but --trusted-proxies does not name it: every visitor through it is taken for one client. If it is your proxy, and nobody else sends from that address, start serve with --trusted-proxies %[1]s", u.Addr, u.Header)
+	if u.Header != "X-Forwarded-For" {
+		s += " and have it send X-Forwarded-For: baitwire does not read " + u.Header
+	}
+	return s
+}
+
+// UnlistedPeer says whether a request under RealIP came from such a peer.
+func UnlistedPeer(r *http.Request) (Unlisted, bool) {
+	u, ok := r.Context().Value(unlistedKey{}).(Unlisted)
+	return u, ok
+}
+
+// Near says whether an address is of this machine or a private network: only
+// such a one is ever taken for an unlisted proxy.
+func Near(a netip.Addr) bool {
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()
+}
+
+// unlistedFrom looks at a request from a peer that is not trusted.
+func unlistedFrom(peer netip.Addr, h http.Header) (Unlisted, bool) {
+	a := peer.WithZone("").Unmap()
+	if !Near(a) {
+		return Unlisted{}, false
+	}
+	for _, k := range []string{"X-Forwarded-For", "Forwarded"} {
+		if slices.ContainsFunc(h.Values(k), func(v string) bool { return strings.TrimSpace(v) != "" }) {
+			return Unlisted{a, k}, true
+		}
+	}
+	return Unlisted{}, false
+}
+
+// maxWarned is how many unlisted peers get a line in the log: a network of
+// them says no more than the first few.
+const maxWarned = 10
+
+// warnings logs each unlisted peer once.
+type warnings struct {
+	mu   sync.Mutex
+	seen map[netip.Addr]bool
+}
+
+func (w *warnings) warn(u Unlisted) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.seen[u.Addr] || len(w.seen) >= maxWarned {
+		return
+	}
+	if w.seen == nil {
+		w.seen = map[netip.Addr]bool{}
+	}
+	w.seen[u.Addr] = true
+	log.Printf("warning: %s", u)
+}
+
 // RealIP gives a request that came through one of the trusted proxies the
 // address of the client that proxy forwarded it for: the rightmost
 // X-Forwarded-For entry that is not itself trusted. Anyone can write that
 // header, so it is read only from a trusted peer, and only up to the first
-// entry that is not trusted or does not parse. With no trusted proxies it
-// returns h.
+// entry that is not trusted or does not parse. A peer that is not trusted
+// and looks like a proxy all the same is logged once, and its requests are
+// marked: see Unlisted.
 func RealIP(h http.Handler, trusted []netip.Prefix) http.Handler {
-	if len(trusted) == 0 {
-		return h
-	}
 	isTrusted := func(a netip.Addr) bool {
-		return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(a.Unmap()) })
+		a = a.WithZone("").Unmap() // no prefix holds an address with a zone
+		return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(a) })
 	}
+	var warned warnings
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
-		if err != nil || !isTrusted(peer.Addr()) {
+		if err != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
+		if !isTrusted(peer.Addr()) {
+			if u, ok := unlistedFrom(peer.Addr(), r.Header); ok {
+				warned.warn(u)
+				r = r.WithContext(context.WithValue(r.Context(), unlistedKey{}, u))
+			}
 			h.ServeHTTP(w, r)
 			return
 		}

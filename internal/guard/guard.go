@@ -70,6 +70,13 @@ type Event struct {
 	// above normal: its level is not renewed by it, and --ttl counts on from
 	// its signal before.
 	NoRenew bool `json:"no_renew,omitempty"`
+	// NotBlocked is why the client is let through though the policy blocks
+	// one at its level: NotBlockedProxy.
+	NotBlocked string `json:"not_blocked,omitempty"`
+	// UnlistedProxy is the exact address of a peer that blocking spares, or
+	// would, as a proxy nobody named, whatever the policy and the level are
+	// now. Recall spares it again after a restart.
+	UnlistedProxy string `json:"unlisted_proxy,omitempty"`
 	// On the line that confirms a client that was suspect: how far it got
 	// before. Since is its first alert, Served the requests the app answered
 	// it from then on, Writes those of them that were writes the app
@@ -100,6 +107,11 @@ type Config struct {
 	// With Block, a suspect client is blocked too. Scanners and crawlers that
 	// ignore robots.txt read traps as well, so they are blocked with the agents.
 	BlockSuspects bool
+	// SpareUnlisted leaves a client unblocked whose address is that of a
+	// proxy in front nobody named: see unlisted.go. For an operator who named
+	// no proxy at all; one who named some knows of the setting, and such a
+	// header is then rather a client's own.
+	SpareUnlisted bool
 	// DetectMasked also takes a fake secret that comes back with its middle
 	// hidden, from the client it was made for, once that client has read a
 	// trap: what an agent sends whose tools mask secrets before its model
@@ -122,6 +134,9 @@ type Config struct {
 	// connection; without it Health says nothing of the app.
 	Upstream *url.URL
 	Version  string // of this build, as Health and the metrics tell it
+	// AccessLog is the access log around the guard, for Health and the
+	// metrics to tell how its writing goes; set it before the first request.
+	AccessLog *proxy.AccessLog
 }
 
 const (
@@ -138,14 +153,16 @@ type Guard struct {
 	byPath map[string]*Decoy
 	state  *tracker
 	hook   *webhook
-	tally  tally      // for the webhook's digest
-	n      counts     // for Health and the metrics
-	probe  probe      // Health's question to the app
-	mu     sync.Mutex // serialises alert lines
+	tally  tally          // for the webhook's digest
+	n      counts         // for Health and the metrics
+	probe  probe          // Health's question to the app
+	mu     sync.Mutex     // serialises alert lines
+	log    *proxy.Counted // Alerts, a whole line at a time
 
 	allowFile atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
 	reload    sync.Mutex                // one reading of it at a time
 	same      repeats                   // alerts that say nothing new
+	unlisted  unlistedPeers             // peers that look like a proxy nobody named
 
 	names     map[canary.Kind][]string // the plan's secret names by kind; a client may sign tokens with any hex one
 	railsKeys [][4]string              // four hex names served end to end, as a Rails secret_key_base
@@ -168,6 +185,7 @@ type Guard struct {
 	lostSkipped int
 	lostLast    Undelivered // the last message that got no line of its own
 	lostTimer   *time.Timer // writes the line for those, if no other does
+	lostOver    bool        // Close has written the last count: each lost now gets its line at once
 
 	latMu sync.Mutex
 	lat   [256]time.Duration // the app's recent answer times
@@ -192,6 +210,7 @@ func New(next http.Handler, c Config) *Guard {
 		c.Sleep = sleep
 	}
 	g := &Guard{Config: c, next: next, byPath: map[string]*Decoy{}, state: newTracker(c.TTL, maxClients, c.Now), names: map[canary.Kind][]string{}}
+	g.log = proxy.NewCounted(c.Alerts)
 	g.ending, g.end = context.WithCancel(context.Background())
 	g.n.started = c.Now()
 	g.room.give(maxHeld)
@@ -244,6 +263,10 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	began := time.Now()
 	g.n.last.Store(began.UnixNano())
+	if p, ok := proxy.UnlistedPeer(r); ok {
+		g.n.unlisted.Add(1)
+		g.unlisted.note(peerOf(r), p, g.state.level(keyOf(addr, g.IPv6Prefix)) == Normal, g.Now(), g.TTL)
+	}
 	if g.allowed(addr) { // by the address itself: an --allow entry may name one host
 		g.n.allowed.Add(1)
 		g.next.ServeHTTP(w, r)
@@ -299,7 +322,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// passed, whatever the request's body or the app's answer makes of the
 	// client later. robots.txt is answered whatever the level.
 	level := g.state.level(client)
-	blocked := g.Block && (level == Confirmed || g.BlockSuspects && level == Suspect)
+	blocked := g.covered(level) && !g.spared(peerOf(r))
 	if blocked && !robots {
 		g.n.blocked.Add(1)
 		g.state.refuse(client)
@@ -329,7 +352,13 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case robots:
 		g.robots(fw, r, blocked)
 	case upgrading(r.Header):
-		g.next.ServeHTTP(&tunnel{ResponseWriter: fw, g: g, client: client, r: r}, r)
+		t := &tunnel{ResponseWriter: fw, g: g, client: client, r: r}
+		g.next.ServeHTTP(t, r)
+		// The headers are the client's word: an app that upgrades nothing
+		// answers such a request as any other, and it counts as any other.
+		if !t.taken && !t.refused && !fw.at.IsZero() {
+			g.state.answered(client, Wrote(r.Method, fw.code))
+		}
 	default:
 		// An ordinary client's answer also shows how the app compresses.
 		to, learned := http.ResponseWriter(fw), func() string { return "" }
@@ -409,6 +438,7 @@ type tunnel struct {
 	client  string
 	r       *http.Request
 	refused bool // answered as blocked: what the proxy writes after goes nowhere
+	taken   bool // the proxy has the connection: the app upgraded it
 }
 
 func (t *tunnel) WriteHeader(code int) {
@@ -427,7 +457,7 @@ func (t *tunnel) Write(b []byte) (int, error) {
 func (t *tunnel) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
 func (t *tunnel) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if t.g.blocked(t.client) { // blocked by another request while this one was on its way
+	if t.g.blocked(t.client, peerOf(t.r)) { // blocked by another request while this one was on its way
 		t.g.block(t.ResponseWriter, t.r, t.client, nil)
 		t.refused = true
 		return nil, nil, errBlocked
@@ -436,7 +466,8 @@ func (t *tunnel) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if err != nil {
 		return conn, brw, err
 	}
-	g, held := t.g, &heldConn{Conn: conn}
+	t.taken = true
+	g, held := t.g, &heldConn{Conn: conn, peer: peerOf(t.r)}
 	held.drop = func() {
 		g.tunnelMu.Lock()
 		delete(g.tunnels[t.client], held)
@@ -454,7 +485,7 @@ func (t *tunnel) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	}
 	g.tunnels[t.client][held] = true
 	g.tunnelMu.Unlock()
-	if g.blocked(t.client) { // and in the instant since
+	if g.blocked(t.client, held.peer) { // and in the instant since
 		g.cut(t.client)
 	}
 	return held, brw, nil
@@ -464,6 +495,7 @@ var errBlocked = errors.New("the client was blocked")
 
 type heldConn struct {
 	net.Conn
+	peer netip.Addr
 	drop func()
 }
 
@@ -481,21 +513,30 @@ func (c *heldConn) CloseWrite() error {
 	return c.Close()
 }
 
-// cut closes the client's open WebSockets.
+// cut closes the client's open WebSockets, but for those of a peer that
+// blocking spares.
 func (g *Guard) cut(client string) {
 	g.tunnelMu.Lock()
-	held := g.tunnels[client]
-	delete(g.tunnels, client)
+	var held []*heldConn
+	for c := range g.tunnels[client] {
+		if !g.spared(c.peer) {
+			held = append(held, c)
+			delete(g.tunnels[client], c)
+		}
+	}
+	if len(g.tunnels[client]) == 0 {
+		delete(g.tunnels, client)
+	}
 	g.tunnelMu.Unlock()
-	for c := range held {
+	for _, c := range held {
 		c.Conn.Close()
 	}
 }
 
-// blocked says whether the client gets the app's not-found answer instead of the app.
-func (g *Guard) blocked(client string) bool {
-	level := g.state.level(client)
-	return g.Block && (level == Confirmed || g.BlockSuspects && level == Suspect)
+// blocked says whether the client, asking from peer, gets the app's
+// not-found answer instead of the app.
+func (g *Guard) blocked(client string, peer netip.Addr) bool {
+	return g.covered(g.state.level(client)) && !g.spared(peer)
 }
 
 // Shutdown ends the holds in flight by dropping their connections, as the
@@ -503,14 +544,52 @@ func (g *Guard) blocked(client string) bool {
 // waiting. http.Server.RegisterOnShutdown takes it.
 func (g *Guard) Shutdown() { g.end() }
 
-// emit raises the client to at least to and writes the alert line.
-func (g *Guard) emit(e Event, to Level) {
+// Close ends the guard once the server has: the webhook is sent what waits
+// for it, the confirmations first, for at most the time given, and each
+// message that is left gets its line in the alert log, as any other that was
+// not delivered. An alert log that takes no line keeps Close no longer than
+// a second more.
+func (g *Guard) Close(within time.Duration) {
+	g.end()
+	if g.hook == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		left := g.hook.stop(within)
+		g.lostMu.Lock()
+		g.lostOver = true
+		if g.lostTimer != nil { // the process does not live to see it
+			g.lostTimer.Stop()
+		}
+		g.lostMu.Unlock()
+		g.flushLost()
+		if left > 0 {
+			log.Printf("alert webhook: stopped with %s not sent; the alert log has them, and a line for those lost", plural(left, "message"))
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(within + time.Second):
+	}
+}
+
+// emit raises the client to at least to, for what r did, and writes the
+// alert line.
+func (g *Guard) emit(r *http.Request, e Event, to Level) {
 	// The line's own id and time, before the level is raised: the level
 	// keeps them as its reason.
 	e.ID, e.TS = newID(), g.Now().UTC()
 	from, now := g.state.raiseFor(e.Client, to, Reason{Alert: e.ID, TS: e.TS, Signal: e.Signal, Decoy: e.Decoy})
 	e.From, e.Level = from.String(), now.String()
 	e.NoRenew = to == Normal && now != Normal
+	if peer := peerOf(r); g.spared(peer) {
+		e.UnlistedProxy = peer.String()
+		if g.covered(now) {
+			e.NotBlocked = NotBlockedProxy
+		}
+	}
 	if from == Suspect && now == Confirmed {
 		e.Since, e.Served, e.Writes, e.Redirected = g.state.story(e.Client)
 	}
@@ -518,7 +597,7 @@ func (g *Guard) emit(e Event, to Level) {
 		g.n.confirmed.Add(1)
 	}
 	g.write(e)
-	if g.blocked(e.Client) {
+	if g.covered(g.state.level(e.Client)) {
 		g.cut(e.Client)
 	}
 }
@@ -549,7 +628,7 @@ func (g *Guard) write(e Event) {
 	line, _ := json.Marshal(e)
 	line = append(line, '\n')
 	g.mu.Lock()
-	_, err := g.Alerts.Write(line)
+	_, err := g.log.Write(line)
 	g.mu.Unlock()
 	if err != nil { // the line still reaches the operator through the process log
 		log.Printf("alert log: %v; the alert was %s", err, bytes.TrimSpace(line))
@@ -600,7 +679,7 @@ func (g *Guard) undelivered(line []byte, why string) {
 	json.Unmarshal(line, &e)
 	g.lostMu.Lock()
 	now := g.Now().UTC()
-	if since := now.Sub(g.lostAt); !confirms(line) && since < g.lostEvery {
+	if since := now.Sub(g.lostAt); !confirms(line) && !g.lostOver && since < g.lostEvery {
 		g.lostSkipped++
 		g.lostLast = Undelivered{Alert: e.ID, Reason: why}
 		if g.lostTimer == nil {
@@ -639,7 +718,7 @@ func (g *Guard) writeUndelivered(u Undelivered) {
 	out, _ := json.Marshal(u)
 	out = append(out, '\n')
 	g.mu.Lock()
-	_, err := g.Alerts.Write(out)
+	_, err := g.log.Write(out)
 	g.mu.Unlock()
 	if err != nil {
 		log.Printf("alert log: %v; the line was %s", err, bytes.TrimSpace(out))
@@ -712,9 +791,16 @@ func (g *Guard) Clients() []Client {
 	for i := range out {
 		// An address the allow list names goes to the app before its level
 		// is looked at. A /64 is listed as blocked though one host in it
-		// may be allowed.
+		// may be allowed, or spared.
 		out[i].Allowed = g.allowed(out[i].Addr)
-		out[i].Blocked = !out[i].Allowed && g.Block && (out[i].Level == Confirmed.String() || g.BlockSuspects)
+		if out[i].Allowed || !g.covered(levelOf(out[i].Level)) {
+			continue
+		}
+		if a, err := netip.ParseAddr(out[i].Addr); err == nil && g.spared(a) {
+			out[i].NotBlocked = NotBlockedProxy
+		} else {
+			out[i].Blocked = true
+		}
 	}
 	return out
 }

@@ -72,7 +72,7 @@ run "$@"
 
 if [ -n "$url" ]; then
 	set -- check --plan "$plan" --upstream "$url"
-	[ "${BAITWIRE_LENIENT:-}" = 1 ] || set -- "$@" --strict
+	if [ "${BAITWIRE_LENIENT:-}" = 1 ]; then set -- "$@" --allow-unjudged; else set -- "$@" --strict; fi
 	[ -z "${PUBLIC_URL:-}" ] || set -- "$@" --public-url "$PUBLIC_URL"
 	run "$@"
 fi

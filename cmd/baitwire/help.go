@@ -134,11 +134,10 @@ func commandHelp(w io.Writer, fs *flag.FlagSet) {
 			all[j], all[j-1] = all[j-1], all[j]
 		}
 	}
-	if len(all) == 0 {
-		fmt.Fprintf(w, "\nIt takes no flags: it asks, one question at a time, and Enter takes the\ndefault in brackets. In six steps it reads your app's source, writes the trap\nplan and the secret, checks every trap against the running app, asks how\nserve should run, can show a trap fire on a throwaway copy, and leaves\nbaitwire-serve.sh. Run it in an empty folder, with your app running.\nWith no keyboard (a pipe, CI) every question takes its default.\n")
-	} else {
-		fmt.Fprintf(w, "\nFlags:\n")
+	if name == "init" {
+		fmt.Fprintf(w, "\nIt asks, one question at a time, and Enter takes the default in brackets.\nIn six steps it reads your app's source, writes the trap plan and the secret,\nchecks every trap against the running app, asks how serve should run, can show\na trap fire on a throwaway copy, and leaves baitwire-serve.sh. Run it in an\nempty folder, with your app running. It needs no flag: each one answers a\nquestion, which is then not asked. With no keyboard (a pipe, CI) every question\nthat is left takes its default.\n")
 	}
+	fmt.Fprintf(w, "\nFlags:\n")
 	for _, f := range all {
 		head := "  --" + f.Name
 		if m := regexp.MustCompile(`--` + regexp.QuoteMeta(f.Name) + ` ([^\s\[\]]+)`).FindStringSubmatch(line); m != nil {

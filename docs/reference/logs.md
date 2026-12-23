@@ -27,12 +27,14 @@ One JSON object per line:
 | `more_ids` | How many more came back than `ids` lists, when over 64: secrets read from many addresses and sent back at once |
 | `skipped` | How many alerts like this one were left out since the last one written, see below |
 | `no_renew` | `true` on a line whose signal says nothing of the client itself, as a trap read that a page of another site may have sent, written for a client above normal. Its level is as before and `--ttl` counts on from its signal before. Absent otherwise |
+| `not_blocked` | `unlisted_proxy` where the policy blocks a client at this `level` and `serve` lets this one through: its address looks like that of [a proxy that is not named](clients.md#a-proxy-that-is-not-named). Absent otherwise |
+| `unlisted_proxy` | The exact address of [a proxy that is not named](clients.md#a-proxy-that-is-not-named) and that blocking leaves alone, or would with another policy or at a higher level. `--keep-levels` reads it back. Absent otherwise |
 | `since`, `served`, `writes`, `redirected` | Only on the line that raises a suspect client to `confirmed`: when its first alert was, how many of its requests the app has answered since then, how many of those were write requests the app accepted (any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`, answered 2xx), and how many were write requests it answered with a redirect (3xx, but not 304). A redirect is counted apart because a login page gives one to a request it turned away. These tell what the app answered, not what changed: that is in the app's own audit log. A webhook message and `watch` say them as how far the client got; [`report`](commands.md#report) has the requests themselves and counts them by the same rule |
 | `sensor` | `true` on every line of a `serve` that runs with `--sensor`: it saw the client's requests for the trap paths alone, so `served`, `writes` and `redirected` say nothing of what the client asked of the app |
 
 **Repeats are counted, not written.** An agent that sends its fake token with every path of a word list would write tens of thousands of lines that say the same. Alerts are alike when the client, signal, level and trap are the same and none names a secret the others had not, however it mixes them; the first 64 secrets count as new, and a line lists its new ones first. The first 20 alike are written, then one a minute, whose `skipped` says how many were left out before it. If none follows, the last count is not written. A line that changes a client's level is always written, and so is anything new: another trap, another secret, another client. The path is not compared, so for every path a client asked for, read the access log.
 
-An id in `ids` ties a returning secret to the trap answer that handed it out. If the alert log cannot be written, the line goes to the process log instead.
+An id in `ids` ties a returning secret to the trap answer that handed it out. If the alert log cannot be written, the line goes to the process log instead: see [When a log cannot be written](#when-a-log-cannot-be-written).
 
 **A message the webhook did not take** is written down too, as a line that is no alert and has no client:
 
@@ -40,7 +42,7 @@ An id in `ids` ties a returning secret to the trap answer that handed it out. If
 {"v":1,"ts":"2026-12-07T11:20:31.102Z","signal":"not_delivered","alert":"9d1c0e55a7b2","reason":"it answered 404 Not Found","skipped":3}
 ```
 
-`alert` is the `id` of the alert the message told, absent for a digest; `reason` is what the webhook answered, or why it was not reached, without its path or query, and for mail the server's reply, which may name the addresses. A message that confirmed a client always gets its line. The others get one a minute at most, since a webhook that is down loses every alert of a flood: `skipped` counts those lost before it, since the last such line, that have none of their own. So the lines and their `skipped` add up to every message lost, a minute after the last at the latest. `watch` shows these lines, and `report` says how many messages they stand for. [`baitwire webhook --resend`](commands.md#webhook) sends again what `serve` still holds.
+`alert` is the `id` of the alert the message told, absent for a digest; `reason` is what the webhook answered, or why it was not reached, without its path or query, and for mail the server's reply, which may name the addresses. A message that confirmed a client always gets its line. The others get one a minute at most, since a webhook that is down loses every alert of a flood: `skipped` counts those lost before it, since the last such line, that have none of their own. So the lines and their `skipped` add up to every message lost, a minute after the last at the latest. When `serve` stops, it sends what still waits for the webhook, the confirmations first, for up to 5 s; what is left then gets its lines too, with the reason `serve stopped before it took the message`. `watch` shows these lines, and `report` says how many messages they stand for. [`baitwire webhook --resend`](commands.md#webhook) sends again what `serve` still holds.
 
 ## Webhook messages
 
@@ -61,7 +63,7 @@ Every format but `json` is a message for a person:
 baitwire: `10.91.0.78` (now confirmed, was suspect) sent back a fake secret it was given: `GET /users/v1/internal/export`. Proof: that value was made for this client alone. Since its first alert, 1m12s ago, the app answered 43 of its requests, 2 of them write requests it accepted. It is still served: baitwire only alerts until serve runs with --policy block. baitwire report tells what it did.
 ```
 
-On a line that raises the client's level, the message says after its first sentence what the line's `evidence` is worth, as `watch` does under such a line: `A hint: scanners and crawlers ask for such paths too.` for a trap read, `Proof: that value was made for this client alone.` for a fake secret sent back. The sentences after that are only on the message that confirms a client: how far it got since its first alert (the line's `since`, `served`, `writes` and `redirected`), and what becomes of it, which with `--policy block` reads `It is blocked from now on.` The method and path are what the client sent, so a message writes them percent-encoded, as a URL carries them, past letters, digits and `-._~$+,/:;=`, and cuts them at 200 bytes: a client cannot mention anyone, add a link or a line, or end the code they sit in. A Discord message also allows no mentions. The alert log keeps them whole.
+On a line that raises the client's level, the message says after its first sentence what the line's `evidence` is worth, as `watch` does under such a line: `A hint: scanners and crawlers ask for such paths too.` for a trap read, `Proof: that value was made for this client alone.` for a fake secret sent back. The sentences after that are only on the message that confirms a client: how far it got since its first alert (the line's `since`, `served`, `writes` and `redirected`), and what becomes of it, which with `--policy block` reads `It is blocked from now on.`, or says why it is not. The method and path are what the client sent, so a message writes them percent-encoded, as a URL carries them, past letters, digits and `-._~$+,/:;=`, and cuts them at 200 bytes: a client cannot mention anyone, add a link or a line, or end the code they sit in. A Discord message also allows no mentions. The alert log keeps them whole.
 
 A message goes for a line that changes a client's level or releases it, and otherwise for the first of each signal from a client in an hour; and not faster than one every 3 s (confirmations aside), so a service's rate limit keeps room for confirmations. A line that was dropped or failed does not count as told: the client's next one like it goes. `json` is sent every line.
 
@@ -103,6 +105,22 @@ An answer cut off midway, because the app's body ended before its `Content-Lengt
 Every line of a `serve` that runs with `--sensor` has `"sensor":true`: such a log holds the requests for the trap paths alone, and [`report`](commands.md#report) says so of what it tells from it.
 
 A request for the app from a client above normal has two more fields: `"level"`, the client's level when `serve` passed the request on or refused it, `suspect` or `confirmed`; and `"blocked":true` where it was refused, and the answer is `serve`'s copy of the app's not-found answer. So what [blocking](signals.md#blocking) refused, and what it would have refused had it been on, is in the log itself, whatever status the not-found answer has. A request a trap answered has neither field, nor has `robots.txt`: blocking does not touch those.
+
+## When a log cannot be written
+
+A log that fails never fails a request: the client gets its answer. `serve` tries again with each next line, so once the disk has room the log goes on by itself, with no restart. The two logs differ in what becomes of a line:
+
+| | Alert log | Access log |
+|---|---|---|
+| Written | before the request goes on, since it is the record | from a queue of 4 MiB, some ten thousand usual lines, that no request waits for |
+| A write fails, as on a full disk | the alert goes to the process log, whole, with the error | the line is lost and counted; the process log says so at most once in ten seconds |
+| Nothing takes the lines, as when whoever reads standard output has stopped | a request that raises an alert waits until something does | lines wait in the queue; when it is full, new ones are dropped and counted |
+
+**A torn line.** A disk that fills up can take the start of a line and no more. The next line then starts on a line of its own, so one piece that is no JSON is all that is left behind, and no other line is joined to it. A reader should pass over a line it cannot parse, as `report`, `watch` and `serve --keep-levels` do. At start `serve` also ends a last line that a killed process left torn in either log.
+
+With `--alert-log -` in a place where the reader may stop, a client that raises alerts can hold its requests open: give the alert log a file there.
+
+Both logs' errors and drops are in the [health](admin.md#what-health-says) and the [metrics](admin.md#metrics). When `serve` stops, it writes what is queued for the access log, for up to 2 s, and says in the process log how many lines were left.
 
 ## Log versions
 

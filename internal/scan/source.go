@@ -37,14 +37,13 @@ func (in *inspection) notes(text string) {
 		return
 	}
 	text = strings.ToLower(text)
-	names := func(name string) bool { return strings.Contains(text, name) }
-	in.bare[notesJWT] = in.bare[notesJWT] || slices.ContainsFunc(namesJWT, names)
-	in.bare[notesSession] = in.bare[notesSession] || slices.ContainsFunc(namesSession, names)
+	in.bare[notesJWT] = in.bare[notesJWT] || has(text, namesJWT...)
+	in.bare[notesSession] = in.bare[notesSession] || has(text, namesSession...)
 }
 
 // switches gives the settings a Ruby, Python or PHP file reads as switches.
 func switches(text string) (vars []Var) {
-	if !strings.Contains(text, "ENV") && !strings.Contains(text, "env") && !strings.Contains(text, "cast") { // most files read none
+	if !has(text, "ENV", "env", "cast") { // most files read none
 		return nil
 	}
 	for _, m := range reSwitchRead.FindAllStringSubmatch(text, -1) {
@@ -61,7 +60,11 @@ func switches(text string) (vars []Var) {
 // resolve marked true. The example files are read again for their names, as
 // the walk keeps those among the code's.
 func (in *inspection) onlyInCode() {
-	in.notes(dependencies(in.dir))
+	b := builds(in.dir)
+	in.notes(strings.Join([]string{b.goMod, b.java, b.gemfile, b.csproj, b.python}, "\n"))
+	for pkg := range b.npm {
+		in.notes(`"` + pkg + `"`)
+	}
 	listed := map[string]bool{}
 	for dir := range in.exampleIn {
 		files, _ := os.ReadDir(dir)
@@ -86,9 +89,9 @@ var sourceExt = map[string]bool{".js": true, ".mjs": true, ".cjs": true, ".ts": 
 
 // source reads the routes and settings of one source file. A language with
 // a syntax of its own for them has its reader; JavaScript, Python and PHP
-// share the rest, whose patterns do not match in each other's files.
+// share those for settings, whose patterns do not match in each other's files.
 func (in *inspection) source(path, text string) {
-	in.KeyPair = in.KeyPair || reKeyPair.MatchString(text)
+	in.KeyPair = in.KeyPair || has(text, "256", "384", "512", "EdDSA") && reKeyPair.MatchString(text)
 	in.notes(text)
 	switch ext := filepath.Ext(path); {
 	case ext == ".go":
@@ -107,23 +110,71 @@ func (in *inspection) source(path, text string) {
 		in.nestSource(text)
 		in.nodeDefaults(text)
 	}
-	for _, re := range []*regexp.Regexp{reNodeEnv, rePyEnv, reEnvCall, reNestConfig} {
-		for _, m := range re.FindAllStringSubmatch(text, -1) {
+	for _, x := range []struct {
+		re  *regexp.Regexp
+		may bool
+	}{
+		{reNodeEnv, has(text, "process.env")},
+		{rePyEnv, has(text, "os.environ", "os.getenv")},
+		{reEnvCall, has(text, "env(", "env.", "config(")},
+		{reNestConfig, has(text, ".get(", ".get<", ".getOrThrow") && has(text, "onfig")},
+	} {
+		if !x.may {
+			continue
+		}
+		for _, m := range x.re.FindAllStringSubmatch(text, -1) {
 			in.fromSource = append(in.fromSource, strings.Join(m[1:], "")) // one group matched, the others are empty
 		}
 	}
 	if filepath.Ext(path) == ".py" || filepath.Ext(path) == ".php" {
 		in.settings = append(in.settings, switches(text)...)
 	}
-	for _, m := range reEnvDefault.FindAllStringSubmatch(text, -1) {
-		in.settings = append(in.settings, Var{m[1], m[2] + m[3]})
+	if has(text, "env(", "env.", "config(", "os.environ.get", "os.getenv") {
+		for _, m := range reEnvDefault.FindAllStringSubmatch(text, -1) {
+			in.settings = append(in.settings, Var{m[1], m[2] + m[3]})
+		}
 	}
-	in.expressSource(path, text)
-	in.pythonSource(path, text)
-	in.laravelSource(path, text)
+	switch filepath.Ext(path) {
+	case ".py":
+		in.pythonSource(path, text)
+	case ".php":
+		in.laravelSource(path, text)
+	default:
+		in.expressSource(path, text)
+	}
+}
+
+// has tells whether text holds one of words. Most files hold nothing scan
+// looks for, and a plain search says so many times faster than a regular
+// expression that starts with any word: each is asked for a word it cannot
+// match without before it is run.
+func has(text string, words ...string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(text, w) })
+}
+
+// opensPath tells whether a call in text has a path for its first argument,
+// as get('/orders' has.
+func opensPath(text string) bool {
+	for i := strings.IndexByte(text, '('); i >= 0; {
+		text = strings.TrimLeft(text[i+1:], " \t\r\n\f")
+		if len(text) > 1 && text[1] == '/' && strings.IndexByte("'\"`", text[0]) >= 0 {
+			return true
+		}
+		i = strings.IndexByte(text, '(')
+	}
+	return false
 }
 
 type class struct{ name, above, body string }
+
+// classesWith are the classes of a file that holds word, and none of
+// another: without it nothing is looked for in them.
+func classesWith(text, word string) []class {
+	if !has(text, word) {
+		return nil
+	}
+	return classes(text)
+}
 
 // classes splits a Java, Kotlin or C# file at each class or interface, each
 // with the annotations or attributes written right above it: a mapping

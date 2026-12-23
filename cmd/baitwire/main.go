@@ -37,12 +37,14 @@ const usage = `usage:
                   [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
                   [--allow CIDRS] [--allow-file FILE] [--ipv6-prefix BITS]
                   [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
-  baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict]
+  baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict | --allow-unjudged]
   baitwire scan --dir PROJECT [--plan-out FILE] [--secret-out FILE] [--stack PROFILE] [--add FILE]... [--public-url URL]
-                [--against PLAN]
-  baitwire init
+                [--endpoint PATH] [--allow-partial] [--against PLAN]
+  baitwire init [--dir PROJECT | --no-source] [--stack PROFILE] [--public-url URL] [--upstream URL] [--endpoint PATH]
+                [--behind-proxy no|nginx|caddy|other] [--yes]
   baitwire report [--alert-log PATH] [--access-log PATH] [--plan FILE] [--ipv6-prefix BITS] [--allow-file FILE]
                   [--client ADDR [--export md|json [--show-address]]]
+                  [--html FILE [--redact [--show-address]]]
   baitwire watch [--alert-log PATH] [--last N]
   baitwire rehearse --upstream URL [--plan FILE] [--secret-file FILE] [--public-url URL] [--policy observe|block]
   baitwire demo [--policy observe|block]
@@ -58,8 +60,9 @@ const usage = `usage:
 // errFindings means a check ran and found something; the findings are already printed.
 var errFindings = errors.New("the plan did not pass")
 
-// errUnjudged means check --strict found nothing, and could not see every
-// trap's path either; the note that names them is already printed.
+// errUnjudged means check found nothing, and could not see any trap's path
+// either, or with --strict not every one; the note that names them is
+// already printed.
 var errUnjudged = errors.New("some traps could not be judged")
 
 // errNoCommand means baitwire was run with nothing after its name.
@@ -328,6 +331,21 @@ func serve(args []string) error {
 		defer admin.Close()
 	}
 
+	// SIGHUP says one of two things. To a serve that runs in a terminal it
+	// says that the terminal was closed, and serve stops. Else it is a service
+	// manager's reload hook, caught from the start, allow file or not: left
+	// alone it ends the process. One started with SIGHUP ignored, as nohup
+	// does, was asked to outlive its terminal.
+	closes := onTerminal() && !signal.Ignored(syscall.SIGHUP)
+	hup := make(chan os.Signal, 1)
+	if !closes { // else it ends serve at once until there are requests to let finish, as SIGTERM does
+		signal.Notify(hup, syscall.SIGHUP)
+	}
+	defer func() {
+		signal.Stop(hup)
+		close(hup)
+	}()
+
 	h := proxy.Forward(u)
 	var round *circle   // sensor mode: finds an upstream that is the edge itself
 	var routed []string // the paths an edge sends here: it asks the upstream for each
@@ -337,6 +355,7 @@ func serve(args []string) error {
 	}
 	serving := "no plan, so no traps"
 	var g *guard.Guard
+	var alerts io.Writer
 	if *planFile != "" {
 		if *secretFile == "" || *alertLog == "" {
 			return errors.New("--plan needs --secret-file and --alert-log")
@@ -393,17 +412,18 @@ func serve(args []string) error {
 		if err != nil {
 			return err
 		}
-		alerts, err := appendTo(*alertLog)
+		f, err := appendTo(*alertLog)
 		if err != nil {
 			return err
 		}
+		alerts = proxy.Whole(f)
 		if *alertLog != "-" {
 			if err := endLastLine(*alertLog, alerts); err != nil {
 				return fmt.Errorf("alert log: %w", err)
 			}
 		}
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: learn(u, as, plan),
-			Block: *policy == "block", BlockSuspects: *blockSuspects, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
+			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, Version: version()})
 		h = g
 		serving = fmt.Sprintf("%d traps, policy %s", len(plan.Decoys), *policy)
@@ -441,24 +461,28 @@ func serve(args []string) error {
 			} else {
 				serving += fmt.Sprintf(", %s of %s let through", count(len(s.Entries), "line"), *allowFrom)
 			}
-			hup := make(chan os.Signal, 1)
-			signal.Notify(hup, syscall.SIGHUP)
-			defer signal.Stop(hup)
-			go func() {
-				for range hup {
-					reloaded(g.ReloadAllow())
-				}
-			}()
 		}
+	}
+
+	out := alerts // one log for both: a piece of a line of the one is kept from the other's
+	if alerts == nil || filepath.Clean(*accessLog) != filepath.Clean(*alertLog) {
+		if out, err = openAccessLog(*accessLog); err != nil {
+			return err
+		}
+	}
+	access := proxy.NewAccessLog(out)
+	defer func() {
+		if left := access.Close(flushFor); left > 0 {
+			log.Printf("access log: stopped with %s not written", count(left, "line"))
+		}
+	}()
+	if g != nil {
+		g.AccessLog = access
+		defer g.Close(tellFor) // before the access log's end: the handlers that were cut still write their lines
 		if admin != nil {
 			adminSrv = &http.Server{Handler: g.Admin(), ReadHeaderTimeout: 10 * time.Second}
 			go adminSrv.Serve(admin)
 		}
-	}
-
-	out, err := appendTo(*accessLog)
-	if err != nil {
-		return err
 	}
 	l, err := listen("tcp", *listenAddr)
 	if err != nil {
@@ -467,7 +491,7 @@ func serve(args []string) error {
 	if *sensor {
 		h = proxy.Sensor(h)
 	}
-	handler := proxy.RealIP(proxy.Logged(h, out, *logQueryValues), trusted)
+	handler := proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted)
 	if round != nil {
 		handler = round.wrap(handler, u)
 	}
@@ -482,7 +506,26 @@ func serve(args []string) error {
 	// On SIGINT or SIGTERM, stop taking connections and let requests in
 	// flight finish, for up to 30 s; a held trap ends at once. From then on
 	// a second signal ends the process as it would any other.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// SIGHUP stays caught: a closed terminal may send it twice, by the shell
+	// and by the system.
+	open, closed := context.WithCancel(context.Background())
+	defer closed()
+	if closes {
+		signal.Notify(hup, syscall.SIGHUP)
+	}
+	go func() {
+		for range hup {
+			switch {
+			case closes:
+				closed()
+			case g == nil || *allowFrom == "":
+				log.Print("SIGHUP: nothing to reload, since serve runs without --allow-file. A changed plan or flag takes a restart")
+			default:
+				reloaded(g.ReloadAllow())
+			}
+		}
+	}()
+	ctx, stop := signal.NotifyContext(open, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
 	go func() {
@@ -494,6 +537,9 @@ func serve(args []string) error {
 	log.Printf("listening on %s for the app at %s: %s", l.Addr(), u, serving)
 	if !given(fs, "listen") {
 		log.Print(loopbackOnly)
+	}
+	if *policy == "block" && len(trusted) == 0 {
+		log.Print(blockSpares)
 	}
 	if round != nil {
 		go func() {
@@ -525,6 +571,10 @@ func serve(args []string) error {
 	return err
 }
 
+// onTerminal says whether serve's standard input is a terminal; a test says
+// so itself.
+var onTerminal = func() bool { return terminal(os.Stdin) }
+
 // reloaded logs what reading the allow file again came to.
 func reloaded(s guard.AllowState, err error) {
 	if err != nil {
@@ -539,6 +589,13 @@ func reloaded(s guard.AllowState, err error) {
 
 // grace is how long requests in flight get once serve is told to stop.
 const grace = 30 * time.Second
+
+// Then the webhook gets tellFor to take what waits for it, and the access
+// log flushFor to be written.
+const (
+	tellFor  = 5 * time.Second
+	flushFor = 2 * time.Second
+)
 
 // drain stops the servers: no new connections, and up to d for the
 // requests in flight. A stream that is still open then is cut, and that is
@@ -576,6 +633,10 @@ const defaultListen = "127.0.0.1:8080"
 // whose container or second machine now gets no answer.
 const loopbackOnly = "--listen was not given, so only this machine reaches " + defaultListen +
 	": in a container, or to take requests from other machines, add --listen :8080"
+
+// blockSpares is said at start where blocking leaves a proxy nobody named
+// alone, and so whoever passes for one: see guard.Config's SpareUnlisted.
+const blockSpares = "--policy block without --trusted-proxies: a client on a private network that sends X-Forwarded-For from its first request is not blocked, since it may be a proxy in front with every visitor behind it. Its alerts still go out. If you have a proxy in front, name it with --trusted-proxies, and this ends"
 
 // given reports whether the command line set the flag.
 func given(fs *flag.FlagSet, name string) (set bool) {
@@ -659,22 +720,19 @@ func listenLoopback(addr string) (net.Listener, error) {
 	return l, nil
 }
 
-// prefixes reads a comma-separated list of addresses and CIDR ranges.
+// prefixes reads a comma-separated list of addresses and CIDR ranges. An
+// IPv4 one written as IPv6 is the IPv4 one, which is how requests name it.
 func prefixes(s string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, f := range strings.Split(s, ",") {
 		if f = strings.TrimSpace(f); f == "" {
 			continue
 		}
-		p, err := netip.ParsePrefix(f)
+		p, err := guard.ParseClient(f)
 		if err != nil {
-			a, aerr := netip.ParseAddr(f)
-			if aerr != nil {
-				return nil, fmt.Errorf("%q is neither an address nor a CIDR range", f)
-			}
-			p = netip.PrefixFrom(a, a.BitLen())
+			return nil, err
 		}
-		out = append(out, p.Masked())
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -733,12 +791,16 @@ func checkCmd(args []string, stdout io.Writer) error {
 	served := fs.String("served", "", "URL of a running baitwire serving this plan; adds the fingerprint test")
 	publicURL := fs.String("public-url", "", "URL clients reach the app at, if its host is not the upstream's, as serve's --public-url: the app is asked with that Host and scheme")
 	strict := fs.Bool("strict", false, "end with status 3 when some traps could not be judged, as behind a login, where without it only a note says so: for a script that must not go on then")
+	unjudged := fs.Bool("allow-unjudged", false, "end with status 0 also when none of the traps could be judged, once you have compared their paths with your routes yourself")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
 	u, err := upstreamURL(*upstream)
 	if err != nil {
 		return err
+	}
+	if *strict && *unjudged {
+		return errors.New("--strict and --allow-unjudged ask for opposite things: give one of them")
 	}
 	if *planFile == "" {
 		return errors.New("--plan is required: the plan that scan wrote, baitwire-plan.json unless you named another")
@@ -813,9 +875,13 @@ func checkCmd(args []string, stdout io.Writer) error {
 		if n < all {
 			fmt.Fprintf(stdout, "could not judge: %d of the %d paths, named in the note above; nothing was found on the others (%s)\n", n, all, checked)
 		} else {
-			fmt.Fprintf(stdout, "could not judge: any of the %d paths, named in the note above (%s)\n", all, checked)
+			why := ""
+			if !*unjudged {
+				why = ". So nothing was checked, and the status is 3; --allow-unjudged ends with 0 once you have compared them yourself"
+			}
+			fmt.Fprintf(stdout, "could not judge: any of the %d paths, named in the note above (%s)%s\n", all, checked, why)
 		}
-		if *strict {
+		if *strict || n >= all && !*unjudged {
 			return errUnjudged
 		}
 		return nil
@@ -841,6 +907,23 @@ func appendTo(path string) (*os.File, error) {
 		return nil, err
 	}
 	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+}
+
+// openAccessLog opens the access log, and ends a last line left torn in it.
+// Where that fails, as on a full disk, serve starts all the same: the app is
+// behind it, and the log is not worth the site.
+func openAccessLog(path string) (io.Writer, error) {
+	f, err := appendTo(path)
+	if err != nil {
+		return nil, err
+	}
+	out := proxy.Whole(f)
+	if path != "-" {
+		if err := endLastLine(path, out); err != nil {
+			log.Printf("access log: %v", err)
+		}
+	}
+	return out, nil
 }
 
 // unreadable adds what to do to a file serve may not read, as the plan and

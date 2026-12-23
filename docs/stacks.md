@@ -44,7 +44,7 @@ real deployment of it would give. What every trap is for is in
 |---|---|---|
 | `node-express` | `package.json` lists `express`, or `@nestjs/platform-express` (NestJS on Express; with both platforms listed, `src/main.ts` creating no `FastifyAdapter`) | `config.json` in a `serve-index` listing, `/openapi.json` |
 | `node-fastify` | `package.json` lists `fastify`, or `@nestjs/platform-fastify` (NestJS on Fastify; with both platforms listed, `src/main.ts` creating a `FastifyAdapter`) | `config.json` in an `@fastify/static` JSON listing, `/openapi.json` |
-| `python-flask` | a requirements file, `pyproject.toml` or `Pipfile` lists `flask`, `apiflask` or `flask-openapi3` | `config.py`, `/openapi.json` |
+| `python-flask` | a requirements file, `pyproject.toml`, `Pipfile`, `setup.py` or `setup.cfg` lists `flask`, `apiflask` or `flask-openapi3` | `config.py`, `/openapi.json` |
 | `python-fastapi` | one of those lists `fastapi` | `config.py` |
 | `python-django` | one of those lists `django` | `settings.py`, `/openapi.json` |
 | `php-laravel` | `composer.json` requires `laravel/framework` | `env.backup`, a Laravel `APP_KEY` |
@@ -54,18 +54,27 @@ real deployment of it would give. What every trap is for is in
 | `dotnet-aspnet` | a `.csproj` uses `Microsoft.NET.Sdk.Web` | `/appsettings.Production.json` |
 | `generic` | only with `--stack generic` | `production.env` |
 
+**Next.js, Nuxt and Remix** have no profile of their own yet. `scan` knows them
+by name and says so; run it again with `--stack generic`, which `init` takes by
+itself. An app that also lists `express` or `fastify`, as a server of its own
+in front, gets that profile.
+
 Every profile also serves `/.env`, `/.git/HEAD`, `/.git/config` and a
 listing of `/.git/` with those two, a `/backup/` listing with one file in
 it, and a locked export endpoint beside the app's API.
 
-What only the tests use does not count: `package.json`'s `devDependencies`
-are not read. When the dependencies point to none or to more than one stack, as in a
+Each stack is looked for in its own build file, and only among what the app
+needs to run: not in `package.json`'s `devDependencies` or `overrides`, a
+`setup.py`'s extras, or the settings a `pyproject.toml` holds for a type
+checker. When the dependencies point to none or to more than one stack, as in a
 repository that holds two apps, name one with `--stack`, or scan the one
 service baitwire's traps should look like: `--dir services/identity`.
 Scan reads the dependency files at the top of `--dir`, a `requirements/*.txt`
 beside them, a `.csproj` up to two levels down, and counts Go code up to
-four levels down. Where no profile fits there, it lists the directories one or two levels down that hold an
-app, with the profile that fits each. For an app in a
+four levels down. Where no profile fits there, it lists the directories up to
+four levels down that hold an app, with the profile that fits each. In a
+monorepo with npm, pnpm or yarn workspaces it goes as deep as they do, and
+leaves out what they leave out. For an app in a
 language no profile covers, `--stack generic` reads its example env files
 and any OpenAPI file and serves the traps every stack has. A stack of your
 own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).

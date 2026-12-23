@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 // Recall takes one line of the alert log this guard, or one before it with
@@ -22,6 +24,9 @@ import (
 // that names a client this guard does not know as one, as an IPv6 prefix
 // wider than IPv6Prefix: no request would ever match it.
 //
+// A line of a proxy nobody named (UnlistedProxy) also has that one peer
+// spared again, as it was.
+//
 // What the app answered a client before the restart is not in the alert
 // log: the counts a confirmation tells start again.
 func (g *Guard) Recall(line []byte) (known bool) {
@@ -35,6 +40,7 @@ func (g *Guard) Recall(line []byte) (known bool) {
 		Signal  string    `json:"signal"`
 		Level   string    `json:"level"`
 		NoRenew bool      `json:"no_renew"`
+		Proxy   string    `json:"unlisted_proxy"`
 	}
 	if json.Unmarshal(line, &e) != nil || e.Client == "" || e.TS.IsZero() {
 		return true
@@ -49,9 +55,19 @@ func (g *Guard) Recall(line []byte) (known bool) {
 	switch {
 	case e.Signal == "released":
 		g.state.forget(client, e.TS)
+		g.unlisted.forget(client, g.IPv6Prefix)
 	case !e.NoRenew:
-		g.state.recall(client, levelOf(e.Level), e.TS, Reason{Alert: shortOf(e.ID), TS: e.TS.UTC(), Signal: signalOf(e.Signal), Decoy: g.decoyID(e.Decoy)},
+		taken := g.state.recall(client, levelOf(e.Level), e.TS, Reason{Alert: shortOf(e.ID), TS: e.TS.UTC(), Signal: signalOf(e.Signal), Decoy: g.decoyID(e.Decoy)},
 			levelOf(e.Level) > levelOf(e.From))
+		// A peer that was spared stays so: its client is above normal now, so
+		// the header it sends next would come too late to spare it.
+		if a, err := netip.ParseAddr(e.Proxy); taken && err == nil && proxy.Near(a) && keyOf(e.Proxy, g.IPv6Prefix) == client {
+			at := e.TS
+			if now := g.Now(); at.After(now) {
+				at = now
+			}
+			g.unlisted.recall(a, at)
+		}
 	}
 	return true
 }

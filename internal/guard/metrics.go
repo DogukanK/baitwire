@@ -26,6 +26,7 @@ type counts struct {
 	started time.Time
 	// Requests, by who answered them.
 	app, trap, blocked, allowed atomic.Int64
+	unlisted                    atomic.Int64 // those of them from a proxy that --trusted-proxies does not name
 	// passed are the requests for the app passed on from a suspect client
 	// and from a confirmed one: those blocking would have refused.
 	passed    [2]atomic.Int64
@@ -93,7 +94,8 @@ func (h *histogram) observe(d time.Duration) {
 }
 
 // Health is what GET /health answers: whether the proxy, the app behind it
-// and the webhook are in order, as far as the proxy can tell.
+// and the webhook are in order, and whether a proxy in front was left out of
+// --trusted-proxies, as far as the proxy can tell.
 type Health struct {
 	Status   string      `json:"status"` // "ok", or "degraded" with Problems
 	Problems []string    `json:"problems,omitempty"`
@@ -103,6 +105,31 @@ type Health struct {
 	Proxy    ProxyHealth `json:"proxy"`
 	App      *AppHealth  `json:"app,omitempty"`     // absent when the guard was not told where the app is
 	Webhook  *HookHealth `json:"webhook,omitempty"` // absent without a webhook
+	Logs     LogsHealth  `json:"logs"`
+}
+
+// LogsHealth is how the writing of the two logs goes.
+type LogsHealth struct {
+	Alerts proxy.LogHealth  `json:"alerts"`
+	Access *proxy.LogHealth `json:"access,omitempty"` // absent when the guard was not told of it
+}
+
+// lossTold is how long a lost line is a problem after the log is written
+// again: on a busy site the next line follows at once, and whoever asks for
+// the health every few minutes would never hear of it.
+const lossTold = 5 * time.Minute
+
+// logProblem says what is wrong with the writing of a log, or "".
+func logProblem(name, instead string, h proxy.LogHealth) string {
+	switch {
+	case h.Stalled > 0:
+		return fmt.Sprintf("the %s takes no line: a write has waited %d s, as when whoever reads it has stopped", name, h.Stalled)
+	case h.Failing:
+		return fmt.Sprintf("the last line for the %s could not be written%s: %s", name, instead, h.LastError)
+	case !h.LastLoss.IsZero() && time.Since(h.LastLoss) < lossTold:
+		return fmt.Sprintf("the %s lost lines in the last %d minutes%s: since serve started %d could not be written and %d were dropped", name, lossTold/time.Minute, instead, h.WriteErrors, h.Dropped)
+	}
+	return ""
 }
 
 // ProxyHealth is the proxy's own side: that it answers is that it is up.
@@ -156,6 +183,18 @@ func (g *Guard) Health(ctx context.Context) Health {
 		h.Webhook = &k
 		if k.Failing {
 			h.Problems = append(h.Problems, "the last message to the webhook was not delivered: "+k.LastError)
+		}
+	}
+	h.Problems = append(h.Problems, g.unlisted.problems(g.Now(), g.TTL, g.Block && g.SpareUnlisted)...)
+	h.Logs.Alerts = g.log.Health()
+	if p := logProblem("alert log", ", and is in the process log", h.Logs.Alerts); p != "" {
+		h.Problems = append(h.Problems, p)
+	}
+	if g.AccessLog != nil {
+		a := g.AccessLog.Health()
+		h.Logs.Access = &a
+		if p := logProblem("access log", "", a); p != "" {
+			h.Problems = append(h.Problems, p)
 		}
 	}
 	if !h.OK() {
@@ -251,6 +290,8 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	}{{"app", &n.app}, {"trap", &n.trap}, {"blocked", &n.blocked}, {"allowed", &n.allowed}} {
 		fmt.Fprintf(w, "baitwire_requests_total{handled=%q} %d\n", c.by, c.n.Load())
 	}
+	metric("baitwire_unlisted_proxy_requests_total", "counter", "Requests from a private address that sent X-Forwarded-For or Forwarded, as a proxy in front does, and that --trusted-proxies does not name: every visitor through it is one client.")
+	fmt.Fprintf(w, "baitwire_unlisted_proxy_requests_total %d\n", n.unlisted.Load())
 	metric("baitwire_app_requests_above_normal_total", "counter", "Requests for the app that were passed on from a client above normal, by its level then. --policy block would have refused those of level confirmed, --block-suspects those of both: this is their dry run. What is refused is handled=\"blocked\" above, and not here.")
 	fmt.Fprintf(w, "baitwire_app_requests_above_normal_total{level=\"suspect\"} %d\nbaitwire_app_requests_above_normal_total{level=\"confirmed\"} %d\n", n.passed[0].Load(), n.passed[1].Load())
 	metric("baitwire_app_responses_total", "counter", "The app's answers to forwarded requests, by status class. A 502 is also what the proxy answers when the app gives none.")
@@ -278,6 +319,15 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	fmt.Fprintf(w, "baitwire_webhook_messages_total{result=\"dropped\"} %d\n", k.Dropped)
 	metric("baitwire_webhook_last_delivery_timestamp_seconds", "gauge", "When the webhook last took a message, in Unix time; 0 if never.")
 	fmt.Fprintf(w, "baitwire_webhook_last_delivery_timestamp_seconds %d\n", max(k.LastDelivery.Unix(), 0))
+
+	alerts, access := g.log.Health(), proxy.LogHealth{}
+	if g.AccessLog != nil {
+		access = g.AccessLog.Health()
+	}
+	metric("baitwire_log_write_errors_total", "counter", "Lines a log could not be written, by log. An alert is then in the process log.")
+	fmt.Fprintf(w, "baitwire_log_write_errors_total{log=\"alerts\"} %d\nbaitwire_log_write_errors_total{log=\"access\"} %d\n", alerts.WriteErrors, access.WriteErrors)
+	metric("baitwire_log_lines_dropped_total", "counter", "Access-log lines dropped, since the log did not take them as fast as they came. No alert is dropped.")
+	fmt.Fprintf(w, "baitwire_log_lines_dropped_total{log=\"access\"} %d\n", access.Dropped)
 
 	metric("baitwire_added_latency_seconds", "histogram", "What the proxy spent on a forwarded request before the app got it: the search of its target and headers.")
 	var total int64

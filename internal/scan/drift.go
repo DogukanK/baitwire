@@ -1,7 +1,6 @@
 package scan
 
 import (
-	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -92,16 +91,15 @@ func Compare(p *Project, plan *guard.Plan, added ...[]byte) (*Drift, error) {
 		case known && strings.Contains(x.Path, "[[.Endpoint]]"):
 			// The locked endpoint may stand under the router that is the app's
 			// API: only what a scan would not place it on takes it.
-			// The prefix it was put under is its path less the folder and
-			// the name a scan gives it.
 			at, _, _ := strings.Cut(dc.Path, "?")
-			pre := path.Dir(strings.TrimSuffix(strings.TrimSuffix(at, "/export"), "/accounts"))
-			if pre == "/" || pre == "." {
-				pre = ""
+			pre := endpointPrefix(at)
+			found := w.clashes(pre, at, true)
+			if w.clash != "" { // no place is free of this app's wildcards, so a scan would put it on one: a route of that very path still takes it
+				found = slices.DeleteFunc(found, func(r string) bool { return strings.ContainsAny(r, "{*") })
 			}
-			if r := w.endpointTaken(pre, at); r != "" {
-				why = "the app has the route " + r + " now"
-			} else if pre != w.prefix && !slices.ContainsFunc(fresh, func(pl *guard.Plan) bool {
+			if len(found) > 0 {
+				why = "the app has the route " + found[0] + " now"
+			} else if p.Endpoint == "" && w.clash == "" && pre != w.prefix && !slices.ContainsFunc(fresh, func(pl *guard.Plan) bool {
 				return slices.ContainsFunc(pl.Decoys, func(f guard.Decoy) bool { return f.ID == dc.ID && !strings.HasPrefix(f.Path, w.prefix+"/") })
 			}) {
 				d.Moved = append(d.Moved, Taken{dc.ID, dc.Path, "the app's API is under " + w.prefix + " now, and a scan would put it there"})

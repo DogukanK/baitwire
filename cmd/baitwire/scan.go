@@ -5,10 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
 	"github.com/DogukanK/baitwire/internal/scan"
@@ -17,11 +19,13 @@ import (
 func scanCmd(args []string, stdout io.Writer) error {
 	fs := flags("scan")
 	dir := fs.String("dir", ".", "the project's source tree")
-	planOut := fs.String("plan-out", "baitwire-plan.json", "where to write the proposed plan")
+	planOut := fs.String("plan-out", "baitwire-plan.json", "where to write the proposed plan; - is standard output, and what scan has to say then goes to standard error")
 	secretOut := fs.String("secret-out", "baitwire-secret", "the deployment secret: written if it is not there, kept if it is")
 	stack := fs.String("stack", "", "the profile, when the project's dependencies show none or more than one: "+strings.Join(scan.Stacks(), ", "))
 	against := fs.String("against", "", "a plan made earlier: write nothing, and tell how it stands to the source now. Ends with status 1 when the app answers where a trap or a robots.txt entry of the plan is")
 	publicURL := fs.String("public-url", "", "URL clients reach the app at, such as https://shop.example: the trap files name it in the app's own address settings (APP_URL, ALLOWED_HOSTS)")
+	endpoint := fs.String("endpoint", "", "the path of the locked endpoint, such as /api/ops/export, where the one scan would pick does not suit your app")
+	partial := fs.Bool("allow-partial", false, "go on where the source has more files than scan reads, with the routes and settings of those it read; without it scan writes nothing then")
 	var added [][]byte
 	fs.Func("add", "a file of your own traps, in the profile format, added to the stack's; may be repeated", func(name string) error {
 		b, err := os.ReadFile(name)
@@ -31,11 +35,8 @@ func scanCmd(args []string, stdout io.Writer) error {
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	p, err := scan.Inspect(*dir, *stack)
-	if err != nil {
-		return err
-	}
-	p.PublicURL = *publicURL
+	// What is wrong with the command line is said before the source is read,
+	// which takes a while for a large one.
 	if given(fs, "against") {
 		if *against == "" {
 			return errors.New("scan --against takes the plan's file, and was given an empty name")
@@ -47,23 +48,55 @@ func scanCmd(args []string, stdout io.Writer) error {
 			}
 		})
 		if len(named) > 0 {
-			return fmt.Errorf("scan --against writes nothing, so %s has no place with it", strings.Join(named, " and "))
+			return fmt.Errorf("scan --against writes nothing, so leave out %s", strings.Join(named, " and "))
 		}
+	} else if err := outputs(*planOut, *secretOut); err != nil {
+		return err
+	}
+	site, err := siteURL(*publicURL)
+	if err != nil {
+		return fmt.Errorf("--public-url: %w", err)
+	}
+	if *endpoint != "" {
+		if err := scan.ValidEndpoint(*endpoint); err != nil {
+			return fmt.Errorf("--endpoint: %w", err)
+		}
+	}
+	tick, done := reading(os.Stderr, time.Now(), decorated(os.Stderr))
+	p, err := scan.Inspect(*dir, *stack, tick)
+	done()
+	if err != nil {
+		return err
+	}
+	if p.Partial && !*partial {
+		return errPartial
+	}
+	p.PublicURL, p.Endpoint = site, *endpoint
+	if *against != "" {
 		return compare(stdout, p, *against, added)
 	}
 	plan, err := scan.Propose(p, added...)
 	if err != nil {
 		return err
 	}
-	kept, err := scan.Write(*planOut, *secretOut, plan)
-	if err != nil {
+	var kept bool
+	written := *planOut
+	if written == "-" {
+		if kept, err = secretAt(*secretOut); err != nil {
+			return err
+		}
+		if _, err := stdout.Write(plan); err != nil {
+			return err
+		}
+		stdout, written = os.Stderr, "the plan to standard output," // the plan alone is what a pipe takes
+	} else if kept, err = scan.Write(*planOut, *secretOut, plan); err != nil {
 		return err
 	}
 	fmt.Fprint(stdout, read(p))
 	if kept {
-		fmt.Fprintf(stdout, "\nwrote %s and kept the secret in %s, so fake secrets already handed out are still recognised\n", *planOut, *secretOut)
+		fmt.Fprintf(stdout, "\nwrote %s and kept the secret in %s, so fake secrets already handed out are still recognised\n", written, *secretOut)
 	} else {
-		fmt.Fprintf(stdout, "\nwrote %s and %s (keep the secret out of version control and across deploys)\n", *planOut, *secretOut)
+		fmt.Fprintf(stdout, "\nwrote %s and %s (keep the secret out of version control and across deploys)\n", written, *secretOut)
 	}
 	if tree := workTree(*secretOut); tree != "" { // whoever reads the secret can tell the fakes and mint them for another client
 		fmt.Fprintf(stdout, "note: the secret is inside the git work tree at %s; make sure .gitignore covers %s\n", tree, *secretOut)
@@ -74,15 +107,92 @@ func scanCmd(args []string, stdout io.Writer) error {
 	if len(p.Unread) > 0 { // a trap may sit on a route in there: check finds it against the app
 		fmt.Fprintf(stdout, "note: scan could not open %s, so routes and settings there were not read\n", strings.Join(p.Unread, ", "))
 	}
+	if p.Clash != "" {
+		fmt.Fprintf(stdout, "note: the locked endpoint may stand where the app answers, at %s: run the check below before you serve this plan, or name a free path with --endpoint\n", p.Clash)
+	}
+	if noRoutes(p) {
+		fmt.Fprintf(stdout, "note: scan found none of the app's routes, so it cannot tell whether a trap sits on one: run the check below. If this is not the app's own folder, name that with --dir\n")
+	}
 	if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 { // it answers every one-segment path: check sees only the names taken by then
 		fmt.Fprintf(stdout, "note: the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app, or leave those traps out with --add and omit\n", p.Routes[i])
 	}
 	next := "baitwire check --plan " + *planOut + " --upstream URL"
-	if *publicURL != "" {
-		next += " --public-url " + *publicURL
+	if *planOut == "-" {
+		next = "baitwire check --plan FILE --upstream URL"
+	}
+	if site != "" {
+		next += " --public-url " + site
 	}
 	fmt.Fprintf(stdout, "next, against the running app: %s\n", next)
 	return nil
+}
+
+// errPartial is a source with more files than scan reads: a route it did
+// not read may be where it would put a trap.
+var errPartial = errors.New("the source has more files than scan reads, so a route or a setting may be missing. Nothing was written. Give --dir the app's own folder, or take what was read with --allow-partial")
+
+// noRoutes tells an app of a stack whose routes scan reads that gave none.
+func noRoutes(p *scan.Project) bool { return p.Stack != "generic" && len(p.Routes) == 0 }
+
+// siteURL is the address clients reach the app at, as the trap files name
+// it: a scheme and a host. "" stays "".
+func siteURL(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return "", fmt.Errorf("%q is not a URL such as https://shop.example", s)
+	}
+	site := u.Scheme + "://" + u.Host
+	if u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("the traps stand at the top of the site, so give its address alone, %s, and not %q", site, s)
+	}
+	return site, nil
+}
+
+// outputs refuses names for the plan and the secret that cannot both be
+// written.
+func outputs(plan, secret string) error {
+	if secret == "-" {
+		return errors.New("the secret goes to a file, never to standard output: name one with --secret-out")
+	}
+	if plan != "-" && samePath(plan, secret) {
+		return fmt.Errorf("the plan and the secret are both to be written to %s: each needs a file of its own, since the secret is private and the plan is not", plan)
+	}
+	return nil
+}
+
+// samePath tells whether two names are one file, there already or not.
+func samePath(a, b string) bool {
+	real := func(name string) string {
+		abs, err := filepath.Abs(name)
+		if err != nil {
+			return filepath.Clean(name)
+		}
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+			return filepath.Join(dir, filepath.Base(abs))
+		}
+		return abs
+	}
+	return real(a) == real(b)
+}
+
+// reading tells a person at a terminal how far a long walk is, on one line
+// of w that done takes away: from a second after start on, five times a
+// second at most. A short walk shows none, nor does one with no terminal.
+func reading(w io.Writer, start time.Time, terminal bool) (tick func(files int), done func()) {
+	last, shown := start.Add(800*time.Millisecond), false
+	return func(files int) {
+			if now := time.Now(); terminal && now.Sub(last) >= 200*time.Millisecond {
+				last, shown = now, true
+				fmt.Fprintf(w, "\rreading the source: %d files so far\033[K", files)
+			}
+		}, func() {
+			if shown {
+				fmt.Fprint(w, "\r\033[K")
+			}
+		}
 }
 
 // read is what scan read of the project, in a line without its end.
