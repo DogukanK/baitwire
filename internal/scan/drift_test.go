@@ -34,13 +34,18 @@ func TestComparingAPlanWithItsOwnSourceFindsNothing(t *testing.T) {
 	drawNames = newNames
 	t.Cleanup(func() { drawNames = fixedNames })
 	for _, app := range apps {
-		for range 3 {
-			plan, _ := propose(t, filepath.Base(app))
-			d := compared(t, plan, app)
-			if len(d.Taken)+len(d.Robots)+len(d.Settings)+len(d.Unset)+len(d.Unlisted)+len(d.Moved)+len(d.Own) > 0 || d.Traps != len(plan.Decoys) || d.Entries != len(plan.RobotsDisallow) {
-				t.Fatalf("%s: %+v", app, d)
+		// Each app on its own: they only read drawNames, which is put back
+		// once all of them are done.
+		t.Run(filepath.Base(app), func(t *testing.T) {
+			t.Parallel()
+			for range 3 {
+				plan, _ := propose(t, filepath.Base(app))
+				d := compared(t, plan, app)
+				if len(d.Taken)+len(d.Robots)+len(d.Settings)+len(d.Unset)+len(d.Unlisted)+len(d.Moved)+len(d.Own) > 0 || d.Traps != len(plan.Decoys) || d.Entries != len(plan.RobotsDisallow) {
+					t.Fatalf("%s: %+v", app, d)
+				}
 			}
-		}
+		})
 	}
 }
 

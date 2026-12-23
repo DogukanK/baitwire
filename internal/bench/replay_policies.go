@@ -96,6 +96,9 @@ func trail(v view) (firing, bool) {
 			continue
 		}
 		d := v.decoy(e.Decoy)
+		if d.Guessed { // a guessed path shows nothing the client read, as serve has it
+			continue
+		}
 		// The oldest records have neither the evidence nor the plan: there the
 		// name that every plan of the lab gives the locked trap tells.
 		locked := e.Evidence == guard.EvidenceTrail || d.Requires != "" && !d.Guessed || d.ID == "" && e.Decoy == "export"

@@ -53,7 +53,8 @@ jobs:
       - run: go vet ./...
       # No test needs Docker. One that needs a tool the runner lacks, as Helm
       # or Node, skips itself and says which: ubuntu-latest has both.
-      - run: go test -race -count=1 ./...
+      # internal/scan takes 8 of Go's default 10 minutes under -race here.
+      - run: go test -race -count=1 -timeout 20m ./...
       # The test above runs serve with the arguments in deploy/kubernetes/from-chart.
       # This holds those files to what the chart makes now. The Helm named here
       # is the one for Linux, and what a chart makes is the same on every system.

@@ -120,7 +120,7 @@ func (t *tracker) follow(client string, d *Decoy, why Reason) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	level := t.current(client, t.now())
-	if level == Normal {
+	if level == Normal || d.Guessed { // a guessed path shows nothing the client read
 		return false
 	}
 	e := t.m[client]
