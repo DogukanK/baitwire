@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/DogukanK/baitwire/internal/guard"
 )
 
 const edgePlan = `{"robots_disallow":["/backup/"],"decoys":[
@@ -102,6 +104,115 @@ func TestEdgeWritesAnExactLocationForEachPathInNginx(t *testing.T) {
 	}
 }
 
+const valuedShape = `/api/internal/tenants/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*/export`
+
+func valuedPlan() string {
+	return strings.Replace(edgePlan, `"path":"/api/internal/export",`, `"path":"/api/internal/tenants/{tenant}/export",`, 1)
+}
+
+// A trap with a value of the client's in its path is routed by that path's
+// shape where the edge takes a pattern: serve passes on to the app whatever
+// else it is sent, past the rules the edge has for it.
+func TestEdgeRoutesNoMoreThanTheTrapWithAValue(t *testing.T) {
+	out := func(kind string, args ...string) string {
+		t.Helper()
+		out, err := edge(t, valuedPlan(), append([]string{"--for", kind}, args...)...)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		return out
+	}
+	part := func(text, pattern string) string {
+		t.Helper()
+		m := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("no %s in\n%s", pattern, text)
+		}
+		return m[1]
+	}
+	if got, want := out("paths"), "/.env\n/api/internal/export\n/api/internal/tenants/{tenant}/export\n/backup/\n/robots.txt\n"; got != want {
+		t.Errorf("paths: %q", got)
+	}
+	nginx, worker := out("nginx"), out("worker", "--to", "https://t.example")
+	if !strings.Contains(nginx, "\nlocation ~ ^"+valuedShape+"$ {\n") || strings.Contains(nginx, "^~ /") || strings.Contains(nginx, "tenants {") || !strings.Contains(nginx, "# Include it before every location of the server's that has a pattern") {
+		t.Errorf("nginx:\n%s", nginx)
+	}
+	if plain, _ := edge(t, edgePlan, "--for", "nginx"); strings.Contains(plain, "Include it before every location") {
+		t.Error("nginx: a plan with no such trap is told where to include the piece")
+	}
+	if !strings.Contains(worker, "if (!(TRAPS.has(url.pathname) || SHAPES.some((shape) => shape.test(url.pathname)))) {") {
+		t.Errorf("worker:\n%s", worker)
+	}
+	var shapes []string
+	if err := json.Unmarshal([]byte(part(worker, `const SHAPES = (\[.*\])\.map`)), &shapes); err != nil || len(shapes) != 1 {
+		t.Fatalf("worker: %v %v", shapes, err)
+	}
+	for name, sent := range map[string]*regexp.Regexp{
+		"nginx":  regexp.MustCompile(part(nginx, `\nlocation ~ (\S+) \{`)),
+		"caddy":  regexp.MustCompile(part(out("caddy"), "matches\\(r\"(.*)\"\\)`")),
+		"worker": regexp.MustCompile(shapes[0]),
+	} {
+		for path, want := range map[string]bool{
+			"/api/internal/tenants/0b9f1c52-6a53-4c0e-9d5e-3f1f0a7b2c11/export": true,
+			"/api/internal/tenants/42/export":                                   true,
+			"/api/internal/tenants/0b9f1c...2c11/export":                        true, // as a tool masks it
+			"/api/internal/tenants":                                             false,
+			"/api/internal/tenants/":                                            false,
+			"/api/internal/tenants/42":                                          false,
+			"/api/internal/tenants/42/export/":                                  false,
+			"/api/internal/tenants/42/exports":                                  false,
+			"/api/internal/tenants/42/users/export":                             false,
+			"/api/internal/tenants//export":                                     false,
+			"/api/internal/tenants/./export":                                    false,
+			"/api/internal/tenants/../export":                                   false,
+			"/api/internal/tenants/../../admin":                                 false,
+			"/api/internal/tenants/../../admin/export":                          false,
+			"/api/internal/tenants/42/../../../admin/export":                    false,
+			"/api/internal/tenants/%2e%2e/export":                               false,
+			"/api/internal/tenants/%2E%2e%2f%2e%2e%2fadmin/export":              false,
+			"/api/internal/tenants/42%2f..%2f..%2fadmin/export":                 false,
+			"/api/internal/tenants/42%5c..%5cadmin/export":                      false,
+			"/api/internal/tenants/42;/export":                                  false,
+			"/x/api/internal/tenants/42/export":                                 false,
+		} {
+			if sent.MatchString(path) != want {
+				t.Errorf("%s: %q routed: %v, want %v", name, path, !want, want)
+			}
+		}
+	}
+	// What the pattern takes, serve has a trap for.
+	if d := (guard.Decoy{Path: "/api/internal/tenants/{tenant}/export"}); !d.Serves("/api/internal/tenants/0b9f1c...2c11/export") {
+		t.Error("serve does not take what is routed to it")
+	}
+}
+
+// An Ingress and an HTTPRoute take no pattern everywhere: there the folder
+// is a prefix, and the piece says what that asks of the operator.
+func TestEdgeSaysWhatAFolderAsksForOnKubernetes(t *testing.T) {
+	for kind, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"ingress":   {[]string{"--host", "shop.example"}, "- path: \"/api/internal/tenants\"\n            pathType: Prefix\n"},
+		"httproute": {[]string{"--host", "shop.example", "--gateway", "web"}, "type: PathPrefix\n            value: \"/api/internal/tenants\"\n"},
+		"helm":      {nil, `    - "/api/internal/tenants/*"` + "\n"},
+	} {
+		args := append([]string{"--for", kind}, c.args...)
+		out, err := edge(t, valuedPlan(), args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{c.want, "# NOTE: /api/internal/tenants is routed whole, as a prefix.", "must be repeated here", "must resolve /../ in a path"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q in\n%s", kind, want, out)
+			}
+		}
+		if out, _ := edge(t, edgePlan, args...); strings.Contains(out, "NOTE:") || strings.Contains(out, "PathPrefix") || strings.Contains(out, "pathType: Prefix") || strings.Contains(out, "/*") {
+			t.Errorf("%s: a plan of exact paths has a prefix or the note:\n%s", kind, out)
+		}
+	}
+}
+
 func TestEdgeWritesOneMatcherForCaddy(t *testing.T) {
 	out, err := edge(t, edgePlan, "--for", "caddy", "--to", "127.0.0.1:9000")
 	if err != nil {
@@ -145,17 +256,15 @@ func TestEdgeWritesOneMatcherForCaddy(t *testing.T) {
 	}
 }
 
-// A closed trap may answer a folder and all below it: each edge sends it
-// whole, and nothing beside it.
+// A closed trap may answer a folder and all below it: each edge sends that,
+// and nothing beside it.
 func TestEdgeRoutesAFolder(t *testing.T) {
 	plan := strings.Replace(edgePlan, `{"id":"backup",`, `{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},{"id":"backup",`, 1)
 	for kind, c := range map[string]struct{ args, want []string }{
-		"nginx":     {nil, []string{"\nlocation = /svc/llm {\n", "\nlocation ^~ /svc/llm/ {\n"}},
 		"ingress":   {[]string{"--host", "shop.example"}, []string{"          - path: \"/svc/llm\"\n            pathType: Prefix\n", "- path: \"/.env\"\n            pathType: Exact\n"}},
 		"httproute": {[]string{"--host", "shop.example", "--gateway", "web"}, []string{"            type: PathPrefix\n            value: \"/svc/llm\"\n", "            type: Exact\n            value: \"/.env\"\n"}},
 		"helm":      {nil, []string{"    - \"/svc/llm/*\"\n"}},
 		"paths":     {nil, []string{"\n/svc/llm/*\n"}},
-		"worker":    {[]string{"--to", "https://traps.shop.example"}, []string{"\nconst FOLDERS = [\"/svc/llm\"];"}},
 	} {
 		out, err := edge(t, plan, append([]string{"--for", kind}, c.args...)...)
 		if err != nil {
@@ -167,14 +276,31 @@ func TestEdgeRoutesAFolder(t *testing.T) {
 			}
 		}
 	}
-	out, err := edge(t, plan, "--for", "caddy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sent := regexp.MustCompile(regexp.MustCompile("matches\\(r\"(.*)\"\\)`").FindStringSubmatch(out)[1])
-	for uri, want := range map[string]bool{"/svc/llm": true, "/svc/llm/": true, "/svc/llm/v1/models?x=/": true, "/svc/llm?a": true, "/svc/llmx": false, "/svc": false, "/x?/svc/llm/": false, "/.env/x": false} {
-		if sent.MatchString(uri) != want {
-			t.Errorf("caddy routes %q: %v", uri, !want)
+	// Where a pattern can be written, no path that the app may read as one
+	// outside the folder is routed: serve would pass it on.
+	for kind, c := range map[string]struct {
+		args  []string
+		shape *regexp.Regexp
+	}{
+		"nginx":  {nil, regexp.MustCompile(`location ~ (\^\S*llm\S*) \{`)},
+		"caddy":  {nil, regexp.MustCompile("matches\\(r\"(.*)\"\\)`")},
+		"worker": {[]string{"--to", "https://traps.shop.example"}, regexp.MustCompile(`const SHAPES = \["(.*)"\]\.map`)},
+	} {
+		out, err := edge(t, plan, append([]string{"--for", kind}, c.args...)...)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		m := c.shape.FindStringSubmatch(out)
+		if m == nil {
+			t.Fatalf("%s: no pattern in\n%s", kind, out)
+		}
+		sent := regexp.MustCompile(strings.ReplaceAll(m[1], `\\`, `\`))
+		for uri, want := range map[string]bool{"/svc/llm": true, "/svc/llm/": true, "/svc/llm/v1/models": true, "/svc/llm/v1/files/a.b/": true,
+			"/svc/llmx": false, "/svc": false, "/x/svc/llm/": false, "/svc/llm/../api/users": false, "/svc/llm/..": false, "/svc/llm/%2e%2e/users": false,
+			"/svc/llm/a%2fb": false, "/svc/llm//v1": false, `/svc/llm/..\x`: false} {
+			if sent.MatchString(uri) != want {
+				t.Errorf("%s routes %q: %v", kind, uri, !want)
+			}
 		}
 	}
 }

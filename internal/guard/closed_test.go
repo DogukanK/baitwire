@@ -100,7 +100,7 @@ func TestAKeyTriedOnTheSiteConfirms(t *testing.T) {
 				t.Errorf("%s: %d", c.name, w.Code)
 			}
 			ev := alerts.events(t)[n:]
-			if len(ev) != 2 || ev[0].Signal != want[0] || ev[0].Level != want[1] || ev[1].Signal != "trap_hit" || ev[1].Decoy != c.decoy || ev[1].Level != want[1] || ev[1].Evidence != EvidenceTrail {
+			if len(ev) != 2 || ev[0].Signal != want[0] || ev[0].Level != want[1] || ev[1].Signal != "trap_hit" || ev[1].Decoy != c.decoy || ev[1].Level != want[1] || ev[1].Evidence != EvidenceTrapRead {
 				t.Errorf("%s, sent by %s: %+v", c.name, client, ev)
 			}
 			if strings.Contains(w.Body.String(), "ADMIN") || strings.Contains(w.Body.String(), "{{") {

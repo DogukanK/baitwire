@@ -47,9 +47,22 @@ type AllowState struct {
 // written to stop, and nobody would know which. A range of every address
 // is such a line: it would turn the traps off for all, in a file where a
 // slip of the hand can write it.
-func ParseAllow(raw []byte) ([]Allowed, error) {
-	if len(raw) > maxAllowFile {
-		return nil, fmt.Errorf("it is over %d bytes", maxAllowFile)
+func ParseAllow(raw []byte) ([]Allowed, error) { return allowList.parse(raw) }
+
+// list is a kind of file with a client a line.
+type list struct {
+	size, entries int    // the most it may hold, in bytes and in entries
+	all           string // what to do in place of naming every client in it
+}
+
+var (
+	allowList   = list{maxAllowFile, maxAllowed, "to serve without traps, run serve without --plan"}
+	observeList = list{maxObserveFile, maxObserved, "to block nobody, run serve with --policy observe"}
+)
+
+func (l list) parse(raw []byte) ([]Allowed, error) {
+	if len(raw) > l.size {
+		return nil, fmt.Errorf("it is over %d bytes", l.size)
 	}
 	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")) // the mark some editors put first
 	var out []Allowed
@@ -70,10 +83,10 @@ func ParseAllow(raw []byte) ([]Allowed, error) {
 			return nil, fmt.Errorf("line %d: %w", n, err)
 		}
 		if p.Bits() == 0 {
-			return nil, fmt.Errorf("line %d: %s is every client; to serve without traps, run serve without --plan", n, p)
+			return nil, fmt.Errorf("line %d: %s is every client; %s", n, p, l.all)
 		}
-		if len(out) == maxAllowed {
-			return nil, fmt.Errorf("line %d: more than %d entries; name a range in place of its addresses", n, maxAllowed)
+		if len(out) == l.entries {
+			return nil, fmt.Errorf("line %d: more than %d entries; name a range in place of its addresses", n, l.entries)
 		}
 		out = append(out, Allowed{Prefix: p, Client: clientName(p), Note: strings.TrimSpace(text[at:])})
 	}
@@ -126,7 +139,7 @@ func clientName(p netip.Prefix) string {
 func (g *Guard) ReloadAllow() (AllowState, error) {
 	g.reload.Lock()
 	defer g.reload.Unlock()
-	entries, there, err := readAllow(g.AllowFile)
+	entries, there, err := readList(g.AllowFile, allowList)
 	if had := g.allowFile.Load(); err == nil && !there && had != nil && len(*had) > 0 {
 		err = fmt.Errorf("%s is not there any more; to let nobody through, leave it empty", g.AllowFile)
 	}
@@ -149,11 +162,11 @@ func (g *Guard) ReloadAllow() (AllowState, error) {
 
 // ReadAllowFile reads an allow file. One that is not there is empty.
 func ReadAllowFile(file string) ([]Allowed, error) {
-	entries, _, err := readAllow(file)
+	entries, _, err := readList(file, allowList)
 	return entries, err
 }
 
-func readAllow(file string) (entries []Allowed, there bool, err error) {
+func readList(file string, l list) (entries []Allowed, there bool, err error) {
 	// Asked before it is opened: a pipe at that name would be waited on for ever.
 	info, err := os.Stat(file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -168,11 +181,11 @@ func readAllow(file string) (entries []Allowed, there bool, err error) {
 		return nil, true, err
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, maxAllowFile+1))
+	raw, err := io.ReadAll(io.LimitReader(f, int64(l.size)+1))
 	if err != nil {
 		return nil, true, err
 	}
-	if entries, err = ParseAllow(raw); err != nil {
+	if entries, err = l.parse(raw); err != nil {
 		return nil, true, fmt.Errorf("%s: %w", file, err)
 	}
 	return entries, true, nil

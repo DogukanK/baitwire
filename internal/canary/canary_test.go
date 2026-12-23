@@ -75,6 +75,7 @@ func TestMintShapes(t *testing.T) {
 	}
 	// As the services write them, and as secret scanners look for them.
 	for k, shape := range map[Kind]string{
+		UUID:         `[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`,
 		GoogleSecret: `GOCSPX-[\w-]{28}`,
 		GitHub:       `ghp_[A-Za-z0-9]{36}`,
 		NPM:          `npm_[A-Za-z0-9]{36}`,
@@ -169,6 +170,27 @@ func TestFindRecognisesOwnCanaries(t *testing.T) {
 	}
 }
 
+// A UUID is found as it stands in a path, in either case, and only whole
+// and unchanged: every one the app has is looked at.
+func TestFindKnowsItsOwnUUIDs(t *testing.T) {
+	m := minter(t, secret)
+	v, id := m.Mint(UUID, "c", "d", "n")
+	for _, data := range []string{v, "GET /api/tenants/" + v + "/export", `{"id":"` + strings.ToUpper(v) + `"}`, "urn:uuid:" + v, "x-" + v + "-y"} {
+		if hits := m.Find([]byte(data)); len(hits) != 1 || hits[0] != (Hit{UUID, id, v}) {
+			t.Errorf("Find(%q) = %+v", data, hits)
+		}
+	}
+	changed := []byte(v)
+	changed[35] = "10"[changed[35]&1]
+	other, _ := m.Mint(Hex, "c", "d", "n")
+	for _, data := range []string{string(changed), v + "0", "0" + v, v[:35], strings.ReplaceAll(v, "-", "_"), v[:14] + "7" + v[15:], v[:19] + "0" + v[20:],
+		"9b2f7c1e-3d4a-4f5b-8c6d-7e8f9a0b1c2d", other[:8] + "-" + other[8:12] + "-" + other[12:16] + "-" + other[16:20] + "-" + other[20:]} {
+		if hits := m.Find([]byte(data)); len(hits) != 0 {
+			t.Errorf("Find(%q) = %+v, want nothing", data, hits)
+		}
+	}
+}
+
 func TestFindRejectsForgeries(t *testing.T) {
 	m := minter(t, secret)
 	v, _ := m.Mint(Hex, "c", "d", "n")
@@ -258,6 +280,8 @@ func FuzzFind(f *testing.F) {
 	b, _ := m.Mint(Base64Key, "c", "d", "n")
 	s, _ := m.Mint(AWSSecret, "c", "d", "n")
 	g, _ := m.Mint(GoogleSecret, "c", "d", "n")
+	u, _ := m.Mint(UUID, "c", "d", "n")
+	f.Add([]byte(u + "-" + u + " " + strings.ToUpper(u)))
 	for _, k := range shapes {
 		x, _ := m.Mint(k, "c", "d", "n")
 		f.Add([]byte(x + " " + shaped[k].prefix + x))

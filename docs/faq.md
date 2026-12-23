@@ -76,7 +76,11 @@ trap. Not all do: with another agent, OpenCode, on the same apps it was [3 of
 **Does it stop attacks?**
 Not by itself. It tells you who is attacking, early. `--policy block` cuts a
 confirmed client off, but an agent may reach its goal before it is
-confirmed. Fix the flaws too. The [results](research/README.md#results) have the
+confirmed. `--block-from trail` cuts it off sooner, once it goes on from one trap
+to the next. `--block-from suspect` does so at the first trap read, and then
+also blocks a search crawler that someone's page pointed at a trap: it gets
+not-found answers from your site until `--ttl` passes. [Blocking](reference/signals.md#blocking)
+says what each costs. Fix the flaws too. The [results](research/README.md#results) have the
 numbers.
 
 **Can an attacker tell it is there?**

@@ -3,8 +3,8 @@
 // and raises an alert whenever one of those secrets comes back in any
 // request. Everything else is forwarded untouched. Each client carries a
 // level (normal, suspect, confirmed) that alerts report; with Block, a
-// confirmed client (and with BlockSuspects a suspect one) gets the app's
-// not-found answer instead of the app.
+// confirmed client (and with BlockTrail or BlockSuspects a suspect one, on
+// the trail or at once) gets the app's not-found answer instead of the app.
 //
 // guard.go holds the guard and its levels, plan.go the plan, trap.go the
 // trap answers, detect.go the search of requests for fake secrets, and
@@ -25,6 +25,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,23 +57,47 @@ type Event struct {
 	TS            time.Time `json:"ts"`
 	Client        string    `json:"client"`
 	ClientKeyType string    `json:"client_key_type"`    // "ip": many users can share one
-	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, released
+	Signal        string    `json:"signal"`             // trap_hit, secret_reuse, masked_secret, foreign_secret, stale_secret, trap_unlocked, trail, body_unsearched, released
 	From          string    `json:"from"`               // the client's level before this event
 	Level         string    `json:"level"`              // and after it
 	Evidence      string    `json:"evidence,omitempty"` // what the alert rests on: see the Evidence constants
 	Decoy         string    `json:"decoy,omitempty"`
 	Method        string    `json:"method,omitempty"`
 	Path          string    `json:"path,omitempty"`
-	IDs           []string  `json:"ids,omitempty"`      // secrets handed out, or seen coming back
-	MoreIDs       int       `json:"more_ids,omitempty"` // ids past the first maxAlertIDs, counted, not listed
-	Skipped       int       `json:"skipped,omitempty"`  // alerts like this one left out since the last one written
+	// Who asked, and of what: absent on a release, which no request made.
+	// UA and Host are the client's own words, cut to maxAlertText bytes,
+	// with the id of each fake secret in place of it.
+	Addr     string `json:"addr,omitempty"`     // the exact source address, where Client is an IPv6 one's /64
+	UA       string `json:"ua,omitempty"`       // the User-Agent
+	Host     string `json:"host,omitempty"`     // the Host the request named
+	Instance string `json:"instance,omitempty"` // Config.Instance: which serve wrote the line
+	// MadeFor is on a foreign_secret whose reader is still known: whom the
+	// secrets were made for, the latest reader first, maxReaders at most.
+	MadeFor []Reader `json:"made_for,omitempty"`
+	// MaskForms is on a masked_secret: how the secret was masked, as
+	// "first-6-last-4 dots". It tells one agent harness from another.
+	MaskForms []string `json:"mask_forms,omitempty"`
+	IDs       []string `json:"ids,omitempty"`      // secrets handed out, or seen coming back
+	MoreIDs   int      `json:"more_ids,omitempty"` // ids past the first maxAlertIDs, counted, not listed
+	Skipped   int      `json:"skipped,omitempty"`  // alerts like this one left out since the last one written
+	// BodyUnsearched says that the search of request bodies had used up its
+	// time, so that this request's was not searched, or not in every way:
+	// it may hold more than IDs names.
+	BodyUnsearched bool `json:"body_unsearched,omitempty"`
 	// NoRenew is on the line of a signal that says nothing of the client
 	// itself, as a trap read a page may have sent, written for a client
 	// above normal: its level is not renewed by it, and --ttl counts on from
 	// its signal before.
 	NoRenew bool `json:"no_renew,omitempty"`
+	// Trail is on every line of a client that is on the trail, and Steps are
+	// the kinds of trap it had read by then: see Trail. A level can
+	// be renewed for longer than ttl, and then the lines that began it are
+	// too old for Recall, which takes both from any line that renewed it.
+	Trail bool     `json:"trail,omitempty"`
+	Steps []string `json:"steps,omitempty"`
 	// NotBlocked is why the client is let through though the policy blocks
-	// one at its level: NotBlockedProxy.
+	// one at its level: NotBlockedProxy or NotBlockedObserve. The second is
+	// there above Normal whatever the policy: the operator said it.
 	NotBlocked string `json:"not_blocked,omitempty"`
 	// UnlistedProxy is the exact address of a peer that blocking spares, or
 	// would, as a proxy nobody named, whatever the policy and the level are
@@ -97,7 +123,7 @@ type Config struct {
 	Minter *canary.Minter
 	Alerts io.Writer
 	// Optional below.
-	Parity        *Parity       // the app's own answer shape, from Learn; without it only the plan's headers are used
+	Parity        *Parity       // the app's own answer shape, from Learn; without it only the plan's headers are used, until Learned is given one
 	Webhook       string        // URL that also receives each alert line, best effort
 	WebhookFormat string        // what the webhook is sent: FormatJSON (the default) or another of Formats
 	WebhookLevel  Level         // the webhook is sent the alerts of clients at this level or above; all if Normal
@@ -107,6 +133,10 @@ type Config struct {
 	// With Block, a suspect client is blocked too. Scanners and crawlers that
 	// ignore robots.txt read traps as well, so they are blocked with the agents.
 	BlockSuspects bool
+	// With Block, a suspect client is blocked once it is on the trail: it
+	// read a trap and went on to the locked one, or to a second one of
+	// another kind that holds secrets. See Trail.
+	BlockTrail bool
 	// SpareUnlisted leaves a client unblocked whose address is that of a
 	// proxy in front nobody named: see unlisted.go. For an operator who named
 	// no proxy at all; one who named some knows of the setting, and such a
@@ -125,8 +155,13 @@ type Config struct {
 	// AllowFile names more of them, a line each with a note: see ParseAllow.
 	// It is read when ReloadAllow is called, and not before.
 	AllowFile string
-	Sleep     func(context.Context, time.Duration)
-	Now       func() time.Time
+	// ObserveFile names ranges whose clients are alerted on and never
+	// blocked, in the form of AllowFile. It is read when ReloadObserve is
+	// called, and not before.
+	ObserveFile string
+	Instance    string // this serve's name on its alerts; none if empty
+	Sleep       func(context.Context, time.Duration)
+	Now         func() time.Time
 	// IPv6Prefix is how many leading bits of an IPv6 address name its
 	// client: 64 if zero, 128 for one client per address. See keyOf.
 	IPv6Prefix int
@@ -144,6 +179,10 @@ type Config struct {
 	// PreviousMinter makes the fake secrets of the deployment secret before
 	// this one: none is handed out, and those that were still count.
 	PreviousMinter *canary.Minter
+	// SearchBudget is how much time the search of request bodies may take,
+	// all together, in seconds for each second: 2 is two CPUs' worth. No
+	// limit if zero. A body it leaves out goes to the app as any other.
+	SearchBudget float64
 }
 
 const (
@@ -151,6 +190,8 @@ const (
 	maxDelay     = 1 * time.Second // a trap answer never waits longer than this
 	maxAlertPath = 1024            // bytes of a request path kept in an alert
 	maxAlertIDs  = 64              // ids listed in one alert line
+	maxAlertText = 256             // bytes of a User-Agent or a Host kept in an alert
+	maxMaskForms = 4               // forms of a mask named in one alert line
 	maxRobots    = 64 << 10        // bytes of the app's robots.txt held to add the breadcrumbs
 )
 
@@ -158,6 +199,7 @@ type Guard struct {
 	Config
 	next    http.Handler
 	byPath  map[string]*Decoy
+	byForm  []*Decoy          // those whose path has a value of the client's in it
 	folders map[string]*Decoy // the closed traps that answer all of a folder, by the folder
 	state   *tracker
 	hook    *webhook
@@ -167,10 +209,12 @@ type Guard struct {
 	mu      sync.Mutex     // serialises alert lines
 	log     *proxy.Counted // Alerts, a whole line at a time
 
-	allowFile atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
-	reload    sync.Mutex                // one reading of it at a time
-	same      repeats                   // alerts that say nothing new
-	unlisted  unlistedPeers             // peers that look like a proxy nobody named
+	allowFile   atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
+	observeOnly atomic.Pointer[ranges]    // ObserveFile's, as last read
+	reload      sync.Mutex                // one reading of either at a time
+	handed      handouts                  // who was given which fake secret
+	same        repeats                   // alerts that say nothing new
+	unlisted    unlistedPeers             // peers that look like a proxy nobody named
 
 	names     map[canary.Kind][]string // the plan's secret names by kind; a client may sign tokens with any hex one
 	railsKeys [][4]string              // four hex names served end to end, as a Rails secret_key_base
@@ -186,7 +230,11 @@ type Guard struct {
 	ending    context.Context // done once the server shuts down, which ends the holds
 	end       context.CancelFunc
 
-	room room // for the copies of bodies that are searched
+	room   room    // for the copies of bodies that are searched
+	search *budget // and for the time that takes
+
+	parity    atomic.Pointer[Parity] // Config's, or the one Learned was given: a request takes it once
+	unlearned atomic.Pointer[string] // why there is none yet, for Health; nil where nobody said
 
 	lostMu      sync.Mutex // for undelivered
 	lostEvery   time.Duration
@@ -223,9 +271,13 @@ func New(next http.Handler, c Config) *Guard {
 	g.ending, g.end = context.WithCancel(context.Background())
 	g.n.started = c.Now()
 	g.room.give(maxHeld)
+	g.search = newBudget(c.SearchBudget)
+	if c.Parity != nil {
+		g.parity.Store(c.Parity)
+	}
 	if c.Webhook != "" {
 		g.hook = webhookTo(c.Webhook, c.WebhookFormat)
-		g.hook.blocks = c.Block
+		g.hook.blocks, g.hook.blocksTrail = c.Block, c.Block && c.BlockTrail
 		g.hook.lost, g.lostEvery = g.undelivered, lostEvery
 		go g.hook.run()
 		if c.WebhookDigest > 0 {
@@ -233,11 +285,13 @@ func New(next http.Handler, c Config) *Guard {
 		}
 	}
 	for i, d := range c.Plan.Decoys {
-		if f := d.Folder(); f != "" && d.Closed {
+		if d.valued() {
+			g.byForm = append(g.byForm, &c.Plan.Decoys[i])
+		} else if f := d.Folder(); f != "" {
 			g.folders[f] = &c.Plan.Decoys[i]
-			continue
+		} else {
+			g.byPath[d.Path] = &c.Plan.Decoys[i]
 		}
-		g.byPath[d.Path] = &c.Plan.Decoys[i]
 		for _, m := range rePlaceholder.FindAllStringSubmatch(d.Body+d.LockedBody, -1) {
 			if k := kindOf(m[1]); !slices.Contains(g.names[k], m[2]) {
 				g.names[k] = append(g.names[k], m[2])
@@ -269,6 +323,20 @@ func New(next http.Handler, c Config) *Guard {
 	return g
 }
 
+// Learned gives the guard the app's shape once it is known, while it
+// serves: every request from then on is answered with it.
+func (g *Guard) Learned(p *Parity) {
+	g.parity.Store(p)
+	g.unlearned.Store(nil)
+}
+
+// NotLearned notes that the app's shape is not known yet, and why: Health
+// names it as a problem until Learned is called.
+func (g *Guard) NotLearned(why error) {
+	s := why.Error()
+	g.unlearned.Store(&s)
+}
+
 func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	addr, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -276,9 +344,22 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	began := time.Now()
 	g.n.last.Store(began.UnixNano())
+	par := g.parity.Load() // once: an answer is made with one, or with none
+	w = par.cased(w, r)
 	if p, ok := proxy.UnlistedPeer(r); ok {
 		g.n.unlisted.Add(1)
 		g.unlisted.note(peerOf(r), p, g.state.level(keyOf(addr, g.IPv6Prefix)) == Normal, g.Now(), g.TTL)
+	}
+	d := g.trapAt(r)
+	if d != nil && d.valued() {
+		proxy.HidePath(r, d.At("*"))
+	}
+	if g.strays(r) {
+		if client := keyOf(addr, g.IPv6Prefix); !g.allowed(addr) {
+			g.reuse(client, r, g.find(client, headText(r)), false)
+		}
+		http.Error(w, "400 Bad Request", http.StatusBadRequest)
+		return
 	}
 	if g.allowed(addr) { // by the address itself: an --allow entry may name one host
 		g.n.allowed.Add(1)
@@ -287,22 +368,18 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	client := keyOf(addr, g.IPv6Prefix)
 	g.tally.requests.Add(1)
-	// The path must be spelled exactly as planned: an encoded, doubled or
-	// re-cased spelling goes to the app, which answers it as it always would.
-	d := g.byPath[r.URL.EscapedPath()]
-	if q := g.byPath[r.URL.EscapedPath()+"?"+r.URL.RawQuery]; q != nil && r.URL.RawQuery != "" {
-		d = q // a trap for this very query, as pprof's ?debug=2
-	}
-	if d == nil {
-		d = g.inFolder(r.URL.EscapedPath())
-	}
+	var followed *Decoy // the locked trap, asked for by a method it leaves to the app
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if d != nil && !read && !d.Closed && !(d.Requires != "" && r.Method == http.MethodPost) {
+		if d.Requires != "" {
+			followed = d
+		}
 		d = nil
 	}
 
 	head := headText(r)
-	seen := g.find(client, head)
+	seen, unsearched := g.find(client, head), false
+	g.hidePath(r, seen)
 	if d != nil {
 		if !read { // only the locked endpoint and a closed trap take a body, and a slow one may not hold it open
 			http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -312,7 +389,13 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				limit = scanMax
 			}
 			body, _ := io.ReadAll(io.LimitReader(r.Body, int64(limit)))
-			seen = append(seen, g.findBody(client, r.Header.Get("Content-Encoding"), body)...)
+			var found []canary.Hit
+			var why cut
+			if found, why = g.findBody(client, r.Header.Get("Content-Encoding"), body); why != notCut {
+				unsearched = true
+				g.n.unsearched.Add(1)
+			}
+			seen = append(seen, found...)
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body)) // whole again, should the app answer it
 		} else if r.ContentLength != 0 {
 			// The app's paths pass a GET's body on, and it is read whole; Go's
@@ -324,32 +407,44 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rc.SetReadDeadline(time.Time{}) // a profile trap's hold must not end with it
 			}
 		}
-		g.reuse(client, r, seen)
-		g.serve(w, r, client, d, seen)
+		g.reuse(client, r, seen, unsearched)
+		g.serve(w, r, par, client, d, seen, unsearched)
 		return
 	}
 
 	// Secrets in the target and headers are raised before the app answers,
 	// which may take long (a stream) or fail (the client goes away). So the
 	// request that confirms a client is already blocked.
-	g.reuse(client, r, seen)
+	g.reuse(client, r, seen, false)
+	// Nothing but a trap names the locked one, so whoever read a trap and
+	// asks for it by any method has followed what it read, though the app
+	// answers this one. Without a trap read first it is any unknown path.
+	if followed != nil && suspectForTrap(r) == Suspect && g.state.started(client) {
+		at := g.unshortened(client, g.masked(r.URL.Path))
+		g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: EvidenceTrail, Decoy: followed.ID, Method: r.Method, Path: at}, Suspect)
+		g.follow(client, r, followed, at)
+	}
 	robots := read && r.URL.EscapedPath() == "/robots.txt" && len(g.Plan.RobotsDisallow) > 0
 	// The level decides here, once: what is passed on now is counted as
 	// passed, whatever the request's body or the app's answer makes of the
 	// client later. robots.txt is answered whatever the level.
-	level := g.state.level(client)
-	blocked := g.covered(level) && !g.spared(peerOf(r))
+	at := g.state.standing(client)
+	level := at.level
+	blocked := g.covered(at) && !g.spared(peerOf(r))
 	if blocked && !robots {
 		g.n.blocked.Add(1)
 		g.state.refuse(client)
-		proxy.Mark(r, level.String(), true)
-		g.block(w, r, client, seen)
+		proxy.Mark(r, level.String(), at.trail, true)
+		g.block(w, r, par, client, seen)
 		return
 	}
 	if level > Normal && !robots && !g.Sensor { // a sensor sees too little of a client to say what blocking would refuse
 		g.n.passed[level-Suspect].Add(1)
-		g.state.pass(client, level)
-		proxy.Mark(r, level.String(), false)
+		if at.trail && level == Suspect {
+			g.n.passedTrail.Add(1)
+		}
+		g.state.pass(client, at)
+		proxy.Mark(r, level.String(), at.trail, false)
 	}
 	g.n.app.Add(1)
 	// The body goes to the app untouched and unbuffered; a copy of its start
@@ -369,9 +464,9 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	count := func() { g.state.answered(client, Wrote(r.Method, fw.code)) }
 	switch {
 	case robots:
-		g.robots(fw, r, blocked)
+		g.robots(fw, r, par, blocked)
 	case upgrading(r.Header):
-		t := &tunnel{ResponseWriter: fw, g: g, client: client, r: r}
+		t := &tunnel{ResponseWriter: fw, g: g, par: par, client: client, r: r}
 		// The headers are the client's word: an app that upgrades nothing
 		// answers such a request as any other, and it counts as any other.
 		fw.counted = func() {
@@ -385,7 +480,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// An ordinary client's answer also shows how the app compresses.
 		to, learned := http.ResponseWriter(fw), func() string { return "" }
 		if level == Normal {
-			to, learned = g.Parity.learning(fw, r)
+			to, learned = par.learning(fw, r)
 		}
 		kind := ""
 		func() {
@@ -459,6 +554,7 @@ func (f *firstWrite) Unwrap() http.ResponseWriter { return f.ResponseWriter }
 type tunnel struct {
 	http.ResponseWriter
 	g       *Guard
+	par     *Parity
 	client  string
 	r       *http.Request
 	refused bool // answered as blocked: what the proxy writes after goes nowhere
@@ -483,7 +579,7 @@ func (t *tunnel) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 func (t *tunnel) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if t.g.blocked(t.client, peerOf(t.r)) { // blocked by another request while this one was on its way
 		t.refused = true // first: the answer is not the app's, and does not count as one
-		t.g.block(t.ResponseWriter, t.r, t.client, nil)
+		t.g.block(t.ResponseWriter, t.r, t.par, t.client, nil)
 		return nil, nil, errBlocked
 	}
 	conn, brw, err := http.NewResponseController(t.ResponseWriter).Hijack()
@@ -560,7 +656,85 @@ func (g *Guard) cut(client string) {
 // blocked says whether the client, asking from peer, gets the app's
 // not-found answer instead of the app.
 func (g *Guard) blocked(client string, peer netip.Addr) bool {
-	return g.covered(g.state.level(client)) && !g.spared(peer)
+	return g.covered(g.state.standing(client)) && !g.spared(peer)
+}
+
+// trapAt is the trap a request asks for, if any. The path must be spelled
+// exactly as planned: an encoded, doubled or re-cased spelling goes to the
+// app, which answers it as it always would.
+func (g *Guard) trapAt(r *http.Request) *Decoy {
+	at := r.URL.EscapedPath()
+	if r.URL.RawQuery != "" { // a trap for this very query, as pprof's ?debug=2
+		if d := g.byPath[at+"?"+r.URL.RawQuery]; d != nil {
+			return d
+		}
+	}
+	if d := g.byPath[at]; d != nil {
+		return d
+	}
+	for _, d := range g.byForm { // one, or none
+		if d.Serves(at) {
+			return d
+		}
+	}
+	return g.inFolder(at)
+}
+
+// reStray is a path that a server may read as another one: with a folder
+// named . or .., also with a parameter as Tomcat takes it, or with a dot, a
+// slash or a backslash encoded, once or more, or a backslash as it is.
+var reStray = regexp.MustCompile(`(?i)(?:^|/)\.\.?(?:[/;]|$)|%(?:25)*(?:2e|2f|5c)|\\`)
+
+// strays says whether a request, in sensor mode, is for a path in the
+// folder of a trap with a value in its path, or of a closed trap, that the app may read as a path
+// outside it. Some edges send that folder whole, and what is no trap there
+// goes on to the app: with such a path, a request for a page the edge has
+// rules for would get around them.
+func (g *Guard) strays(r *http.Request) bool {
+	if !g.Sensor || len(g.byForm)+len(g.folders) == 0 {
+		return false
+	}
+	sent := r.URL.EscapedPath()
+	if !reStray.MatchString(sent) && !strings.Contains(r.URL.Path, `\`) {
+		return false
+	}
+	var within []string
+	for _, d := range g.byForm {
+		folder, _, _ := strings.Cut(d.Path, "{")
+		within = append(within, folder)
+	}
+	for f := range g.folders {
+		within = append(within, f+"/")
+	}
+	for _, folder := range within {
+		plain, _ := url.PathUnescape(folder)
+		for _, at := range []string{sent, path.Clean(sent), r.URL.Path, path.Clean(r.URL.Path)} { // as sent, or as an edge resolved it
+			if strings.HasPrefix(at+"/", folder) || strings.HasPrefix(at+"/", plain) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hidePath leaves the fake secrets that came back in a request's path out
+// of its line in the access log, as a query's values are left out of it.
+func (g *Guard) hidePath(r *http.Request, seen []canary.Hit) {
+	if len(seen) == 0 {
+		return
+	}
+	if d := g.trapAt(r); d != nil && d.valued() {
+		return // hidden already, whatever stood there
+	}
+	path := r.URL.Path
+	for _, h := range seen {
+		if h.Value != "" && len(path) >= len(h.Value) {
+			path = regexp.MustCompile("(?i)"+regexp.QuoteMeta(h.Value)).ReplaceAllLiteralString(path, "*")
+		}
+	}
+	if path != r.URL.Path {
+		proxy.HidePath(r, path)
+	}
 }
 
 // Shutdown ends the holds in flight by dropping their connections, as the
@@ -603,17 +777,27 @@ func (g *Guard) Close(within time.Duration) {
 // alert line.
 func (g *Guard) emit(r *http.Request, e Event, to Level) {
 	// The line's own id and time, before the level is raised: the level
-	// keeps them as its reason.
-	e.ID, e.TS = newID(), g.Now().UTC()
+	// keeps them as its reason. The line of a trail has them from follow.
+	if e.ID == "" {
+		e.ID, e.TS = newID(), g.Now().UTC()
+	}
 	from, now := g.state.raiseFor(e.Client, to, Reason{Alert: e.ID, TS: e.TS, Signal: e.Signal, Decoy: e.Decoy})
 	e.From, e.Level = from.String(), now.String()
 	e.NoRenew = to == Normal && now != Normal
-	if peer := peerOf(r); g.spared(peer) {
-		e.UnlistedProxy = peer.String()
-		if g.covered(now) {
-			e.NotBlocked = NotBlockedProxy
-		}
+	if now != Normal {
+		e.Trail, e.Steps = g.state.trailOf(e.Client)
 	}
+	peer := peerOf(r)
+	if g.passesForProxy(peer) {
+		e.UnlistedProxy = peer.String()
+	}
+	if g.covered(standing{now, e.Trail}) || now > Normal && g.observed(peer) { // the latter also under a policy that blocks nobody: what bans from the log goes by it
+		e.NotBlocked = g.notBlocked(peer)
+	}
+	if peer.IsValid() {
+		e.Addr = peer.String()
+	}
+	e.UA, e.Host = g.said(e.Client, r.UserAgent()), g.said(e.Client, r.Host)
 	if from == Suspect && now == Confirmed {
 		e.Since, e.Served, e.Writes, e.Redirected = g.state.story(e.Client)
 	}
@@ -621,7 +805,7 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 		g.n.confirmed.Add(1)
 	}
 	g.write(e)
-	if g.covered(g.state.level(e.Client)) {
+	if g.covered(g.state.standing(e.Client)) {
 		g.cut(e.Client)
 	}
 }
@@ -629,7 +813,7 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 // write puts one alert line in the log and on the webhook, unless it is one
 // of many alike.
 func (g *Guard) write(e Event) {
-	e.Sensor = g.Sensor
+	e.Sensor, e.Instance = g.Sensor, g.Instance
 	if e.V, e.ClientKeyType = AlertSchema, "ip"; e.TS.IsZero() { // emit has set the time already
 		e.TS = g.Now().UTC()
 	}
@@ -658,7 +842,11 @@ func (g *Guard) write(e Event) {
 		log.Printf("alert log: %v; the alert was %s", err, bytes.TrimSpace(line))
 	}
 	if g.hook != nil {
-		g.tally.count(e)
+		told := e
+		if d := g.decoyOf(e.Decoy); d != nil && d.valued() { // one trap, whatever each client wrote in its path
+			told.Path = d.Path
+		}
+		g.tally.count(told)
 		// A release is told where the level it ends was.
 		if max(levelOf(e.From), levelOf(e.Level)) >= g.WebhookLevel {
 			g.hook.send(line)
@@ -755,21 +943,21 @@ func (g *Guard) writeUndelivered(u Undelivered) {
 // would: a body cut short closes the connection where the app's does not.
 // One sent with Expect: 100-continue is left alone, as the app leaves it on
 // a path it does not have: reading it would send the 100 the app does not.
-func (g *Guard) block(w http.ResponseWriter, r *http.Request, client string, seen []canary.Hit) {
+func (g *Guard) block(w http.ResponseWriter, r *http.Request, par *Parity, client string, seen []canary.Hit) {
 	if r.Body != nil && r.Body != http.NoBody && !strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
 		s := g.watch(client, r, seen)
 		io.Copy(io.Discard, r.Body)
 		s.end()
 	}
 	status, body, ctype := http.StatusNotFound, []byte("404 page not found\n"), "text/plain; charset=utf-8"
-	if p := g.Parity; p != nil {
-		status, body, ctype = p.NotFoundStatus, p.notFound(r.Method, p.echoBase+r.URL.EscapedPath(), r.URL.RawQuery), p.NotFoundType
+	if par != nil {
+		status, body, ctype = par.NotFoundStatus, par.notFound(r.Method, par.echoBase+r.URL.EscapedPath(), r.URL.RawQuery), par.NotFoundType
 	}
 	g.Sleep(r.Context(), g.delay())
-	w, sent := g.Parity.squeezing(w, r) // compressed, if the app's own not-found answer comes so
+	w, sent := par.squeezing(w, r) // compressed, if the app's own not-found answer comes so
 	defer sent()
-	if g.Parity != nil {
-		g.Parity.notFoundHeader(w.Header(), body)
+	if par != nil {
+		par.notFoundHeader(w.Header(), body)
 	}
 	for k, v := range g.Plan.Headers {
 		w.Header().Set(k, v)
@@ -817,14 +1005,11 @@ func (g *Guard) Clients() []Client {
 		// is looked at. A /64 is listed as blocked though one host in it
 		// may be allowed, or spared.
 		out[i].Allowed = g.allowed(out[i].Addr)
-		if out[i].Allowed || !g.covered(levelOf(out[i].Level)) {
+		if out[i].Allowed || !g.covered(standing{levelOf(out[i].Level), out[i].Trail != nil}) {
 			continue
 		}
-		if a, err := netip.ParseAddr(out[i].Addr); err == nil && g.spared(a) {
-			out[i].NotBlocked = NotBlockedProxy
-		} else {
-			out[i].Blocked = true
-		}
+		out[i].NotBlocked = g.clientNotBlocked(out[i].Addr)
+		out[i].Blocked = out[i].NotBlocked == ""
 	}
 	return out
 }

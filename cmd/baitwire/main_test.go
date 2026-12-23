@@ -109,6 +109,9 @@ func TestServeRefusesFlagsItWouldMisread(t *testing.T) {
 	}{
 		{set: []string{"--policy", "deny"}, want: "--policy"},
 		{set: []string{"--block-suspects"}, want: "--block-suspects"},
+		{set: []string{"--block-from", "first"}, want: "--block-from is confirmed, trail or suspect"},
+		{set: []string{"--block-from", "trail", "--policy", "observe"}, want: "--policy observe blocks nobody"},
+		{set: []string{"--block-from", "trail", "--block-suspects"}, want: "--block-suspects is --block-from suspect"},
 		{set: []string{"--webhook", "https:///alerts"}, want: "--webhook"},
 		{set: []string{"--webhook", "https://hooks.example/a", "--webhook-format", "teams"}, want: "--webhook-format"},
 		{set: []string{"--webhook-format", "slack"}, want: "--webhook-format needs --webhook"},
@@ -1008,7 +1011,7 @@ func TestLearnKeepsARedirectAsTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusFound {
+	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusFound {
 		t.Fatalf("got %+v", p)
 	}
 }
@@ -1032,7 +1035,7 @@ func TestLearnAsksAsAClientIsForwarded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := learn(u, &url.URL{Scheme: "https", Host: "shop.example"}, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
+	if p, _ := learn(u, &url.URL{Scheme: "https", Host: "shop.example"}, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
 		t.Fatalf("got %+v", p)
 	}
 }
@@ -1062,7 +1065,7 @@ func TestLearnAsksForThePlainAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := learn(u, nil, &guard.Plan{}); p == nil || p.LastModified == "" {
+	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.LastModified == "" {
 		t.Fatalf("the app's file headers were not learned: %+v", p)
 	}
 }
@@ -1086,7 +1089,7 @@ func TestLearnWaitsForAnAppThatIsStarting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
+	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
 		t.Fatalf("got %+v", p)
 	}
 
@@ -1100,7 +1103,7 @@ func TestLearnWaitsForAnAppThatIsStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if p := learn(u, nil, &guard.Plan{}); p != nil || time.Since(start) > 5*time.Second {
+	if p, _ := learn(u, nil, &guard.Plan{}); p != nil || time.Since(start) > 5*time.Second {
 		t.Fatalf("got %+v after %v", p, time.Since(start))
 	}
 }
@@ -1458,7 +1461,7 @@ func TestClientsListsWhyAndReleases(t *testing.T) {
 			"sent back a fake secret of its own (alert " + id[1] + ")",
 			" UTC, in 1h\n",
 			"2 clients above normal, ",
-			"Not blocked: 2 requests of 2 clients were passed on while they were suspect. With --block-suspects those get the not-found answer too.",
+			"Not blocked: 2 requests of 2 clients were passed on while they were suspect. With --block-from suspect those get the not-found answer too.",
 		}
 		if block {
 			want = append(want, "203.0.113.24  confirmed  blocked, 3 requests refused", "2 clients above normal, 1 blocked.")

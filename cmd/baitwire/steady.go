@@ -52,6 +52,9 @@ func steady(events []guard.Event, locked map[string]bool) (pace, bool) {
 	by := map[string][]read{}
 	paths := map[string]string{}
 	for _, e := range events {
+		if e.Signal == guard.SignalTrail && !locked[e.Decoy] { // of a trap read before it: a check of two traps is a check
+			continue
+		}
 		if e.Signal != "trap_hit" || e.Decoy == "" || locked[e.Decoy] {
 			return pace{}, false
 		}

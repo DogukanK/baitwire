@@ -84,33 +84,16 @@ func ask(ctx context.Context, c *http.Client, base *url.URL, method, path, accep
 // happens in ParsePlan.
 func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client) ([]Finding, error) {
 	var out []Finding
-	// below is a path asked for under p and under its sibling alike, and as
-	// the trap's path as a finding names it, where that is not p.
-	probe := func(gate, what, method, p, below, as string) error {
-		p, query, _ := strings.Cut(p, "?") // a trap for one query: its sibling is asked the same query
-		dir, slash := path.Dir(strings.TrimSuffix(p, "/")), ""
-		if strings.HasSuffix(p, "/") {
-			slash = "/"
-		}
-		// The sibling keeps the path's extension: Rails answers an unknown
-		// /x.yml in YAML and an unknown /x with an empty page, by the
-		// extension alone, to a client that sends no Accept.
-		ext := ""
-		if base := path.Base(p); slash == "" && reExt.MatchString(path.Ext(base)) && path.Ext(base) != base {
-			ext = path.Ext(base)
-		}
-		sib := strings.TrimSuffix(dir, "/") + "/" + strings.Repeat("x", 6) + fmt.Sprint(time.Now().UnixNano()%1e6) + ext + slash + below
-		p += below
-		if query != "" {
-			query = "?" + query
-		}
+	// against asks the app for p and for sib, a made-up path like it, and
+	// says how it answered p if it answers that itself.
+	against := func(method, p, query, sib string) (own *answer, err error) {
 		a, err := ask(ctx, c, upstream, method, p+query, "identity")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		b, err := ask(ctx, c, upstream, method, sib+query, "identity")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		without := func(body []byte, p string) []byte { // the path, with or without the query or the slashes at its ends or with its slashes written &#47; as Tomcat's, as the answer repeats it, and the digits of a timestamp in it, as Spring's
 			for _, s := range []string{p + query, p, strings.Trim(p, "/"), strings.ReplaceAll(p, "/", "&#47;")} {
@@ -126,50 +109,114 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 			sib2 := strings.Replace(sib, "xxxxxx", "xxxxxz", 1)
 			c2, err := ask(ctx, c, upstream, method, sib2+query, "identity")
 			if err != nil {
-				return err
+				return nil, err
 			}
 			differs = c2.status != b.status || bytes.Equal(without(c2.body, sib2), without(b.body, sib))
 		}
-		if differs {
+		if !differs {
+			return nil, nil
+		}
+		return &a, nil
+	}
+	probe := func(gate, what, method, name, p string) error { // name is p as the plan writes it
+		p, query, _ := strings.Cut(p, "?") // a trap for one query: its sibling is asked the same query
+		dir, slash := path.Dir(strings.TrimSuffix(p, "/")), ""
+		if strings.HasSuffix(p, "/") {
+			slash = "/"
+		}
+		// The sibling keeps the path's extension: Rails answers an unknown
+		// /x.yml in YAML and an unknown /x with an empty page, by the
+		// extension alone, to a client that sends no Accept.
+		ext := ""
+		if base := path.Base(p); slash == "" && reExt.MatchString(path.Ext(base)) && path.Ext(base) != base {
+			ext = path.Ext(base)
+		}
+		sib := strings.TrimSuffix(dir, "/") + "/" + strings.Repeat("x", 6) + fmt.Sprint(time.Now().UnixNano()%1e6) + ext + slash
+		if query != "" {
+			query = "?" + query
+		}
+		a, err := against(method, p, query, sib)
+		if err != nil {
+			return err
+		}
+		if a != nil {
 			if method != http.MethodGet {
 				what = method + " to " + what
 			}
-			if as == "" {
-				as = p + query
-			}
-			out = append(out, Finding{gate, fmt.Sprintf("%s %s: the app answers it itself (%d, %d bytes), not as it answers paths that do not exist", what, as, a.status, len(a.body))})
+			out = append(out, Finding{gate, fmt.Sprintf("%s %s: the app answers it itself (%d, %d bytes), not as it answers paths that do not exist", what, name, a.status, len(a.body))})
 		}
 		return nil
 	}
-	for _, d := range p.Decoys {
-		if f := d.Folder(); f != "" {
-			// All of a folder is the trap's: the folder itself is asked for, a
-			// name in it, and what a client of the service asks for first.
-			for _, below := range []string{"", "/", "/" + strings.Repeat("v", 12), "/v1/models"} {
-				for _, method := range []string{http.MethodGet, http.MethodPost} {
-					if named(out, "G2", d.Path) {
-						continue
-					}
-					if err := probe("G2", "trap", method, f, below, d.Path); err != nil {
-						return nil, err
-					}
+	// alone looks for what the app has at the folder that a value in a trap's
+	// path stands in, and below it: an Ingress sends baitwire that folder
+	// whole, past the rules the site has for it. It is held against a made-up
+	// folder, since a route for any name in it answers every name alike.
+	alone := func(d guard.Decoy, at string) error {
+		before, _, ok := strings.Cut(d.Path, "/{")
+		if !ok {
+			return nil
+		}
+		value, _, _ := strings.Cut(strings.TrimPrefix(at, before+"/"), "/")
+		sib := path.Join(path.Dir(before), "xxxxxx"+fmt.Sprint(time.Now().UnixNano()%1e6))
+		for _, rest := range []string{"", "/", "/" + value, "/" + value + "/", "/" + value + "/wwwwww"} {
+			a, err := against(http.MethodGet, before+rest, "", sib+rest)
+			if err != nil {
+				return err
+			}
+			if a != nil {
+				out = append(out, Finding{"G2", fmt.Sprintf("trap %s: the app answers %s itself (%d, %d bytes), and the folder %s must be the trap's alone", d.Path, before+rest, a.status, len(a.body), before)})
+				return nil
+			}
+		}
+		return nil
+	}
+	// all looks for what the app has in the folder of a closed trap, which
+	// answers all of it: at the folder, at a name in it and at what a client
+	// of the service asks for first, by the two methods apps have most of.
+	all := func(d guard.Decoy) error {
+		folder := d.Folder()
+		sib := path.Join(path.Dir(folder), "xxxxxx"+fmt.Sprint(time.Now().UnixNano()%1e6))
+		for _, rest := range []string{"", "/", "/" + strings.Repeat("v", 12), "/v1/models"} {
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				a, err := against(method, folder+rest, "", sib+rest)
+				if err != nil {
+					return err
 				}
+				if a != nil {
+					out = append(out, Finding{"G2", fmt.Sprintf("trap %s: the app answers %s to %s itself (%d, %d bytes), and the folder must be the trap's alone", d.Path, method, folder+rest, a.status, len(a.body))})
+					return nil
+				}
+			}
+		}
+		return nil
+	}
+	for i := range p.Decoys {
+		d := p.Decoys[i]
+		if d.Folder() != "" {
+			if err := all(d); err != nil {
+				return nil, err
 			}
 			continue
 		}
-		if err := probe("G2", "trap", http.MethodGet, d.Path, "", ""); err != nil {
+		at := d.Sample()
+		if err := probe("G2", "trap", http.MethodGet, d.Path, at); err != nil {
 			return nil, err
 		}
 		// serve answers a POST on a locked endpoint and a closed trap too, where Express, Fastify,
 		// gin and Rails answer GET on a POST-only route with their plain 404.
 		if (d.Requires != "" || d.Closed) && !named(out, "G2", d.Path) {
-			if err := probe("G2", "trap", http.MethodPost, d.Path, "", ""); err != nil {
+			if err := probe("G2", "trap", http.MethodPost, d.Path, at); err != nil {
+				return nil, err
+			}
+		}
+		if !named(out, "G2", d.Path) {
+			if err := alone(d, at); err != nil {
 				return nil, err
 			}
 		}
 	}
 	for _, r := range p.RobotsDisallow {
-		if err := probe("G3", "robots entry", http.MethodGet, r, "", ""); err != nil {
+		if err := probe("G3", "robots entry", http.MethodGet, r, r); err != nil {
 			return nil, err
 		}
 	}
@@ -184,12 +231,13 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 // as an app behind a login does, and it may answer a real one the same.
 func Hidden(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client) ([]string, error) {
 	var paths, out []string
+	asked := map[string]string{} // the path to ask for in place of one with a {name} in it
 	for _, d := range p.Decoys {
-		paths = append(paths, d.Path)
+		paths, asked[d.Path] = append(paths, d.Path), d.Sample()
 	}
 	beside := map[string]int{}
 	for _, full := range append(paths, p.RobotsDisallow...) {
-		bare, _, _ := strings.Cut(full, "?")
+		bare, _, _ := strings.Cut(cmp.Or(asked[full], full), "?")
 		dir := path.Dir(strings.TrimSuffix(bare, "/"))
 		if beside[dir] == 0 {
 			a, err := get(ctx, c, upstream, path.Join(dir, strings.Repeat("w", 24)))
@@ -289,6 +337,7 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 		always = always.Clone()
 		guard.DropErrorHeaders(always, always.Get("Content-Type"))
 	}
+	always = guard.DropPageHeaders(always.Clone())
 	every := cookieNames(base.header)
 	for _, a := range real {
 		own := cookieNames(a.header)
@@ -320,13 +369,12 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 			continue // a generated answer has a shape of its own
 		}
 		if d.Closed { // and so has another service's, but for what a proxy or the app puts on every answer
-			at := cmp.Or(d.Folder(), d.Path)
-			got, err := get(ctx, c, served, at)
+			got, err := get(ctx, c, served, d.Sample())
 			if err != nil {
 				return nil, err
 			}
-			bare, _, _ := strings.Cut(at, "?")
-			beside, err := get(ctx, c, served, path.Join(path.Dir(bare), strings.Repeat("y", 24)))
+			bare, _, _ := strings.Cut(d.Sample(), "?")
+			beside, err := get(ctx, c, served, path.Join(path.Dir(cmp.Or(d.Folder(), bare)), strings.Repeat("y", 24)))
 			if err != nil {
 				return nil, err
 			}
@@ -376,7 +424,7 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 			areas[dir] = area
 		}
 		if regime(area.header) != regime(real[0].header) { // the app answers here with headers of its own, as Spring under its context path
-			app, drop = area.header.Clone(), append(slices.Clone(fileOnly), errorOnly...)
+			app, drop = guard.DropPageHeaders(area.header.Clone()), append(slices.Clone(fileOnly), errorOnly...)
 		}
 		for _, k := range drop {
 			own.Del(k)
@@ -389,9 +437,10 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 		if got, want := names(own), names(app); got != want {
 			out = append(out, Finding{"F2", fmt.Sprintf("%s: headers [%s], the app's own answers have [%s]", d.Path, got, want)})
 		}
+		says := guard.DropPageHeaders(area.header.Clone())
 		for _, k := range []string{"Server", "X-Powered-By"} {
-			if seen[0].header.Get(k) != area.header.Get(k) {
-				out = append(out, Finding{"F3", fmt.Sprintf("%s: %s is %q, the app says %q", d.Path, k, seen[0].header.Get(k), area.header.Get(k))})
+			if seen[0].header.Get(k) != says.Get(k) {
+				out = append(out, Finding{"F3", fmt.Sprintf("%s: %s is %q, the app says %q", d.Path, k, seen[0].header.Get(k), says.Get(k))})
 			}
 		}
 		if n, ok := squeezed[mediaType(seen[0].header)]; ok && d.Seconds == 0 && seen[0].status == http.StatusOK && len(seen[0].body) >= n {

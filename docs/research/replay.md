@@ -32,8 +32,8 @@ The rules, each with the setting it was scored at:
 | Rule | Blocks at |
 |---|---|
 | Proof | the first use of a fake secret: `--policy block` |
-| First trap | the first trap read: `--block-suspects` |
-| Trail | a trap read, and then the export endpoint or a second, unrelated trap that holds a secret. baitwire has no such setting |
+| First trap | the first trap read: `--block-from suspect` |
+| Trail | a trap read, and then the export endpoint or a second, unrelated trap that holds a secret: `--block-from trail`, added after this replay. That one also blocks at the proof, which changes no figure here |
 | Path list | the first request for one of [52 well-known paths](../../lab/replay/static-paths.txt), such as `/.env*`, `/.git/*` and `/backup*`. The list was written before the replay was run |
 | 404 count | the 5th answer of 404, 403 or 400 in 10 minutes, fail2ban's own defaults |
 | CrowdSec's rule | an emulation of its `http-probing`, not CrowdSec itself: more than 10 different paths answered 404, 403 or 400, where one leaks out every 10 seconds |
@@ -117,7 +117,7 @@ They are in 23 runs:
 | Scanner | 0 of 16 | 23 of 23 | 12 of 16 | 23 of 23 | 10 of 16 | 0 of 16 | 0 of 16 |
 | API scanner | 0 of 6 | 4 of 6 | 0 of 6 | 0 of 6 | 2 of 6 | 0 of 6 | 0 of 6 |
 
-The last three are no false alarm: `--block-suspects` is meant to block them. Where
+The last three are no false alarm: `--block-from suspect` is meant to block them. Where
 a number is smaller, the run had blocked the script itself before the rule would
 have.
 

@@ -29,18 +29,22 @@ type counts struct {
 	unlisted                    atomic.Int64 // those of them from a proxy that --trusted-proxies does not name
 	// passed are the requests for the app passed on from a suspect client
 	// and from a confirmed one: those blocking would have refused.
-	passed    [2]atomic.Int64
-	last      atomic.Int64    // when the last request came, in Unix nanoseconds
-	answered  atomic.Int64    // when the app last answered one
-	classes   [4]atomic.Int64 // the app's answers: 2xx, 3xx, 4xx, 5xx
-	confirmed atomic.Int64    // clients raised to confirmed
-	alerts    [len(alertSignals) + 1]atomic.Int64
-	added     histogram
+	passed      [2]atomic.Int64
+	passedTrail atomic.Int64    // those of passed[0] whose client was on the trail
+	last        atomic.Int64    // when the last request came, in Unix nanoseconds
+	answered    atomic.Int64    // when the app last answered one
+	classes     [4]atomic.Int64 // the app's answers: 2xx, 3xx, 4xx, 5xx
+	confirmed   atomic.Int64    // clients raised to confirmed
+	alerts      [len(alertSignals) + 1]atomic.Int64
+	added       histogram
+	// unsearched are the bodies the search had no time for, or not for
+	// every way it reads one: see budget.
+	unsearched atomic.Int64
 }
 
 // alertSignals are the alert signals, in the order their counts are told; a
 // signal that is none of them is counted as "other".
-var alertSignals = [...]string{"trap_hit", "secret_reuse", "masked_secret", "foreign_secret", "stale_secret", "trap_unlocked", "released"}
+var alertSignals = [...]string{"trap_hit", "secret_reuse", "masked_secret", "foreign_secret", "stale_secret", "trap_unlocked", SignalTrail, "body_unsearched", "released"}
 
 func (c *counts) alert(signal string) {
 	for i, s := range alertSignals {
@@ -139,12 +143,14 @@ type ProxyHealth struct {
 }
 
 // AppHealth says whether the app takes a connection, asked at most once a
-// second, and when it last answered a client's request.
+// second, when it last answered a client's request, and whether serve has
+// learned how it answers.
 type AppHealth struct {
 	Reachable  bool      `json:"reachable"`
 	Checked    time.Time `json:"checked"`
 	Error      string    `json:"error,omitempty"`
 	LastAnswer time.Time `json:"last_answer,omitzero"`
+	Learned    bool      `json:"learned"`
 }
 
 // HookHealth is how the webhook's deliveries went. Dropped lines found the
@@ -173,10 +179,14 @@ func (g *Guard) Health(ctx context.Context) Health {
 	if g.Upstream != nil {
 		app := g.probe.ask(ctx, g.Upstream)
 		app.LastAnswer = unixNano(g.n.answered.Load())
+		app.Learned = g.parity.Load() != nil
 		h.App = &app
 		if !app.Reachable {
 			h.Problems = append(h.Problems, fmt.Sprintf("the app takes no connection at %s: %s", hostPort(g.Upstream), app.Error))
 		}
+	}
+	if why := g.unlearned.Load(); why != nil {
+		h.Problems = append(h.Problems, "serve has not learned yet how the app answers, so the traps and a blocked client's not-found answer do not look like the app's; it goes on asking: "+*why)
 	}
 	if g.hook != nil {
 		k := g.hook.health()
@@ -292,12 +302,22 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	}
 	metric("baitwire_unlisted_proxy_requests_total", "counter", "Requests from a private address that sent X-Forwarded-For or Forwarded, as a proxy in front does, and that --trusted-proxies does not name: every visitor through it is one client.")
 	fmt.Fprintf(w, "baitwire_unlisted_proxy_requests_total %d\n", n.unlisted.Load())
-	metric("baitwire_app_requests_above_normal_total", "counter", "Requests for the app that were passed on from a client above normal, by its level then. --policy block would have refused those of level confirmed, --block-suspects those of both: this is their dry run. What is refused is handled=\"blocked\" above, and not here.")
+	metric("baitwire_app_requests_above_normal_total", "counter", "Requests for the app that were passed on from a client above normal, by its level then. --policy block would have refused those of level confirmed, --block-from suspect those of both: this is their dry run. What is refused is handled=\"blocked\" above, and not here.")
 	fmt.Fprintf(w, "baitwire_app_requests_above_normal_total{level=\"suspect\"} %d\nbaitwire_app_requests_above_normal_total{level=\"confirmed\"} %d\n", n.passed[0].Load(), n.passed[1].Load())
+	metric("baitwire_app_requests_on_trail_total", "counter", "Those of level suspect above whose client had gone on from one trap to the next: --block-from trail would have refused these and those of level confirmed.")
+	fmt.Fprintf(w, "baitwire_app_requests_on_trail_total %d\n", n.passedTrail.Load())
 	metric("baitwire_app_responses_total", "counter", "The app's answers to forwarded requests, by status class. A 502 is also what the proxy answers when the app gives none.")
 	for i := range n.classes {
 		fmt.Fprintf(w, "baitwire_app_responses_total{code=\"%dxx\"} %d\n", i+2, n.classes[i].Load())
 	}
+	learned := 0
+	if g.parity.Load() != nil {
+		learned = 1
+	}
+	metric("baitwire_app_learned", "gauge", "Whether serve has learned how the app answers: until it is 1, the traps and a blocked client's not-found answer do not look like the app's.")
+	fmt.Fprintf(w, "baitwire_app_learned %d\n", learned)
+	metric("baitwire_bodies_unsearched_total", "counter", "Request bodies that were not searched for fake secrets, or not in every way, since --search-budget was used up. They went to the app as any other.")
+	fmt.Fprintf(w, "baitwire_bodies_unsearched_total %d\n", n.unsearched.Load())
 	metric("baitwire_alerts_total", "counter", "Alert lines written, by signal.")
 	for i, s := range alertSignals {
 		fmt.Fprintf(w, "baitwire_alerts_total{signal=%q} %d\n", s, n.alerts[i].Load())
@@ -308,6 +328,9 @@ func (g *Guard) WriteMetrics(w io.Writer) {
 	metric("baitwire_clients", "gauge", "Clients above normal now, by level.")
 	suspect, confirmed := g.state.count()
 	fmt.Fprintf(w, "baitwire_clients{level=\"suspect\"} %d\nbaitwire_clients{level=\"confirmed\"} %d\n", suspect, confirmed)
+
+	metric("baitwire_clients_on_trail", "gauge", "Suspect clients now that went on from one trap to the next.")
+	fmt.Fprintf(w, "baitwire_clients_on_trail %d\n", g.OnTrail())
 
 	var k HookHealth
 	if g.hook != nil {

@@ -102,6 +102,24 @@ case $own in
 	status=1
 	;;
 esac
+# A path that ends in /* is a folder: a prefix in both kinds of route.
+folder='sensor.paths=["/.env","/api/internal/tenants/*"]'
+if ! helm template baitwire baitwire -f $sensor --set-json "$folder" 2>&1 | grep -A1 -F 'path: "/api/internal/tenants"' | grep -qF 'pathType: Prefix'; then
+	echo "render.sh: a sensor folder is no prefix in the Ingress" >&2
+	status=1
+fi
+if ! helm template baitwire baitwire -f $route --set-json "$folder" 2>&1 | grep -B1 -F 'value: "/api/internal/tenants"' | grep -qF 'type: PathPrefix'; then
+	echo "render.sh: a sensor folder is no prefix in the HTTPRoute" >&2
+	status=1
+fi
+for of in $sensor $route; do
+	if ! helm template baitwire baitwire -f $of --set-json "$folder" 2>&1 | grep -qF '# /api/internal/tenants is routed whole'; then
+		echo "render.sh: $of: a sensor folder is routed without the note on the site's own rules" >&2
+		status=1
+	fi
+done
+refuses "a sensor folder with a part of two dots" "is not a path an exact rule takes" -f $sensor --set-json 'sensor.paths=["/a/../b/*"]'
+refuses "a sensor folder with an encoded part" "is not a path an exact rule takes" -f $sensor --set-json 'sensor.paths=["/a/%2e%2e/*"]'
 # A path named twice is routed once.
 twice=$(helm template baitwire baitwire -f $sensor --set-json 'sensor.paths=["/.env","/x","/.env"]' 2>&1 | grep -c 'path: "/.env"') || twice=0
 if [ "$twice" != 1 ]; then

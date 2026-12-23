@@ -58,7 +58,7 @@ func FuzzShortened(f *testing.F) {
 	f.Fuzz(func(t *testing.T, pre, post []byte) {
 		around, masks := slices.Concat(pre, []byte(" "), post), 0
 		for i := 0; i < len(around); i++ {
-			if n := maskAt(around[i:]); n > 0 {
+			if n, _ := maskAt(around[i:]); n > 0 {
 				masks, i = masks+1, i+n-1
 			}
 		}
@@ -101,7 +101,7 @@ func FuzzInflated(f *testing.F) {
 			}
 		}
 		for _, s := range [][2]string{{"gzip", gzipped(string(body))}, {"deflate", z.String()}, {"gzip", string(body)}, {"deflate", string(body)}} {
-			if !slices.ContainsFunc(g.findBody("10.0.0.1", s[0], []byte(s[1])), func(h canary.Hit) bool { return h.ID == id }) {
+			if found, _ := g.findBody("10.0.0.1", s[0], []byte(s[1])); !slices.ContainsFunc(found, func(h canary.Hit) bool { return h.ID == id }) {
 				t.Fatalf("lost %q in a %s body %q", key, s[0], s[1])
 			}
 		}

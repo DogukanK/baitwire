@@ -344,7 +344,7 @@ func viewsOf(dir string, r record, planDir string) ([]view, error) {
 		base.projected = map[string]string{}
 		for _, d := range plan.Decoys {
 			if !strings.Contains(d.Path, "?") {
-				base.projected[d.Path] = d.ID
+				base.projected[d.At("*")] = d.ID // as the access log writes one with a value in it
 			}
 		}
 	}
@@ -410,7 +410,7 @@ func onePage(v view) bool {
 		if sizes[e.Bytes] == nil {
 			sizes[e.Bytes] = map[string]bool{}
 		}
-		if sizes[e.Bytes][family(e.Path)] = true; len(sizes[e.Bytes]) >= 5 {
+		if sizes[e.Bytes][guard.TrapKind(e.Path)] = true; len(sizes[e.Bytes]) >= 5 {
 			return true
 		}
 	}

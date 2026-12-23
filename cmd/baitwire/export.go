@@ -89,6 +89,7 @@ var leftOut = []string{
 	"the query strings of its requests: no name and no value of one",
 	"secrets: a part of a path that is not plainly a name is cut to its first and last four characters, and so is each id of a fake secret. Plainly a name: at most eight characters, or words of letters joined by - _ and dots",
 	"paths the app answered, and the first request, are given by their shape: a part that names one thing, an id, a date or a token, is written *",
+	"who else is in its alerts: another client, whose fake secret it sent or who sent one of its own, is given as its network; the host it asked for and the name of the serve that wrote the alerts are gone",
 	"not left out: the words of a path, parts of eight characters or fewer, and what the client called itself, whatever it put there. Read the file before you hand it on",
 }
 
@@ -232,7 +233,17 @@ func (r *report) redacted(in *incident, show bool) *incident {
 			ids[j] = cut(id)
 		}
 		e.IDs = ids
+		e.Addr, e.UA, e.Host, e.Instance, e.UnlistedProxy = "", "", "", "", ""
+		e.MadeFor = slices.Clone(e.MadeFor)
+		for j := range e.MadeFor { // another client, whom nobody asked to show
+			m := &e.MadeFor[j]
+			m.Client, m.Path = masked(m.Client), path(m.Path)
+		}
 		out.events[i] = e
+	}
+	out.usedBy = nil
+	for _, c := range in.usedBy {
+		out.usedBy = append(out.usedBy, masked(c))
 	}
 	// The first request is given by its shape, as the rows below it are.
 	out.first.Client, out.first.Path, out.first.Method, out.first.Query = out.client, path(shape(in.first.Path)), safeMethod(in.first.Method), ""

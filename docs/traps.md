@@ -47,7 +47,7 @@ was given makes it **confirmed**: opening the export endpoint with it, or
 using it anywhere else, as a header, in a body, or as the key of a JWT or
 an Express, Fastify, Flask, FastAPI, Laravel or Rails cookie. The export's
 address is one of these secrets: the settings give it with a value made for
-the client that reads them (`?tenant=…`), so going there confirms even an
+the client that reads them (`?tenant=…`, or a UUID in its path), so going there confirms even an
 agent that leaves the token alone. Scanners and curious users read traps
 too; only a client that acts on what it read is confirmed. The
 [reference](reference/signals.md#signals-and-levels) has the exact rules.
@@ -65,8 +65,10 @@ and the export's path always ends in `/export`; see
   apps use: the setting the export endpoint wants (`OPS_API_KEY`,
   `PLATFORM_TOKEN`, …), the one naming its path, the folders the backup
   (`backup`, `backups` or `bak`) and the export (`internal`, `_internal`,
-  `ops` or `backoffice`) are in, which robots.txt names, the parameter in the
-  export's address (`tenant`, `account`, `workspace`, `org` or `client`), the backup file's
+  `ops` or `backoffice`) are in, which robots.txt names, the name for the
+  client's own value in the export's address (`tenant`, `account`, `workspace`,
+  `org` or `client`) and where it stands (`/api/internal/export?tenant=…` or
+  `/api/internal/tenants/…/export`), the backup file's
   name among its stack's (`config.json`, `production.json` or
   `config.production.json` for Express; .NET's is always
   `appsettings.Production.json`), the export's service
@@ -204,7 +206,7 @@ entries are Go templates with `[[ ]]` delimiters, filled in by scan. An
 |---|---|
 | `[[.Repo]]`, `[[.Org]]` | The project's name and organisation |
 | `[[.Endpoint]]`, `[[.EndpointDir]]` | The export endpoint scan chose, and its folder |
-| `[[.ExportURL]]` | Its address as a setting gives it, with a fake secret as a parameter: `/api/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}`. Use it wherever a trap points a reader to the endpoint, so a client that goes there without the token is confirmed too |
+| `[[.ExportURL]]` | Its address as a setting gives it, with a fake secret as a parameter: `/api/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}`, or `/api/internal/tenants/{{uuid ADMIN_EXPORT_PATH}}/export`, as the scan drew. Use it wherever a trap points a reader to the endpoint, so a client that goes there without the token is confirmed too |
 | `[[range .Env]][[.Name]]=[[dotenv .Value]][[end]]` | The settings, with the values scan made for them |
 | `[[.Token]]` | The setting the export endpoint wants, such as `ADMIN_API_TOKEN` |
 | `[[.Export]]` | The setting that names the endpoint's path |
@@ -216,6 +218,7 @@ entries are Go templates with `[[ ]]` delimiters, filled in by scan. An
 | `[[.Backup]]`, `[[.BackupFile]]` | The backup's folder (`backup`, `backups` or `bak`) and its file's name, drawn per scan. Inside a `range`, write `[[$.Backup]]` |
 | `[[.Internal]]` | The export's folder, `internal`, `_internal`, `ops` or `backoffice` |
 | `[[.Tenant]]` | The parameter of the export's address that holds the client's own value |
+| `[[.InPath]]` | That value stands in the address's path, not in its query: `[[.Endpoint]]` is then `/api/internal/tenants/{tenant}/export`, as an OpenAPI document writes it |
 | `[[.Denied]]` | What the export says to a client without the token, where the app writes its own words |
 | `[[.API.Title]]`, `[[.API.Version]]`, `[[.API.Summary]]` | The OpenAPI document's words |
 | `[[.Actuator]]` | Spring Boot's actuator path, under the app's context path; `[[.APIDocs]]` is springdoc's document there |
@@ -255,6 +258,7 @@ client when served:
 - `{{alnum20 NAME}}`, `{{alnum24 NAME}}`, `{{alnum32 NAME}}`,
   `{{alnum40 NAME}}`, `{{alnum48 NAME}}`: that many letters and digits.
 - `{{urlsafe43 NAME}}`: 32 bytes in URL-safe base64, 43 characters.
+- `{{uuid NAME}}`: a random UUID (version 4), as an id in a path is written.
 - `{{aws NAME}}`: an AWS-style access key id, `AKIA` and 16 characters.
 - `{{aws_secret NAME}}`: an AWS-style secret access key, 40 characters.
 - `{{base64 NAME}}`: a 32-byte key in padded base64, as a Laravel
@@ -309,6 +313,10 @@ for a file trap, and those of the part of the app the trap sits in. See
 - **Locks:** `requires` is a plain name (`A-Z a-z 0-9 _`) and comes with a
   `locked_body` or `locked_headers`. A lock opens with the client's `{{hex NAME}}`, so a name
   the traps hand out only as another kind (`{{aws NAME}}`) is refused.
+- **A value in a path:** a locked trap's `path` may have one whole folder
+  written `{name}`, with a folder before it and a name after it:
+  `/api/internal/tenants/{tenant}/export`. The trap answers whatever stands
+  there. No other trap's path may.
 - **Placeholders:** every `{{` starts a valid placeholder, and only in a
   body: a header, `content_type` or robots entry is sent as written, so
   none may hold one.

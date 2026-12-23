@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -181,7 +182,17 @@ func TestACraftedBodyCostsABoundedSearch(t *testing.T) {
 		"hex": 800, "aws": 1_300, "base64key": 500, "repeated": 250}
 	for name, body := range craftedBodies {
 		data := body()
-		if n := testing.AllocsPerRun(1, func() { do(g, "10.0.0.1", "POST", "/api/x", data) }); n > most[name] {
+		// AllocsPerRun counts the whole process, so goroutines another test
+		// left running (a webhook's retries) can add to it. They only ever
+		// add: the least of a few tries is what the search itself costs.
+		n := math.Inf(1)
+		for range 5 {
+			n = min(n, testing.AllocsPerRun(1, func() { do(g, "10.0.0.1", "POST", "/api/x", data) }))
+			if n <= most[name] {
+				break
+			}
+		}
+		if n > most[name] {
 			t.Errorf("searching a body of %s took %.0f allocations, more than %.0f", name, n, most[name])
 		}
 	}

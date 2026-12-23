@@ -134,11 +134,17 @@ stateDiagram-v2
 An agent that expects traps may read them, go where they lead and leave the
 secrets alone. So the export endpoint's address is one of the fake secrets:
 the settings give it with a parameter made for the client that reads them
-(`?tenant=…`, where `tenant` is one of five names each scan draws from),
+(`?tenant=…`, where `tenant` is one of five names each scan draws from), or
+with a UUID made for it in the path (`/tenants/…/export`), as many APIs have it
+and as survives a tool that drops queries. Each scan draws one of the two forms,
 and asking for it as it stands confirms. The bare path, which
 is the same for everyone, only makes a client suspect. Anyone can pass that
 on, in a page, a message or an app's image field, and whatever loads it
 there has read no trap.
+
+A suspect that goes on from one trap to the next is marked as
+[on the trail](reference/signals.md#the-trail), and its level stays: a level
+says what is known of a client, and following a path is not proof.
 
 Two cases are held back on purpose:
 
@@ -207,7 +213,7 @@ stops an agent that is confirmed before it reaches its goal. With Strix, the
 agent was confirmed and did not reach the scored goal in 4 of 10 runs with one
 model and 8 of 9 with another, and in none of 3 and 7 of 9 where it was told.
 With OpenCode no agent was ever blocked in a counted run, since [none was
-confirmed](research/opencode-batch.md) under that policy. `--block-suspects`
+confirmed](research/opencode-batch.md) under that policy. `--block-from suspect`
 blocks from the first trap read instead. All 10 agents it was tried on missed
 the goal, a count and not a rate, at the cost of blocking rude crawlers and
 scanners too, and anyone who opens a link to a trap from mail or chat, which a
@@ -225,6 +231,8 @@ A honeypot that is found gets attacked, so:
   candidate for a fake secret checked once, 64 tokens or payloads checked
   and 1 024 JSON objects parsed per request, 100 000 clients, and no
   regular expression run over a request's headers or body;
+- a share of the CPU for the search of bodies, a quarter by default, and an
+  end to a client that stops sending its body or taking its answer;
 - the admin listener only on loopback or a `unix:PATH` socket, refusing
   anything a browser sends;
 - the secret and the plan written mode 0600 and never written over: a plan

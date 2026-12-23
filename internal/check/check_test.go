@@ -1,11 +1,13 @@
 package check
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -205,6 +207,9 @@ func served(t *testing.T, p *guard.Plan, up *httptest.Server, learn bool) *httpt
 		if err := par.LearnPlan(context.Background(), u, up.Client(), p); err != nil { // as serve does
 			t.Fatal(err)
 		}
+		if err := par.LearnCasing(context.Background(), u, nil, p); err != nil {
+			t.Fatal(err)
+		}
 		c.Parity = par
 	}
 	srv := httptest.NewServer(guard.New(proxy.Forward(u), c))
@@ -229,6 +234,45 @@ func TestFingerprintPassesWithLearnedShape(t *testing.T) {
 	p := plan(t, envDecoy, "")
 	if f := fingerprint(t, p, served(t, p, up, true)); len(f) != 0 {
 		t.Fatalf("findings: %+v", f)
+	}
+}
+
+// Header names have a spelling over HTTP/1.1, which Go's client hides: a
+// trap's are read off the wire here beside the app's, through baitwire and
+// from the app itself.
+func TestATrapWritesHeaderNamesAsTheAppDoes(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h["ETag"], h["X-XSS-Protection"] = []string{`"5e1a2b3c-5"`}, []string{"0"} // a file server's, of five bytes
+		h.Set("Last-Modified", "Mon, 02 Jan 2026 03:04:05 GMT")
+		h.Set("Accept-Ranges", "bytes")
+		if r.URL.Path != "/" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		io.WriteString(w, "hello")
+	}))
+	defer up.Close()
+	srv := served(t, plan(t, envDecoy, ""), up, true)
+	names := func(addr, path string) string {
+		t.Helper()
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", path)
+		var out []string
+		for in := bufio.NewScanner(c); in.Scan() && in.Text() != ""; {
+			if name, _, ok := strings.Cut(in.Text(), ": "); ok {
+				out = append(out, name)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	app, through, trap := names(up.Listener.Addr().String(), "/"), names(srv.Listener.Addr().String(), "/"), names(srv.Listener.Addr().String(), "/.env")
+	if !strings.Contains(app, "ETag") || through != app || trap != app {
+		t.Errorf("the app writes      %s\nthrough baitwire    %s\nand a trap is sent  %s", app, through, trap)
 	}
 }
 
@@ -744,5 +788,65 @@ func TestGatesAskInsideAServicesFolder(t *testing.T) {
 		if (want == "") != (len(f) == 0) || want != "" && (len(f) != 1 || !strings.Contains(f[0].Detail, " "+want+": ")) {
 			t.Errorf("an app with %s: %+v", route, f)
 		}
+	}
+}
+
+// A trap with a value in its path is asked for with one, as a client would,
+// and named as the plan has it.
+func TestGatesAskForAPathWithAValue(t *testing.T) {
+	lock := `{"id":"export","path":"/api/tenants/{tenant}/export","content_type":"application/json","body":"{}","requires":"KEY","locked_body":"{}"}`
+	for _, served := range []bool{false, true} {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "{") {
+				t.Errorf("the app was asked for %s", r.URL.Path)
+			}
+			if served && strings.HasPrefix(r.URL.Path, "/api/tenants/") && strings.HasSuffix(r.URL.Path, "/export") {
+				io.WriteString(w, "the app's own export")
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		found := gates(t, plan(t, envDecoy+","+lock, ""), up)
+		if !served && len(found) != 0 || served && (len(found) != 1 || !strings.Contains(found[0].Detail, "trap /api/tenants/{tenant}/export: the app answers it itself")) {
+			t.Errorf("served %v: %+v", served, found)
+		}
+		u, _ := url.Parse(up.URL)
+		if hidden, err := Hidden(context.Background(), plan(t, lock, ""), u, up.Client()); err != nil || len(hidden) != 0 {
+			t.Errorf("hidden %v, %v", hidden, err)
+		}
+		up.Close()
+	}
+}
+
+// An Ingress sends baitwire the whole folder that a value in a trap's path
+// stands in, so a page of the app's at it or below it is a finding, also one
+// that answers any name there alike.
+func TestGatesWantTheFolderOfAValueForTheTrapAlone(t *testing.T) {
+	lock := `{"id":"export","path":"/api/internal/tenants/{tenant}/export","content_type":"application/json","body":"{}","requires":"KEY","locked_body":"{}"}`
+	const folder = "/api/internal/tenants"
+	for name, c := range map[string]struct {
+		has   func(path string) bool
+		clash bool
+	}{
+		"nothing there":           {func(string) bool { return false }, false},
+		"a page beside it":        {func(p string) bool { return p == "/api/internal/users" }, false},
+		"a page at it":            {func(p string) bool { return p == folder }, true},
+		"with a slash":            {func(p string) bool { return p == folder+"/" }, true},
+		"a page for any name":     {func(p string) bool { return strings.HasPrefix(p, folder+"/") && strings.Count(p, "/") == 4 }, true},
+		"a router that takes all": {func(p string) bool { return strings.HasPrefix(p, folder+"/") }, true},
+		"the API's own router":    {func(p string) bool { return strings.HasPrefix(p, "/api/") }, false}, // it answers made-up folders so too
+	} {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c.has(r.URL.Path) {
+				io.WriteString(w, "a page of the app's")
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		found := gates(t, plan(t, lock, ""), up)
+		if (len(found) > 0) != c.clash || c.clash && (len(found) != 1 || found[0].Gate != "G2" || !strings.Contains(found[0].Detail, "must be the trap's alone")) {
+			t.Errorf("%s: %+v", name, found)
+		}
+		up.Close()
 	}
 }

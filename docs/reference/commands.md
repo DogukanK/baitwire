@@ -6,12 +6,14 @@ Every command and its flags. `baitwire help COMMAND` says the same in the termin
 ```text
 baitwire serve --upstream URL [--listen ADDR] [--access-log PATH [--log-query-values]] [--trusted-proxies CIDRS]
                [--tls-cert FILE --tls-key FILE]
+               [--header-timeout DURATION] [--body-timeout DURATION] [--send-timeout DURATION] [--idle-timeout DURATION]
                [--plan FILE --secret-file FILE --alert-log PATH [--ttl DURATION] [--keep-levels]
                 [--secret-period DURATION] [--previous-secret FILE]
                 [--webhook URL|@FILE [--webhook-format FORMAT] [--webhook-level LEVEL] [--webhook-digest DURATION]]
-                [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
-                [--allow CIDRS] [--allow-file FILE]
-                [--ipv6-prefix BITS] [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
+                [--policy observe|block [--block-from confirmed|trail|suspect | --block-suspects]]
+                [--detect-masked] [--sensor] [--search-budget PERCENT]
+                [--allow CIDRS] [--allow-file FILE] [--observe-only FILE]
+                [--ipv6-prefix BITS] [--instance NAME] [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
 baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict | --allow-unjudged]
 baitwire scan --dir PROJECT [--plan-out FILE] [--secret-out FILE] [--stack PROFILE] [--add FILE]...
               [--public-url URL] [--endpoint PATH] [--allow-partial] [--against PLAN]
@@ -46,9 +48,13 @@ Every input is a flag: a word left over, such as a directory given without `--di
 | `--upstream` | required | The app, as `http://host:port` or `https://...` |
 | `--listen` | `127.0.0.1:8080` | Address to listen on. The default is this machine alone, as behind a web server on the same host. `:8080` is every interface of the machine, so whoever reaches the machine reaches the traps and, through them, the app: a container needs it, since its loopback is not the host's. Left out, `serve` says at start that only this machine reaches it |
 | `--access-log` | `-` (stdout) | One JSON line per request, see below |
-| `--log-query-values` | off | The [access log](logs.md#access-log) keeps the values in a query string. Without it, it keeps the names and writes `*` for each value, since reset tokens, signed URLs and session ids travel there |
+| `--log-query-values` | off | The [access log](logs.md#access-log) keeps the values in a query string. Without it, it keeps the names and writes `*` for each value, since reset tokens, signed URLs and session ids travel there. A fake secret in the path is written `*` too, and so is what stands for the client in the export endpoint's path |
 | `--trusted-proxies` | none | Comma-separated addresses or CIDR ranges of proxies in front, see [Client identity](clients.md#client-identity). Behind nginx or Caddy on the same machine it is `127.0.0.1`. The word `none` says there is no proxy in front: like no flag, except that blocking then spares no [address that looks like a proxy](clients.md#a-proxy-that-is-not-named). An IPv4 address may be written as IPv6 (`::ffff:10.0.0.1`). Each proxy must set or strip `X-Forwarded-Host` and `X-Forwarded-Proto` itself. `serve` logs a warning when [a proxy seems to be left out](clients.md#a-proxy-that-is-not-named) |
 | `--tls-cert`, `--tls-key` | none | Serve HTTPS with this certificate and key. Both or neither |
+| `--header-timeout` | `10s` | How long a client may take to send a request's headers. `0` is no limit, as for the three below |
+| `--body-timeout` | `2m` | How long a client may send nothing more of a request's body before it is answered 408. See [Stopping and timeouts](#stopping-and-timeouts) |
+| `--send-timeout` | `5m` | How long a client may take nothing more of an answer before its connection is closed |
+| `--idle-timeout` | `2m` | How long a connection stays open between two requests |
 | `--plan` | none | The trap plan. Without it `serve` only forwards and logs, and refuses the flags below this one |
 | `--secret-file` | with `--plan` | The deployment secret: at least 32 bytes, mode 0600, or 0640 to be read through its group, as a container's user is (see [Deploying](../deploy.md)). One that could be guessed is refused: see [The secret](clients.md#the-secret) |
 | `--secret-period` | `720h` | How long a client is handed the same fake secrets: 30 days. One confirms its client in that period and the next, and is only logged after that, see [An expired secret](signals.md#an-expired-secret). At least `168h`, a week. `0` is for fake secrets that never change. Instances that share a secret need the same period |
@@ -61,13 +67,17 @@ Every input is a flag: a word left over, such as a directory given without `--di
 | `--ttl` | `24h` | How long a client stays suspect or confirmed after its last signal |
 | `--keep-levels` | off | At start, read the alert log and give each client the level it says, for what is left of its `--ttl`. Without it every client is normal again after a restart, a blocked one too. Needs `--alert-log` to name a file. See [Levels across a restart](signals.md#levels-across-a-restart) |
 | `--policy` | `observe` | What a confirmed client gets: `observe` forwards it as before, `block` answers it with the app's not-found answer, see [Blocking](signals.md#blocking) |
-| `--block-suspects` | off | With `--policy block`, also block a client that is only suspect, from its first trap read on, see [Blocking](signals.md#blocking) |
+| `--block-from` | none | Block, and from here on: `confirmed`, once a client sent back a fake secret it was given, as `--policy block` does alone; `trail`, also once it read a trap and [went on from it](signals.md#the-trail); `suspect`, also from its first trap read. It turns `--policy block` on, so that one can be left out. See [Blocking](signals.md#blocking) |
+| `--block-suspects` | off | The older name of `--block-from suspect`. It needs `--policy block` |
 | `--detect-masked` | off | Also confirm a client that read a trap and sends back a fake secret of its own with the middle hidden, as `4f9c2a...5a41`: see [A masked secret](signals.md#a-masked-secret) |
 | `--allow` | none | Comma-separated addresses or CIDR ranges that go straight to the app, with no traps and no signals: your own scanners and monitoring |
 | `--allow-file` | none | A file of more such clients, a line each with a note: see [`allow`](#allow), which adds to it. Read at start, when `serve` is sent [`SIGHUP`](#stopping-and-timeouts), and when `baitwire allow` asks. A file that is not there yet is an empty list. One with a line that cannot be read stops `serve` at start; read again later, it is not taken, the list stays as it was, and the process log says which line. Not a pipe or a device. |
+| `--observe-only` | none | A file of ranges, a line each with a note, whose clients are alerted on and never blocked: shared addresses you know, as an office's. Unlike `--allow`, detection stays on. Read at start and when `serve` is sent [`SIGHUP`](#stopping-and-timeouts). The file must be there. See [Addresses that are never blocked](signals.md#addresses-that-are-never-blocked) |
+| `--instance` | the host name | This `serve`'s name, which each of its alerts carries as `instance`, for a log that several write to. At most 128 bytes; `--instance ""` leaves it out |
 | `--ipv6-prefix` | `64` | How many leading bits of an IPv6 address name its client, 48 to 128; `128` makes each address a client of its own. See [Client identity](clients.md#client-identity) |
 | `--admin` | none | A loopback address, or `unix:` and the whole path of a socket, for the [admin listener](admin.md), which lists the clients above normal, releases one, tells the proxy's health and counts, and sends the webhook a test message or what it did not take. It has no password: on an address, whoever has an account on the machine reaches it; on a socket, `serve`'s user, its group and root |
-| `--sensor` | off | Sensor mode: an edge in front sends `serve` the trap paths alone, as [`edge`](#edge) has it do, and every other request straight to the app. `serve` then sees no fake secret that is sent to the app and can block nobody, so `--policy block` and `--block-suspects` are refused, and it counts no request as one that blocking would have refused. It needs `--trusted-proxies` for the edge and a plan with a trap. What it passes on to its upstream carries the header `X-Loop-Check` with a value of its own: it asks the upstream for each trap path at start and ends if one comes back, since its `--upstream` is then that edge, and it answers one that comes back later with 508 and logs it. Each alert and each line of the access log has `"sensor":true`. [Deploying](../deploy.md#sensor-mode-only-the-trap-paths) says what the mode cannot tell you |
+| `--sensor` | off | Sensor mode: an edge in front sends `serve` the trap paths alone, as [`edge`](#edge) has it do, and every other request straight to the app. `serve` then sees no fake secret that is sent to the app and can block nobody, so `--policy block`, `--block-from` and `--block-suspects` are refused, and it counts no request as one that blocking would have refused. It needs `--trusted-proxies` for the edge and a plan with a trap. What it passes on to its upstream carries the header `X-Loop-Check` with a value of its own: it asks the upstream for each trap path at start and ends if one comes back, since its `--upstream` is then that edge, and it answers one that comes back later with 508 and logs it. Each alert and each line of the access log has `"sensor":true`. [Deploying](../deploy.md#sensor-mode-only-the-trap-paths) says what the mode cannot tell you |
+| `--search-budget` | `25` | How much of the machine's CPU time the search of request bodies may take, 1 to 100 percent. `100` is no limit. See [What searching costs](#what-searching-costs) |
 | `--public-url` | the upstream's host | The URL clients reach the app at, such as `https://shop.example`, when its host is not the upstream's. The app is learned at start-up with that `Host` and scheme, as an app that checks them answers clients by them: Django refuses a `Host` outside `ALLOWED_HOSTS` with a 400, and Rails' `force_ssl` redirects a request that did not come over HTTPS |
 
 ### What it learns at start-up
@@ -75,7 +85,7 @@ Every input is a flag: a word left over, such as a directory given without `--di
 With a plan, `serve` asks the app for a few paths, which show up in the app's own log: two that cannot exist, its base page, robots.txt, and a made-up name in each folder a trap sits in. Three of them it asks for again with gzip, and the base page once more with the `ETag` it came with. It asks as a client's request is forwarded: with the `Host` and `X-Forwarded-Proto` of `--public-url`, else the upstream's host and the scheme `serve` listens with. It learns, and trap answers copy:
 
 - **The not-found answer,** which a blocked client gets too. If the app repeats the request in it (Express's `Cannot GET /path`, Spring Boot's `No static resource path.`) or writes the time of the answer, each client's own is put back in. It was checked byte for byte against NestJS 11, Fastify 5 and Tomcat 10.1. The app is only asked with `GET`, so where it answers before it looks up the path, as Tomcat answers `DELETE` with 405, a blocked client still gets the 404.
-- **The headers it always sends:** those its not-found answers and its base page share.
+- **The headers it always sends:** those its not-found answers and its base page share. Next.js puts some on its pages alone (`X-Powered-By`, `X-Nextjs-*`), and a trap is no page, so it has none of those.
 - **How it serves files:** `Last-Modified`, `Accept-Ranges` and its `ETag` style, remade for each trap's size: nginx's, Apache's, `serve-static`'s, and Caddy's, of the date in nanoseconds and the size in base 36. They are read from the not-found answer when that is a file, as a single-page app's index is, or else from the base page.
 - **Headers that change on every answer,** such as Rails' `X-Request-Id`, so each trap answer gets one of its own in the same form.
 - **How it answers beside each trap.** Spring answers with Spring Security's headers under its context path and Tomcat's outside it, so a trap wears the headers of the part it sits in, and a JSON trap goes out chunked where the app's JSON there does. Headers that belong to an error alone (`Vary`, `Content-Language`, `Content-Disposition`, `WWW-Authenticate`) are left out, and a 5xx or 429 is not learned from.
@@ -88,10 +98,11 @@ With a plan, `serve` asks the app for a few paths, which show up in the app's ow
 - **What its 304 has.** nginx with `gzip_vary` and Express's `compression()` write `Vary: Accept-Encoding` on every answer with a body and on no 304; with `cors()` beside it, the 304 has `Vary: Origin`. `serve` asks for the base page again with its `ETag`, and a trap's 304 has, of the headers on every answer, what the app's own 304 had.
 - **What it does with a range it will not answer as asked.** File servers differ here. nginx refuses a range past the file's end, a reversed one and one it cannot read with its own error page, and sends the whole file for a unit it does not know; Go's file server, which Caddy uses, refuses all of these in a line of text; `serve-static` sends the whole file for a range it cannot read and for two parts, joins parts that touch, and refuses with Express's error page. In a list, nginx and `serve-static` pass over a part that ends before it starts, and `serve-static` over one it cannot read, where Go refuses the whole list; and Go takes a list of more than 200 parts for no range at all, which the other two read. Apache sends the whole file for a range with a space or a sign in it and for the last no bytes among other parts, and its refusal in chunks, with no length. Where the base page is a file that takes ranges, `serve` asks it for one range of each kind: past the end, reversed, the last no bytes, the last bytes and more than the file has, letters for numbers, another unit, `BYTES` in capitals, two parts, two parts that touch, a list that ends in a comma, a part beside letters, a part beside a reversed one, a range with a space after `bytes=`, 201 parts past the end, and as many one-byte parts as nginx counts for too many (only of a page under 12 KB). That is at most sixteen requests, in ten seconds at most; where the app gives no answer to one of them, or the time runs out, `serve` says so in its log and keeps none of it, as a server known by half is one that no file server is. A file trap then answers each kind as the app did: with the part, the parts, the whole file, or the app's own refusal, in chunks where the app's came so. That refusal has the app's status page as its body and the trap's own size in `Content-Range`; of the trap's headers it keeps those the app's refusal has too, as the `ETag` and `Last-Modified` where the app's refusal kept the file's, and it never has what belonged to the one answer at start, as a cookie or a request's id. A condition still comes first: a copy that is current gets its 304 whatever the range.
 - **How it writes an answer of several parts.** Go's code, which Caddy uses, writes the first boundary at once, a boundary of 60 hex digits, and `Content-Range` before `Content-Type`. nginx writes a blank line first, a boundary of 20 digits that counts up with each such answer, and `Content-Type` first. Apache writes a blank line first, a boundary of 16 hex digits that stays the same for a server process, and `Content-type` and `Content-range` so spelled. `serve` reads the form of the app's answer to two parts, which it asks for already, and a file trap's answer of several parts is written in it: nginx's boundary counting on from the app's, Apache's the app's own. A form of none of these is left as Go writes it. Compared with nginx 1.31, Caddy 2.11 and `serve-static` on 84 ranges, as `GET` and as `HEAD`: [what still differs](../limits.md#what-can-give-a-trap-away) is in the limits.
+- **How it writes its header names,** which shows over HTTP/1.1 alone: `ETag`, `WWW-Authenticate`, `X-XSS-Protection`, or a name in lower case. Go writes `Etag`, `Www-Authenticate` and `X-Xss-Protection`. `serve` reads the names off the wire, of the base page plain and with gzip, of a path the app does not have, and of a made-up name beside the locked endpoint. Then every answer to a client has them so, a trap's and the app's own: `serve` passed the app's on in Go's spelling before, so names of the app's on the traps alone would have told the two apart. `serve` logs the names that differ from Go's. [What is left](../limits.md#what-can-give-a-trap-away) is in the limits.
 - **Whether it refuses paths beside the locked endpoint itself,** with 401 or 403, as an API behind a login does. If so, a request with no token or a wrong one goes to the app and gets the app's own refusal.
 - **Roughly how fast it answers,** for clients that are blocked.
 
-If the app is not up yet, `serve` retries for two minutes. It then serves anyway, with the plan's `headers` only, and logs that it did.
+If the app is not up yet, `serve` retries for two minutes before it listens. It then serves anyway, with the plan's `headers` only, and logs that it did. It goes on asking the app, after 2 seconds and then after twice as long each time, up to a minute, and takes up what it learns with the next request; no restart is needed. An app whose not-found answer is not the same twice cannot be copied. It is asked again too, up to every ten minutes, since it may only have been starting. Until the app is learned, a blocked client gets Go's plain `404 page not found`, and the [health](admin.md#what-health-says) names it as a problem.
 
 ### What a trap takes from the app each time
 
@@ -119,12 +130,21 @@ Any other trap answer with an `ETag` answers a matching `If-None-Match` with a 3
 
 ### Stopping and timeouts
 
-On SIGINT or SIGTERM, `serve` stops taking connections and lets requests in flight finish, for up to 30 s. A stream that is still open then is cut, and `serve` ends with status 0 all the same: it stopped as asked. After that the webhook gets up to 5 s to take what still waits for it, the messages that confirm a client first, and the access log up to 2 s to be written; what the webhook did not take is noted in the [alert log](logs.md#alert-log). A second signal ends it at once. A held trap (`seconds`) drops its connection at once, as the app's exit would. Idle keep-alive connections are closed after 2 minutes. There is no read or write timeout on what is passed to the app, so streams and uploads pass through, also an upload that goes on after the app has started to answer. The one read deadline is on a `POST` to the locked export endpoint: its body must arrive within 10 s.
+On SIGINT or SIGTERM, `serve` stops taking connections and lets requests in flight finish, for up to 30 s. A stream that is still open then is cut, and `serve` ends with status 0 all the same: it stopped as asked. After that the webhook gets up to 5 s to take what still waits for it, the messages that confirm a client first, and the access log up to 2 s to be written; what the webhook did not take is noted in the [alert log](logs.md#alert-log). A second signal ends it at once. A held trap (`seconds`) drops its connection at once, as the app's exit would. A `serve` that is still learning the app stops asking it.
+
+A client that stops in the middle holds one of the app's connections, so `serve` gives it up:
+
+- **Headers** must arrive within `--header-timeout`, 10 s.
+- **A body** may pause for `--body-timeout`, 2 minutes. Then the client gets a 408 and the app's connection is closed. The time starts again with each piece, so an upload that is slow but goes on is never cut, however long it takes. Once the app has started to answer there is no limit: the two sides talk, and either may be silent.
+- **An answer** may wait for a client that takes nothing more of it for `--send-timeout`, 5 minutes. A client that reads slowly is not cut, nor is a stream the app has nothing to add to, as one of server-sent events.
+- **Between requests** a connection stays open for `--idle-timeout`, 2 minutes.
+
+None of these is on an upgraded connection, as a WebSocket. On top of them, the body of a request that a trap answers must arrive whole within 10 s.
 
 What `SIGHUP` does depends on `serve`'s standard input:
 
 - **A terminal:** `serve` stops as on SIGTERM, since closing the terminal sends it. So `baitwire allow` is how to have the allow file read again there. Under `nohup` it runs on.
-- **Anything else,** as under systemd or in a container without a terminal: `serve` reads the [`--allow-file`](#allow) again and runs on. Without that flag it logs that there is nothing to reload.
+- **Anything else,** as under systemd or in a container without a terminal: `serve` reads the [`--allow-file`](#allow) and the [`--observe-only`](signals.md#addresses-that-are-never-blocked) file again and runs on. Without either flag it logs that there is nothing to reload.
 
 An idle connection to the app is closed after a second, before the app would close it. When the app gives no answer, the client gets a 502 and the process log says why, at most once in ten seconds.
 
@@ -138,7 +158,16 @@ Every request that is not a trap is searched for the deployment's fake secrets o
 | A `POST` with a 2 KB JSON body | about 40 µs |
 | The costliest bodies, 1 MiB of nothing but candidates | about 30 ms, or 55 ms sent gzip |
 
-Measured on 12 December 2026 while the machine had other work, so an idle one does better. `go test -bench . ./internal/guard` measures it on yours.
+The costliest bodies need several searches: as sent, with their escapes decoded, inflated, and with quoted-printable's line breaks taken out. On an arm64 cloud machine that had other work, one of 1 MiB made for it took up to 240 ms, and an ordinary one 23 ms. So that a flood of them cannot take the machine, all searches of bodies together get `--search-budget` of its CPU time, a quarter unless you say otherwise, and what two seconds of that come to is saved up for a burst.
+
+When it is used up, a body goes to the app as any other and is not searched, or not in every way. `baitwire_bodies_unsearched_total` in the [metrics](admin.md#metrics) counts it, and an alert for such a request has [`body_unsearched`](logs.md#alert-log). The URL and headers are always searched. So that a flood hides little beside itself:
+
+- **A body of up to 4 KiB is searched also when nothing is left,** on credit. That is how a secret is mostly sent, and such a body is cheap: a few milliseconds at most, whatever is in it. A quarter of the budget is kept for these. The credit has an end: for one client at half of the budget, and for all together at as much as two seconds of the budget come to. Past that, such a body is still searched for a fake secret as it was handed out, as sent and with its escapes decoded: one quick pass, which no flood switches off. What is then left out are the other forms, as a token signed with a secret. A compressed one that comes to more than 4 KiB unpacked is searched as sent, and unpacked if there is time.
+- **One client gets a quarter of the budget when time is short.** While there is time to spare it may have more, and is searched like any other. Every visitor behind [a proxy that is not named](clients.md#a-proxy-that-is-not-named) is one client here too.
+- **A quarter is kept for clients above normal,** which read a trap. Nobody else can use it, whatever they send.
+- **Who may be hiding something is named.** Where a body was not searched whole and it was a small one, or its client had used up its own share or is above normal, the alert log gets a line with signal [`body_unsearched`](signals.md#signals-and-levels), one a minute for each client at most. The client's level stays as it is, and the app gets the body.
+
+Measured on 12 December 2026, the table while the machine had other work, so an idle one does better. `go test -bench . ./internal/guard` measures it on yours.
 
 ## check
 
@@ -178,7 +207,7 @@ Fingerprint tests, run with `--served URL`, against a running `serve` with this 
 |---|---|
 | F1 | a trap answers differently to the same request twice |
 | F2 | a file trap's headers differ from the app's own files (its base page when that is a file, or else the headers its not-found answers share with that page), or a redirect's from the headers those two share. A trap where the app answers with other headers than at its root, as Spring under its context path, is held to the app's answer beside it |
-| F3 | the `Server` or `X-Powered-By` header differs |
+| F3 | the `Server` or `X-Powered-By` header differs. Next.js writes `X-Powered-By` on its pages alone, so a trap there must have none |
 | F4 | traps answer far faster than the app |
 | F5 | a trap comes uncompressed to a client that accepts gzip, where the app compressed an answer of the same type no larger, sent with its length (one sent chunked is compressed whatever its size, so it shows no threshold). `serve` compresses a trap as it saw the app compress its base page, its not-found answer and robots.txt, so this is what that leaves: a media type none of the three has, or a trap smaller than they are. `serve` learns both from the app's own answers as they pass, which `check` has none of; to close it at once, compress in a proxy in front of baitwire, as nginx's `gzip` does, instead of in the app |
 | F6 | a trap lacks a cookie that the app sets on every answer, its base page and its not-found answers alike, as express-session does for a client without one |
@@ -204,6 +233,8 @@ Reads a project and writes a plan and a secret, each file mode 0600. It never re
 | `--public-url` | none | The URL clients reach the app at, such as `https://shop.example`: the address alone, since the traps stand at the top of the site, so one with a path is refused. The trap files name it where the app's settings hold its own address: `APP_URL`, `NEXTAUTH_URL` and `*_BASE_URL` get the URL, `ALLOWED_HOSTS`, `APP_DOMAIN`, `BACKEND_DOMAIN` and Flask's `SERVER_NAME` its host, or the URL where the app's example is one. Without it they keep the profile's default (`http://localhost`, `*`) or stay empty. Its domain also holds the git remote and the mail addresses the traps make up (`code.shop.example`, `@shop.example`); without it, or given an IP address or `localhost`, those are under `.internal` or `.local` |
 
 **Where the locked endpoint goes.** `scan` puts it under the app's API, in a folder no route of the app names. A route that starts with a parameter, such as `/{owner}/{name}`, does not count: it answers any path. In a large app every place may be taken by some pattern. `scan` then takes the place the app is least likely to use, and a note names what may answer there. Run `check` before you serve that plan, or name a free path with `--endpoint`.
+
+Its address holds a value made for each client, and each scan draws where: in the query, `/api/internal/export?tenant=…`, or in the path, `/api/internal/tenants/…/export`. The path form needs a folder that is the trap's alone: where the app has a route in every one, the value goes in the query. A path you name with `--endpoint` stays as it is, with the value in its query.
 
 **Large sources.** `scan` reads up to 20,000 files. Only the ones it reads count, such as source, example settings and OpenAPI files, not images. On a terminal a long walk shows how far it is. Past the limit it stops, since a trap could then sit on a route it did not see: give `--dir` the app's own folder, or `--allow-partial`.
 
@@ -316,7 +347,7 @@ For each **confirmed** client it gives the alerts as a timeline (the first reque
 
 Before the clients it says in a note what blocking kept from the app and what it would have: the requests `serve` marked in the [access log](logs.md#access-log) as passed on from a client that was confirmed, or suspect, at the time, and those it refused. Logs of a `serve` from before those marks have none, and then no such note is made: the app's answers alone do not tell who was blocked.
 
-**Suspects** get a line each, with the number of different traps read. One that asked for the locked trap is listed first: nothing but a trap names that path.
+**Suspects** get a line each, with the number of different traps read. One that asked for the locked trap is listed first: nothing but a trap names that path. Next come those whose fake secret another client sent, with `its value was used by another address` and which: often one attacker that changed its address.
 
 Under **On a schedule** it names the suspects that came back to one trap at a steady pace, which is what an uptime check or a scanner on a timer does:
 
@@ -354,7 +385,7 @@ baitwire report --client 203.0.113.24 --html incident.html --redact
 - **a line to look at**: a mark for each trap it read and for each fake secret that came back, over a band for each stretch: before any signal, as a suspect, once confirmed. Each band has a scale of its own, so ten seconds of attack after a quiet day can still be read;
 - **a timeline**: the first request, each trap with the ids of the fake secrets it gave, each fake secret that came back with the trap it is from, how long after it was given and on which request, and each change of level. The same signal at the same path is counted on one line until the level changes;
 - **what the app answered** in each stretch, as in the text;
-- **what blocking changes**: the requests blocking refused, and those `--policy block` and `--block-suspects` would have refused. Logs from before `serve` marked requests are counted by the times of the alerts, and the page says so.
+- **what blocking changes**: the requests blocking refused, and those `--policy block`, `--block-from trail` and `--block-from suspect` would have refused. Logs from before `serve` marked requests are counted by the times of the alerts, and the page says so.
 
 The alert log does not keep in which header or field a fake secret was sent, so the page tells the request, and that it was in the path where it was.
 
@@ -379,6 +410,7 @@ What the file does not hold:
 - **Secrets.** A part of a path is given whole only when it is plainly a name: at most eight characters, or words of letters joined by `-`, `_` and dots, each word of one case or capitalised and at most fourteen letters. Any other part is cut to its first and last four characters: `/api/key/4f9c…5a41`. That cuts dates and slugs with digits too (`/day/2026…2-13`): whoever sends a secret chooses what it looks like, so the export does not guess. An id of a fake secret is cut the same way, in an alert's `ids` and where `serve` wrote it into a path (`/api/key/[4f9c…1e8d]`), and so is a method that is no plain one. The path of a trap is your own bait and stays as the plan has it.
 - **Ids in the paths the app answered.** Those paths, and the first request, are given by their shape, as in the report: `/api/teams/*/day/*`.
 - **The address.** The client is its network: the /24 of an IPv4 address and the /32 of an IPv6 one, which is about what a registry tells of who holds it. `--show-address` gives the client as `report` names it, an address or the /64 of an IPv6 one, which you need when you write to the network's own abuse desk.
+- **Who else is in its alerts.** Another client, whose fake secret this one sent or who sent one of this one's, is given as its network, with `--show-address` too. The host the client asked for and the name of your `serve` are gone.
 - **How to release the client**, which the report ends with.
 
 What it does hold, so read it before it leaves your hands:
@@ -538,10 +570,15 @@ The `alert` is the `id` of a line in the alert log, which has the request; [`rep
 
 ```text
 Not blocked: 43 requests of 1 client were passed on to the app while it was confirmed. With --policy block those get its not-found answer.
-Not blocked: 6 requests of 2 clients were passed on while they were suspect. With --block-suspects those get the not-found answer too.
+Not blocked: 2 requests of 1 client were passed on while it was on the trail: read a trap, and went on from it. With --block-from trail those get the not-found answer too.
+Not blocked: 6 requests of 2 clients were passed on while they were suspect. With --block-from suspect those get the not-found answer too.
 ```
 
-A client whose level has run out, or that was released, is no longer listed, and its requests are not in these two lines: [`report`](#report) and the metric `baitwire_app_requests_above_normal_total` count those too.
+The last line counts the one before it too. A client [on the trail](signals.md#the-trail) is listed as `suspect, on the trail`, with the alert that put it there.
+
+Of a client whose fake secret came back from others, "because" ends with `its value was used by another address:` and which, at most five. It raises no level; often it is one attacker that changed its address.
+
+A client whose level has run out, or that was released, is no longer listed, and its requests are not in these lines: [`report`](#report) and the metric `baitwire_app_requests_above_normal_total` count those too.
 
 A release lasts until the client's next signal: a client of your own that reads traps on a schedule is confirmed or suspect again at its next visit, so let it through for good with [`allow`](#allow). `clients` ends with 1 when `--release` names a client that the admin listener says was not above normal, and with 2 when `serve` does not answer, or when what answers is not its admin listener.
 
@@ -608,10 +645,12 @@ $ baitwire edge --for paths
 ```
 
 - **nginx** gets a `location = PATH` for each path, to include in the `server` block. Each sets `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` itself. A path that ends in a slash is routed without it as well, where nginx would else answer with a redirect of its own. With `--app`, a request goes to the app only where no connection to `serve` was made.
+- **An export endpoint with [a value in its path](../traps.md#rules)** is routed by its shape in nginx, Caddy and a Worker: `/api/internal/tenants/`, one folder's name, `/export`. Nothing else below that folder goes to `serve`, nor a path with `..` or an encoded character in it, so the site's own rules there stay in force. In nginx that is a `location ~`, so include the file before the site's own locations with a pattern: the first that matches is taken. `--for paths` lists it as the plan has it, `/api/internal/tenants/{tenant}/export`. For an edge of another kind, write `{tenant}` as `[A-Za-z0-9_~-][A-Za-z0-9_.~-]*`, matched against the path as it was sent.
+- **On Kubernetes that endpoint is routed by its folder,** as a prefix: an Ingress takes no pattern, and an HTTPRoute's is not in every controller. `serve` passes what is no trap there on to the app, past the site's own route. So rules the site has for that folder, as a login or an address list, must be repeated on this route, and the controller must resolve `/../` in a path before it picks one. What `edge` and the chart write says so. Two things narrow it: `scan` draws this form only where the app has nothing at that folder or below it, which `check` asks the running app too; and `serve --sensor` answers 400 to a path there with a `.` or `..` folder, or with an encoded dot, slash or backslash, in place of passing it on.
 - **Caddy** gets one matcher and a `handle` for it, to import first in the site block. It matches the request as the client sent it, to the letter, before any `try_files` or `rewrite` of the site's. With `--app`, the app is a second upstream that Caddy takes while `serve` is down, for five seconds at a time.
 - **A Worker** holds the paths as a set, sends a request for one of them to `serve`, and every other to your origin with `fetch(request)`.
-- **An Ingress** (`--for ingress`) is named `baitwire-traps` and has one `Exact` path for each trap path, with baitwire's Service behind it. It goes beside the app's own Ingress, in the namespace of baitwire's Service. It carries `traefik.ingress.kubernetes.io/router.priority: "100000"`: Traefik orders rules by their length, and a short exact path would else lose to the site's `/`. Other controllers do not read it. Every name in it is written in quotes, so that a class called `123` stays a name.
-- **An HTTPRoute** (`--for httproute`, with `--gateway`) has an `Exact` match for each path, eight to a rule. A route holds sixteen rules: above 128 paths `edge` writes nothing and says so.
+- **An Ingress** (`--for ingress`) is named `baitwire-traps` and has one `Exact` path for each trap path (a `Prefix` for an export endpoint with a value in its path, see above), with baitwire's Service behind it. It goes beside the app's own Ingress, in the namespace of baitwire's Service. It carries `traefik.ingress.kubernetes.io/router.priority: "100000"`: Traefik orders rules by their length, and a short exact path would else lose to the site's `/`. Other controllers do not read it. Every name in it is written in quotes, so that a class called `123` stays a name.
+- **An HTTPRoute** (`--for httproute`, with `--gateway`) has an `Exact` match for each path (`PathPrefix` for an export endpoint with a value in its path), eight to a rule. A route holds sixteen rules: above 128 paths `edge` writes nothing and says so.
 - **The chart's values** (`--for helm`) are `sensor.enabled: true` and the paths, for `helm upgrade -f`: the chart then runs `serve --sensor` and writes the Ingress or the route itself. It takes no `--to`.
 - **A path that a controller may not take as it is written** is refused for these three: one with `%` or a character outside `A-Z a-z 0-9 / . _ ~ - ! $ & ' ( ) * + , ; = : @`, with an empty part or a part that is `.` or `..`, or longer than 1,024 bytes. [The guide](../deploy.md#on-kubernetes-the-ingress-controller-as-the-edge) has the set-up and what was tried.
 - **The head of each piece** names the command that made it, with its `--to` and `--app`. `--to`, `--app` and a trap's path are refused where they hold a character that would not stand in the configuration as a plain part of it.

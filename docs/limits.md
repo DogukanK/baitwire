@@ -40,6 +40,28 @@ run it. If you find one that is not here, please
   its trap reads are logged, but its level stays, and what needs a suspect,
   `--detect-masked` and the check of Rails cookies, does not look at it. A
   fake secret of its own, sent back whole, still confirms it.
+- **A fake secret in a body, during a flood from many addresses.** The
+  search of bodies has a
+  [budget of CPU time](reference/commands.md#what-searching-costs). What one
+  address sends cannot use it up: past its share its own bodies are left out,
+  and it is named. An attacker with many addresses can:
+  - about four of them, with bodies made to be slow to search, use up the
+    time for bodies over 4 KiB. Then one more sends its secret in such a
+    body, and it is passed on unsearched;
+  - more of them, with many small bodies, use up the credit for those too.
+    A fake secret sent as it was handed out in a small body is still seen,
+    as sent or with its escapes decoded. One in another form is not: a token
+    signed or a payload sealed with it, one that is masked, split by a soft
+    line break, or in a compressed body;
+  - addresses that each read a trap first can also use up the part kept for
+    clients above normal.
+
+  All of this lasts only as long as the flood does. A metric counts the
+  bodies left out. The alert log names each client that used up its share,
+  each above normal whose body was left out, and each whose small body was
+  not searched whole, but not an address at level normal that sent one large
+  body. The URL and headers are always
+  searched, so a secret sent there is seen whatever the flood.
 - **What happens after a login or on the server.** baitwire sees requests,
   not whether an attack worked.
 
@@ -161,6 +183,20 @@ client that compares closely can still tell:
 
   Compressing in a proxy in front, and not in the app, closes all of
   these.
+- **The spelling of header names,** over HTTP/1.1: `serve` writes `ETag` as
+  the app does, on the traps and on the app's own answers alike, for each
+  header it saw [at start](reference/commands.md#what-it-learns-at-start-up).
+  What that leaves:
+  - **A header it did not see then** goes out as Go writes it, on both. So
+    nothing tells a trap from the app's answers through `serve`. But where
+    the app's answers do not pass through it, as in
+    [sensor mode](deploy.md#sensor-mode-only-the-trap-paths), a client can
+    compare the two.
+  - **`Content-Type`, `Content-Length`, `Content-Encoding`, `Date`,
+    `Connection`, `Transfer-Encoding` and `Trailer`** always go out so
+    spelled, since Go's server looks for them by those names. An app that
+    writes all names in lower case, as uvicorn does, shows a mix of both.
+  - **An app that spells one header two ways** has it in the first way seen.
 - **Two addresses:** a file of fake secrets differs for each, in its secrets
   and its date. No real file does.
 - **The fake secrets themselves:** a client with a token from the app can
@@ -321,9 +357,9 @@ and an internal folder are in many a real robots.txt. What it gives away:
   cause a failure and send everybody's requests around baitwire. A fake
   secret read before still confirms its sender afterwards. Where an
   unwatched site is worse than no site, have it stop instead.
-- **HTTPS,** for `--block-suspects`: on a plain-HTTP site no browser says
+- **HTTPS,** for `--block-from trail` and `suspect`: on a plain-HTTP site no browser says
   whether a page sent it, so a page could get its visitors blocked.
-- **A look at the app's service worker,** for `--block-suspects`. One that
+- **A look at the app's service worker,** for the same two. One that
   fetches again what a page asked for, by its URL or with options of its
   own, can make an image or a link look like a script's own request. A page
   that points at a trap could then get its visitors blocked.
@@ -336,4 +372,5 @@ profiles pass the same fingerprint tests in `internal/check`. They have met
 OpenCode alone, in one or two runs each on a small sample app, and [none of
 them was
 read](research/opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen).
+Next.js, the newest, has met no agent.
 The numbers are in the [results](research/README.md#results).

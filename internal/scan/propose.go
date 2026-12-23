@@ -163,6 +163,9 @@ func (w *proposal) placeEndpoint() error {
 			routes[i] = strings.TrimPrefix(r, ctx)
 		}
 	}
+	if w.p.Stack == "node-nextjs" { // a page, such as /docs/start, is none of its API
+		routes = slices.DeleteFunc(routes, func(r string) bool { return !strings.HasPrefix(r, "/api/") })
+	}
 	prefix := apiPrefix(routes)
 	if len(w.p.Mounts) > 0 { // routes written on a mounted router do not carry its prefix
 		var m []string
@@ -223,13 +226,18 @@ func (w *proposal) placeEndpoint() error {
 		if err := ValidEndpoint(at); err != nil {
 			return err
 		}
-		w.d.Endpoint = at
+		w.d.Endpoint, w.d.InPath = at, false // the path the operator chose, as it stands
 		w.clash = strings.Join(w.clashes(endpointPrefix(at), at, true), " and ")
 	} else {
 		w.pickEndpoint(prefix)
 	}
 	w.d.EndpointDir = path.Dir(w.d.Endpoint)
 	w.d.ExportURL = w.d.Endpoint + "?" + w.d.Tenant + "={{hex " + w.d.Export + "}}"
+	if w.d.InPath {
+		// robots.txt names the folder of all that is there, as for the other form.
+		w.d.EndpointDir = path.Dir(path.Dir(w.d.EndpointDir))
+		w.d.ExportURL = strings.Replace(w.d.Endpoint, "{"+w.d.Tenant+"}", "{{uuid "+w.d.Export+"}}", 1)
+	}
 	return nil
 }
 
@@ -246,7 +254,12 @@ func (w *proposal) pickEndpoint(prefix string) {
 		// The folder names picks from first, then others an app's own back office uses less often.
 		for _, c := range []string{"/" + w.d.Internal + "/export", "/" + w.d.Internal + "/accounts/export", "/internal/export", "/internal/accounts/export", "/_internal/export",
 			"/ops/export", "/backoffice/export", "/admin/export", "/private/export", "/staff/export", "/svc/export"} {
-			places = append(places, [2]string{pre, pre + c})
+			if w.d.InPath {
+				c = strings.TrimSuffix(strings.TrimSuffix(c, "/export"), "/accounts") + "/" + w.d.Tenant + "s/{" + w.d.Tenant + "}/export"
+			}
+			if x := [2]string{pre, pre + c}; !slices.Contains(places, x) {
+				places = append(places, x)
+			}
 		}
 	}
 	for _, firm := range []bool{false, true} {
@@ -255,6 +268,11 @@ func (w *proposal) pickEndpoint(prefix string) {
 				w.d.Endpoint = x[1]
 				return
 			}
+		}
+		if w.d.InPath { // no folder would be the trap's alone: the value goes in the query
+			w.d.InPath = false
+			w.pickEndpoint(prefix)
+			return
 		}
 	}
 	least := 0
@@ -290,9 +308,14 @@ func ValidEndpoint(at string) error {
 }
 
 // endpointPrefix is the prefix a locked endpoint was put under: its path
-// less the folder and the name a scan gives it.
+// less the folder and the name a scan gives it, and the folder with the
+// client's own value where the path has one.
 func endpointPrefix(at string) string {
-	pre := path.Dir(strings.TrimSuffix(strings.TrimSuffix(at, "/export"), "/accounts"))
+	at = strings.TrimSuffix(at, "/export")
+	if i := strings.Index(at, "/{"); i >= 0 {
+		at = path.Dir(at[:i])
+	}
+	pre := path.Dir(strings.TrimSuffix(at, "/accounts"))
 	if pre == "/" || pre == "." {
 		return ""
 	}
@@ -307,11 +330,16 @@ func param(r string) bool { return strings.HasPrefix(r, "/{") || strings.HasPref
 // stand under the prefix pre: a route, or a router mounted below the
 // prefix, as the path of everything in it. None where the path is free.
 // With firm, what a parameter at a route's own start matches is left out.
+//
+// Where at has a value in it, the folder the value stands in must be the
+// trap's alone: an Ingress routes it whole. There a route or a router at
+// that folder or below it is one too.
 func (w *proposal) clashes(pre, at string, firm bool) []string {
 	var found []string
+	folder, _, valued := strings.Cut(at, "/{")
 	for _, r := range w.routes {
 		// A catch-all answers every unknown path: a trap shadows only that, as every trap does.
-		if r != "/*" && matches(at, r) && !(firm && w.loose[r]) {
+		if r != "/*" && (matches(at, r) || valued && within(r, folder)) && !(firm && w.loose[r]) {
 			found = append(found, r)
 		}
 	}
@@ -319,11 +347,34 @@ func (w *proposal) clashes(pre, at string, firm bool) []string {
 		if firm && w.loose[m] {
 			continue
 		}
+		if valued && within(m, folder) {
+			found = append(found, "/"+strings.Trim(m, "/")+"/*")
+			continue
+		}
 		if m = strings.Trim(m, "/"); m != "" && !strings.HasPrefix(m, "{") && strings.Count("/"+m, "/") > strings.Count(pre, "/") && matches(at, "/"+m+"/*") {
 			found = append(found, "/"+m+"/*")
 		}
 	}
 	return found
+}
+
+// within tells whether a route's pattern, or a mount, may answer at folder
+// or below it.
+func within(pattern, folder string) bool {
+	pattern, folder = strings.Trim(pattern, "/"), strings.Trim(folder, "/")
+	for more := true; more; {
+		var seg, q string
+		seg, folder, more = strings.Cut(folder, "/")
+		var left bool
+		q, pattern, left = strings.Cut(pattern, "/")
+		if q == "*" {
+			return true
+		}
+		if !strings.EqualFold(q, seg) && !strings.HasPrefix(q, "{") || more && !left {
+			return false
+		}
+	}
+	return true
 }
 
 // traps fills in the profile's traps, less those at a path the app answers
@@ -445,7 +496,8 @@ func apiPrefix(routes []string) string {
 	return best
 }
 
-// matches tells whether a route's pattern answers the path p. A large app
+// matches tells whether a route's pattern answers the path p, or one of
+// the paths p stands for where a folder of it is written {name}. A large app
 // has tens of thousands of patterns, so it splits neither into a slice.
 func matches(p, pattern string) bool {
 	p, pattern = strings.Trim(p, "/"), strings.Trim(pattern, "/")
@@ -459,7 +511,7 @@ func matches(p, pattern string) bool {
 		}
 		var seg string
 		seg, p, left = strings.Cut(p, "/")
-		if !strings.EqualFold(q, seg) && !strings.HasPrefix(q, "{") { // ASP.NET and Express match in any case
+		if !strings.EqualFold(q, seg) && !strings.HasPrefix(q, "{") && !strings.HasPrefix(seg, "{") { // ASP.NET and Express match in any case
 			return false
 		}
 		if !more {

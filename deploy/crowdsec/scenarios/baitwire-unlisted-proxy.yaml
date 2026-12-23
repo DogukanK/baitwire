@@ -1,0 +1,22 @@
+# A client above normal comes from what looks like a proxy in front that
+# serve's --trusted-proxies does not name. Every visitor through it is that
+# one client, so the other scenarios pass over it: a ban would cut them all
+# off. This one says that somebody behind it set a trap off, or was confirmed.
+# Leave remediation at false. Name the proxy to serve, and its alerts then
+# name the client itself, which the other scenarios take.
+type: trigger
+name: DogukanK/baitwire-unlisted-proxy
+description: "A client behind a proxy that baitwire was not told of set off a trap (a signal, never a ban)"
+filter: "evt.Meta.log_type == 'baitwire_alert' && evt.Meta.level in ['suspect', 'confirmed'] && evt.Meta.no_renew != 'true' && evt.Meta.not_blocked == 'unlisted_proxy'"
+# By level too: a trap read must not hide the confirmation that follows it.
+groupby: evt.Meta.source_ip + ' ' + evt.Meta.level
+blackhole: 5m
+labels:
+  remediation: false
+  classification:
+    - attack.T1552.001
+  behavior: "http:scan"
+  label: "Planted secret or file used behind an unnamed proxy"
+  spoofable: 0
+  service: http
+  confidence: 1

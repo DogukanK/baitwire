@@ -231,33 +231,17 @@ func (w *proposal) spot(service string, nth int) string {
 // taker is the route of the app at a folder or below it, or the one that
 // answers all of a folder it is in; "" where there is none.
 func (w *proposal) taker(folder string, firm bool) string {
-	at := strings.Split(strings.Trim(folder, "/"), "/")
 	for _, r := range w.routes {
-		if r != "/*" && !(firm && w.loose[r]) && crosses(at, r) {
+		if r != "/*" && !(firm && w.loose[r]) && within(r, folder) {
 			return r
 		}
 	}
 	for _, m := range w.mounts {
-		if strings.Trim(m, "/") != "" && !(firm && w.loose[m]) && crosses(at, strings.TrimSuffix(m, "/")+"/*") {
+		if strings.Trim(m, "/") != "" && !(firm && w.loose[m]) && within(strings.TrimSuffix(m, "/")+"/*", folder) {
 			return strings.TrimSuffix(m, "/") + "/*"
 		}
 	}
 	return ""
-}
-
-func crosses(folder []string, pattern string) bool {
-	parts := strings.Split(strings.Trim(pattern, "/"), "/")
-	for i, seg := range folder {
-		switch {
-		case i == len(parts):
-			return false
-		case parts[i] == "*":
-			return true
-		case !strings.HasPrefix(parts[i], "{") && !strings.EqualFold(parts[i], seg):
-			return false
-		}
-	}
-	return true
 }
 
 // serviceSettings adds to the settings what names a service placed on the

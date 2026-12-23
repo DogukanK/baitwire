@@ -48,12 +48,29 @@ They are in [deploy/crowdsec](../../deploy/crowdsec) and
 | `scenarios/baitwire-confirmed-ipv6.yaml` | The same for an IPv6 client. **Bans** its network, a /64 |
 | `scenarios/baitwire-trail.yaml` | A client asked for the locked trap, whose path only another trap names. Strong, not proof. An alert, no ban |
 | `scenarios/baitwire-trap-read.yaml` | A client read a trap. A hint: scanners do it all day. An alert, no ban |
+| `scenarios/baitwire-unlisted-proxy.yaml` | A client above normal is really [a proxy that is not named](../reference/clients.md#a-proxy-that-is-not-named). An alert, never a ban |
 | `profiles.yaml.local` | Makes the ban last a week. CrowdSec's own is 4 hours |
 | `acquis.d/baitwire.yaml` | Tells CrowdSec where the alerts are: a file, or the journal |
 | `collections/baitwire.yaml` | Names the parts as one set, as CrowdSec's hub wants it. A copy by hand does not need it |
 
 A trap read that another site's page may have sent raises no alert, as it
 raises no level in baitwire.
+
+**Neither bans a client that `serve` spares.** There are two kinds, and an
+alert says so whatever `--policy` is:
+
+- **An address that [`--observe-only`](../reference/signals.md#addresses-that-are-never-blocked)
+  names,** such as your office. You said it is to be left alone, so no scenario
+  takes it. You need not name it a second time.
+- **[A proxy that is not named](../reference/clients.md#a-proxy-that-is-not-named).**
+  Every visitor comes through it, so a ban would cut them all off.
+  `baitwire-unlisted-proxy` raises an alert in place of the other scenarios, and
+  bans nobody. Name the proxy with `--trusted-proxies`: the alerts then name
+  the client behind it, and that one is banned. Such an address is always a
+  private or loopback one, so with `crowdsecurity/whitelists` installed CrowdSec
+  drops this alert too.
+
+The Fail2Ban filter ignores both. baitwire's own alerts tell you of both.
 
 ## Install it in CrowdSec
 
@@ -156,7 +173,7 @@ comment says. An IPv6 client is banned as its network. To lift a ban:
 
 `fail2ban-regex` prints how many lines matched. To see it on lines that hold
 every case, give it `deploy/crowdsec/.tests/baitwire/baitwire.log`: 3 of
-16 match, and one is ignored.
+21 match, and 4 are ignored.
 
 ## What was tried
 
@@ -164,7 +181,7 @@ On 23 December 2026, without root:
 
 | What | How |
 |---|---|
-| The parser and the scenarios | `cscli hubtest` of CrowdSec 1.8.3, by [`deploy/crowdsec/test.sh`](../../deploy/crowdsec/test.sh): 20 lines in two logs, one as a file and one as the journal writes it |
+| The parser and the scenarios | `cscli hubtest` of CrowdSec 1.8.3, by [`deploy/crowdsec/test.sh`](../../deploy/crowdsec/test.sh): 25 lines in two logs, one as a file and one as the journal writes it |
 | The whole path | A real `serve` wrote the file, and CrowdSec 1.8.3 read it as it grew. An IPv4 client and an IPv6 network that sent back their fake secrets were banned for a week. A client that only read a trap got an alert and no ban |
 | The Fail2Ban filter | `fail2ban-regex` of 1.1.0, on the same lines |
 

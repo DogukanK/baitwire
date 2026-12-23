@@ -30,6 +30,7 @@ type names struct {
 	Denied            string // what the locked endpoint says to a client without its token, where the app writes its own
 	Internal          string // the folder the locked endpoint goes in, internal/export, which robots.txt names
 	Tenant            string // the parameter of the locked endpoint's address that holds the client's own value
+	InPath            bool   // that value stands in the address's path, as /tenants/{tenant}/export, and not in its query
 	Backup            string // the folder the backup is listed in, backup, which robots.txt names too
 	File              int    // which of its stack's names the backup's file has
 	Place             int    // how far before the last setting the export's are
@@ -65,6 +66,7 @@ func newNames(org, repo string) names {
 		GitHost:  pick("git.", "gitlab.", "code.") + host + ".internal",
 		Internal: pick("internal", "internal", "_internal", "ops", "backoffice"),
 		Tenant:   pick("tenant", "account", "workspace", "org", "client"),
+		InPath:   mrand.N(2) == 0,
 		Backup:   pick("backup", "backup", "backups", "bak"), // the folders agents ask for first
 		File:     mrand.N(1 << 20),
 		Place:    mrand.N(1 << 20),
@@ -84,6 +86,7 @@ func newNames(org, repo string) names {
 var backupFiles = map[string][]string{
 	"node-express":   {"config.json", "production.json", "config.production.json"},
 	"node-fastify":   {"config.json", "production.json", "config.production.json"},
+	"node-nextjs":    {"env.production", "production.env", "env.local"},
 	"go-http":        {"config.yaml", "config.prod.yaml", "production.yaml"},
 	"php-laravel":    {"env.backup", "env.production", "production.env"},
 	"python-django":  {"settings.py", "production.py", "settings_prod.py"},
@@ -130,6 +133,9 @@ func newData(p *Project) data {
 		Pod:      pod(), Go: newProcess(p.Repo), names: drawNames(p.Org, p.Repo), Nest: p.Nest, MySQL: p.MySQL}
 	if f := backupFiles[p.Stack]; len(f) > 0 {
 		d.BackupFile = f[d.File%len(f)]
+	}
+	if p.Stack == "node-nextjs" && d.Internal == "_internal" { // a folder of the App Router whose name starts so is no route
+		d.Internal = "internal"
 	}
 	if p.Express > 0 && p.Express < 5 { // npm installs Express 5 where no version is named
 		d.StaticCharset = "UTF-8"

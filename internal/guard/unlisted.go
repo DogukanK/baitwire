@@ -26,8 +26,11 @@ const NotBlockedProxy = "unlisted_proxy"
 
 // WhyNotBlocked says in words what an alert's NotBlocked means.
 func WhyNotBlocked(reason string) string {
-	if reason == NotBlockedProxy {
+	switch reason {
+	case NotBlockedProxy:
 		return "Not blocked: this looks like the address of a proxy in front that --trusted-proxies does not name, so every visitor through it is this one client."
+	case NotBlockedObserve:
+		return "Not blocked: --observe-only names this address, so baitwire alerts on it and lets it through."
 	}
 	return "Not blocked, for a reason this version does not know."
 }
@@ -141,11 +144,15 @@ func peerOf(r *http.Request) netip.Addr {
 }
 
 // spared says whether blocking leaves the requests of this peer alone.
-func (g *Guard) spared(peer netip.Addr) bool {
+func (g *Guard) spared(peer netip.Addr) bool { return g.notBlocked(peer) != "" }
+
+// passesForProxy says whether it does so because the peer looks like a
+// proxy nobody named.
+func (g *Guard) passesForProxy(peer netip.Addr) bool {
 	return g.SpareUnlisted && g.unlisted.early(peer, g.Now(), g.TTL)
 }
 
-// covered says whether the policy blocks a client at that level.
-func (g *Guard) covered(level Level) bool {
-	return g.Block && (level == Confirmed || g.BlockSuspects && level == Suspect)
+// covered says whether the policy blocks a client that stands there.
+func (g *Guard) covered(s standing) bool {
+	return g.Block && (s.level == Confirmed || s.level == Suspect && (g.BlockSuspects || g.BlockTrail && s.trail))
 }

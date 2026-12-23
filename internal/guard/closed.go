@@ -151,17 +151,23 @@ func (d *Decoy) Folder() string {
 func (g *Guard) inFolder(path string) *Decoy {
 	in := ""
 	for f := range g.folders {
-		if rest, ok := strings.CutPrefix(path, f); ok && (rest == "" || rest[0] == '/') && len(f) > len(in) {
+		if len(f) > len(in) && below(path, f) {
 			in = f
 		}
 	}
-	if in == "" {
-		return nil
+	return g.folders[in]
+}
+
+// below tells a path in a folder, or the folder itself, less one with a part
+// of dots.
+func below(path, folder string) bool {
+	if rest, ok := strings.CutPrefix(path, folder); !ok || rest != "" && rest[0] != '/' {
+		return false
 	}
 	for part := range strings.SplitSeq(path, "/") {
 		if plain, err := url.PathUnescape(part); err != nil || plain == "." || plain == ".." {
-			return nil
+			return false
 		}
 	}
-	return g.folders[in]
+	return true
 }

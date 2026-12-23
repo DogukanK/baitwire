@@ -106,6 +106,14 @@ type webhook struct {
 	mu      sync.Mutex
 	told    map[string]time.Time // when each client's signal last made a chat message
 
+	blocksTrail bool // and one on the trail
+
+	// For a flood of confirmations, under mu: see flood.go.
+	oneByOne  []toldOf           // those of the last foldWindow that got a message each
+	folds     map[string]*Folded // the summaries that wait, by network
+	foldEvery time.Duration
+	ending    bool // stop has begun: a summary would wait for nothing
+
 	// What Health and the metrics tell of the deliveries.
 	delivered, failed atomic.Int64
 	lastOK, lastFail  atomic.Int64 // Unix nanoseconds
@@ -147,18 +155,23 @@ const maxHeldLines = 256
 // again.
 func (w *webhook) miss(line []byte, why string) {
 	var e struct {
-		Client, Signal, From, Level string
-		NotDelivered                int64 `json:"not_delivered"`
+		Client, Signal string
+		NotDelivered   int64 `json:"not_delivered"`
 	}
 	json.Unmarshal(line, &e)
 	n := int64(1)
+	if e.Signal == signalFolded { // it has no alert's id for the log's line to name
+		var f Folded
+		json.Unmarshal(line, &f)
+		why += "; it told of " + plural(f.Count, "confirmed client") + " " + f.of()
+	}
 	if e.Signal == signalDigest {
 		n += max(e.NotDelivered, 0) // the count it carried did not arrive either: the next digest says it
 	}
 	w.lostSince.Add(n)
-	if e.Client != "" { // not a digest: that is stale by the time it could go again
+	if e.Client != "" || e.Signal == signalFolded { // not a digest: that is stale by the time it could go again
 		w.mu.Lock()
-		w.held = append(w.held, heldLine{line, e.Level == Confirmed.String() && e.From != Confirmed.String()})
+		w.held = append(w.held, heldLine{line, confirms(line)})
 		w.trim()
 		w.mu.Unlock()
 	}
@@ -276,7 +289,7 @@ const (
 )
 
 func webhookTo(addr, format string) *webhook {
-	w := &webhook{url: addr, format: format, queue: make(chan []byte, 256), urgent: make(chan []byte, 64), client: webhookClient(), retry: 2 * time.Second,
+	w := &webhook{url: addr, format: format, queue: make(chan []byte, 256), urgent: make(chan []byte, 64), client: webhookClient(), retry: 2 * time.Second, foldEvery: foldEvery,
 		stopping: make(chan struct{}), ran: make(chan struct{})}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
 	if w.chats() {
@@ -300,12 +313,13 @@ func webhookClient() *http.Client {
 	return &http.Client{Timeout: webhookTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// confirms says whether an alert line raises its client to confirmed. A
+// confirms says whether a line raises its client to confirmed, or is the
+// summary of several that do. A
 // confirmed client's further lines do not: each needs a client of its own,
 // a new address or /64, to make.
 func confirms(line []byte) bool {
-	var e struct{ From, Level string }
-	return json.Unmarshal(line, &e) == nil && e.Level == Confirmed.String() && e.From != Confirmed.String()
+	var e struct{ Signal, From, Level string }
+	return json.Unmarshal(line, &e) == nil && (e.Signal == signalFolded || e.Level == Confirmed.String() && e.From != Confirmed.String())
 }
 
 // chats says whether the webhook writes to a person, who is told each thing
@@ -313,9 +327,14 @@ func confirms(line []byte) bool {
 func (w *webhook) chats() bool { return w.format != FormatJSON }
 
 func (w *webhook) send(line []byte) {
-	if w.chats() && !w.news(line) {
+	if w.chats() && (!w.news(line) || confirms(line) && w.fold(line)) {
 		return
 	}
+	w.enqueue(line)
+}
+
+// enqueue puts a line in the queue it belongs to, or misses it.
+func (w *webhook) enqueue(line []byte) {
 	if confirms(line) && w.put(w.urgent, line) {
 		return
 	} // with no room there, after the others
@@ -471,6 +490,7 @@ func (w *webhook) run() {
 // for does not hold them up. Nothing is queued after it.
 func (w *webhook) stop(within time.Duration) (left int) {
 	defer time.AfterFunc(within, w.cancel).Stop()
+	w.unfoldAll()
 	close(w.stopping)
 	for w.ctx.Err() == nil {
 		select {
@@ -710,6 +730,11 @@ func (w *webhook) note(line []byte) note {
 		if json.Unmarshal(line, &d) == nil {
 			return d.note()
 		}
+	case signalFolded:
+		var f Folded
+		if json.Unmarshal(line, &f) == nil {
+			return f.note(w.blocks)
+		}
 	case signalHello:
 		n := note{title: "baitwire is set up", quiet: true}
 		n.say("baitwire is set up: its alerts arrive here.")
@@ -730,13 +755,15 @@ func (w *webhook) note(line []byte) note {
 		level = "now " + e.Level + ", was " + e.From
 	}
 	what := map[string]string{
-		"trap_hit":       "read a trap",
-		"secret_reuse":   "sent back a fake secret it was given",
-		"masked_secret":  "sent back a fake secret it was given, with the middle masked: an agent whose tools hide secrets from its model",
-		"foreign_secret": "sent back a fake secret given to another client",
-		"stale_secret":   "sent back a fake secret its address was given long ago, which has expired",
-		"trap_unlocked":  "opened the locked endpoint with its fake secret",
-		"released":       "was released by the operator",
+		"trap_hit":        "read a trap",
+		"secret_reuse":    "sent back a fake secret it was given",
+		"masked_secret":   "sent back a fake secret it was given, with the middle masked: an agent whose tools hide secrets from its model",
+		"foreign_secret":  "sent back a fake secret given to another client",
+		"stale_secret":    "sent back a fake secret its address was given long ago, which has expired",
+		"trap_unlocked":   "opened the locked endpoint with its fake secret",
+		"body_unsearched": "sent a body that was not searched whole for fake secrets, since the search budget was used up",
+		SignalTrail:       "went on from a trap it had read to another",
+		"released":        "was released by the operator",
 	}[e.Signal]
 	if what == "" {
 		what = shown(e.Signal)
@@ -760,11 +787,30 @@ func (w *webhook) note(line []byte) note {
 	if e.Rises() {
 		why = " " + Why(e.Rests())
 	}
+	// Whose the secret was, or how it was masked: what the line alone knows.
+	told := func() {
+		if len(e.MadeFor) > 0 {
+			n.say(" The value was ")
+			for _, p := range e.whose() {
+				if p.code {
+					p.s = shown(p.s)
+				}
+				n.parts = append(n.parts, p)
+			}
+			n.say(".")
+		}
+		if len(e.MaskForms) > 0 {
+			n.say(" The mask: %s.", strings.Join(e.MaskForms, ", "))
+		}
+	}
 	if !n.urgent {
-		if why != "" {
+		if why != "" || len(e.MadeFor)+len(e.MaskForms) > 0 {
 			n.say(".%s", why)
-			if e.NotBlocked != "" {
+			told()
+			if why != "" && e.NotBlocked != "" {
 				n.say(" %s", WhyNotBlocked(e.NotBlocked))
+			} else if e.Signal == SignalTrail && w.blocksTrail {
+				n.say(" It is blocked from now on.")
 			}
 		}
 		return n
@@ -772,6 +818,7 @@ func (w *webhook) note(line []byte) note {
 	// What a confirmation is read for: how far the client got, what becomes
 	// of it now, and where the rest is.
 	n.say(".%s", why)
+	told()
 	if !e.Since.IsZero() {
 		ago := "a moment"
 		if d := e.TS.Sub(e.Since); d >= time.Second {
