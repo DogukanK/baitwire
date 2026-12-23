@@ -175,8 +175,8 @@ func busyProfile(d *Decoy) *Decoy {
 		Body:    "Could not enable CPU profiling: cpu profiling already in use\n"}
 }
 
-// serve answers a trap path.
-func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *Decoy, seen []canary.Hit) {
+// serve answers a trap path. cut says that the request's body was not searched whole.
+func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, client string, d *Decoy, seen []canary.Hit, cut bool) {
 	if d.Seconds > 0 {
 		if !g.profiling.CompareAndSwap(false, true) {
 			d = busyProfile(d) // one hold at a time, however many clients ask
@@ -214,7 +214,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	if d.Gzip {
 		body = gzipped(body)
 	}
-	near := g.Parity.nearTrap(d.Path)
+	near := par.nearTrap(d.Path)
 	blocked := g.blocked(client, peerOf(r)) // before this hit makes the client a suspect
 	rests := EvidenceTrapRead
 	if d.Requires != "" { // nothing but a trap names the locked one
@@ -225,7 +225,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 		at = g.unshortened(client, g.masked(at))
 	}
 	to := suspectForTrap(r)
-	g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: at, IDs: issued}, to)
+	g.emit(r, Event{Client: client, Signal: "trap_hit", Evidence: rests, Decoy: d.ID, Method: r.Method, Path: at, IDs: issued, BodyUnsearched: cut}, to)
 	if to != Normal {
 		g.follow(client, r, d, at)
 	}
@@ -239,7 +239,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	} else {
 		var whole bool
 		live, whole = g.beside(r, d)
-		if g.Parity.refuses(live.status, d) { // and would a file of its own, too
+		if par.refuses(live.status, d) { // and would a file of its own, too
 			if whole {
 				g.n.app.Add(1)
 				g.n.class(live.status)
@@ -255,7 +255,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 		g.handed.note(issued, client, d, g.Now())
 	}
 	if d.Requires != "" && status == http.StatusOK {
-		g.emit(r, Event{Client: client, Signal: "trap_unlocked", Evidence: EvidenceLock, Decoy: d.ID, Method: r.Method, Path: at}, Confirmed)
+		g.emit(r, Event{Client: client, Signal: "trap_unlocked", Evidence: EvidenceLock, Decoy: d.ID, Method: r.Method, Path: at, BodyUnsearched: cut}, Confirmed)
 	}
 	if d.Seconds > 0 {
 		sec, err := strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
@@ -278,16 +278,16 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	if d.Status != 0 || d.Page { // a redirect or a page is no file: no ETag or Last-Modified
 		shape = nil
 	}
-	w = g.Parity.lean(w)
+	w = par.lean(w)
 	if !d.Gzip && !d.Streamed && d.Seconds == 0 { // a file that is gzip already, or an answer written as it goes, is sent as it is
 		var sent func()
-		r = g.Parity.unsuffixed(r)
-		w, sent = g.Parity.squeezing(w, r) // compressed as the app compresses its own of this type and size
+		r = par.unsuffixed(r)
+		w, sent = par.squeezing(w, r) // compressed as the app compresses its own of this type and size
 		defer sent()
 	}
-	g.ownHeaders(w, d.Requires != "" || d.Streamed, shape, near, live)
+	g.ownHeaders(w, par, d.Requires != "" || d.Streamed, shape, near, live)
 	if d.Requires != "" {
-		g.Parity.nextRoute(w.Header())
+		par.nextRoute(w.Header())
 	}
 	if near != nil && near.hashETag && shape != nil && body != "" { // Express's res.redirect sends no ETag
 		w.Header().Set("Etag", hashETag([]byte(body)))
@@ -369,7 +369,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 		planned = true
 	}
 	if !planned && !d.Gzip && !d.Streamed && d.Seconds == 0 { // a Vary the plan names stays; so does one an answer sent as it is had
-		g.Parity.sizedVary(w.Header(), status, len(body), !chunked)
+		par.sizedVary(w.Header(), status, len(body), !chunked)
 	}
 	if own {
 		// The ETag names this client's copy alone if it names its date or hashes its body.
@@ -381,7 +381,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, client string, d *
 	}
 	if d.Requires == "" && d.Status == 0 && !d.Streamed && !d.Page && !chunked && w.Header().Get("Accept-Ranges") != "" {
 		// The app's static files answer If-None-Match, If-Modified-Since and Range; so does a file trap that looks like one.
-		g.Parity.serveFile(w, whole(w, r, len(body)), body)
+		par.serveFile(w, whole(w, r, len(body)), body)
 		return
 	}
 	if status/100 == 2 && !d.Streamed && !chunked && notModified(w, r) {
@@ -553,7 +553,7 @@ func hexEscapeNonASCII(s string) string {
 // untouched, so a crawler still reads every rule in it.
 // shortcut: such a file carries no breadcrumbs, raise maxRobots if an app's
 // robots.txt with rules worth keeping is larger.
-func (g *Guard) robots(w http.ResponseWriter, r *http.Request, blocked bool) {
+func (g *Guard) robots(w http.ResponseWriter, r *http.Request, par *Parity, blocked bool) {
 	up := r.Clone(r.Context()) // a HEAD gets the GET's headers, so the app is asked for the whole file
 	up.Method = http.MethodGet
 	if blocked { // the app gets nothing of a blocked client's own: no query, body, cookies or tokens
@@ -580,7 +580,7 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, blocked bool) {
 		g.next.ServeHTTP(w, pass)
 		return
 	}
-	if g.Parity.refuses(rec.status, nil) { // a rate limit or a failure: no time for a robots.txt of our own
+	if par.refuses(rec.status, nil) { // a rate limit or a failure: no time for a robots.txt of our own
 		rec.send(w)
 		return
 	}
@@ -608,18 +608,18 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, blocked bool) {
 	for _, p := range g.Plan.RobotsDisallow {
 		body += "Disallow: " + p + "\n"
 	}
-	r = g.Parity.unsuffixed(r)                         // a tag sent back as the compressed answer wrote it, which Caddy matches
-	w, sent := g.Parity.squeezing(g.Parity.lean(w), r) // the app was asked for the file plain, to edit it: compressed again as the app would
+	r = par.unsuffixed(r)                    // a tag sent back as the compressed answer wrote it, which Caddy matches
+	w, sent := par.squeezing(par.lean(w), r) // the app was asked for the file plain, to edit it: compressed again as the app would
 	defer sent()
 	if made { // dressed as a file trap is: one of the app's files, where it serves files
-		g.ownHeaders(w, false, []byte(body), nil, rec)
+		g.ownHeaders(w, par, false, []byte(body), nil, rec)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	if etag != nil {
 		w.Header().Set("Etag", etag([]byte(body)))
 	}
 	if w.Header().Get("Accept-Ranges") != "" { // still a file of the app's file server, answering as it does
-		g.Parity.serveFile(w, whole(w, r, len(body)), body)
+		par.serveFile(w, whole(w, r, len(body)), body)
 		return
 	}
 	if notModified(w, r) {
@@ -637,14 +637,14 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, blocked bool) {
 // this moment beside it; then the plan's own headers. Date is set by hand
 // because the server would otherwise append it after the other headers, an
 // order no forwarded answer has.
-func (g *Guard) ownHeaders(w http.ResponseWriter, endpoint bool, body []byte, near *area, live *buffered) {
-	if g.Parity != nil && body != nil {
-		g.Parity.apply(w.Header(), endpoint, body)
-	} else if g.Parity != nil {
-		g.Parity.ambient(w.Header())
+func (g *Guard) ownHeaders(w http.ResponseWriter, par *Parity, endpoint bool, body []byte, near *area, live *buffered) {
+	if par != nil && body != nil {
+		par.apply(w.Header(), endpoint, body)
+	} else if par != nil {
+		par.ambient(w.Header())
 	}
 	if near != nil { // the app's answers beside the trap, not those at its root, as Tomcat's outside Spring's context path
-		for k := range g.Parity.Ambient {
+		for k := range par.Ambient {
 			w.Header().Del(k)
 		}
 		for _, k := range near.lacks {
@@ -655,10 +655,10 @@ func (g *Guard) ownHeaders(w http.ResponseWriter, endpoint bool, body []byte, ne
 		}
 	}
 	if live != nil {
-		g.Parity.refresh(w.Header(), near, live.header)
+		par.refresh(w.Header(), near, live.header)
 	}
-	if g.Parity != nil && nextPage(g.Parity.rootHeader) {
-		g.Parity.nextTrap(w.Header())
+	if par != nil && nextPage(par.rootHeader) {
+		par.nextTrap(w.Header())
 	}
 	for k, v := range g.Plan.Headers {
 		w.Header().Set(k, v)

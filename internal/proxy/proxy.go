@@ -66,7 +66,7 @@ type recorder struct {
 	head     bool // Go's server takes a HEAD answer's body but sends none of it
 	status   int
 	bytes    int64
-	noAnswer bool // the app gave no answer: the 502 is Forward's own
+	noAnswer bool // the app gave no answer: the 502, or the 408 of a body that stopped, is Forward's own
 	level    string
 	blocked  bool
 	trail    bool
@@ -106,7 +106,7 @@ func HidePath(r *http.Request, path string) {
 }
 
 // NoAnswer says whether the answer a request under Logged got was Forward's
-// own 502, made because the app gave none.
+// own 502 or 408, made because the app gave none.
 func NoAnswer(r *http.Request) bool {
 	rec, ok := r.Context().Value(recorderKey{}).(*recorder)
 	return ok && rec.noAnswer
@@ -261,6 +261,14 @@ func Forward(upstream *url.URL) http.Handler {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if stalled(r) {
+				if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+					rec.noAnswer = true
+				}
+				w.Header().Set("Connection", "close")
+				w.WriteHeader(http.StatusRequestTimeout)
+				return
+			}
 			if r.Context().Err() == nil { // the client is still there
 				failed.log("answered 502", err)
 			}

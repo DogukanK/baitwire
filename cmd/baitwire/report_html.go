@@ -554,6 +554,8 @@ func (m *moment) words(issued handed) {
 		}
 	case "stale_secret":
 		m.What, m.Detail = text{say("Sent back a fake secret that has expired, made for this address long ago")}, on
+	case "body_unsearched":
+		m.What, m.Detail = text{say("Sent a body that was not searched whole, since the search budget was used up")}, on
 	case "released":
 		m.Class = "level"
 		m.What = text{say("Was released through the admin listener")}

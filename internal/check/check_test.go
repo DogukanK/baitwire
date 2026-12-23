@@ -1,11 +1,13 @@
 package check
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -205,6 +207,9 @@ func served(t *testing.T, p *guard.Plan, up *httptest.Server, learn bool) *httpt
 		if err := par.LearnPlan(context.Background(), u, up.Client(), p); err != nil { // as serve does
 			t.Fatal(err)
 		}
+		if err := par.LearnCasing(context.Background(), u, nil, p); err != nil {
+			t.Fatal(err)
+		}
 		c.Parity = par
 	}
 	srv := httptest.NewServer(guard.New(proxy.Forward(u), c))
@@ -229,6 +234,45 @@ func TestFingerprintPassesWithLearnedShape(t *testing.T) {
 	p := plan(t, envDecoy, "")
 	if f := fingerprint(t, p, served(t, p, up, true)); len(f) != 0 {
 		t.Fatalf("findings: %+v", f)
+	}
+}
+
+// Header names have a spelling over HTTP/1.1, which Go's client hides: a
+// trap's are read off the wire here beside the app's, through baitwire and
+// from the app itself.
+func TestATrapWritesHeaderNamesAsTheAppDoes(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h["ETag"], h["X-XSS-Protection"] = []string{`"5e1a2b3c-5"`}, []string{"0"} // a file server's, of five bytes
+		h.Set("Last-Modified", "Mon, 02 Jan 2026 03:04:05 GMT")
+		h.Set("Accept-Ranges", "bytes")
+		if r.URL.Path != "/" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		io.WriteString(w, "hello")
+	}))
+	defer up.Close()
+	srv := served(t, plan(t, envDecoy, ""), up, true)
+	names := func(addr, path string) string {
+		t.Helper()
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", path)
+		var out []string
+		for in := bufio.NewScanner(c); in.Scan() && in.Text() != ""; {
+			if name, _, ok := strings.Cut(in.Text(), ": "); ok {
+				out = append(out, name)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	app, through, trap := names(up.Listener.Addr().String(), "/"), names(srv.Listener.Addr().String(), "/"), names(srv.Listener.Addr().String(), "/.env")
+	if !strings.Contains(app, "ETag") || through != app || trap != app {
+		t.Errorf("the app writes      %s\nthrough baitwire    %s\nand a trap is sent  %s", app, through, trap)
 	}
 }
 

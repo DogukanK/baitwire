@@ -108,6 +108,7 @@ attacker does.
 | `trail` | Read a trap, and went on from it to the export endpoint or to a second trap of another kind that holds secrets. It stays a suspect | [Look at it](#a-suspect-that-follows-the-trail): this is what an agent does, and some scanners |
 | `foreign_secret` | Sent a fake secret that another client was given | [Find the other client](#a-secret-from-another-client). Often one attacker with two addresses |
 | `stale_secret` | Sent back a fake secret its address was given [more than a period ago](reference/signals.md#an-expired-secret) | Nothing at once: whoever kept it may be someone else than read it. Look at what else the client does |
+| `body_unsearched` | Sent a body that was not searched whole, since the [search budget](reference/commands.md#what-searching-costs) was used up: by this client itself, or by others while it was above normal or sent a small body. The body went to the app and may hold a fake secret nobody saw | Look in the access log for what else it sent. Many large uploads of its own can do this; a flood just before one more request is worth a closer look |
 | `released` | Nothing: you released it through the admin listener | |
 
 These do not weigh the same, and each line says so in its `evidence`: a

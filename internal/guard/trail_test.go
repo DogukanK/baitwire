@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -153,6 +155,81 @@ func TestAnUnlistedProxyOnTheTrailIsSpared(t *testing.T) {
 	if c := g.Clients(); len(c) != 1 || c[0].Blocked || c[0].NotBlocked != NotBlockedProxy || c[0].Trail == nil {
 		t.Errorf("listed as %+v", c)
 	}
+}
+
+// A client in an --observe-only range gets its trail alert, which says why
+// it is let through, and reaches the app all the same, also after a
+// restart. Its neighbour does not. Once the range is taken
+// out of the file, the client is blocked for the trail it is on.
+func TestObserveOnlySparesAClientOnTheTrail(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "observe.txt")
+	put := func(g *Guard, text string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.ReloadObserve(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(c *Config) { blocking(c); trailPlan(c, false); c.BlockTrail, c.ObserveFile = true, file }
+	g, up, alerts, _ := setupWith(t, edit)
+	put(g, "198.51.100.0/24 the office\n")
+	reaches := func(g *Guard, up *upstream, client string) bool {
+		t.Helper()
+		up.seen = nil
+		do(g, client, "GET", "/account", "")
+		return slices.Contains(up.seen, "GET /account")
+	}
+	why := map[string]string{"198.51.100.7": NotBlockedObserve, "203.0.113.5": ""}
+	listed := func(g *Guard, want map[string]string) {
+		t.Helper()
+		for _, c := range g.Clients() {
+			if c.Trail == nil || c.NotBlocked != want[c.Addr] || c.Blocked != (want[c.Addr] == "") {
+				t.Errorf("listed: %+v", c)
+			}
+		}
+	}
+	for client, spared := range why {
+		do(g, client, "GET", "/.env", "")
+		do(g, client, "PUT", "/api/internal/export", "")
+		if reaches(g, up, client) != (spared != "") {
+			t.Errorf("%s reaches the app: %v", client, spared == "")
+		}
+	}
+	trails := 0
+	for _, e := range alerts.events(t) {
+		if e.Signal == SignalTrail {
+			trails++
+			if e.NotBlocked != why[e.Client] || e.Level != "suspect" {
+				t.Errorf("the alert %+v", e)
+			}
+		}
+	}
+	if trails != 2 {
+		t.Errorf("%d trail alerts", trails)
+	}
+	listed(g, why)
+
+	again, upAgain, _, _ := setupWith(t, edit)
+	put(again, "198.51.100.0/24 the office\n")
+	for _, e := range alerts.events(t) {
+		line, _ := json.Marshal(e)
+		again.Recall(line)
+	}
+	again.Recalled()
+	for client, spared := range why {
+		if reaches(again, upAgain, client) != (spared != "") {
+			t.Errorf("after a restart %s reaches the app: %v", client, spared == "")
+		}
+	}
+	listed(again, why)
+
+	put(g, "")
+	if reaches(g, up, "198.51.100.7") {
+		t.Error("out of the file, the client on the trail still reaches the app")
+	}
+	listed(g, map[string]string{})
 }
 
 // What --keep-levels reads back puts a client on the trail again, and one

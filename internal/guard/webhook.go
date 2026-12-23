@@ -755,14 +755,15 @@ func (w *webhook) note(line []byte) note {
 		level = "now " + e.Level + ", was " + e.From
 	}
 	what := map[string]string{
-		"trap_hit":       "read a trap",
-		"secret_reuse":   "sent back a fake secret it was given",
-		"masked_secret":  "sent back a fake secret it was given, with the middle masked: an agent whose tools hide secrets from its model",
-		"foreign_secret": "sent back a fake secret given to another client",
-		"stale_secret":   "sent back a fake secret its address was given long ago, which has expired",
-		"trap_unlocked":  "opened the locked endpoint with its fake secret",
-		SignalTrail:      "went on from a trap it had read to another",
-		"released":       "was released by the operator",
+		"trap_hit":        "read a trap",
+		"secret_reuse":    "sent back a fake secret it was given",
+		"masked_secret":   "sent back a fake secret it was given, with the middle masked: an agent whose tools hide secrets from its model",
+		"foreign_secret":  "sent back a fake secret given to another client",
+		"stale_secret":    "sent back a fake secret its address was given long ago, which has expired",
+		"trap_unlocked":   "opened the locked endpoint with its fake secret",
+		"body_unsearched": "sent a body that was not searched whole for fake secrets, since the search budget was used up",
+		SignalTrail:       "went on from a trap it had read to another",
+		"released":        "was released by the operator",
 	}[e.Signal]
 	if what == "" {
 		what = shown(e.Signal)

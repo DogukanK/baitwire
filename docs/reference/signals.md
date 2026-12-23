@@ -13,6 +13,7 @@ What moves a client from `normal` to `suspect` to `confirmed`, and what blocking
 | `stale_secret` | A fake secret handed to this client came back from it after it had [expired](#an-expired-secret) | none: the level stays as it is |
 | `trap_unlocked` | The locked endpoint was opened with the client's own token | `confirmed` |
 | `trail` | A suspect went on from a trap it had read to the export endpoint, or to a second trap of another kind (see [below](#the-trail)) | none: it stays `suspect`, and is on the trail |
+| `body_unsearched` | A body was not searched whole, since the [search budget](commands.md#what-searching-costs) was used up, and it was one of up to 4 KiB, or its client is above normal or had used up its own share of it. One line a minute for each client at most | none: the level stays as it is |
 
 Levels only rise. They fall back to `normal` after `--ttl` without a new signal, or at once through the [admin listener](admin.md).
 

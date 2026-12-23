@@ -54,7 +54,11 @@ func (r *repeats) skip(e *Event, now time.Time) bool {
 		k.ids[id] = true
 		news = append(news, id)
 	}
-	if len(news) == 0 && k.written >= sameWritten && now.Sub(k.last) < sameEvery {
+	all := sameWritten
+	if e.Signal == "body_unsearched" { // the first says it all, and a client can have any number written
+		all = 1
+	}
+	if len(news) == 0 && k.written >= all && now.Sub(k.last) < sameEvery {
 		k.skipped++
 		return true
 	}
