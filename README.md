@@ -82,6 +82,12 @@ export PATH="$(go env GOPATH)/bin:$PATH"
 baitwire demo
 ```
 
+Without Go, the image runs the same demo:
+
+```sh
+docker run --rm ghcr.io/dogukank/baitwire:v0.1.2 demo
+```
+
 It needs nothing else. `demo` starts a small shop that is built in, puts
 baitwire in front of it, and plays the attacker: an ordinary request,
 `robots.txt`, a trap, and then a fake secret from that trap.

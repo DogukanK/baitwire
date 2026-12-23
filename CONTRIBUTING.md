@@ -96,7 +96,10 @@ routes and setting names, in the language's own file (`node.go`,
 ## Releasing
 
 Maintainers move the `Unreleased` notes in [CHANGELOG.md](CHANGELOG.md)
-under the new version, then tag `vX.Y.Z` on `main` and push the tag. The release workflow
+under the new version, and change the image version the docs name
+(`git grep -n 'baitwire:v'`: the README, `docs/deploy.md`,
+`docs/reference/verify.md`, `deploy/compose`), then tag `vX.Y.Z` on `main`
+and push the tag. The release workflow
 tests, builds the binaries with their `SHA256SUMS` and a signed build
 provenance (`gh attestation verify` checks it), and opens a draft
 release; read it, then publish it. The workflow then pushes the image and
