@@ -170,15 +170,41 @@ func Gates(ctx context.Context, p *guard.Plan, upstream *url.URL, c *http.Client
 		}
 		return nil
 	}
+	// all looks for what the app has in the folder of a closed trap, which
+	// answers all of it: at the folder, at a name in it and at what a client
+	// of the service asks for first, by the two methods apps have most of.
+	all := func(d guard.Decoy) error {
+		folder := d.Folder()
+		sib := path.Join(path.Dir(folder), "xxxxxx"+fmt.Sprint(time.Now().UnixNano()%1e6))
+		for _, rest := range []string{"", "/", "/" + strings.Repeat("v", 12), "/v1/models"} {
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				a, err := against(method, folder+rest, "", sib+rest)
+				if err != nil {
+					return err
+				}
+				if a != nil {
+					out = append(out, Finding{"G2", fmt.Sprintf("trap %s: the app answers %s to %s itself (%d, %d bytes), and the folder must be the trap's alone", d.Path, method, folder+rest, a.status, len(a.body))})
+					return nil
+				}
+			}
+		}
+		return nil
+	}
 	for i := range p.Decoys {
 		d := p.Decoys[i]
+		if d.Folder() != "" {
+			if err := all(d); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		at := d.Sample()
 		if err := probe("G2", "trap", http.MethodGet, d.Path, at); err != nil {
 			return nil, err
 		}
-		// serve answers a POST on a locked endpoint too, where Express, Fastify,
+		// serve answers a POST on a locked endpoint and a closed trap too, where Express, Fastify,
 		// gin and Rails answer GET on a POST-only route with their plain 404.
-		if d.Requires != "" && !named(out, "G2", d.Path) {
+		if (d.Requires != "" || d.Closed) && !named(out, "G2", d.Path) {
 			if err := probe("G2", "trap", http.MethodPost, d.Path, at); err != nil {
 				return nil, err
 			}
@@ -341,6 +367,24 @@ func Fingerprint(ctx context.Context, p *guard.Plan, served *url.URL, c *http.Cl
 	for _, d := range p.Decoys {
 		if d.Requires != "" {
 			continue // a generated answer has a shape of its own
+		}
+		if d.Closed { // and so has another service's, but for what a proxy or the app puts on every answer
+			got, err := get(ctx, c, served, d.Sample())
+			if err != nil {
+				return nil, err
+			}
+			bare, _, _ := strings.Cut(d.Sample(), "?")
+			beside, err := get(ctx, c, served, path.Join(path.Dir(cmp.Or(d.Folder(), bare)), strings.Repeat("y", 24)))
+			if err != nil {
+				return nil, err
+			}
+			guard.DropPageHeaders(beside.header) // a Next.js app's pages alone have those
+			for _, k := range []string{"Server", "X-Powered-By"} {
+				if got.header.Get(k) != beside.header.Get(k) {
+					out = append(out, Finding{"F3", fmt.Sprintf("%s: %s is %q, the app says %q", d.Path, k, got.header.Get(k), beside.header.Get(k))})
+				}
+			}
+			continue
 		}
 		at := d.Path
 		if d.Seconds > 0 {

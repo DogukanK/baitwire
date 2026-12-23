@@ -218,7 +218,7 @@ func TestGoTracesNameNoPrivateHost(t *testing.T) {
 	for _, c := range []struct{ file, site, want string }{
 		{"cmd/api/main.go", "", "git.platform.internal/platform/orders/v3/cmd/api/main.go:29 "},
 		{"cmd/artex/main.go", "", "git.platform.internal/platform/orders/main.go:29 "},
-		{"cmd/api/main.go", "https://www.orders.example", "git.orders.example/platform/orders/v3/cmd/api/main.go:29 "},
+		{"cmd/api/main.go", "https://www.orders.example", "www.orders.example/gitlab/platform/orders/v3/cmd/api/main.go:29 "},
 	} {
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module git.corp.acme.internal/platform/orders/v3\n"), 0o644)

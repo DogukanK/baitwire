@@ -197,16 +197,17 @@ const (
 
 type Guard struct {
 	Config
-	next   http.Handler
-	byPath map[string]*Decoy
-	byForm []*Decoy // those whose path has a value of the client's in it
-	state  *tracker
-	hook   *webhook
-	tally  tally          // for the webhook's digest
-	n      counts         // for Health and the metrics
-	probe  probe          // Health's question to the app
-	mu     sync.Mutex     // serialises alert lines
-	log    *proxy.Counted // Alerts, a whole line at a time
+	next    http.Handler
+	byPath  map[string]*Decoy
+	byForm  []*Decoy          // those whose path has a value of the client's in it
+	folders map[string]*Decoy // the closed traps that answer all of a folder, by the folder
+	state   *tracker
+	hook    *webhook
+	tally   tally          // for the webhook's digest
+	n       counts         // for Health and the metrics
+	probe   probe          // Health's question to the app
+	mu      sync.Mutex     // serialises alert lines
+	log     *proxy.Counted // Alerts, a whole line at a time
 
 	allowFile   atomic.Pointer[[]Allowed] // AllowFile's entries, as last read
 	observeOnly atomic.Pointer[ranges]    // ObserveFile's, as last read
@@ -265,7 +266,7 @@ func New(next http.Handler, c Config) *Guard {
 	if c.Sleep == nil {
 		c.Sleep = sleep
 	}
-	g := &Guard{Config: c, next: next, byPath: map[string]*Decoy{}, state: newTracker(c.TTL, maxClients, c.Now), names: map[canary.Kind][]string{}}
+	g := &Guard{Config: c, next: next, byPath: map[string]*Decoy{}, folders: map[string]*Decoy{}, state: newTracker(c.TTL, maxClients, c.Now), names: map[canary.Kind][]string{}}
 	g.log = proxy.NewCounted(c.Alerts)
 	g.ending, g.end = context.WithCancel(context.Background())
 	g.n.started = c.Now()
@@ -286,6 +287,8 @@ func New(next http.Handler, c Config) *Guard {
 	for i, d := range c.Plan.Decoys {
 		if d.valued() {
 			g.byForm = append(g.byForm, &c.Plan.Decoys[i])
+		} else if f := d.Folder(); f != "" {
+			g.folders[f] = &c.Plan.Decoys[i]
 		} else {
 			g.byPath[d.Path] = &c.Plan.Decoys[i]
 		}
@@ -367,7 +370,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.tally.requests.Add(1)
 	var followed *Decoy // the locked trap, asked for by a method it leaves to the app
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
-	if d != nil && !read && !(d.Requires != "" && r.Method == http.MethodPost) {
+	if d != nil && !read && !d.Closed && !(d.Requires != "" && r.Method == http.MethodPost) {
 		if d.Requires != "" {
 			followed = d
 		}
@@ -378,7 +381,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	seen, unsearched := g.find(client, head), false
 	g.hidePath(r, seen)
 	if d != nil {
-		if r.Method == http.MethodPost { // only the locked endpoint takes a body, and a slow one may not hold it open
+		if !read { // only the locked endpoint and a closed trap take a body, and a slow one may not hold it open
 			http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
 			limit := window
 			if g.room.take(scanMax - window) {
@@ -674,7 +677,7 @@ func (g *Guard) trapAt(r *http.Request) *Decoy {
 			return d
 		}
 	}
-	return nil
+	return g.inFolder(at)
 }
 
 // reStray is a path that a server may read as another one: with a folder
@@ -683,20 +686,27 @@ func (g *Guard) trapAt(r *http.Request) *Decoy {
 var reStray = regexp.MustCompile(`(?i)(?:^|/)\.\.?(?:[/;]|$)|%(?:25)*(?:2e|2f|5c)|\\`)
 
 // strays says whether a request, in sensor mode, is for a path in the
-// folder of a trap with a value in its path that the app may read as a path
+// folder of a trap with a value in its path, or of a closed trap, that the app may read as a path
 // outside it. Some edges send that folder whole, and what is no trap there
 // goes on to the app: with such a path, a request for a page the edge has
 // rules for would get around them.
 func (g *Guard) strays(r *http.Request) bool {
-	if !g.Sensor || len(g.byForm) == 0 {
+	if !g.Sensor || len(g.byForm)+len(g.folders) == 0 {
 		return false
 	}
 	sent := r.URL.EscapedPath()
 	if !reStray.MatchString(sent) && !strings.Contains(r.URL.Path, `\`) {
 		return false
 	}
+	var within []string
 	for _, d := range g.byForm {
 		folder, _, _ := strings.Cut(d.Path, "{")
+		within = append(within, folder)
+	}
+	for f := range g.folders {
+		within = append(within, f+"/")
+	}
+	for _, folder := range within {
 		plain, _ := url.PathUnescape(folder)
 		for _, at := range []string{sent, path.Clean(sent), r.URL.Path, path.Clean(r.URL.Path)} { // as sent, or as an edge resolved it
 			if strings.HasPrefix(at+"/", folder) || strings.HasPrefix(at+"/", plain) {

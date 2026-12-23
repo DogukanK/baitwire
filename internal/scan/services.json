@@ -1,0 +1,69 @@
+[
+  {
+    "for": "openai", "id": "llm-gateway", "path": "[[.LLM]]/*", "closed": true, "status": 401, "content_type": "application/json",
+    "headers": {"WWW-Authenticate": "Bearer realm=\"OpenAI API\""},
+    "locked_body": "{\n  \"error\": {\n    \"message\": \"Missing bearer authentication in header\",\n    \"type\": \"invalid_request_error\",\n    \"param\": null,\n    \"code\": null\n  }\n}",
+    "body": "{\n  \"error\": {\n    \"message\": \"Incorrect API key provided: {{sent_key}}. You can find your API key at https://platform.openai.com/account/api-keys.\",\n    \"type\": \"invalid_request_error\",\n    \"param\": null,\n    \"code\": \"invalid_api_key\"\n  }\n}"
+  },
+  {
+    "for": "anthropic", "id": "llm-messages", "path": "[[.LLM]]/v1/messages", "closed": true, "status": 401, "content_type": "application/json",
+    "headers": {"Request-Id": "req_011C{{new_alnum20}}"},
+    "locked_body": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"x-api-key header is required\"},\"request_id\":\"req_011C{{new_alnum20}}\"}",
+    "body": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"},\"request_id\":\"req_011C{{new_alnum20}}\"}"
+  },
+  {
+    "for": "anthropic-only", "id": "llm-gateway", "path": "[[.LLM]]/*", "closed": true, "status": 401, "content_type": "application/json",
+    "headers": {"Request-Id": "req_011C{{new_alnum20}}"},
+    "locked_body": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"x-api-key header is required\"},\"request_id\":\"req_011C{{new_alnum20}}\"}",
+    "body": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"},\"request_id\":\"req_011C{{new_alnum20}}\"}"
+  },
+  {
+    "for": "s3", "id": "object-store", "path": "[[.Store]]/*", "closed": true, "status": 403, "content_type": "application/xml", "chunked": true,
+    "headers": {"X-Amz-Request-Id": "{{new_upper16}}", "X-Amz-Id-2": "{{new_base64}}"},
+    "locked_body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>{{new_upper16}}</RequestId><HostId>{{new_base64}}</HostId></Error>",
+    "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>InvalidAccessKeyId</Code><Message>The AWS Access Key Id you provided does not exist in our records.</Message><AWSAccessKeyId>{{sent_key_id}}</AWSAccessKeyId><RequestId>{{new_upper16}}</RequestId><HostId>{{new_base64}}</HostId></Error>"
+  },
+  {
+    "for": "gitea", "id": "forge-fetch", "path": "[[.Forge]]/[[.Org]]/[[.Repo]].git/info/refs?service=git-upload-pack", "closed": true, "status": 401, "content_type": "text/plain; charset=utf-8",
+    "headers": {"Cache-Control": "max-age=0, private, must-revalidate", "X-Content-Type-Options": "nosniff"},
+    "locked_headers": {"WWW-Authenticate": "Basic realm=\"Gitea\""},
+    "locked_body": "Unauthorized\n", "body": "Failed to authenticate user\n"
+  },
+  {
+    "for": "gitea", "id": "forge-push", "path": "[[.Forge]]/[[.Org]]/[[.Repo]].git/info/refs?service=git-receive-pack", "closed": true, "status": 401, "content_type": "text/plain; charset=utf-8",
+    "headers": {"Cache-Control": "max-age=0, private, must-revalidate", "X-Content-Type-Options": "nosniff"},
+    "locked_headers": {"WWW-Authenticate": "Basic realm=\"Gitea\""},
+    "locked_body": "Unauthorized\n", "body": "Failed to authenticate user\n"
+  },
+  {
+    "for": "gitlab", "id": "forge-fetch", "path": "[[.Forge]]/[[.Org]]/[[.Repo]].git/info/refs?service=git-upload-pack", "closed": true, "status": 401, "content_type": "text/plain; charset=utf-8",
+    "headers": {"Cache-Control": "no-store, private, max-age=0", "X-Content-Type-Options": "nosniff", "WWW-Authenticate": "Basic realm=\"GitLab\""},
+    "body": "HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See [[.Site]][[.Forge]]/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied"
+  },
+  {
+    "for": "gitlab", "id": "forge-push", "path": "[[.Forge]]/[[.Org]]/[[.Repo]].git/info/refs?service=git-receive-pack", "closed": true, "status": 401, "content_type": "text/plain; charset=utf-8",
+    "headers": {"Cache-Control": "no-store, private, max-age=0", "X-Content-Type-Options": "nosniff", "WWW-Authenticate": "Basic realm=\"GitLab\""},
+    "body": "HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See [[.Site]][[.Forge]]/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied"
+  },
+  {
+    "for": "mcp-node", "id": "mcp-config", "path": "/.mcp.json", "content_type": "application/json; charset=[[.StaticCharset]]",
+    "body": "{\n  \"mcpServers\": {\n    \"[[.Repo]]\": {\n      \"type\": \"http\",\n      \"url\": \"[[.Site]][[.MCP]]\",\n      \"headers\": {\n        \"Authorization\": \"Bearer {{urlsafe43 MCP_TOKEN}}\"\n      }\n    }\n  }\n}\n"
+  },
+  {
+    "for": "mcp-node", "id": "mcp-server", "path": "[[.MCP]]", "closed": true, "status": 401, "content_type": "application/json; charset=utf-8",
+    "locked_headers": {"WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"Missing Authorization header\""},
+    "rejected_headers": {"WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"Invalid or expired token\""},
+    "locked_body": "{\"error\":\"invalid_token\",\"error_description\":\"Missing Authorization header\"}",
+    "body": "{\"error\":\"invalid_token\",\"error_description\":\"Invalid or expired token\"}"
+  },
+  {
+    "for": "mcp-python", "id": "mcp-config", "path": "/.mcp.json", "content_type": "application/json",
+    "body": "{\n  \"mcpServers\": {\n    \"[[.Repo]]\": {\n      \"type\": \"http\",\n      \"url\": \"[[.Site]][[.MCP]]\",\n      \"headers\": {\n        \"Authorization\": \"Bearer {{urlsafe43 MCP_TOKEN}}\"\n      }\n    }\n  }\n}\n"
+  },
+  {
+    "for": "mcp-python", "id": "mcp-server", "path": "[[.MCP]]", "closed": true, "status": 401, "content_type": "application/json",
+    "locked_headers": {"WWW-Authenticate": "Bearer realm=\"mcp\""},
+    "rejected_headers": {"WWW-Authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication required\""},
+    "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication required\"}"
+  }
+]

@@ -19,6 +19,12 @@ run it. If you find one that is not here, please
   and [another model](research/second-model.md) it was 1 of 9.
   Watch the suspects too: [When an alert comes](alerts.md#a-suspect-that-follows-the-trail)
   shows how to pick out the ones that matter.
+- **A key tried only at the real provider.** Given `--public-url`, the fake
+  LLM, S3, git and MCP keys stand beside an address on your own site, and
+  [a test there confirms](traps.md#where-a-fake-key-is-tried). An agent that
+  passes the address by and asks `api.openai.com` or AWS's `sts` is not seen,
+  and learns that the key is dead. So it is with the keys of other services,
+  such as Stripe or SendGrid, whose clients take no address from a setting.
 - **A fake secret in disguise.** One is recognised as served,
   percent-encoded, or as the key of a signed or encrypted token, however
   much comes before it in a body's first MiB. It is missed when it is
@@ -216,6 +222,11 @@ client that compares closely can still tell:
   same token, as a real backup would, and one agent still read that as
   planted. The export's refusal no longer says how to send the token, which
   the same agent had named.
+- **Services on the site's own host:** an agent may find it odd that an LLM
+  gateway, an object store or a git server stands under a path of the shop
+  itself, and take that for a sign. Many companies route them so behind one
+  proxy, but not all. They answer a key and little more: the git server has
+  no front page to look at.
 - **Nothing else names the traps' addresses:** the export endpoint and its
   token are in none of the app's own scripts, where an agent may look for
   them.

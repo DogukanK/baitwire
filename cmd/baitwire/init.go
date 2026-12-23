@@ -196,7 +196,8 @@ func (s *setup) app() error {
 	site := s.given.public
 	if site == "" {
 		t.say("")
-		t.say("  With the address your users type, the fake files name your real site, not localhost.")
+		t.say("  With the address your users type, the fake files name your real site, not localhost,")
+		t.say("  and some fake keys are for services on it, so whoever tries one there is confirmed.")
 	}
 	for site == "" {
 		a := t.ask("Public URL of the app, such as https://shop.example (Enter skips)", "")
@@ -519,6 +520,16 @@ func secretAt(file string) (kept bool, err error) {
 // imitates says in a few words what a trap passes for.
 func imitates(d guard.Decoy, p *guard.Plan) string {
 	switch id := d.ID; {
+	case strings.HasPrefix(id, "llm-"):
+		return "an LLM gateway on your site, which turns the fake keys down"
+	case id == "object-store":
+		return "an S3 store on your site, which turns the fake keys down"
+	case strings.HasPrefix(id, "forge-"):
+		return "a git server on your site, which turns the fake token down"
+	case id == "mcp-config":
+		return "a project's list of MCP servers"
+	case id == "mcp-server":
+		return "that MCP server, which turns the fake token down"
 	case id == "env":
 		return "an exposed .env file"
 	case strings.HasPrefix(id, "git-"):

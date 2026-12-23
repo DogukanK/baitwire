@@ -23,6 +23,7 @@ const (
 	allHosts                // ALLOWED_HOSTS
 	debugSwitch             // off in a live app
 	provider                // a service's own form of key
+	endpoint                // where a service's SDK sends that key: a path of the site's own
 	connection              // a .NET connection string
 	quantity                // a duration, a size, a count
 	boolean                 // true, false, yes, off
@@ -41,6 +42,7 @@ type maker struct {
 	pinned           map[string]bool // names the traps' own bodies hold as {{hex NAME}}
 	secret, password string          // the placeholder kinds drawn for this plan, hex where empty
 	engine           string          // the scheme of the app's database where no example says it
+	llm, store       string          // the URLs of the LLM gateway and the object store on the site's own host, "" for none
 }
 
 // value is what a setting holds in the trap files, "" where scan can give
@@ -94,6 +96,8 @@ func (m maker) classify(name, example string) kind {
 		return byProfile
 	case m.pinned[name]:
 		return secret
+	case m.endpoint(key) != "":
+		return endpoint
 	case rePublicName.MatchString(key) && !reOwnURL.MatchString(key):
 		return publicValue
 	case reEnvName.MatchString(key):
@@ -109,7 +113,7 @@ func (m maker) classify(name, example string) kind {
 		return quantity
 	case rePeriod.MatchString(example), reClassRef.MatchString(example):
 		return word
-	case providerValue(name, key, m.repo) != "":
+	case m.provided(name, key) != "":
 		return provider
 	case reSwitch.MatchString(example): // ENABLE_AUTH=true, or compared with 'true'
 		return boolean
@@ -177,7 +181,9 @@ func (m maker) render(k kind, name, example string) string {
 		}
 		return off(example)
 	case provider:
-		return providerValue(name, key, m.repo)
+		return m.provided(name, key)
+	case endpoint:
+		return m.endpoint(key)
 	case connection:
 		return connString(example, m.repo, m.fake(password, name))
 	case quantity:

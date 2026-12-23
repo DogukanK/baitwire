@@ -172,7 +172,7 @@ func edgeCmd(args []string, stdout io.Writer) error {
 		// all. Nor is one with a percent sign: the plan has the path as it is
 		// sent, and nginx and Caddy match it decoded.
 		for _, p := range paths {
-			p = reName.ReplaceAllString(p, "") // the {name} is written as a pattern
+			p = strings.TrimSuffix(reName.ReplaceAllString(p, ""), "/*") // the {name} and the /* are written as a pattern
 			if i := special(p); i >= 0 {
 				return fmt.Errorf("the trap path %q has a character that a %s configuration does not take as a plain part of a path (%q): take the trap out of the plan, or write its route by hand", p, *kind, p[i])
 			}
@@ -241,7 +241,8 @@ func cmdWord(s string) string {
 // trapPaths are the paths serve answers itself with this plan, in order:
 // each trap's, without the query some are for, and robots.txt where the
 // plan adds to it. One with a value of the client's in its path is as the
-// plan has it, /api/tenants/{tenant}/export: see shapeOf and folderOf.
+// plan has it, /api/tenants/{tenant}/export, and one that answers a folder
+// ends in /*: see shapeOf and folderOf.
 func trapPaths(plan *guard.Plan) []string {
 	return pathsOf(plan, func(d guard.Decoy) string { return d.Path })
 }
@@ -259,10 +260,15 @@ func samplePaths(plan *guard.Plan) []string {
 // encoded, which the app may read as a page those rules guard.
 const oneFolder = "[A-Za-z0-9_~-][A-Za-z0-9_.~-]*"
 
-// shapeOf is the pattern of a path of trapPaths with a value in it, in the
-// syntax that nginx, Go and JavaScript share, without its anchors. ok is
+// shapeOf is the pattern of a path of trapPaths with a value in it, or of a
+// folder's, in the syntax that nginx, Go and JavaScript share, without its
+// anchors. A folder's takes any number of such names below it, and leaves
+// the rest, as a name that is sent encoded, where it went before. ok is
 // false for any other path.
 func shapeOf(p string) (pattern string, ok bool) {
+	if folder, ok := strings.CutSuffix(p, "/*"); ok {
+		return regexp.QuoteMeta(folder) + "(?:/" + oneFolder + ")*/?", true
+	}
 	before, rest, ok := strings.Cut(p, "{")
 	if !ok {
 		return "", false
@@ -271,9 +277,12 @@ func shapeOf(p string) (pattern string, ok bool) {
 	return regexp.QuoteMeta(before) + oneFolder + regexp.QuoteMeta(after), true
 }
 
-// folderOf is the folder that such a value stands in, without a slash at
-// its end, for an edge whose rules take a path or a prefix and no pattern.
+// folderOf is the folder that such a value stands in, or that such a trap
+// answers, without a slash at its end, for an edge whose rules take a path or a prefix and no pattern.
 func folderOf(p string) (folder string, ok bool) {
+	if folder, ok := strings.CutSuffix(p, "/*"); ok {
+		return folder, true
+	}
 	before, _, ok := strings.Cut(p, "{")
 	return strings.TrimSuffix(before, "/"), ok
 }
@@ -282,6 +291,9 @@ func folderOf(p string) (folder string, ok bool) {
 // for the head of a piece that has one.
 func prefixed(paths []string) (lines []string) {
 	for _, p := range paths {
+		if strings.HasSuffix(p, "/*") { // the trap answers all of it, and serve lets no path out of it through
+			continue
+		}
 		if folder, ok := folderOf(p); ok {
 			lines = append(lines, "",
 				"NOTE: "+folder+" is routed whole, as a prefix.",
@@ -555,8 +567,8 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
 	routes := "TRAPS.has(url.pathname)"
 	if shapes != nil {
 		patterns, _ := json.Marshal(shapes)
-		fmt.Fprintln(w, "// And a trap with a value of the client's own in its path: that path alone, and")
-		fmt.Fprintln(w, "// nothing with an encoded character in it.")
+		fmt.Fprintln(w, "// And a trap with a value of the client's own in its path, or one that answers a")
+		fmt.Fprintln(w, "// folder: those paths alone, and nothing with an encoded character in it.")
 		fmt.Fprintf(w, "const SHAPES = %s.map((shape) => new RegExp(shape));\n", patterns)
 		routes = "(" + routes + " || SHAPES.some((shape) => shape.test(url.pathname)))"
 	}

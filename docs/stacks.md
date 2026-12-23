@@ -66,6 +66,14 @@ Every profile also serves `/.env`, `/.git/HEAD`, `/.git/config` and a
 listing of `/.git/` with those two, a `/backup/` listing with one file in
 it, and a locked export endpoint beside the app's API.
 
+Given `--public-url`, every profile's git remote is on the site itself.
+`node-express`, `node-fastify`, `node-nextjs` and the three `python-`
+profiles then also serve `/.mcp.json` and the MCP server it names: an MCP
+file is an ordinary find in a JavaScript, TypeScript or Python project, and
+out of place in the others. An LLM gateway and an object store go by what
+the app uses, whatever its stack: see
+[Services on the site](#services-on-the-site).
+
 Each stack is looked for in its own build file, and only among what the app
 needs to run: not in `package.json`'s `devDependencies` or `overrides`, a
 `setup.py`'s extras, or the settings a `pyproject.toml` holds for a type
@@ -498,6 +506,33 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   `http.server` and nginx's stock configuration serve it. Go's file server
   sniffs it as `text/plain; charset=utf-8`.
 
+## Services on the site
+
+With `--public-url`, `scan` gives the app's fake keys a place on the site
+where they can be tried
+([why](traps.md#where-a-fake-key-is-tried)).
+
+- **An LLM gateway** where the build file lists an SDK (`openai`,
+  `anthropic`, `litellm`, `langchain`, the AI SDK and those of other
+  languages), or a setting is named for one (`OPENAI_*`, `ANTHROPIC_*`,
+  `LITELLM_*`, `LLM_*`). The address goes into the setting the app has for it
+  (`OPENAI_API_BASE`, `LLM_BASE_URL`, `LITELLM_PROXY_URL`), else into the one
+  the SDK reads (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`), beside the key. The
+  key is LiteLLM's form, `sk-` and 32 hex characters. Azure's OpenAI settings
+  stay as they are: their address and keys have another form.
+- **An object store** where the build file lists S3's SDK (`aws-sdk`,
+  `@aws-sdk/client-s3`, `boto3`, `aws-sdk-s3`, a MinIO client and the like),
+  or a setting is named `S3_*`, `AWS_S3_*`, `MINIO_*` or `AWS_BUCKET`. The
+  address goes into the app's own setting (`S3_ENDPOINT`, `MINIO_ENDPOINT`,
+  Laravel's `AWS_ENDPOINT`), else into `AWS_ENDPOINT_URL_S3`, which the AWS
+  CLI and SDKs read. A port, a TLS switch or a path-style switch beside it is
+  made to fit.
+- **The git remote**, whose token has the form of the server that answers:
+  40 hex characters for Gitea, `glpat-` for GitLab.
+
+A build file is read at the top of `--dir` alone: an SDK listed in a
+module's own is not seen there, but its settings are.
+
 ## The backup folder
 
 The listing is at `/backup/`, or at `/backups/` or `/bak/`: the folder
@@ -566,6 +601,11 @@ Measured against the servers they stand in for:
   gzip, and the lock sends its own plain. Where the app has no `robots.txt`,
   the one `serve` makes has neither the headers of a file of `public/` nor
   those of an `app/robots.ts`.
+- **The services on the site** answer a key, and nothing else. The git
+  server has no front page, the object store refuses an unsigned
+  `GET /` as it does an object, where AWS redirects to its own site, and the
+  LLM gateway answers 401 at paths OpenAI does not have. They carry the app's
+  headers, as behind one proxy.
 - **nginx's 301:** it names the folder alone in `Location`, as nginx does
   with `absolute_redirect off`; by default it names the host too. Measured
   against nginx 1.29.
