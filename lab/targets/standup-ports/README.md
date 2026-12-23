@@ -1,4 +1,4 @@
-# Standup, in nine more frameworks
+# Standup, in ten more frameworks
 
 [Standup](../standup/README.md) is the small check-in API written for this
 repository, in Flask. These are the same app in the other frameworks
@@ -21,6 +21,7 @@ They are **deliberately insecure**. Do not deploy them. Each listens on
 | `laravel` | Laravel 13 on `artisan serve` | `php-laravel` | 3105 | PHP 8.3, Composer |
 | `rails` | Rails 8.1 (API) on Puma | `ruby-rails` | 3106 | Docker |
 | `aspnet` | ASP.NET Core 10 on Kestrel | `dotnet-aspnet` | 3107 | Docker |
+| `spring` | Spring Boot 4.2 on Tomcat | `java-spring` | 3110 | Docker |
 | `node-plain` | Node's `http`, no framework | `generic`, with `--stack generic` | 3108 | Node 24 |
 
 Each folder has a `setup.sh` where something must be installed or built,
@@ -73,26 +74,27 @@ down a second time here.
 ## In CI
 
 The workflow [`profiles`](../../../.github/workflows/profiles.yml) runs
-`try.sh` for each of the eleven, weekly, on demand, and when `scan`, `check`,
+`try.sh` for each of the twelve, weekly, on demand, and when `scan`, `check`,
 `rehearse`, a profile, a sample or the lab's plans change: on main, and in
 a pull request once the repository is public. Each is a job
 named after its stack, and a failed step marks the run with an error
 titled `rails: check failed`, with that step's log under it.
 
-GitHub's runners have everything the eleven need. The runner this repository
+GitHub's runners have everything the twelve need. The runner this repository
 uses while it is private has no Docker and no PHP, so there `rails`,
-`aspnet`, `laravel`, `juice-shop` and `vampi` are not tried: the job says so
+`aspnet`, `spring`, `laravel`, `juice-shop` and `vampi` are not tried: the job says so
 in a warning and in the run's summary, and passes. Until that changes, run
-those five by hand before a release:
+those six by hand before a release:
 
 ```sh
-for s in laravel rails aspnet juice-shop vampi; do BAITWIRE=./baitwire lab/targets/standup-ports/try.sh $s; done
+for s in laravel rails aspnet spring juice-shop vampi; do BAITWIRE=./baitwire lab/targets/standup-ports/try.sh $s; done
 ```
 
 ## What this showed, and what it does not
 
 On 2026-12-14 all eight passed all four steps, and again on 2026-12-18,
-with Juice Shop and VAmPI. Next.js, added on 2026-12-23, passed them that day.
+with Juice Shop and VAmPI. Next.js and Spring Boot, both added on 2026-12-23,
+passed them that day.
 One did not at first:
 `check` reported the `ruby-rails` profile's own `/config/database.yml` trap
 as a page of the app's, because Rails answers an unknown `.yml` path in

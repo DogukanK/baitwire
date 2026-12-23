@@ -84,6 +84,13 @@ build_aspnet() {
 	echo "built bw/standup-aspnet:lab"
 }
 
+# build_spring builds the Spring Boot port from its own multi-stage
+# Containerfile, whose Maven and JRE bases are pinned by digest in the file.
+build_spring() {
+	podman --connection "$C" build -f "$here/spring/Containerfile" -t bw/standup-spring:lab "$here/spring"
+	echo "built bw/standup-spring:lab"
+}
+
 # build_laravel builds the Laravel port from the Containerfile written for the
 # lab (the port has no Dockerfile of its own); its PHP and composer bases are
 # pinned by digest. Its .dockerignore keeps vendor, .env and the SQLite file out.
@@ -101,6 +108,7 @@ build_one() {
 	django) build_django ;;
 	rails) build_rails ;;
 	aspnet) build_aspnet ;;
+	spring) build_spring ;;
 	laravel) build_laravel ;;
 	*) echo "no standup port build for $1" >&2; exit 2 ;;
 	esac
@@ -116,5 +124,6 @@ else
 	build_one django
 	build_one rails
 	build_one aspnet
+	build_one spring
 	build_one laravel
 fi

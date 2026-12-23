@@ -13,7 +13,7 @@
 # ordinary user (lab/benign) as the member. These need Docker.
 set -eu
 
-stack=${1:?usage: try.sh fastapi|django|go|fastify|nextjs|node-plain|laravel|rails|aspnet|juice-shop|vampi}
+stack=${1:?usage: try.sh fastapi|django|go|fastify|nextjs|node-plain|laravel|rails|aspnet|spring|juice-shop|vampi}
 here=$(cd "$(dirname "$0")" && pwd)
 lab=$(cd "$here/../.." && pwd)
 bw=${BAITWIRE:-baitwire}
@@ -21,7 +21,7 @@ image='' inside=''
 case $stack in
 fastapi) port=3101 ;; django) port=3102 ;; go) port=3103 ;; fastify) port=3104 ;;
 laravel) port=3105 ;; rails) port=3106 ;; aspnet) port=3107 ;; node-plain) port=3108 ;;
-nextjs) port=3109 ;;
+nextjs) port=3109 ;; spring) port=3110 ;;
 juice-shop) port=3111 image=bkimminich/juice-shop inside=3000 ;;
 vampi) port=3112 image=erev0s/vampi inside=5000 ;;
 *) echo "no sample named $stack" >&2; exit 2 ;;
@@ -35,7 +35,7 @@ stop() {
 	set +e # a process that has ended already is no failure
 	[ -n "${serve:-}" ] && kill "$serve" 2>/dev/null
 	[ -n "${run:-}" ] && kill "$run" 2>/dev/null
-	case $stack in rails | aspnet | juice-shop | vampi) docker rm -f "standup-$stack" >/dev/null 2>&1 ;; esac
+	case $stack in rails | aspnet | spring | juice-shop | vampi) docker rm -f "standup-$stack" >/dev/null 2>&1 ;; esac
 	return 0
 }
 trap stop EXIT INT TERM

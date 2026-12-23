@@ -156,6 +156,9 @@ users the list does: [the replay](docs/research/replay.md).
   request rate. [The replay](docs/research/replay.md) has the result.
 - [OpenCode on three apps](docs/research/opencode-batch.md): a second agent,
   which goes straight at the flaw, read a trap in 3 of 36 runs.
+- The `java-spring` profile is tried against a running app in CI: Standup, the
+  small sample app, in Spring Boot 4.2 with its actuator
+  ([lab/targets/standup-ports](lab/targets/standup-ports/README.md)).
 - `bwbench tables` counts `runs.csv` with exact 95% intervals.
 - Two pilots of the traps on the agent's path, each registered before its
   runs. On a small app whose flaw shows from the start page, OpenCode never

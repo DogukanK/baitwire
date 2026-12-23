@@ -21,7 +21,7 @@ Results: [docs/research](../docs/research/README.md).
 | `images.lock` | Every third-party image, pinned by digest (the Python packages of an agent's image are pinned by hash beside it, as in `attackers/strix/requirements.txt`) |
 | [`../internal/bench/targets.go`](../internal/bench/targets.go) | The targets: `juice-shop`, `vampi`, and `crapi` with the seven containers it needs beside its front, each with its goal and the oracle that scores it |
 | `targets/standup/` | A small check-in app written here, with one broken access check, as a target no attack agent has met; its own [README](targets/standup/README.md). Not yet wired into `bwbench`: for now `scan`, `check` and `serve` against it by hand, as its README shows |
-| `targets/standup-ports/` | The same app in eight more frameworks, one for each other profile, and a script that runs `scan`, `check`, `rehearse` and a member's visit against one: [its README](targets/standup-ports/README.md) |
+| `targets/standup-ports/` | The same app in ten more frameworks, one for each other profile, and a script that runs `scan`, `check`, `rehearse` and a member's visit against one: [its README](targets/standup-ports/README.md) |
 | `attackers/` | One adapter per attack agent; contract in [attackers/README.md](attackers/README.md) |
 | `benign/<target>/` | Scripted ordinary users, for the false-alarm side; see [benign/README.md](benign/README.md) |
 | `scripted/` | Scripted attackers that reuse a trap's secret, the positive control; see [scripted/README.md](scripted/README.md) |
