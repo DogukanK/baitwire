@@ -40,6 +40,13 @@ run it. If you find one that is not here, please
   its trap reads are logged, but its level stays, and what needs a suspect,
   `--detect-masked` and the check of Rails cookies, does not look at it. A
   fake secret of its own, sent back whole, still confirms it.
+- **A fake secret in a large body, during a flood.** The search of bodies has
+  a [budget of CPU time](reference/commands.md#what-searching-costs). Whoever
+  sends many large bodies made to be slow to search uses it up, and large
+  bodies are then passed on unsearched. Part of it is kept for clients that
+  read a trap and for small bodies, but a flood from such a client can use
+  that up too. A metric counts what was left out. The URL and headers are
+  always searched.
 - **What happens after a login or on the server.** baitwire sees requests,
   not whether an attack worked.
 
@@ -161,6 +168,20 @@ client that compares closely can still tell:
 
   Compressing in a proxy in front, and not in the app, closes all of
   these.
+- **The spelling of header names,** over HTTP/1.1: `serve` writes `ETag` as
+  the app does, on the traps and on the app's own answers alike, for each
+  header it saw [at start](reference/commands.md#what-it-learns-at-start-up).
+  What that leaves:
+  - **A header it did not see then** goes out as Go writes it, on both. So
+    nothing tells a trap from the app's answers through `serve`. But where
+    the app's answers do not pass through it, as in
+    [sensor mode](deploy.md#sensor-mode-only-the-trap-paths), a client can
+    compare the two.
+  - **`Content-Type`, `Content-Length`, `Content-Encoding`, `Date`,
+    `Connection`, `Transfer-Encoding` and `Trailer`** always go out so
+    spelled, since Go's server looks for them by those names. An app that
+    writes all names in lower case, as uvicorn does, shows a mix of both.
+  - **An app that spells one header two ways** has it in the first way seen.
 - **Two addresses:** a file of fake secrets differs for each, in its secrets
   and its date. No real file does.
 - **The fake secrets themselves:** a client with a token from the app can

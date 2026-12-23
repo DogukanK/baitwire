@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -32,10 +33,11 @@ import (
 const usage = `usage:
   baitwire serve --upstream URL [--listen ADDR] [--access-log PATH [--log-query-values]] [--trusted-proxies CIDRS]
                  [--tls-cert FILE --tls-key FILE]
+                 [--header-timeout DURATION] [--body-timeout DURATION] [--send-timeout DURATION] [--idle-timeout DURATION]
                  [--plan FILE --secret-file FILE --alert-log PATH [--ttl DURATION] [--keep-levels]
                   [--secret-period DURATION] [--previous-secret FILE]
                   [--webhook URL|@FILE [--webhook-format FORMAT] [--webhook-level LEVEL] [--webhook-digest DURATION]]
-                  [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor]
+                  [--policy observe|block [--block-suspects]] [--detect-masked] [--sensor] [--search-budget PERCENT]
                   [--allow CIDRS] [--allow-file FILE] [--ipv6-prefix BITS]
                   [--admin 127.0.0.1:PORT|unix:PATH] [--public-url URL]]
   baitwire check --plan FILE --upstream URL [--served URL] [--public-url URL] [--strict | --allow-unjudged]
@@ -258,6 +260,10 @@ func serve(args []string) error {
 	trustedProxies := fs.String("trusted-proxies", "", "comma-separated addresses or CIDR ranges of proxies in front whose X-Forwarded-For names the client, or none for no proxy in front")
 	tlsCert := fs.String("tls-cert", "", "certificate file, to serve HTTPS (with --tls-key)")
 	tlsKey := fs.String("tls-key", "", "private key file (with --tls-cert)")
+	headerTimeout := fs.Duration("header-timeout", 10*time.Second, "how long a client may take to send a request's headers; 0 is no limit")
+	bodyTimeout := fs.Duration("body-timeout", 2*time.Minute, "how long a client may send nothing more of a request's body before it is answered 408: it counts from the last piece, so an upload that is slow but goes on is never cut, nor is one the app has started to answer; 0 is no limit")
+	sendTimeout := fs.Duration("send-timeout", 5*time.Minute, "how long a client may take nothing more of an answer before its connection is closed: it counts from the last piece, and a stream with nothing to send is not cut; 0 is no limit")
+	idleTimeout := fs.Duration("idle-timeout", 2*time.Minute, "how long a connection stays open between two requests; 0 is no limit")
 	policy := fs.String("policy", "observe", "what a confirmed client gets: observe (the app, as before) or block (the app's not-found answer; traps still answer) (with --plan)")
 	blockSuspects := fs.Bool("block-suspects", false, "with --policy block, also block a client that read a trap but has not used a secret yet; crawlers that ignore robots.txt and scanners are blocked too")
 	detectMasked := fs.Bool("detect-masked", false, "also confirm a client that read a trap and sends back a fake secret of its own with the middle hidden, as abcdef...wxyz: what an agent sends whose tools mask secrets before its model sees them (with --plan)")
@@ -265,6 +271,7 @@ func serve(args []string) error {
 	allowFrom := fs.String("allow-file", "", "a file of more such clients, a line each with a note, which baitwire allow adds to: read at start, when serve is sent SIGHUP and when baitwire allow asks (with --plan)")
 	ipv6Prefix := fs.Int("ipv6-prefix", 64, "how many leading bits of an IPv6 address name its client, 48 to 128; 128 makes each address a client (with --plan)")
 	sensor := fs.Bool("sensor", false, "sensor mode: the edge in front sends only the trap paths here, as baitwire edge has it do, and the rest straight to the app. A fake secret sent to the app is then not seen and nothing can be blocked, so --policy block is refused (with --plan)")
+	searchBudget := fs.Int("search-budget", 25, "how much of the machine's CPU time the search of request bodies for fake secrets may take, 1 to 100 percent: past it a body goes to the app unsearched, and is counted; 100 is no limit (with --plan)")
 	adminAddr := fs.String("admin", "", "where the admin listener is: a loopback address, as 127.0.0.1:9091, or unix:PATH for a socket file that only serve's user and group can open. It has the clients above normal and their release, the proxy's health and counts, the webhook's deliveries (with --plan)")
 	publicURL := fs.String("public-url", "", "URL clients reach the app at, such as https://shop.example, if its host is not the upstream's: the app is learned at start-up with that Host and scheme (with --plan)")
 	if err := parse(fs, args); err != nil {
@@ -315,11 +322,19 @@ func serve(args []string) error {
 	if *ipv6Prefix < 48 || *ipv6Prefix > 128 {
 		return fmt.Errorf("--ipv6-prefix is 48 to 128 bits, got %d", *ipv6Prefix)
 	}
+	if *searchBudget < 1 || *searchBudget > 100 {
+		return fmt.Errorf("--search-budget is 1 to 100 percent, got %d", *searchBudget)
+	}
+	for name, d := range map[string]time.Duration{"header-timeout": *headerTimeout, "body-timeout": *bodyTimeout, "send-timeout": *sendTimeout, "idle-timeout": *idleTimeout} {
+		if d < 0 {
+			return fmt.Errorf("--%s must not be negative, got %s", name, d)
+		}
+	}
 	if *planFile == "" { // without a plan serve only forwards: a flag for the traps would be ignored, and the operator misled
 		var orphans []string
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-suspects", "detect-masked", "allow", "allow-file", "ipv6-prefix", "admin", "public-url", "sensor":
+			case "secret-file", "secret-period", "previous-secret", "alert-log", "webhook", "webhook-format", "webhook-level", "webhook-digest", "ttl", "keep-levels", "policy", "block-suspects", "detect-masked", "allow", "allow-file", "ipv6-prefix", "admin", "public-url", "sensor", "search-budget":
 				orphans = append(orphans, "--"+f.Name)
 			}
 		})
@@ -363,6 +378,7 @@ func serve(args []string) error {
 	}
 	serving := "no plan, so no traps"
 	var g *guard.Guard
+	var learnOn func(context.Context) // where the app could not be learned yet: goes on asking it
 	var alerts io.Writer
 	if *planFile != "" {
 		if *secretFile == "" || *alertLog == "" {
@@ -446,9 +462,18 @@ func serve(args []string) error {
 				return fmt.Errorf("alert log: %w", err)
 			}
 		}
-		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: learn(u, as, plan),
+		budget := float64(*searchBudget) / 100 * float64(runtime.GOMAXPROCS(0))
+		if *searchBudget == 100 {
+			budget = 0
+		}
+		parity, unlearned := learn(u, as, plan)
+		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: parity, SearchBudget: budget,
 			Block: *policy == "block", BlockSuspects: *blockSuspects, SpareUnlisted: len(trusted) == 0 && !noProxy, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, Version: version()})
+		if unlearned != nil {
+			g.NotLearned(unlearned)
+			learnOn = func(ctx context.Context) { learnLater(ctx, g, u, as, plan) }
+		}
 		h = g
 		serving = fmt.Sprintf("%d traps, policy %s", len(plan.Decoys), *policy)
 		if *sensor {
@@ -519,10 +544,11 @@ func serve(args []string) error {
 	if round != nil {
 		handler = round.wrap(handler, u)
 	}
+	handler = proxy.Paced(handler, *bodyTimeout, *sendTimeout)
 	srv := &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute, // no read or write timeout: streams and uploads pass through
+		ReadHeaderTimeout: *headerTimeout,
+		IdleTimeout:       *idleTimeout, // no read or write timeout, which would cut streams and long uploads: see proxy.Paced
 	}
 	if g != nil {
 		srv.RegisterOnShutdown(g.Shutdown)
@@ -551,6 +577,17 @@ func serve(args []string) error {
 	}()
 	ctx, stop := signal.NotifyContext(open, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if learnOn != nil {
+		learned := make(chan struct{})
+		go func() {
+			defer close(learned)
+			learnOn(ctx)
+		}()
+		defer func() { // told to stop, or not able to listen: the app is asked nothing more
+			stop()
+			<-learned
+		}()
+	}
 	done := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
@@ -761,51 +798,107 @@ func prefixes(s string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// learnWait is how long serve waits at start for an app it can learn, and
+// so until it listens.
+var learnWait = 2 * time.Minute
+
 // learn waits for the app, as it may still be starting, and copies the
-// shape of its answers. Without it traps still work, but stand out more.
-func learn(u, as *url.URL, plan *guard.Plan) *guard.Parity {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+// shape of its answers. Without it traps still work, but stand out more:
+// the error says why there is none.
+func learn(u, as *url.URL, plan *guard.Plan) (*guard.Parity, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), learnWait)
 	defer cancel()
 	for waited := false; ; waited = true {
-		p, err := guard.Learn(ctx, u, client(as))
+		p, err := learnOnce(ctx, u, as, plan)
 		if err == nil {
-			stamp := ""
-			if p.WritesTime() {
-				stamp = ", with the time of each answer"
-			}
-			log.Printf("learned the app's not-found answer (%d, %d bytes%s) and %s it always sends", p.NotFoundStatus, len(p.NotFoundBody), stamp, count(len(p.Ambient), "header"))
-			if kinds := p.Compresses(); len(kinds) > 0 {
-				log.Printf("the app compresses %s with gzip: a trap of that type and size goes out compressed the same way to a client that takes gzip", strings.Join(kinds, ", "))
-				if codings := p.BrowserCodings(); len(codings) > 0 {
-					log.Printf("the app gives a browser that offers it %s: a trap goes out so too, its bytes stored in it, not compressed", strings.Join(codings, " or "))
-				}
-				if from, by := p.CompressesFrom(); from > 0 {
-					log.Printf("the app compresses as %s does, from %d bytes by default: a trap of a type it compresses goes out compressed from there, where no answer of the app's said otherwise", by, from)
-				}
-			}
-			if p.CompressionCut() {
-				log.Print("the app took too long to show how it compresses its answers: what was not learned stays as before, and such a trap goes out uncompressed")
-			}
-			if p.RangesCut() {
-				log.Print("the app gave no answer to one of the questions about ranges of its base page, or took too long: a file trap answers a range it does not take as Go's file code does, not as the app's file server")
-			}
-			if err := p.LearnPlan(ctx, u, client(as), plan); err != nil {
-				log.Printf("traps not yet learned wear the headers learned at the app's root, and locks answer as the plan says: %v", err)
-			}
-			return p
+			return p, nil
 		}
 		if errors.Is(err, guard.ErrUnstable) || ctx.Err() != nil {
-			log.Printf("trap answers will carry only the plan's headers: %v", err)
-			return nil
+			log.Printf("trap answers carry only the plan's headers for now, and serve goes on asking the app: %v", err)
+			return nil, err
 		}
 		if !waited { // else serve looks hung while the app starts
-			log.Printf("waiting up to 2 minutes for the app at %s to answer: %v", u, err)
+			log.Printf("waiting up to %s for the app at %s to answer: %v", learnWait, u, err)
 		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// learnAgain is how long serve waits before it asks an app again that it
+// could not learn at start; each wait is twice the one before, up to
+// learnMost. An app that answers, but not twice the same, is asked up to
+// every learnRare: it may have been starting, and may be like that.
+var (
+	learnAgain = 2 * time.Second
+	learnMost  = time.Minute
+	learnRare  = 10 * time.Minute
+)
+
+// learnLater asks the app until it can be learned, and gives the guard what
+// it learned. It ends with ctx.
+func learnLater(ctx context.Context, g *guard.Guard, u, as *url.URL, plan *guard.Plan) {
+	for wait, most := learnAgain, learnMost; ; wait = min(2*wait, most) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		asking, cancel := context.WithTimeout(ctx, 2*time.Minute) // an app that stalls is asked again too
+		p, err := learnOnce(asking, u, as, plan)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			g.Learned(p)
+			log.Print("the traps and a blocked client's not-found answer look like the app's from now on")
+			return
+		}
+		g.NotLearned(err)
+		if most = learnMost; errors.Is(err, guard.ErrUnstable) {
+			most = learnRare
+		}
+	}
+}
+
+// learnOnce asks the app once and says in the log what it learned.
+func learnOnce(ctx context.Context, u, as *url.URL, plan *guard.Plan) (*guard.Parity, error) {
+	p, err := guard.Learn(ctx, u, client(as))
+	if err != nil {
+		return nil, err
+	}
+	stamp := ""
+	if p.WritesTime() {
+		stamp = ", with the time of each answer"
+	}
+	log.Printf("learned the app's not-found answer (%d, %d bytes%s) and %s it always sends", p.NotFoundStatus, len(p.NotFoundBody), stamp, count(len(p.Ambient), "header"))
+	if kinds := p.Compresses(); len(kinds) > 0 {
+		log.Printf("the app compresses %s with gzip: a trap of that type and size goes out compressed the same way to a client that takes gzip", strings.Join(kinds, ", "))
+		if codings := p.BrowserCodings(); len(codings) > 0 {
+			log.Printf("the app gives a browser that offers it %s: a trap goes out so too, its bytes stored in it, not compressed", strings.Join(codings, " or "))
+		}
+		if from, by := p.CompressesFrom(); from > 0 {
+			log.Printf("the app compresses as %s does, from %d bytes by default: a trap of a type it compresses goes out compressed from there, where no answer of the app's said otherwise", by, from)
+		}
+	}
+	if p.CompressionCut() {
+		log.Print("the app took too long to show how it compresses its answers: what was not learned stays as before, and such a trap goes out uncompressed")
+	}
+	if p.RangesCut() {
+		log.Print("the app gave no answer to one of the questions about ranges of its base page, or took too long: a file trap answers a range it does not take as Go's file code does, not as the app's file server")
+	}
+	if err := p.LearnPlan(ctx, u, client(as), plan); err != nil {
+		log.Printf("traps not yet learned wear the headers learned at the app's root, and locks answer as the plan says: %v", err)
+	}
+	if err := p.LearnCasing(ctx, u, as, plan); err != nil {
+		log.Printf("header names go out as Go writes them, as Etag: %v", err)
+	} else if names := p.HeaderNames(); len(names) > 0 {
+		log.Printf("the app writes these header names its own way, and so does every answer over HTTP/1.1: %s", strings.Join(names, ", "))
+	}
+	return p, nil
 }
 
 func checkCmd(args []string, stdout io.Writer) error {

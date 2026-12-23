@@ -195,7 +195,7 @@ func TestABlockedClientsUpgradeIsRefusedBeforeTheHijack(t *testing.T) {
 	tok, _ := m.Mint(canary.Hex, "10.0.0.1", "", "ADMIN_API_TOKEN")
 	do(g, "10.0.0.1", "GET", "/api/x", "", "Authorization", "Bearer "+tok)
 	w := httptest.NewRecorder()
-	tun := &tunnel{ResponseWriter: w, g: g, client: "10.0.0.1", r: httptest.NewRequest("GET", "/ws", nil)}
+	tun := &tunnel{ResponseWriter: w, g: g, par: g.parity.Load(), client: "10.0.0.1", r: httptest.NewRequest("GET", "/ws", nil)}
 	if _, _, err := tun.Hijack(); err != errBlocked {
 		t.Fatalf("got %v, want errBlocked", err)
 	}
