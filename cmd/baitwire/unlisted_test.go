@@ -115,6 +115,9 @@ func TestAProxyLeftOutOfTrustedProxiesCutsNobodyOff(t *testing.T) {
 		t.Errorf("another visitor got %d %q, not the app", code, body)
 	}
 
+	if !strings.Contains(said.String(), blockSpares) {
+		t.Errorf("the start does not say whom blocking spares:\n%s", said)
+	}
 	if n := strings.Count(said.String(), "warning: 127.0.0.1 sends X-Forwarded-For"); n != 1 || !strings.Contains(said.String(), "start serve with --trusted-proxies 127.0.0.1\n") {
 		t.Errorf("%d warnings in the log, want one that names the flag:\n%s", n, said)
 	}
@@ -275,6 +278,9 @@ func TestServeWithANamedProxySparesNoOther(t *testing.T) {
 	raw, _ := os.ReadFile(alerts)
 	if !strings.Contains(string(raw), `"level":"suspect"`) || strings.Contains(string(raw), "not_blocked") {
 		t.Errorf("the alert log:\n%s", raw)
+	}
+	if strings.Contains(said.String(), blockSpares) {
+		t.Error("it says that it spares a proxy, with one named")
 	}
 	if !strings.Contains(said.String(), "warning: 127.0.0.1 sends X-Forwarded-For") {
 		t.Errorf("no warning in the log:\n%s", said)

@@ -73,6 +73,10 @@ type Event struct {
 	// NotBlocked is why the client is let through though the policy blocks
 	// one at its level: NotBlockedProxy.
 	NotBlocked string `json:"not_blocked,omitempty"`
+	// UnlistedProxy is the exact address of a peer that blocking spares, or
+	// would, as a proxy nobody named, whatever the policy and the level are
+	// now. Recall spares it again after a restart.
+	UnlistedProxy string `json:"unlisted_proxy,omitempty"`
 	// On the line that confirms a client that was suspect: how far it got
 	// before. Since is its first alert, Served the requests the app answered
 	// it from then on, Writes those of them that were writes the app
@@ -535,8 +539,11 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 	from, now := g.state.raiseFor(e.Client, to, Reason{Alert: e.ID, TS: e.TS, Signal: e.Signal, Decoy: e.Decoy})
 	e.From, e.Level = from.String(), now.String()
 	e.NoRenew = to == Normal && now != Normal
-	if g.covered(now) && g.spared(peerOf(r)) {
-		e.NotBlocked = NotBlockedProxy
+	if peer := peerOf(r); g.spared(peer) {
+		e.UnlistedProxy = peer.String()
+		if g.covered(now) {
+			e.NotBlocked = NotBlockedProxy
+		}
 	}
 	if from == Suspect && now == Confirmed {
 		e.Since, e.Served, e.Writes, e.Redirected = g.state.story(e.Client)

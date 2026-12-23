@@ -20,6 +20,7 @@ Levels live in memory, and the alert log is the only record of them. With `--kee
 
 - a client gets the highest level its lines say since it was last released, and keeps it until `--ttl` after the last of those lines: the time it had left, not a new one. Lines older than `--ttl` count for nothing;
 - a client that was released since stays released;
+- [a proxy that is not named](clients.md#a-proxy-that-is-not-named), which blocking left alone, is left alone still, unless you name a proxy at that start;
 - a line marked `no_renew` gives no time: its signal renewed nothing when it happened, and does not now;
 - `serve` says what it took up in the line it logs at start: `listening on … : 12 traps, policy block, 3 confirmed and 41 suspect from the alert log`.
 

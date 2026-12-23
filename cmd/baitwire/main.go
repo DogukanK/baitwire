@@ -521,6 +521,9 @@ func serve(args []string) error {
 	if !given(fs, "listen") {
 		log.Print(loopbackOnly)
 	}
+	if *policy == "block" && len(trusted) == 0 {
+		log.Print(blockSpares)
+	}
 	if round != nil {
 		go func() {
 			back, err := round.ask(client(as), u, routed)
@@ -606,6 +609,10 @@ const defaultListen = "127.0.0.1:8080"
 // whose container or second machine now gets no answer.
 const loopbackOnly = "--listen was not given, so only this machine reaches " + defaultListen +
 	": in a container, or to take requests from other machines, add --listen :8080"
+
+// blockSpares is said at start where blocking leaves a proxy nobody named
+// alone, and so whoever passes for one: see guard.Config's SpareUnlisted.
+const blockSpares = "--policy block without --trusted-proxies: a client on a private network that sends X-Forwarded-For from its first request is not blocked, since it may be a proxy in front with every visitor behind it. Its alerts still go out. If you have a proxy in front, name it with --trusted-proxies, and this ends"
 
 // given reports whether the command line set the flag.
 func given(fs *flag.FlagSet, name string) (set bool) {

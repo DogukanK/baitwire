@@ -373,10 +373,16 @@ func UnlistedPeer(r *http.Request) (Unlisted, bool) {
 	return u, ok
 }
 
+// Near says whether an address is of this machine or a private network: only
+// such a one is ever taken for an unlisted proxy.
+func Near(a netip.Addr) bool {
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()
+}
+
 // unlistedFrom looks at a request from a peer that is not trusted.
 func unlistedFrom(peer netip.Addr, h http.Header) (Unlisted, bool) {
 	a := peer.WithZone("").Unmap()
-	if !a.IsLoopback() && !a.IsPrivate() && !a.IsLinkLocalUnicast() {
+	if !Near(a) {
 		return Unlisted{}, false
 	}
 	for _, k := range []string{"X-Forwarded-For", "Forwarded"} {

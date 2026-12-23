@@ -18,6 +18,7 @@
         "from": { "type": "keyword" },
         "level": { "type": "keyword" },
         "not_blocked": { "type": "keyword" },
+        "unlisted_proxy": { "type": "keyword" },
         "decoy": { "type": "keyword" },
         "id": { "type": "keyword" },
         "ids": { "type": "keyword" },

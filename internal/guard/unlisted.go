@@ -2,6 +2,7 @@ package guard
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -32,7 +33,7 @@ func WhyNotBlocked(reason string) string {
 }
 
 const (
-	maxUnlisted     = 1000 // peers remembered as such; the one seen least lately makes room
+	maxUnlisted     = 1000 // peers remembered as such; the tenth seen least lately makes room
 	maxUnlistedTold = 3    // of them that Health names
 )
 
@@ -47,6 +48,7 @@ type unlistedPeer struct {
 	proxy.Unlisted
 	last  time.Time
 	early bool // it sent the header while its client was normal, so not to escape a block
+	seen  bool // since this start, and not only read back from the alert log
 }
 
 // note takes down a request with the header; normal says that the peer's
@@ -54,21 +56,44 @@ type unlistedPeer struct {
 func (u *unlistedPeers) note(peer netip.Addr, p proxy.Unlisted, normal bool, now time.Time, ttl time.Duration) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	was := u.m[peer]
+	early := normal || was.early && now.Sub(was.last) < ttl
+	u.put(peer, unlistedPeer{Unlisted: p, last: now, early: early, seen: true})
+}
+
+// recall takes up a peer that a line of the alert log, written at at, says
+// was noted early.
+func (u *unlistedPeers) recall(peer netip.Addr, at time.Time) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if e := u.m[peer]; at.After(e.last) {
+		u.put(peer, unlistedPeer{last: at, early: true})
+	}
+}
+
+// forget drops the peers of a client that was released.
+func (u *unlistedPeers) forget(client string, bits int) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for a := range u.m {
+		if keyOf(a.String(), bits) == client {
+			delete(u.m, a)
+		}
+	}
+}
+
+func (u *unlistedPeers) put(peer netip.Addr, e unlistedPeer) {
 	if u.m == nil {
 		u.m = map[netip.Addr]unlistedPeer{}
 	}
-	was, ok := u.m[peer]
-	if !ok && len(u.m) >= maxUnlisted {
-		var oldest netip.Addr
-		for a, e := range u.m {
-			if !oldest.IsValid() || e.last.Before(u.m[oldest].last) {
-				oldest = a
-			}
+	if _, ok := u.m[peer]; !ok && len(u.m) >= maxUnlisted {
+		peers := slices.Collect(maps.Keys(u.m))
+		slices.SortFunc(peers, func(a, b netip.Addr) int { return u.m[a].last.Compare(u.m[b].last) })
+		for _, a := range peers[:maxUnlisted/10] {
+			delete(u.m, a)
 		}
-		delete(u.m, oldest)
 	}
-	early := normal || was.early && now.Sub(was.last) < ttl
-	u.m[peer] = unlistedPeer{p, now, early}
+	u.m[peer] = e
 }
 
 // early says whether peer is one noted while its client was normal.
@@ -85,7 +110,7 @@ func (u *unlistedPeers) problems(now time.Time, ttl time.Duration, spares bool) 
 	u.mu.Lock()
 	var peers []unlistedPeer
 	for _, e := range u.m {
-		if now.Sub(e.last) < ttl {
+		if e.seen && now.Sub(e.last) < ttl {
 			peers = append(peers, e)
 		}
 	}
