@@ -215,4 +215,6 @@ From each record it reads:
 - A user that an A5 run blocked itself is left out for a rule that had not fired by then. That takes away scanners and rude crawlers, not ordinary users.
 - A record does not name its scripts. The address tells: the scripts run in the order of their names, each with the next address. So add a new script at the end, or older records are read wrongly.
 
+What it gave on the lab's own runs: [the replay](../docs/research/replay.md).
+
 Do not change the list to fit runs you have already replayed.
