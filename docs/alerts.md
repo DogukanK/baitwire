@@ -24,6 +24,10 @@ time UTC  client           level                 what it did
 Where `serve` logs to standard output, pipe it in: `docker logs -f --tail 0
 baitwire 2>/dev/null | baitwire watch --alert-log -`.
 
+`baitwire watch --live` shows the same on a full screen: the clients, confirmed
+ones first, and what each did
+([how](reference/commands.md#the-live-screen)).
+
 ## Being told when you are not looking
 
 Nobody keeps a terminal open on a server. Give `serve` an address and it
