@@ -122,7 +122,7 @@ func (c *catch) add(e guard.Event) *act {
 		v.story, c.acts = append(v.story, m), append(c.acts, m)
 	}
 	m.events, m.skipped = append(m.events, e), m.skipped+max(0, e.Skipped)
-	v.last, v.at, v.level, v.trail = m, e.TS, e.Level, e.Trail || e.Signal == guard.SignalTrail
+	v.take(m, e)
 	c.held++
 	if e.ID != "" {
 		c.ids[e.ID] = true
@@ -138,6 +138,24 @@ func (c *catch) add(e guard.Event) *act {
 	return m
 }
 
+// take sets what the list says of a client by an alert. Requests at the same
+// time can write their lines the wrong way round, and a log that was copied
+// anew is read again from its start: neither takes back what is known. From
+// confirmed a client gets back to suspect through normal alone.
+func (v *visit) take(m *act, e guard.Event) {
+	trail := e.Trail || e.Signal == guard.SignalTrail
+	older := e.TS.Before(v.at)
+	switch {
+	case v.level == "confirmed" && e.Level == "suspect" && (older || e.From == "suspect"):
+	case older && v.at.Sub(e.TS) > time.Second:
+	default:
+		v.level, v.trail = e.Level, trail || v.trail && e.From != "normal"
+	}
+	if !older {
+		v.last, v.at = m, e.TS
+	}
+}
+
 // joins finds the act that an alert belongs to. One request can raise
 // several, and the last can come late: a trap that was unlocked asks the app
 // before it answers.
@@ -147,14 +165,15 @@ func (v *visit) joins(e guard.Event) *act {
 		if e.TS.Sub(first.TS) > oneRequest && e.Signal != "trap_unlocked" {
 			break
 		}
-		if first.Method != e.Method || first.Path != e.Path || m.has(e.Signal) {
+		if first.Method != e.Method || first.Path != e.Path {
 			continue
 		}
-		if e.TS.Sub(first.TS).Abs() <= oneRequest {
+		if !m.has(e.Signal) && (e.TS.Sub(first.TS).Abs() <= oneRequest ||
+			e.Signal == "trap_unlocked" && slices.ContainsFunc(m.events, func(h guard.Event) bool { return h.Signal == "trap_hit" && h.Decoy == e.Decoy })) {
 			return m
 		}
-		if e.Signal == "trap_unlocked" && slices.ContainsFunc(m.events, func(h guard.Event) bool { return h.Signal == "trap_hit" && h.Decoy == e.Decoy }) {
-			return m
+		if e.Signal == "trap_unlocked" { // the newest request there is the only one it can be part of
+			break
 		}
 	}
 	return nil
@@ -166,6 +185,9 @@ func (v *visit) joins(e guard.Event) *act {
 func (c *catch) shed() {
 	worth := func(m *act) int {
 		n := 0
+		if v := c.visits[m.client]; v != nil && v.level == "confirmed" && len(v.story) == 1 {
+			return 2 // all that is left of it: what confirmed it may be in an older log
+		}
 		for _, e := range m.events {
 			if e.Level == "confirmed" && e.From != "confirmed" {
 				return 2
@@ -298,6 +320,7 @@ type live struct {
 	source string // what is watched, for the header
 	piped  bool
 	demo   bool
+	past   bool // a pipe may still bring what was written before the start
 
 	catch   *catch
 	scene   scene
@@ -375,7 +398,7 @@ func (l *live) hear(n news) {
 			}
 			l.tell(said, e.Client, true)
 		}
-		if n.old {
+		if n.old || l.past && e.TS.Before(l.began) {
 			if e.Decoy != "" {
 				l.scene.hang(e.Decoy, e.Path)
 			}
@@ -459,7 +482,7 @@ func (l *live) at(list []*visit) int {
 func (l *live) run(ctx context.Context, feed <-chan news, keys <-chan key, resized <-chan os.Signal) error {
 	var quiet <-chan time.Time
 	if l.piped { // docker logs without --tail 0 starts with all there was
-		quiet = time.After(settling)
+		quiet, l.past = time.After(settling), true
 	}
 	for {
 		now := time.Now()
@@ -478,12 +501,12 @@ func (l *live) run(ctx context.Context, feed <-chan news, keys <-chan key, resiz
 		case <-ctx.Done():
 			return nil
 		case n := <-feed:
-			if n.old = n.old || quiet != nil; quiet != nil {
+			if quiet != nil {
 				quiet = time.After(settling)
 			}
 			l.hear(n)
 		case <-quiet:
-			quiet = nil
+			quiet, l.past = nil, false
 		case k, ok := <-keys:
 			if !ok {
 				keys = nil // no more of them: Ctrl-C still ends it
@@ -525,6 +548,7 @@ func (l *live) draw(now time.Time) error {
 func (l *live) frame(w, h int, now time.Time) *frame {
 	f := newFrame(w, h)
 	if w < leastWide || h < leastHigh {
+		l.scene.next = nil // nobody sees it, and it would wait for ever
 		for y, s := range wrap(fmt.Sprintf("The live screen needs %d columns and %d rows, and this terminal has %d by %d. Plain baitwire watch works at any size.", leastWide, leastHigh, w, h), w) {
 			f.put(0, y, ownInk, s)
 		}
@@ -753,7 +777,7 @@ func (l *live) story(f *frame, y, end int, v *visit) {
 		left--
 	}
 	if left > 0 || v.gap {
-		s := "earlier alerts are no longer held here"
+		s := "some of its alerts are no longer held here"
 		if left > 0 {
 			s = count(left, "earlier request") + " not shown"
 			if v.gap {
@@ -910,7 +934,10 @@ func (l *live) onScreen(ctx context.Context, feed chan news, command string) err
 	ended := make(chan struct{})
 	defer func() { // the reader first: it must not take the shell's keys
 		stop()
-		<-ended
+		select {
+		case <-ended:
+		case <-time.After(3 * time.Second / 10): // another program took the terminal back to whole lines, and the read waits for one
+		}
 		io.WriteString(l.out, leave)
 		tty.close()
 	}()

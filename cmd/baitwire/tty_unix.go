@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -63,6 +64,9 @@ func (t *tty) read(ctx context.Context, keys chan<- key) {
 			continue
 		} else if err != nil {
 			return
+		}
+		if n <= 0 { // no key; and a terminal that is gone answers so at once
+			time.Sleep(20 * time.Millisecond)
 		}
 		for _, k := range p.take(b[:max(n, 0)]) {
 			select {

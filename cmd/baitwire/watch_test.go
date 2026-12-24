@@ -316,3 +316,23 @@ func TestWatchOnAFileSetsNewerLinesAsideBeforeItCounts(t *testing.T) {
 		}
 	}
 }
+
+// A log that goes away while it is watched, as rotation can leave it, is said
+// to be gone once.
+func TestWatchSaysThatTheLogIsGone(t *testing.T) {
+	file := write(t, "alerts.jsonl", alertLine("10:00:00", "198.51.100.1", "trap_hit", "normal", "suspect", "env", "GET", "/.env")+"\n")
+	out := &shared{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- watch(ctx, file, 10, &term{w: out}, 5*time.Millisecond) }()
+	until(t, out, "read the trap /.env")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	until(t, out, "is not there yet: waiting for serve to write it")
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	if err := <-done; err != nil || strings.Count(out.String(), "is not there yet") != 1 {
+		t.Errorf("%v:\n%s", err, out.String())
+	}
+}

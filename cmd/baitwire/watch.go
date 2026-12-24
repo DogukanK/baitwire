@@ -275,7 +275,14 @@ func watch(ctx context.Context, file string, last int, t *term, every time.Durat
 	log := &follower{file: file}
 	defer log.close()
 	out := &alertLines{t: t}
-	for first, waited := true, false; ; {
+	waited := false
+	wait := func(there bool) {
+		if !there && !waited {
+			waited = true
+			t.say("%s is not there yet: waiting for serve to write it. Ctrl-C stops.", file)
+		}
+	}
+	for first := true; ; {
 		if first { // what is there already: count it all, keep the last of it
 			var (
 				n      int
@@ -297,15 +304,16 @@ func watch(ctx context.Context, file string, last int, t *term, every time.Durat
 			if err != nil {
 				return err
 			}
-			if !there && !waited {
-				waited = true
-				t.say("%s is not there yet: waiting for serve to write it. Ctrl-C stops.", file)
-			}
+			wait(there)
 			if first = !there; there {
 				out.begin(file, n, last, tail, passed, above)
 			}
-		} else if _, err := log.look(out.show, out.passed); err != nil {
-			return err
+		} else {
+			there, err := log.look(out.show, out.passed)
+			if err != nil {
+				return err
+			}
+			wait(there)
 		}
 		select {
 		case <-ctx.Done():

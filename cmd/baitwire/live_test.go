@@ -160,7 +160,7 @@ func TestLiveKeepsTheProof(t *testing.T) {
 	if l.catch.held > maxHeld || list[0].client != "203.0.113.24" || len(l.catch.ids) > maxHeld {
 		t.Fatalf("holds %d alerts, and %s first", l.catch.held, list[0].client)
 	}
-	if got := words(l, 100, 31); !strings.Contains(got, "+ suspect") || !strings.Contains(got, "earlier alerts are no longer held here") {
+	if got := words(l, 100, 31); !strings.Contains(got, "+ suspect") || !strings.Contains(got, "some of its alerts are no longer held here") {
 		t.Errorf("the screen does not say that it dropped alerts:\n%s", got)
 	}
 	// An alert that is held is not taken twice.
@@ -207,6 +207,64 @@ func TestLiveHookStaysWithTheLast(t *testing.T) {
 	l.strike(l.began.Add(30 * time.Second))
 	if f := l.scene.fish; f.client != "203.0.113.24" || len(l.scene.tugs) != 2 {
 		t.Errorf("the hook went to %s", f.client)
+	}
+}
+
+// Lines the wrong way round, and a log that was copied anew, do not take a
+// confirmation back; a client that came back through normal is a suspect.
+func TestLiveKeepsALevel(t *testing.T) {
+	const c = "203.0.113.24"
+	late := alertLine("10:00:08", c, "trap_hit", "suspect", "suspect", "env", "GET", "/.env")
+	l := screenOf(t, true, append(visitLines(), late, visitLines()[1])...)
+	if v := l.catch.visits[c]; v.level != "confirmed" || v.at.Second() != 9 {
+		t.Errorf("a late line made the client %s, last seen at %v", v.level, v.at)
+	}
+	l = screenOf(t, true, late, with(visitLines()[4], `"id":"p"`))
+	if v := l.catch.visits[c]; v.level != "confirmed" {
+		t.Errorf("a confirmation beside another request left the client %s", v.level)
+	}
+	hears(t, l, true, alertLine("23:00:00", c, "trap_hit", "normal", "suspect", "env", "GET", "/.env"))
+	if v := l.catch.visits[c]; v.level != "suspect" {
+		t.Errorf("a client that started again is %s", v.level)
+	}
+
+	// Confirmed in a log that is gone: its one line here is worth keeping.
+	lines := []string{alertLine("10:00:00", c, "secret_reuse", "confirmed", "confirmed", "", "GET", "/", "aaaaaaaaaaaa")}
+	for i := range 1500 {
+		lines = append(lines, alertLine("11:00:00", fmt.Sprintf("192.0.%d.%d", i/250, i%250), "trap_hit", "normal", "suspect", "env", "GET", "/.env"))
+	}
+	if l = screenOf(t, true, lines...); l.catch.list()[0].client != c {
+		t.Error("scanners pushed out a confirmed client")
+	}
+}
+
+// Late as it may come, an unlocked trap is part of the newest request there.
+func TestLiveUnlockJoinsItsRequest(t *testing.T) {
+	const c = "203.0.113.24"
+	l := screenOf(t, true, append(visitLines()[:6],
+		alertLine("10:00:50", c, "secret_reuse", "confirmed", "confirmed", "", "GET", "/api/ops/export", "aaaaaaaaaaaa"),
+		alertLine("10:00:51", c, "trap_unlocked", "confirmed", "confirmed", "export", "GET", "/api/ops/export"))...)
+	if s := l.catch.visits[c].story; s[2].has("trap_unlocked") {
+		t.Error("an unlock joined a request of 43 s before it, past a newer one")
+	}
+}
+
+// On a pipe, what happened before the start is still; what happens now moves
+// though the pipe has not been silent yet.
+func TestLiveTellsThePastOfAPipe(t *testing.T) {
+	l := newLive(nil, "")
+	l.past = true
+	hears(t, l, false, visitLines()...)
+	if len(l.bites) != 0 {
+		t.Error("the past moves the scene")
+	}
+	hears(t, l, false, strings.Replace(visitLines()[0], "2026-12-13T10:00:00Z", time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano), 1))
+	if len(l.bites) != 1 {
+		t.Error("what happens now does not move the scene")
+	}
+	l.scene.next = &bite{weight: nibble}
+	if l.frame(10, 5, l.began); l.scene.moving(1000) {
+		t.Error("a bite waits for ever on a screen too small to draw it")
 	}
 }
 
