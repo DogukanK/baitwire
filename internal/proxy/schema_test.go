@@ -21,7 +21,7 @@ func TestTheAccessLogsFieldsAreThoseOfItsVersion(t *testing.T) {
 		t.Fatalf("AccessSchema is %d: write the fields of that version below, and this number", AccessSchema)
 	}
 	got := wiretest.Shape(Entry{})
-	const want = "aborted bool?, blocked bool?, bytes number, client string, dur_ms number, level string?, loop bool?, method string, path string, query string, sensor bool?, status number, tap bool?, trail bool?, ts time, ua string, v number"
+	const want = "aborted bool?, blocked bool?, bytes number, client string, dur_ms number, level string?, method string, path string, query string, sensor bool?, status number, tap bool?, trail bool?, ts time, ua string, v number"
 	for _, f := range strings.Split(want, ", ") {
 		if !strings.Contains(", "+got+", ", ", "+f+", ") {
 			t.Errorf("a line lost the field %q, or it changed: that is a new version of the access log, see this test's comment", f)

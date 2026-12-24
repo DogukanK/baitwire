@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,8 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
-	"net/textproto"
 	"net/url"
 	"os"
 	"os/exec"
@@ -323,21 +319,7 @@ for (const [query, mark] of JSON.parse(process.env.QUERIES)) {
   await run("query", "ok", "/.env" + (as && "?" + as), {}, { "X-Loop-Check": mark });
   if (out.query.got === "NEXT") (out.queries ??= { got: "", calls: [] }).got += "another path " + query + " ";
 }
-// What goes to serve stays as it is, however often Next.js takes its own off.
-const pass = (search) => {
-  const params = new URLSearchParams(search.replace(/\.rsc$/, "")), next = new URLSearchParams();
-  for (const [name, value] of params) if (name !== "_rsc") next.append(name.replace(/^nxt[PI](?=.)/, ""), value);
-  return String(next);
-};
-const sentOn = [];
-for (const query of ["?nxtPnxtPa=1", "?" + "nxtP".repeat(400) + "a=1", "?nxtIa=1&b=2&nxtInxtPc=3", "?x=a.rsc.rsc", "?x=a%2ersc.rsc", "?a.rsc", "?nxtPa.rsc", "?a=1&nxtPb.rsc=.rsc", "?nxtP=1", "?_rsc=1.rsc", "?a=b&_rsc=x.rsc",
-  "?nxtPa=1&x.rsc", "?%6extPa=1", "?nxtP%0aa=1", "?a=.rsc.rsc"]) {
-  await run("query", "ok", "/.env" + query);
-  const sent = out.query.calls[0].url.split("?")[1] ?? "";
-  sentOn.push([query.slice(0, 60), sent, pass("?" + sent)]);
-}
 delete out.query;
-out.sentOn = { got: JSON.stringify(sentOn), calls: [] };
 out.queries ??= { got: "", calls: [] };
 const [mine, both, other, elsewhere, posted, old, ahead] = MARKS.split(";");
 await run("trap", "ok", "/.env?a=b");
@@ -352,8 +334,6 @@ await run("away", "refused", "/.env");
 await run("away, a POST", "refused", "/api/internal/export", { method: "POST", body: "key=abc" });
 await run("cut", "throw", "/.env");
 await run("cut, a POST", "throw", "/api/internal/export", { method: "POST", body: "key=abc" });
-await run("headers too long", 431, "/.env");
-await run("headers too long, a POST", 431, "/api/internal/export", { method: "POST", body: "key=abc" });
 await run("an app's 502, a POST", 502, "/api/internal/export", { method: "POST", body: "key=abc" });
 const later = globalThis.setTimeout, waited = [];
 globalThis.setTimeout = (f, ms) => (waited.push(ms), later(f, 1));
@@ -513,8 +493,8 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		"redirect":    {"301 MOVED https://shop.example/.git/", 1}, // Next.js takes a whole URL alone, and sends it as a path
 		"odd headers": {"200 TRAP W/1", 1},
 		"away":        {"NEXT", 1}, "away, a POST": {"NEXT", 1}, "cut": {"NEXT", 1}, "cut, a POST": {"502  null", 1},
-		"headers too long": {"NEXT", 1}, "headers too long, a POST": {"NEXT", 1}, "an app's 502, a POST": {"502 TRAP W/1", 1},
-		"silent": {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "short": {"10000,10000", 0},
+		"an app's 502, a POST": {"502 TRAP W/1", 1},
+		"silent":               {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "short": {"10000,10000", 0},
 		"silent, other": {"NEXT", 1}, "silent, held": {"504  null", 1}, "silent, held, a POST": {"504  null", 1}, "held, away": {"NEXT", 1}, "waited": {"10000,40000,40000,40000,40000", 0},
 		"its mark for another path": {"200 TRAP W/1", 1}, "its mark for another method": {"200 TRAP W/1", 1}, "an old mark": {"200 TRAP W/1", 1}, "a mark from ahead": {"200 TRAP W/1", 1},
 		"serve asks for a trap": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0}, "queries": {"", 0},
@@ -540,15 +520,6 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	if err := json.Unmarshal([]byte(out["holds"].Got), &holds); err != nil || len(holds) != 17 {
 		t.Fatalf("%v: %s", err, out["holds"].Got)
 	}
-	var sentOn [][3]string
-	if err := json.Unmarshal([]byte(out["sentOn"].Got), &sentOn); err != nil || len(sentOn) != 15 {
-		t.Fatalf("%v: %s", err, out["sentOn"].Got)
-	}
-	for _, q := range sentOn {
-		if q[1] != q[2] || plainQuery(q[1]) != q[1] || strings.Contains(q[1], "nxtPa") || strings.HasSuffix(q[1], ".rsc") {
-			t.Errorf("%s goes to serve as %s, and comes to the app as %s", q[0], q[1], q[2])
-		}
-	}
 	shorter := 0
 	for _, h := range holds {
 		asked, sent := h[0].(string), h[3].(string)
@@ -560,7 +531,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		if h[1].(float64) != float64(sec+10)*1000 || sec > nextHold || h[2] != "504  null" {
 			t.Errorf("%s: waited %v ms, sent %s, which serve holds for %d s, answered %v", asked, h[1], sent, sec, h[2])
 		}
-		if sent != plainQuery(asked) {
+		if sent != asked {
 			shorter++
 			if q.Get("seconds") != "285" || len(q["seconds"]) != 1 || strings.Contains(asked, "a=b") && q.Get("a") != "b c" {
 				t.Errorf("%s was sent as %s", asked, sent)
@@ -656,168 +627,6 @@ func TestWhoComesPastTheEdgeDoesNotReachTheApp(t *testing.T) {
 	raw("/page", "X-Baitwire-Edge: "+edgeKey+"\r\n") // through the edge it does
 	if s := asked.String(); s != "/page\n" {
 		t.Errorf("through the edge the app was asked for %q", s)
-	}
-}
-
-// Whatever an app that is its own edge makes of a request that serve passed
-// on, it is cut when it comes back: one pass, no alert, one line in the log.
-func TestServeCutsALoopItDoesNotKnow(t *testing.T) {
-	const notFound = "<h1>this app has no such page</h1>"
-	var serve atomic.Pointer[string]
-	var passes atomic.Int32
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		m := r.Header.Get(circleHeader)
-		if serve.Load() != nil && r.URL.Path == "/slow" { // shows it while the request goes on
-			w.Header().Set("Link", "</"+m+">; rel=preload")
-			w.WriteHeader(http.StatusEarlyHints)
-			io.WriteString(w, m+"\n")
-			http.NewResponseController(w).Flush()
-			<-r.Context().Done()
-			return
-		}
-		if serve.Load() != nil && r.URL.Path == "/echo" { // shows a client what it got, in headers and in the body
-			w.Header().Set(circleHeader, m)
-			w.Header().Add("X-Echo", "kept")
-			w.Header().Add("X-Echo", "x-loop-check: "+m)
-			w.WriteHeader(http.StatusNotFound)
-			io.WriteString(w, m)
-			return
-		}
-		if serve.Load() != nil && m != "" {
-			passes.Add(1)
-			// Another path, query and method than was signed, and an address that is serve's.
-			req, _ := http.NewRequest("GET", "http://"+*serve.Load()+"/.env?made=up", nil)
-			req.Header.Set(circleHeader, m)
-			req.Header.Set("X-Baitwire-Edge", edgeKey)
-			req.Header.Set("X-Forwarded-For", "192.0.2.1")
-			res, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer res.Body.Close()
-			w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
-			w.WriteHeader(res.StatusCode)
-			io.Copy(w, res.Body)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html")
-		w.WriteHeader(http.StatusNotFound)
-		io.WriteString(w, notFound)
-	}))
-	t.Cleanup(app.Close)
-	asked := make(chan struct{})
-	upstreamAsked = func() { close(asked) }
-	t.Cleanup(func() { upstreamAsked = func() {} })
-	alerts, access := filepath.Join(t.TempDir(), "alerts.jsonl"), filepath.Join(t.TempDir(), "access.jsonl")
-	addr, said := serving(t, "--upstream", app.URL, "--sensor", "--plan", write(t, "plan.json", edgePlan), "--secret-file", write(t, "secret", testSecret),
-		"--alert-log", alerts, "--access-log", access, "--edge-secret", write(t, "edge", edgeKey))
-	select {
-	case <-asked:
-	case <-time.After(20 * time.Second):
-		t.Fatal("serve did not finish asking its upstream")
-	}
-	serve.Store(&addr)
-	var answer http.Header
-	ask := func(path string, headers ...string) (int, string) {
-		req, _ := http.NewRequest("GET", "http://"+addr+path, nil)
-		for i := 0; i < len(headers); i += 2 {
-			req.Header.Set(headers[i], headers[i+1])
-		}
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		answer = res.Header
-		b, _ := io.ReadAll(res.Body)
-		return res.StatusCode, string(b)
-	}
-	for range 3 {
-		if code, body := ask("/page", "X-Baitwire-Edge", edgeKey, "X-Forwarded-For", "203.0.113.24"); code != 404 || body != notFound {
-			t.Errorf("got %d %q", code, body)
-		}
-	}
-	if n := passes.Load(); n != 3 {
-		t.Errorf("three requests went to the app %d times", n)
-	}
-	if b, _ := os.ReadFile(alerts); len(b) != 0 {
-		t.Errorf("a loop raised an alert:\n%s", b)
-	}
-	if n := strings.Count(said.String(), "cut a loop:"); n != 1 || !strings.Contains(said.String(), `as GET "/.env"`) {
-		t.Errorf("%d lines for three loops:\n%s", n, said)
-	}
-	// Each has its line, which is no client's in a report.
-	loops := 0
-	for range 200 {
-		b, _ := os.ReadFile(access)
-		if loops = strings.Count(string(b), `"loop":true`); loops == 3 {
-			if n := strings.Count(string(b), `"client":"192.0.2.1","method":"GET","path":"/.env"`); n != 3 || strings.Count(string(b), "\n") != 6 {
-				t.Errorf("the access log:\n%s", b)
-			}
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if loops != 3 {
-		t.Errorf("%d lines of a cut loop, want 3", loops)
-	}
-	var report strings.Builder
-	if err := run([]string{"report", "--alert-log", alerts, "--access-log", access, "--client", "192.0.2.1"}, &report); err != nil || !strings.Contains(report.String(), "has no request from it") {
-		t.Errorf("report: %v\n%s", err, &report)
-	}
-	// An app that shows the mark: no header carries it on, and once its request
-	// is over it is nothing, through the edge too.
-	_, mark := ask("/echo", "X-Baitwire-Edge", edgeKey, "X-Forwarded-For", "203.0.113.24")
-	if !reMarks.MatchString(mark) {
-		t.Fatalf("the app got the mark %q", mark)
-	}
-	if answer.Get(circleHeader) != "" || !slices.Equal(answer.Values("X-Echo"), []string{"kept"}) {
-		t.Errorf("the client got the headers %v", answer)
-	}
-	for _, more := range [][]string{nil, {"X-Baitwire-Edge", edgeKey, "X-Forwarded-For", "203.0.113.26"}} {
-		if _, body := ask("/.env", append(more, circleHeader, mark)...); !strings.Contains(body, "KEY=") {
-			t.Errorf("a client with an old mark: %q", body)
-		}
-	}
-	// While the request goes on the mark is live: the client it was made for
-	// gets the trap for it all the same, and an alert that says so, and what it
-	// asks of the app ends at serve.
-	ctx, cancel := context.WithCancel(httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{Got1xxResponse: func(code int, h textproto.MIMEHeader) error {
-		if len(h) != 0 {
-			t.Errorf("the client got a %d with %v", code, h)
-		}
-		return nil
-	}}))
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+addr+"/slow", nil)
-	req.Header.Set("X-Baitwire-Edge", edgeKey)
-	req.Header.Set("X-Forwarded-For", "203.0.113.27")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	live, _ := bufio.NewReader(res.Body).ReadString('\n')
-	live = strings.TrimSpace(live)
-	before := passes.Load()
-	as := []string{"X-Baitwire-Edge", edgeKey, "X-Forwarded-For", "203.0.113.27", circleHeader, live}
-	if _, body := ask("/.env", as...); !strings.Contains(body, "KEY=") {
-		t.Errorf("a client's replay of its own live mark: %q", body)
-	}
-	if code, body := ask("/page", as...); code != 404 || body != notFound || passes.Load() != before {
-		t.Errorf("its replay on a page: %d %q, and %d requests at the app", code, body, passes.Load()-before)
-	}
-	if b, _ := os.ReadFile(alerts); strings.Count(string(b), `"replayed":true`) != 1 || !regexp.MustCompile(`"client":"203.0.113.27"[^\n]*"replayed":true`).Match(b) {
-		t.Errorf("no alert says that a mark was replayed:\n%s", b)
-	}
-	cancel()
-	if b, _ := os.ReadFile(alerts); !strings.Contains(string(b), `"client":"203.0.113.26"`) {
-		t.Errorf("the client with the old mark raised no alert of its own:\n%s", b)
-	}
-	forged := newCircle(&url.URL{}, []byte(oldEdgeKey)).mark("GET", "/page", "", time.Now())
-	if _, body := ask("/.env", circleHeader, forged, "X-Baitwire-Edge", edgeKey, "X-Forwarded-For", "203.0.113.25"); !strings.Contains(body, "KEY=") {
-		t.Errorf("a client with a mark of its own: %q", body)
 	}
 }
 

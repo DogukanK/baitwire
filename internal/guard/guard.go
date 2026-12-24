@@ -122,21 +122,7 @@ type Event struct {
 	// from its first alert on, this one included.
 	Tap    bool `json:"tap,omitempty"`
 	Copied int  `json:"copied,omitempty"`
-	// Replayed marks a request that carried the mark serve had put on another
-	// of the same client's, which was still with the app: see Replay.
-	Replayed bool `json:"replayed,omitempty"`
 }
-
-type replayKey struct{}
-
-// Replay marks a request that carries serve's own mark, taken from the app's
-// answer to a request of the same client's. Its alerts say so.
-func Replay(r *http.Request) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), replayKey{}, true))
-}
-
-// Replayed tells a request that Replay marked.
-func Replayed(r *http.Request) bool { return r.Context().Value(replayKey{}) != nil }
 
 type Config struct {
 	Plan   *Plan
@@ -818,7 +804,7 @@ func (g *Guard) emit(r *http.Request, e Event, to Level) {
 		e.Addr = peer.String()
 	}
 	e.UA, e.Host = g.said(e.Client, r.UserAgent()), g.said(e.Client, r.Host)
-	e.Tap, e.Replayed = isCopy(r), Replayed(r)
+	e.Tap = isCopy(r)
 	if from == Suspect && now == Confirmed {
 		e.Since, e.Served, e.Writes, e.Redirected, e.Copied = g.state.story(e.Client)
 	}

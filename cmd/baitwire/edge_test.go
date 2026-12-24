@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
-	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 const edgePlan = `{"robots_disallow":["/backup/"],"decoys":[
@@ -794,7 +793,6 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 		"without the upstream's path": c.own(mark, "GET", "/x", "", now),
 		"half a minute on":            c.own(mark, "GET", "/x", "", now.Add(30*time.Second)),
 		"spelled with dots":           c.own(c.mark("GET", `/shop/y/%2E./.\x`, "", now), "GET", "/shop/x", "", now),
-		"not with another nonce":      !c.own(mark[:11]+newNonce()+mark[43:108], "GET", "/x", "", now),
 		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", "", now),
 		"with its query":              c.own(c.mark("GET", "/shop/x", "a&b=%7e", now), "GET", "/x", "a=&b=~", now),
 		"not another query":           !c.own(mark, "GET", "/x", "service=git-upload-pack", now),
@@ -802,10 +800,10 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 		"not another path":            !c.own(mark, "GET", "/.env", "", now),
 		"not another method":          !c.own(mark, "POST", "/x", "", now),
 		"not later":                   !c.own(mark, "GET", "/x", "", after),
-		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:108], "GET", "/x", "", after),
-		"not three":                   !c.own(mark+","+mark[:108], "GET", "/x", "", now),
+		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:75], "GET", "/x", "", after),
+		"not three":                   !c.own(mark+","+mark[:75], "GET", "/x", "", now),
 		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", "", now),
-		"not cut":                     !c.own(mark[:107], "GET", "/x", "", now),
+		"not cut":                     !c.own(mark[:74], "GET", "/x", "", now),
 	} {
 		if !ok {
 			t.Error(name)
@@ -814,62 +812,6 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 	for path, want := range map[string]string{"/": "/", "/a/b": "/a/b", "/a/../b": "/b", "/a/..": "/", "/a/.": "/a/", "/../../b/": "/b/", `/a\%2e%2E\b`: "/b", "/a%2Fb": "/a%2Fb", "/.env": "/.env"} {
 		if got := resolved(path); got != want {
 			t.Errorf("%s is %s, want %s", path, got, want)
-		}
-	}
-}
-
-// A nonce counts while its request is with the app, for a loop once, with the
-// whole of its mark, and not for the client it was made for. It is forgotten
-// however the request ends.
-func TestANonceLastsAsLongAsItsRequest(t *testing.T) {
-	up, _ := url.Parse("http://app.internal:3000")
-	c := newCircle(up, []byte(edgeKey), []byte(oldEdgeKey))
-	came := func(mark, client string) (loop, replay bool) {
-		r := httptest.NewRequest(http.MethodGet, "/changed?on=its+way", nil)
-		r.RemoteAddr = client + ":0"
-		r.Header.Set(circleHeader, mark)
-		return c.back(r)
-	}
-	var last string
-	for name, h := range map[string]func(mark string){
-		"answered": func(string) {},
-		"given up": func(string) { panic(http.ErrAbortHandler) },
-		"came back": func(mark string) {
-			forged := newCircle(up, []byte(edgeKey[1:]+"0"), []byte(oldEdgeKey))
-			at := time.Now()
-			for what, m := range map[string]string{
-				"nothing but its nonce":      forged.markWith(mark[11:43], "GET", "/x", "", at),
-				"a mark for another request": c.markWith(mark[11:43], "GET", "/y", "", at.Add(-time.Second)),
-				"one of its two marks":       mark[:108],
-				"a letter changed":           mark[:len(mark)-1] + map[bool]string{true: "1", false: "0"}[strings.HasSuffix(mark, "0")],
-			} {
-				if loop, replay := came(m, "192.0.2.1"); loop || replay {
-					t.Errorf("%s passes for the mark", what)
-				}
-			}
-			if loop, replay := came(mark, "203.0.113.24"); loop || !replay {
-				t.Error("the client's own replay is taken for a loop")
-			}
-			if loop, _ := came(mark, "192.0.2.1"); !loop {
-				t.Error("a loop is not known")
-			}
-			if loop, replay := came(mark, "192.0.2.1"); loop || replay {
-				t.Error("a loop is known twice")
-			}
-		},
-	} {
-		func() {
-			defer func() { recover() }()
-			r := httptest.NewRequest(http.MethodGet, "/x", nil)
-			r.Header.Set(proxy.EdgeHeader, edgeKey)
-			r.Header.Set("X-Forwarded-For", "203.0.113.24")
-			proxy.RealIP(c.out(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				last = r.Header.Get(circleHeader)
-				h(last)
-			}), nil), nil, []byte(edgeKey)).ServeHTTP(httptest.NewRecorder(), r)
-		}()
-		if loop, replay := came(last, "192.0.2.1"); len(c.away) != 0 || loop || replay {
-			t.Errorf("%s: its nonce is still held", name)
 		}
 	}
 }
