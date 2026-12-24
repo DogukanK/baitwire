@@ -114,7 +114,8 @@ func (w *proposal) fillEnv() error {
 	var err error
 	w.chosen = map[string]bool{}
 	for _, own := range []bool{false, true} { // the operator's last: a template may name what the stack's profile does
-		for k, v := range w.prof.EnvDefaults {
+		for _, k := range slices.Sorted(maps.Keys(w.prof.EnvDefaults)) {
+			v := w.prof.EnvDefaults[k]
 			if _, given := w.prof.given[k]; given != own {
 				continue
 			}

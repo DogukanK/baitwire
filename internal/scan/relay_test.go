@@ -287,20 +287,24 @@ func TestTheOperatorsNameMayBeATemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := lines(decoy(must(t, p, []byte(`{"env_defaults":{"[[ \"MAIL_HOST\" ]]":"relay.shop.internal"}}`)), "/.env").Body); got["MAIL_HOST"] != "relay.shop.internal" {
-		t.Errorf("MAIL_HOST=%s", got["MAIL_HOST"])
+	for range 10 { // the same every time, also beside the plain name
+		if got := lines(decoy(must(t, p, []byte(`{"env_defaults":{"MAIL_HOST":"other.shop.internal","[[ \"MAIL_HOST\" ]]":"relay.shop.internal"}}`)), "/.env").Body); got["MAIL_HOST"] != "relay.shop.internal" {
+			t.Fatalf("MAIL_HOST=%s", got["MAIL_HOST"])
+		}
 	}
 }
 
 // A driver the code does not take leaves the app with its mail server, and one
 // that is put back is not said to be missing.
 func TestAMailDriverIsWhatTheCodeTakes(t *testing.T) {
-	const example = "DB_HOST=127.0.0.1\nMAIL_DRIVER=postmark\nMAIL_HOST=smtp.sendgrid.net\nMAIL_USERNAME=\nMAIL_PASSWORD=\n"
-	for _, c := range []struct{ field, driver, host string }{
-		{"Literal['smtp']", "smtp", "smtp.sendgrid.net"},
-		{"Literal['smtp', 'postmark']", "postmark", ""},
-		{"str", "postmark", ""},
+	for _, c := range []struct{ field, server, driver, host string }{
+		{"Literal['smtp']", "smtp.sendgrid.net", "smtp", "smtp.sendgrid.net"},
+		{"Literal['smtp']", "email-smtp.eu-west-1.amazonaws.com", "smtp", "email-smtp.eu-west-1.amazonaws.com"},
+		{"Literal['smtp', 'postmark']", "smtp.sendgrid.net", "postmark", ""},
+		{"Literal['smtp', 'Postmark']", "smtp.sendgrid.net", "Postmark", ""},
+		{"str", "smtp.sendgrid.net", "postmark", ""},
 	} {
+		example := "DB_HOST=127.0.0.1\nMAIL_DRIVER=postmark\nMAIL_HOST=" + c.server + "\nMAIL_USERNAME=\nMAIL_PASSWORD=\n"
 		p, err := Inspect(tree(t, map[string]string{"requirements.txt": "fastapi\npydantic-settings\n", ".env.example": example,
 			"app/config.py": "class Settings(BaseSettings):\n    MAIL_DRIVER: " + c.field + "\n"}), "")
 		if err != nil {

@@ -187,8 +187,10 @@ var (
 	// A setting as code reads it: process.env.X, os.environ["X"], ENV['X'].
 	reNamedInCode = regexp.MustCompile(`(?:\benv\.|['"])([A-Z][A-Z0-9_]*)\b`)
 	reVariable    = regexp.MustCompile(`\w+`)
-	rePutIn       = regexp.MustCompile(`(\w+)(?:\s*,\s*\w+)?\s*(?::\s*[\w.]+\s*)?:?=[^=]*$`) // what stands before a value put in a variable
-	reToAKey      = regexp.MustCompile(`(?i)key\w*(?:\s*,\s*\w+)?\s*(?::\s*[\w.]+\s*)?:?=[^=]*$`)
+	rePutIn       = regexp.MustCompile(`(\w+)(?:\s*,\s*\w+)?\s*(?::\s*[\w.]+\s*)?(?::|\|\||\?\?)?=[^=]*$`) // what stands before a value put in a variable
+	reToAKey      = regexp.MustCompile(`(?i)key\w*(?:\s*,\s*\w+)?\s*(?::\s*[\w.]+\s*)?(?::|\|\||\?\?)?=[^=]*$`)
+	reDeclares    = regexp.MustCompile(`\b(?:const|let|var|val|final)\s+$`)
+	reMaybe       = regexp.MustCompile(`^(?:\}\s*)?(?:if|elif|elsif|else|unless|except|rescue|catch)\b`) // a line that what it opens hangs on
 	reDecodedAs   = regexp.MustCompile(`,\s*['"](hex|base64)['"]`)
 	reDecodes     = regexp.MustCompile(`(?:(fromhex|unhexlify|hex2bin|hex\.DecodeString)|b64decode|base64_decode|base64\.\w+Encoding\.DecodeString)\(`)
 	reDerived     = regexp.MustCompile(`(?i)scrypt|pbkdf2|hkdf|createHash|hashlib|sha256\.|argon2`)
@@ -224,14 +226,20 @@ func inCall(s string) string {
 	return s
 }
 
-// heldIn tells which of the settings a variable holds at a place in the text:
-// that of the last assignment before it whose block, by its indentation, is
-// not over there. Where there is none, as in another method of a class, it is
-// the one setting ever put in the variable, or none.
-func heldIn(text string, names map[string]bool) func(variable string, at int) string {
+// mostHeld is how many settings one variable is followed for: key = A || B.
+const mostHeld = 8
+
+// heldIn tells which of the settings a variable may hold at a place in the
+// text: those of the last assignment before it whose block, by its
+// indentation, is not over there, and of the fallbacks to it. Where there is
+// none, as in another method of a class, it is the one setting ever put in the
+// variable, which is not sure: a parameter may have the same name.
+func heldIn(text string, names map[string]bool) func(variable string, at int) (settings []string, sure bool) {
 	type put struct {
-		setting              string
-		at, end, indent, out int // out: the one before it, in a block that goes on for longer
+		settings             []string // its own, and those of its fallbacks
+		at, end, indent, out int      // out: the one before it, in a block that goes on for longer
+		of                   int      // the assignment this is a fallback of, or itself
+		declares, maybe      bool     // maybe: only where a condition holds
 	}
 	var puts []put
 	in, only := map[string][]int{}, map[string]string{} // by the variable
@@ -240,17 +248,28 @@ func heldIn(text string, names map[string]bool) func(variable string, at int) st
 		if !names[n] {
 			continue
 		}
-		if x := rePutIn.FindStringSubmatch(before(text, m[0])); x != nil {
-			if was, ok := only[x[1]]; !ok {
-				only[x[1]] = n
-			} else if was != n {
-				only[x[1]] = ""
-			}
-			in[x[1]] = append(in[x[1]], len(puts))
-			puts = append(puts, put{setting: n, at: m[0], end: len(text) + 1, out: -1})
+		line := before(text, m[0])
+		x := rePutIn.FindStringSubmatchIndex(line)
+		if x == nil {
+			continue
 		}
+		v := line[x[2]:x[3]]
+		if was, ok := only[v]; !ok {
+			only[v] = n
+		} else if was != n {
+			only[v] = ""
+		}
+		in[v] = append(in[v], len(puts))
+		puts = append(puts, put{settings: []string{n}, at: m[0], end: len(text) + 1, out: -1, of: len(puts),
+			declares: reDeclares.MatchString(line[:x[2]]) || strings.Contains(line[x[3]:], ":="),
+			maybe:    strings.Contains(line[x[3]:], "||=") || strings.Contains(line[x[3]:], "??=")})
+	}
+	type opener struct { // a line, and whether what it opens hangs on a condition
+		indent int
+		maybe  bool
 	}
 	var open []int // of puts, those whose block goes on
+	var over []opener
 	next, start := 0, 0
 	for l := range strings.Lines(text) {
 		if code := strings.TrimLeft(l, " \t"); strings.TrimSpace(code) != "" {
@@ -259,33 +278,53 @@ func heldIn(text string, names map[string]bool) func(variable string, at int) st
 				puts[open[len(open)-1]].end = start
 				open = open[:len(open)-1]
 			}
+			for len(over) > 0 && over[len(over)-1].indent >= indent {
+				over = over[:len(over)-1]
+			}
+			line := opener{indent, reMaybe.MatchString(code[:min(len(code), 40)])}
 			for ; next < len(puts) && puts[next].at < start+len(l); next++ {
 				puts[next].indent = indent
+				puts[next].maybe = puts[next].maybe || line.maybe || len(over) > 0 && over[len(over)-1].maybe
 				open = append(open, next)
 			}
+			over = append(over, line)
 		}
 		start += len(l)
 	}
 	for _, of := range in {
 		for i := 1; i < len(of); i++ {
-			out := of[i-1]
-			for out >= 0 && puts[out].end <= puts[of[i]].end {
+			p, last := &puts[of[i]], of[i-1]
+			out := last
+			for out >= 0 && puts[out].end <= p.end {
 				out = puts[out].out
 			}
-			puts[of[i]].out = out
+			p.out = out
+			for last >= 0 && puts[last].end <= p.at {
+				last = puts[last].out
+			}
+			if last < 0 || strings.ContainsAny(text[puts[last].at:p.at], ";\n") && (p.declares || !p.maybe) {
+				continue
+			}
+			p.of = puts[last].of // key = A || B, or if (!key) key = B
+			if to := &puts[p.of]; len(to.settings) < mostHeld && !slices.Contains(to.settings, p.settings[0]) {
+				to.settings = append(to.settings, p.settings[0])
+			}
 		}
 	}
-	return func(variable string, at int) string {
+	return func(variable string, at int) ([]string, bool) {
 		of := in[variable]
 		i, _ := slices.BinarySearchFunc(of, at, func(p, at int) int { return cmp.Compare(puts[p].at, at) })
 		if i > 0 {
 			for p := of[i-1]; p >= 0; p = puts[p].out {
 				if puts[p].end > at {
-					return puts[p].setting
+					return puts[puts[p].of].settings, true
 				}
 			}
 		}
-		return only[variable]
+		if n := only[variable]; n != "" {
+			return []string{n}, false
+		}
+		return nil, false
 	}
 }
 
@@ -304,16 +343,26 @@ func (in *inspection) ciphers(text string) {
 		}
 	}
 	held := heldIn(text, names)
-	direct, helper := map[string]string{}, "" // what a call with the setting itself in it says, and one with a key by another name
+	// What a call with the setting itself in it says, one with a variable that
+	// may be another's, and one with a key by another name.
+	direct, likely, helper := map[string]string{}, map[string]string{}, ""
 	says := func(at int, call, form string, isKey bool) {
 		if form == "hex" {
 			form = "hex64"
 		}
 		named := false
 		for _, n := range reVariable.FindAllString(call, -1) {
-			if n = cmp.Or(held(n, at), n); names[n] {
-				if named = true; direct[n] == "" {
-					direct[n] = form
+			of, sure := held(n, at)
+			if names[n] {
+				of, sure = []string{n}, true
+			}
+			to := likely
+			if sure {
+				to = direct
+			}
+			for _, n := range of {
+				if named = true; to[n] == "" {
+					to[n] = form
 				}
 			}
 		}
@@ -323,7 +372,7 @@ func (in *inspection) ciphers(text string) {
 	}
 	for _, m := range reDecodedAs.FindAllStringSubmatchIndex(text, -1) { // Buffer.from(process.env.X, 'hex')
 		arg := before(text, m[0])
-		arg = arg[strings.LastIndexByte(arg, ',')+1:]
+		arg = arg[strings.LastIndexAny(arg, ",=")+1:] // and not the variable it is put in
 		says(m[0], arg, text[m[2]:m[3]], reEndsAsKey.MatchString(arg))
 	}
 	for _, m := range reDecodes.FindAllStringSubmatchIndex(text, -1) { // bytes.fromhex(os.environ["X"])
@@ -339,8 +388,8 @@ func (in *inspection) ciphers(text string) {
 		says(at[1], inCall(text[at[1]:]), "alnum32", false)
 	}
 	for n := range names {
-		sure := direct[n] != "" || helper != ""
-		if form := cmp.Or(direct[n], helper, "alnum32"); in.cipherForms[n] == "" || sure && !in.cipherSure[n] {
+		sure := direct[n] != "" || likely[n] != "" || helper != ""
+		if form := cmp.Or(direct[n], likely[n], helper, "alnum32"); in.cipherForms[n] == "" || sure && !in.cipherSure[n] {
 			in.cipherForms[n], in.cipherSure[n] = form, sure
 		}
 	}
