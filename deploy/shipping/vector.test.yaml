@@ -1,0 +1,54 @@
+# Unit tests for vector.yaml's transform, run with Vector itself:
+#
+#   vector test deploy/shipping/vector.yaml deploy/shipping/vector.test.yaml
+#
+# They feed lines as serve writes them and check what goes to the store.
+tests:
+  - name: an alert carries the ECS names
+    inputs:
+      - insert_at: baitwire
+        type: log
+        log_fields:
+          message: '{"v":1,"ts":"2026-12-24T10:00:00Z","id":"0a1b2c3d4e5f","client":"203.0.113.7","signal":"secret_reuse","from":"suspect","level":"confirmed","method":"GET","path":"/api/internal/export","ua":"curl/8.5.0"}'
+    outputs:
+      - extract_from: baitwire
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.source.ip, "203.0.113.7")
+              assert_eq!(.url.path, "/api/internal/export")
+              assert_eq!(.user_agent.original, "curl/8.5.0")
+              assert_eq!(.event.kind, "alert")
+              assert_eq!(.log, "alert")
+              assert_eq!(.confirms, true)
+              assert_eq!(.doc_id, "0a1b2c3d4e5f")
+  - name: an IPv6 alert names its exact address
+    inputs:
+      - insert_at: baitwire
+        type: log
+        log_fields:
+          message: '{"v":1,"ts":"2026-12-24T10:00:00Z","id":"aa11bb22cc33","client":"2001:db8:1:2::/64","addr":"2001:db8:1:2::42","signal":"trap_hit","from":"normal","level":"suspect","path":"/.env"}'
+    outputs:
+      - extract_from: baitwire
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.source.ip, "2001:db8:1:2::42")
+              assert_eq!(.event.kind, "alert")
+              assert!(!exists(.user_agent))
+  - name: a request whose client is a /64 has no source.ip
+    inputs:
+      - insert_at: baitwire
+        type: log
+        log_fields:
+          message: '{"v":1,"ts":"2026-12-24T10:00:00Z","client":"2001:db8:1:2::/64","method":"GET","path":"/","query":"","status":200,"bytes":12,"dur_ms":3,"ua":"Mozilla/5.0"}'
+    outputs:
+      - extract_from: baitwire
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!exists(.source))
+              assert_eq!(.url.path, "/")
+              assert_eq!(.user_agent.original, "Mozilla/5.0")
+              assert_eq!(.event.kind, "event")
+              assert_eq!(.log, "access")

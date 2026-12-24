@@ -30,6 +30,12 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - The Worker no longer sends a request that is not a `GET` or `HEAD` to the
   origin a second time after `serve` may have had it.
 
+### Shipping logs
+
+- The Vector configuration adds the Elastic Common Schema's `source.ip`,
+  `url.path`, `user_agent.original` and `event.kind`, and the index template
+  maps them. `vector.test.yaml` tests the transform with `vector test`.
+
 ### check
 
 - `check --served` no longer reports F2 for the `Vary: Accept-Encoding` that

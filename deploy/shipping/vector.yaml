@@ -63,10 +63,29 @@ transforms:
       # a digest of the line, or an alert's own id. A line read twice is
       # then stored once.
       .doc_id = sha2(raw)
+      # The Elastic Common Schema's names beside baitwire's own, for rules
+      # and dashboards written for them. source.ip is the exact address
+      # (addr), else the client where that is one address: an IPv6 client
+      # of an access line is its /64, which is no address.
+      src = string(.addr) ?? ""
+      if src == "" {
+        src = string(.client) ?? ""
+      }
+      if is_ipv4(src) || is_ipv6(src) {
+        .source.ip = src
+      }
+      if is_string(.path) && .path != "" {
+        .url.path = .path
+      }
+      if is_string(.ua) && .ua != "" {
+        .user_agent.original = .ua
+      }
+      .event.kind = "event"
       # An alert has a signal, a request has none.
       .log = "access"
       if is_string(.signal) {
         .log = "alert"
+        .event.kind = "alert"
         # The line to page on: the one that confirms a client.
         .confirms = .level == "confirmed" && .from != "confirmed"
         if is_string(.id) && .id != "" {
