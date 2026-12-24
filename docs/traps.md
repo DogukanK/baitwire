@@ -165,7 +165,8 @@ fake secret. The rest hold what a live app would have:
   plan. Every client gets the same one, so its use tells nobody apart, and a
   secret scanner reports it in a plan you commit.
 - **What the code requires is there:** a Python setting typed `Literal[...]`
-  holds one of its values, or is left out where none is a live app's. A field
+  holds one of its values, or is left out where none is a live app's or a
+  common word: one may name a host or a customer. A field
   with no default, `os.environ["X"]` in a settings module, and a name an
   error says must be set stay in the file. `scan` names those it has no value
   for, so you can give one with `--add`.

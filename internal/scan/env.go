@@ -429,10 +429,17 @@ func (w *proposal) honour(held map[string]kind) error {
 			}
 			s.Value = w.p.madeKey
 		}
-		if takes := w.p.allowed[s.Name]; len(takes) > 0 && (needs || s.Value != "") {
-			s.Value = oneOf(takes, s.Value, w.examples[s.Name], reEnvName.MatchString(key), needs)
+		refused := false
+		if takes := w.p.allowed[s.Name]; len(takes) > 0 && (needs || s.Value != "") && !held[s.Name].holdsSecret() {
+			v := oneOf(takes, s.Value, w.examples[s.Name], reEnvName.MatchString(key), needs)
+			// The source's own word may be a host, a tenant or a key: it is
+			// served only where any other example would be.
+			if refused = v != "" && v != s.Value && (!reSafe.MatchString(v) && !reLive.MatchString(v) && family(v) == "" || opens(key, v)); refused {
+				v = ""
+			}
+			s.Value = v
 		}
-		if w.d.Env[i].Value = s.Value; needs && s.Value == "" && !slices.Contains(w.unaddressed, s.Name) {
+		if w.d.Env[i].Value = s.Value; (needs || refused) && s.Value == "" && !slices.Contains(w.unaddressed, s.Name) {
 			w.unfilled = append(w.unfilled, s.Name)
 		}
 	}

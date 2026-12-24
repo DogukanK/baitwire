@@ -52,7 +52,7 @@ type Project struct {
 	Partial     bool            // the walk stopped at MaxFiles: routes and settings past it were not read
 	Unread      []string        // folders the walk could not open, relative to the project: their routes and settings were not read
 	Unaddressed []string        // settings of the app that hold the site's own address, left out of the traps by Propose as PublicURL gives none
-	Unfilled    []string        // settings the app's code requires that Propose has no believable value for
+	Unfilled    []string        // settings the app's code requires, or gives the values of, that Propose has no safe and believable value for
 
 	allowed  map[string][]string // the values a setting's type takes, as Python's Literal names them
 	required map[string]bool     // settings the app's code does not start or work without

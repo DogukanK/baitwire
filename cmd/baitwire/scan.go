@@ -147,7 +147,7 @@ func missing(p *scan.Project) (out []string) {
 		out = append(out, "the fake .env leaves out "+names(p.Unaddressed)+", which would hold the site's address: localhost or a made-up domain there would show the file for a fake. Give the address with --public-url and scan writes them")
 	}
 	if len(p.Unfilled) > 0 {
-		out = append(out, "the app's code requires "+names(p.Unfilled)+", which scan has no believable value for. Whoever knows the code may miss it in the fake .env: give one in a file of your own with --add, under extra_env and env_defaults")
+		out = append(out, "scan has no safe and believable value for "+names(p.Unfilled)+", which the app's code requires or takes only certain values for. Whoever knows the code may miss it in the fake .env: give one in a file of your own with --add, under extra_env and env_defaults")
 	}
 	return out
 }

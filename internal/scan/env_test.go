@@ -229,7 +229,8 @@ func TestNoSecondDatabaseURLBesideTheAppsOwn(t *testing.T) {
 		{nil, true},
 		{[]Var{{"DATABASE_HOST", "localhost"}, {"DATABASE_PORT", "3306"}}, false},
 		{[]Var{{"MYSQL_HOST", ""}}, false},
-		{[]Var{{"REDIS_HOST", ""}}, true},
+		{[]Var{{"REDIS_HOST", ""}}, false}, // nor one the app never reads
+		{[]Var{{"REDIS_HOST", ""}, {"DATABASE_URL", ""}}, true},
 		{[]Var{{"DB_PATH", "./data/gorm.db"}}, false}, // SQLite's file
 		{[]Var{{"SQLITE_FILE", ""}}, false},
 	} {

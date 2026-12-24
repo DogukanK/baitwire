@@ -338,7 +338,7 @@ func TestScanNamesTheSettingsItLeavesOut(t *testing.T) {
 		if err := scanCmd(append([]string{"--dir", dir, "--plan-out", plan, "--secret-out", plan + ".secret"}, c.url...), &out); err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Contains(out.String(), "leaves out APP_URL,"); got != c.said || !strings.Contains(out.String(), "requires REGION_CODE,") {
+		if got := strings.Contains(out.String(), "leaves out APP_URL,"); got != c.said || !strings.Contains(out.String(), "value for REGION_CODE,") {
 			t.Errorf("%v: %s", c.url, out.String())
 		}
 		b, err := os.ReadFile(plan)

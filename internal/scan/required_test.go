@@ -158,7 +158,7 @@ class Settings(BaseSettings):
         "dev", "prod"
     ] = "dev"
     TEST_KIND: Literal["a"] = "a"
-    RUN_ENVIRONMENT: Literal["dev", "qa"]
+    RUN_ENVIRONMENT: Literal["development", "qa"]
     DB_ENGINE: Literal["postgresql", "sqlite"] = "postgresql"
     LOG_LEVEL: Literal["debug", "info"] = "info"
     SECRET_KEY: str = Field(..., min_length=32, description="signs the tokens")
@@ -175,10 +175,37 @@ class Settings(BaseSettings):
         SCHEME_NAME: str
         return ""
 `)
-	holdsLines(t, body, map[string]string{"PROJECT_NAME": "shop", "STAGE_ENV": "prod", "RUN_ENVIRONMENT": "dev", "SECRET_KEY": "{{hex SECRET_KEY}}",
+	holdsLines(t, body, map[string]string{"PROJECT_NAME": "shop", "STAGE_ENV": "prod", "RUN_ENVIRONMENT": "development", "SECRET_KEY": "{{hex SECRET_KEY}}",
 		"SMTP_HOST": "smtp", "EMAILS_FROM_EMAIL": "noreply@shop.internal"}, "APP_ENV", "ENVIRONMENT", "NOTE", "NESTED", "REGION_CODE", "SCHEME_NAME", "PLAN_KIND")
 	if !slices.Equal(p.Unfilled, []string{"REGION_CODE"}) {
 		t.Errorf("required, and left out: %v", p.Unfilled)
+	}
+}
+
+// A Literal's word may be something real: it is served only where any other
+// example would be, and a secret stays a fake one.
+func TestALiteralsOwnWordsAreNotServed(t *testing.T) {
+	p, body := pyApp(t, "fastapi\n", "app/config.py", `
+class Settings(BaseSettings):
+    DB_HOST: Literal["db7.corp.acme.example"]
+    TENANT: Literal["globex-emea"]
+    APP_ENVIRONMENT: Literal["acme-eu-7"]
+    ADMIN_PIN: Literal["4821"]
+    SIGNING_MODE: Literal["k9f3Qz81LmPx77ab"]
+    API_TOKEN: Literal["tok_live_8841aa"]
+    DB_ENGINE: Literal["mysql"]
+    ENVIRONMENT: Literal["local", "staging", "production"] = "local"
+    FASTAPI_ENV: Literal["development"] | None = None
+`)
+	holdsLines(t, body, map[string]string{"API_TOKEN": "{{hex API_TOKEN}}", "DB_ENGINE": "mysql", "ENVIRONMENT": "production"},
+		"DB_HOST", "TENANT", "APP_ENVIRONMENT", "ADMIN_PIN", "SIGNING_MODE", "FASTAPI_ENV")
+	for _, real := range []string{"corp.acme", "globex", "acme-eu", "4821", "k9f3", "tok_live"} {
+		if strings.Contains(body, real) {
+			t.Errorf("%s is served", real)
+		}
+	}
+	if want := []string{"DB_HOST", "TENANT", "APP_ENVIRONMENT", "ADMIN_PIN", "SIGNING_MODE"}; !slices.Equal(p.Unfilled, want) {
+		t.Errorf("left out: %v, want %v", p.Unfilled, want)
 	}
 }
 
