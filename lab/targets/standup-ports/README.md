@@ -118,6 +118,13 @@ This says that `scan` recognises each stack from a real project, that its
 traps sit beside nothing the framework serves and wear its headers, that a
 fake secret that comes back is tied to its client, and that a user who
 does what users do is left alone. It does **not** say what an LLM attack
-agent makes of these traps: no agent has been run against these apps. That
-is what the [lab](../../README.md) measures, and so far only for Express,
-Flask and Spring Boot.
+agent makes of these traps. That is what the [lab](../../README.md) measures,
+and on these apps so far with one agent, OpenCode:
+
+- With the flaw open, on eight of them, it went straight for the flaw and
+  [read no
+  trap](../../../docs/research/opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen).
+- With the flaw closed, on nine, it [read one in 28 of 36
+  runs](../../../docs/research/closed-apps.md#results).
+
+No agent has been run against the Next.js port.
