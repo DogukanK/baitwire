@@ -1330,6 +1330,13 @@ lower case over HTTP/1.1. A redirect's body is Next.js's own. A `POST` to a
 trap's path with `.rsc` after it, or with the header `rsc: 1`, gets the app's
 not-found page as HTML, where any other path gets it in the RSC format.
 
+A trap also takes longer than a path the app does not have, by the way to
+`serve` and its question to the app: on one machine 7.3 ms against 2.4 ms, and
+with `serve` elsewhere a few round trips more. And a `GET` with `Upgrade:
+websocket` on a trap's path hangs, as on a path the app does not have, where a
+file of `public/` closes the connection at once. Refuse upgrades on the trap
+paths in front of the app.
+
 A request with the method `TRACE` gets a 500 on a trap's path and a 404 on any
 other, since Next.js fails before `proxy.ts` runs. Refuse `TRACE` in front of
 the app. A trap with `seconds` is held for 285 seconds at most, however many a
