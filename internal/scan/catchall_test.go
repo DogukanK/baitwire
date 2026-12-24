@@ -100,3 +100,13 @@ func TestARoutesConstraintIsLeftOut(t *testing.T) {
 		t.Error("a colon alone")
 	}
 }
+
+// A urls.py that includes itself, or others that include it, ends.
+func TestIncludesThatGoRoundEnd(t *testing.T) {
+	round := strings.Repeat("path('', include('a.urls')), path('', include('b.urls')), ", 200)
+	p := inspectDir(t, app(t, map[string]string{"requirements.txt": "django\n", "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/urls.py": "urlpatterns = []\n",
+		"a/urls.py": "urlpatterns = [" + round + "path('<slug:username>/', show)]\n", "b/urls.py": "urlpatterns = [" + round + "]\n"}))
+	if p.Names != "" {
+		t.Errorf("%q, of URLs the root does not include", p.Names)
+	}
+}

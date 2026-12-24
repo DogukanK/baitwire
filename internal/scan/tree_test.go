@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
 )
@@ -238,5 +239,16 @@ func TestAnIgnoreRulesBrackets(t *testing.T) {
 		if got := ignored(ignoreRules("", c.rule), c.name, false); got != c.want {
 			t.Errorf("%s, %s: %v", c.rule, c.name, got)
 		}
+	}
+}
+
+// Brackets that nothing closes cost no reading of the rest for each.
+func TestManyBracketsAreReadOnce(t *testing.T) {
+	at := time.Now()
+	for _, s := range []string{"[", "[:", "[:a:]", "[[:a:]"} {
+		globbed(strings.Repeat(s, 100_000))
+	}
+	if took := time.Since(at); took > 30*time.Second {
+		t.Error(took)
 	}
 }

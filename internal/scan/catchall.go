@@ -205,10 +205,11 @@ func (in *inspection) resolveNames() {
 			}
 		}
 	}
+	served := in.django.atRoot(!apart)
 	for _, x := range in.names {
 		onApp, unsure := x.onApp && !in.mounted[x.fn], !apart && !x.onApp // unsure: on a router no mount says the place of
 		if strings.HasSuffix(x.file, "urls.py") {
-			onApp, unsure = in.django.atRoot(x.file, unsure, 0), false
+			onApp, unsure = served(x.file), false
 		}
 		if onApp || unsure {
 			found = append(found, "/{"+x.name+"}")

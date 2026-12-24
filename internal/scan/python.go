@@ -72,28 +72,52 @@ type djangoApp struct {
 // file of those, "" where the source does not name it.
 type djangoMount struct{ file, prefix, of string }
 
-// atRoot tells whether the routes of a urls.py are served as they are
-// written: it is the root's, or included at "" by one that is. unsure is the
-// answer where the project names no root and nothing includes the file.
-func (d *djangoApp) atRoot(file string, unsure bool, depth int) bool {
-	is := func(conf string) bool { return conf != "" && strings.HasSuffix("/"+file, "/"+conf) }
-	included, top, open := false, false, false
+// atRoot gives the function that tells whether the routes of a urls.py are
+// served as they are written: it is the root's, or included at "" by one that
+// is. unsure is its answer where the project names no root and nothing
+// includes the file.
+func (d *djangoApp) atRoot(unsure bool) func(file string) bool {
+	by, top, open := map[string][]djangoMount{}, map[string]bool{}, false // by: what includes a file, by the name it has there
 	for _, m := range d.mounts {
-		if is(m.of) {
-			if included = true; m.prefix == "/" && depth < 8 && d.atRoot(m.file, true, depth+1) {
-				return true
-			}
+		top[m.file] = true
+		if m.of != "" {
+			by[m.of] = append(by[m.of], m)
+		} else if m.prefix == "/" { // include(urls), which may be any
+			open = true
 		}
-		top = top || m.file == file
-		open = open || m.of == "" && m.prefix == "/" // include(urls), which may be this one
 	}
-	switch {
-	case included:
-		return false
-	case d.rootConf != "":
-		return open || is(d.rootConf)
+	known := map[string]bool{}
+	return func(file string) bool {
+		if is, ok := known[file]; ok {
+			return is
+		}
+		seen := map[string]bool{}
+		var walk func(file string, unsure bool) bool
+		walk = func(file string, unsure bool) bool {
+			if seen[file] {
+				return false
+			}
+			seen[file] = true
+			included, isRoot := false, false
+			for name, more := file, true; more; _, name, more = strings.Cut(name, "/") { // shop/blog/urls.py is blog.urls too
+				isRoot = isRoot || name == d.rootConf
+				for _, m := range by[name] {
+					if included = true; m.prefix == "/" && walk(m.file, true) {
+						return true
+					}
+				}
+			}
+			switch {
+			case included:
+				return false
+			case d.rootConf != "":
+				return open || isRoot
+			}
+			return open || top[file] || unsure
+		}
+		known[file] = walk(file, unsure)
+		return known[file]
 	}
-	return open || top || unsure
 }
 
 func (in *inspection) pythonSource(path, text string) {
