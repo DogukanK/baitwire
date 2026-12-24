@@ -89,7 +89,11 @@ func (w *proposal) mailAPI(held map[string]kind, must func(name string) bool) {
 	if at < 0 {
 		return
 	}
-	w.set(at, w.examples[w.d.Env[at].Name])
+	name := w.d.Env[at].Name
+	if w.set(at, w.examples[name]); w.d.Env[at].Value != w.examples[name] { // the code takes no such driver
+		return
+	}
+	w.unfilled = slices.DeleteFunc(w.unfilled, func(n string) bool { return n == name })
 	var own []int
 	for i, s := range w.d.Env {
 		if set, ok := accountOf(s); i != at && ok && set == "" && !reMailStays.MatchString(upperSnake(s.Name)) {
@@ -154,18 +158,22 @@ func (w *proposal) linkHost(name string) bool {
 func (w *proposal) through(domain string) (host, user, secret, kind string) {
 	said := func(host string) bool { // by a mail setting's example
 		return slices.ContainsFunc(w.d.Env, func(s setting) bool {
-			key, example := upperSnake(s.Name), w.examples[s.Name]
-			return service(key) == "smtp" && strings.Contains(example, host) ||
-				reMailVia.MatchString(key) && reMailAPI.MatchString(example) && strings.Contains(host, strings.ToLower(example))
+			return service(upperSnake(s.Name)) == "smtp" && strings.Contains(w.examples[s.Name], host)
+		})
+	}
+	driven := func(host string) bool { // by the driver's
+		return slices.ContainsFunc(w.d.Env, func(s setting) bool {
+			example := w.examples[s.Name]
+			return reMailVia.MatchString(upperSnake(s.Name)) && reMailAPI.MatchString(example) && strings.Contains(host, strings.ToLower(example))
 		})
 	}
 	ses := said("email-smtp.") || slices.ContainsFunc(w.d.Env, func(s setting) bool {
 		return reMailVia.MatchString(upperSnake(s.Name)) && reAWSBy.MatchString(w.examples[s.Name])
 	})
-	for _, byKey := range []bool{false, true} {
+	for _, by := range []string{"server", "driver", "key"} { // the surest first
 		for _, r := range relays {
 			i := slices.IndexFunc(w.d.Env, func(s setting) bool { return r.key.MatchString(upperSnake(s.Name)) && reFakeIn.MatchString(s.Value) })
-			if byKey && (i < 0 || ses) || !byKey && !said(r.host) {
+			if by == "server" && !said(r.host) || by == "driver" && !driven(r.host) || by == "key" && (i < 0 || ses) {
 				continue
 			}
 			if user = r.user; strings.HasSuffix(user, ".") {

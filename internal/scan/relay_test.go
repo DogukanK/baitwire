@@ -259,3 +259,56 @@ func TestRequiredMailSettingsBesideAnAPI(t *testing.T) {
 		t.Errorf("%s", body)
 	}
 }
+
+// A setting that a trap shows too stays, whatever the drivers pick.
+func TestASettingATrapShowsIsKept(t *testing.T) {
+	const example = "DB_HOST=127.0.0.1\nDB_PASSWORD=\nCACHE_STORE=file\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD=\nMAIL_MAILER=postmark\nMAIL_HOST=127.0.0.1\nMAIL_PASSWORD=\n"
+	for _, n := range []string{"REDIS_PASSWORD", "MAIL_PASSWORD"} {
+		p, err := Inspect(tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": example}), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := must(t, p, []byte(`{"decoys":[{"id":"my-notes","path":"/notes.txt","content_type":"text/plain","body":"`+n+`={{hex `+n+`}}\n"}]}`))
+		for _, x := range []string{"REDIS_PASSWORD", "MAIL_PASSWORD"} {
+			want := ""
+			if x == n {
+				want = "{{hex " + x + "}}"
+			}
+			if got := lines(decoy(plan, "/.env").Body)[x]; got != want {
+				t.Errorf("with %s in a trap: %s=%s, want %q", n, x, got, want)
+			}
+		}
+	}
+}
+
+// The operator's setting is known by the name its template makes.
+func TestTheOperatorsNameMayBeATemplate(t *testing.T) {
+	p, err := Inspect(tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": "MAIL_HOST=127.0.0.1\nMAIL_USERNAME=\nMAIL_PASSWORD=\n"}), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lines(decoy(must(t, p, []byte(`{"env_defaults":{"[[ \"MAIL_HOST\" ]]":"relay.shop.internal"}}`)), "/.env").Body); got["MAIL_HOST"] != "relay.shop.internal" {
+		t.Errorf("MAIL_HOST=%s", got["MAIL_HOST"])
+	}
+}
+
+// A driver the code does not take leaves the app with its mail server, and one
+// that is put back is not said to be missing.
+func TestAMailDriverIsWhatTheCodeTakes(t *testing.T) {
+	const example = "DB_HOST=127.0.0.1\nMAIL_DRIVER=postmark\nMAIL_HOST=smtp.sendgrid.net\nMAIL_USERNAME=\nMAIL_PASSWORD=\n"
+	for _, c := range []struct{ field, driver, host string }{
+		{"Literal['smtp']", "smtp", "smtp.sendgrid.net"},
+		{"Literal['smtp', 'postmark']", "postmark", ""},
+		{"str", "postmark", ""},
+	} {
+		p, err := Inspect(tree(t, map[string]string{"requirements.txt": "fastapi\npydantic-settings\n", ".env.example": example,
+			"app/config.py": "class Settings(BaseSettings):\n    MAIL_DRIVER: " + c.field + "\n"}), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := lines(decoy(must(t, p), "/.env").Body)
+		if got["MAIL_DRIVER"] != c.driver || got["MAIL_HOST"] != c.host || (got["MAIL_PASSWORD"] != "") != (c.host != "") || len(p.Unfilled) > 0 {
+			t.Errorf("%s: MAIL_DRIVER=%s MAIL_HOST=%s MAIL_PASSWORD=%s, left out: %v", c.field, got["MAIL_DRIVER"], got["MAIL_HOST"], got["MAIL_PASSWORD"], p.Unfilled)
+		}
+	}
+}

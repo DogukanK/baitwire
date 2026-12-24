@@ -41,17 +41,18 @@ var (
 // signed with one are not looked for.
 var opensslForms = map[string]string{"hex 16": "hex", "hex 32": "hex64", "base64 24": "alnum32"}
 
-// mostOver is how many lines of the comment over a setting are read.
+// mostOver is how many lines of the comment over a setting may be served.
 const mostOver = 20
 
 // layOut keeps where an example env file has each setting it is the first to
 // name, and what a comment over one says of its secret's form.
 func (in *inspection) layOut(text string) {
 	type line struct{ mark, text string }
-	var over []line // the comment above, up to the setting
+	var over []line   // the comment above, up to the setting
+	var said []string // and all it says, however long it is
 	type part struct {
-		names []string
-		over  []line
+		names, said []string
+		over        []line
 	}
 	parts := map[int]*part{}
 	in.blocks++
@@ -63,7 +64,7 @@ func (in *inspection) layOut(text string) {
 				in.blocks++
 				in.parts++
 			}
-			blank, over = true, nil
+			blank, over, said = true, nil, nil
 			continue
 		}
 		if m := reEnvLine.FindStringSubmatch(l); m != nil && (m[1] == "" || m[2] == strings.ToUpper(m[2]) && (over == nil || !strings.Contains(strings.TrimSpace(m[3]), " "))) { // FILESYSTEM_DISK=s3. Set it so: a comment goes on
@@ -72,28 +73,28 @@ func (in *inspection) layOut(text string) {
 			}
 			p := parts[in.parts]
 			if p == nil {
-				p = &part{over: over}
+				p = &part{over: over, said: said}
 				parts[in.parts] = p
 			}
 			if _, known := in.layout[m[2]]; !known {
 				in.layout[m[2]] = place{block: in.blocks, part: in.parts, first: len(p.names) == 0}
 			}
 			p.names = append(p.names, m[2])
-			blank, over = false, nil
+			blank, over, said = false, nil, nil
 		} else if m := reCommentLine.FindStringSubmatch(l); m != nil {
 			if len(over) < mostOver {
 				over = append(over, line{m[1], m[2]})
 			} else if len(over) == mostOver { // too long to be served whole
 				over = append(over, line{m[1], "..."})
 			}
+			said = append(said, m[2])
 			blank = false
 		}
 	}
 	public := in.published()
 	for _, p := range parts {
-		var said, texts, drawn []string
+		var texts, drawn []string
 		for _, l := range p.over {
-			said = append(said, l.text)
 			t := l.text
 			if reTitleEnd.MatchString(t) {
 				t = strings.TrimLeft(reTitleEnd.ReplaceAllString(t, ""), "-*#=_~ \t")
@@ -116,7 +117,7 @@ func (in *inspection) layOut(text string) {
 		if len(texts) > 0 {
 			first = []string{p.over[0].mark + " " + texts[0]}
 		}
-		form := formSaid(strings.Join(said, "\n"))
+		form := formSaid(strings.Join(p.said, "\n"))
 		for _, n := range p.names {
 			at := in.layout[n]
 			if parts[at.part] != p {
@@ -202,6 +203,92 @@ func before(text string, at int) string {
 	return s[strings.LastIndexAny(s, ";\n")+1:]
 }
 
+// inCall is what a call is given, up to a length, from after its parenthesis.
+func inCall(s string) string {
+	s = strings.TrimLeft(s, " \t\r\n")
+	s = s[:min(len(s), 200)]
+	open := 1
+	for i := range len(s) {
+		switch s[i] {
+		case '(':
+			open++
+		case ')':
+			open--
+		case ';':
+			open = 0
+		}
+		if open == 0 {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+// heldIn tells which of the settings a variable holds at a place in the text:
+// that of the last assignment before it whose block, by its indentation, is
+// not over there. Where there is none, as in another method of a class, it is
+// the one setting ever put in the variable, or none.
+func heldIn(text string, names map[string]bool) func(variable string, at int) string {
+	type put struct {
+		setting              string
+		at, end, indent, out int // out: the one before it, in a block that goes on for longer
+	}
+	var puts []put
+	in, only := map[string][]int{}, map[string]string{} // by the variable
+	for _, m := range reNamedInCode.FindAllStringSubmatchIndex(text, -1) {
+		n := text[m[2]:m[3]]
+		if !names[n] {
+			continue
+		}
+		if x := rePutIn.FindStringSubmatch(before(text, m[0])); x != nil {
+			if was, ok := only[x[1]]; !ok {
+				only[x[1]] = n
+			} else if was != n {
+				only[x[1]] = ""
+			}
+			in[x[1]] = append(in[x[1]], len(puts))
+			puts = append(puts, put{setting: n, at: m[0], end: len(text) + 1, out: -1})
+		}
+	}
+	var open []int // of puts, those whose block goes on
+	next, start := 0, 0
+	for l := range strings.Lines(text) {
+		if code := strings.TrimLeft(l, " \t"); strings.TrimSpace(code) != "" {
+			indent := len(l) - len(code)
+			for len(open) > 0 && puts[open[len(open)-1]].indent > indent {
+				puts[open[len(open)-1]].end = start
+				open = open[:len(open)-1]
+			}
+			for ; next < len(puts) && puts[next].at < start+len(l); next++ {
+				puts[next].indent = indent
+				open = append(open, next)
+			}
+		}
+		start += len(l)
+	}
+	for _, of := range in {
+		for i := 1; i < len(of); i++ {
+			out := of[i-1]
+			for out >= 0 && puts[out].end <= puts[of[i]].end {
+				out = puts[out].out
+			}
+			puts[of[i]].out = out
+		}
+	}
+	return func(variable string, at int) string {
+		of := in[variable]
+		i, _ := slices.BinarySearchFunc(of, at, func(p, at int) int { return cmp.Compare(puts[p].at, at) })
+		if i > 0 {
+			for p := of[i-1]; p >= 0; p = puts[p].out {
+				if puts[p].end > at {
+					return puts[p].setting
+				}
+			}
+		}
+		return only[variable]
+	}
+}
+
 // ciphers notes how the code takes its key where it encrypts with AES-256: 32
 // characters as they are, 64 of hex, or 32 bytes in base64. A key it derives
 // from the setting may be any text. A file that reads the setting says it of
@@ -216,22 +303,15 @@ func (in *inspection) ciphers(text string) {
 			names[m[1]] = true
 		}
 	}
-	held := map[string]string{} // the settings by the variables they are put in
-	for _, m := range reNamedInCode.FindAllStringSubmatchIndex(text, -1) {
-		if n := text[m[2]:m[3]]; names[n] {
-			if x := rePutIn.FindStringSubmatch(before(text, m[0])); x != nil && held[x[1]] == "" {
-				held[x[1]] = n
-			}
-		}
-	}
+	held := heldIn(text, names)
 	direct, helper := map[string]string{}, "" // what a call with the setting itself in it says, and one with a key by another name
-	says := func(call, form string, isKey bool) {
+	says := func(at int, call, form string, isKey bool) {
 		if form == "hex" {
 			form = "hex64"
 		}
 		named := false
 		for _, n := range reVariable.FindAllString(call, -1) {
-			if n = cmp.Or(held[n], n); names[n] {
+			if n = cmp.Or(held(n, at), n); names[n] {
 				if named = true; direct[n] == "" {
 					direct[n] = form
 				}
@@ -241,29 +321,22 @@ func (in *inspection) ciphers(text string) {
 			helper = form
 		}
 	}
-	upTo := func(s, ends string) string {
-		s = s[:min(len(s), 120)]
-		if i := strings.IndexAny(s, ends); i >= 0 {
-			s = s[:i]
-		}
-		return s
-	}
 	for _, m := range reDecodedAs.FindAllStringSubmatchIndex(text, -1) { // Buffer.from(process.env.X, 'hex')
 		arg := before(text, m[0])
 		arg = arg[strings.LastIndexByte(arg, ',')+1:]
-		says(arg, text[m[2]:m[3]], reEndsAsKey.MatchString(arg))
+		says(m[0], arg, text[m[2]:m[3]], reEndsAsKey.MatchString(arg))
 	}
 	for _, m := range reDecodes.FindAllStringSubmatchIndex(text, -1) { // bytes.fromhex(os.environ["X"])
 		form := "base64"
 		if m[2] >= 0 {
 			form = "hex"
 		}
-		arg := upTo(text[m[1]:], ";\n)")
+		arg := inCall(text[m[1]:])
 		line := before(text, m[0])
-		says(arg, form, reOfAKey.MatchString(arg) || reToAKey.MatchString(line) || reCipherCall.MatchString(line)) // and not a payload
+		says(m[1], arg, form, reOfAKey.MatchString(arg) || reToAKey.MatchString(line) || reCipherCall.MatchString(line)) // and not a payload
 	}
 	for _, at := range reCipherCall.FindAllStringIndex(text, -1) { // createCipheriv('aes-256-gcm', process.env.X, iv)
-		says(upTo(text[at[1]:], ";\n"), "alnum32", false)
+		says(at[1], inCall(text[at[1]:]), "alnum32", false)
 	}
 	for n := range names {
 		sure := direct[n] != "" || helper != ""

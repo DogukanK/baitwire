@@ -94,6 +94,13 @@ func TestAKeysFormIsOfTheSettingTheCodeNames(t *testing.T) {
 		{"const k = process.env.APP_ENCRYPTION_KEY; const sent = b64decode(body); createCipheriv('aes-256-gcm', k, iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "alnum32"}},
 		{"c = 'aes-256-gcm'; c.key = process.env.APP_ENCRYPTION_KEY", "", map[string]string{"APP_ENCRYPTION_KEY": "alnum32"}},
 		{"AES.new(bytes.fromhex(os.environ['APP_ENCRYPTION_KEY']), x=os.environ['BACKUP_ENCRYPTION_KEY']) # aes-256", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64", "BACKUP_ENCRYPTION_KEY": "alnum32"}},
+		// One variable's name in two functions is two settings.
+		{"function a() {\n  const key = process.env.APP_ENCRYPTION_KEY\n  return createCipheriv('aes-256-gcm', key, iv)\n}\nfunction b() {\n  const key = process.env.OLD_ENCRYPTION_KEY\n  return createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)\n}", "", map[string]string{"APP_ENCRYPTION_KEY": "alnum32", "OLD_ENCRYPTION_KEY": "hex64"}},
+		{"const key = process.env.APP_ENCRYPTION_KEY\nfunction b() {\n  const key = process.env.OLD_ENCRYPTION_KEY\n  return createCipheriv('aes-256-gcm', key, iv)\n}\nfunction c() {\n  return createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)\n}", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64", "OLD_ENCRYPTION_KEY": "alnum32"}},
+		{"class C {\n  constructor() {\n    this.key = process.env.APP_ENCRYPTION_KEY\n  }\n  seal() {\n    return createCipheriv('aes-256-gcm', Buffer.from(this.key, 'hex'), iv)\n  }\n}", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
+		// A call's arguments may start on a line of their own.
+		{"algorithm = 'aes-256-gcm'\ncipher = AESGCM(\n    base64.b64decode(\n        os.environ['APP_ENCRYPTION_KEY']\n    )\n)", "", map[string]string{"APP_ENCRYPTION_KEY": "base64"}},
+		{"createCipheriv(\n  'aes-256-gcm',\n  process.env.APP_ENCRYPTION_KEY,\n  iv,\n)", "createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", map[string]string{"APP_ENCRYPTION_KEY": "alnum32"}},
 	} {
 		draw(t, "alnum48", "")
 		_, body := envOf(t, tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, "a.ts": c.a, "b.ts": c.b}), "")
@@ -116,5 +123,30 @@ func TestManyKeysAreReadOnce(t *testing.T) {
 	in.ciphers(b.String())
 	if took := time.Since(at); in.cipherForms["K3999_ENCRYPTION_KEY"] != "hex64" || took > 30*time.Second {
 		t.Errorf("%d keys in %v", len(in.cipherForms), took)
+	}
+}
+
+// Nor does a variable that thousands of functions use cost more.
+func TestAVariableOfManyFunctionsIsReadOnce(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("aes-256-gcm\n")
+	for i := range 4_000 {
+		fmt.Fprintf(&b, "function f%d() {\n  const key = env.K%d_ENCRYPTION_KEY\n  f(key, 'hex')\n}\n", i, i)
+	}
+	b.WriteString("function g() {\n" + strings.Repeat("  f(key, 'hex')\n", 4_000) + "}\n")
+	in, at := &inspection{cipherForms: map[string]string{}, cipherSure: map[string]bool{}}, time.Now()
+	in.ciphers(b.String())
+	if took := time.Since(at); in.cipherForms["K3999_ENCRYPTION_KEY"] != "hex64" || took > 30*time.Second {
+		t.Errorf("%d keys in %v", len(in.cipherForms), took)
+	}
+}
+
+// What makes a key may be said below more lines than a comment is served with.
+func TestALongCommentSaysAKeysForm(t *testing.T) {
+	draw(t, "alnum48", "")
+	_, body := envOf(t, tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`,
+		".env.example": strings.Repeat("# Database\n", 25) + "# openssl rand -hex 32\nB_SECRET=\nC_SECRET=\n\nD_SECRET=\n"}), "")
+	if got := lines(body); got["B_SECRET"] != "{{hex64 B_SECRET}}" || got["C_SECRET"] != "{{hex64 C_SECRET}}" || got["D_SECRET"] != "{{alnum48 D_SECRET}}" {
+		t.Errorf("%s", body)
 	}
 }

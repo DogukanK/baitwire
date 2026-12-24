@@ -164,8 +164,7 @@ func (w *proposal) whole(held map[string]kind, must func(name string) bool) {
 
 // given tells a setting whose value the operator chose.
 func (w *proposal) given(name string) bool {
-	_, ok := w.prof.given[name]
-	return ok
+	return w.chosen[name]
 }
 
 // set gives a setting a value that fits those it stands with, but where the

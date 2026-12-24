@@ -48,6 +48,7 @@ type proposal struct {
 	prof                  profile // the stack's, with the operator's own traps in it
 	d                     data    // what the profile's templates are filled from
 	defaults              map[string]string
+	chosen                map[string]bool   // the settings of defaults whose value is the operator's
 	examples              map[string]string // each setting's example, "" where it has none
 	viaAPI                bool              // the app sends mail through a provider's API, not a mail server
 	layout                map[string]place  // where the app's example env file has each setting
