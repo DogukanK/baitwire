@@ -39,7 +39,11 @@
         "alert": { "type": "keyword" },
         "status": { "type": "integer" },
         "bytes": { "type": "long" },
-        "dur_ms": { "type": "long" }
+        "dur_ms": { "type": "long" },
+        "source": { "properties": { "ip": { "type": "ip" } } },
+        "url": { "properties": { "path": { "type": "keyword", "ignore_above": 1024 } } },
+        "user_agent": { "properties": { "original": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 1024 } } } } },
+        "event": { "properties": { "kind": { "type": "keyword" } } }
       }
     }
   }

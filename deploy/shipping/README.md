@@ -69,6 +69,18 @@ The template maps what baitwire chooses (`client`, `signal`, `level`,
 chooses (`path`, `query`, `ua`, `method`) is searchable text with an
 exact copy beside it: `path.keyword`.
 
+The [Elastic Common Schema](https://www.elastic.co/guide/en/ecs/current/index.html)'s
+names are there too, so rules and dashboards written for them see baitwire's
+lines: `source.ip` (the exact address, `addr`, or the client where that is one
+address; an IPv6 client of a request line is its /64, which has none),
+`url.path`, `user_agent.original`, and `event.kind`, `alert` or `event`.
+
+`vector.test.yaml` holds tests of the transform, which Vector runs:
+
+```sh
+vector test vector.yaml vector.test.yaml
+```
+
 A client that reads traps and uses nothing stays `suspect`, so look at
 those lines too: [When an alert comes](../../docs/alerts.md) says which
 matter.
