@@ -98,6 +98,12 @@ func scanCmd(args []string, stdout io.Writer) error {
 	} else {
 		fmt.Fprintf(stdout, "\nwrote %s and %s (keep the secret out of version control and across deploys)\n", written, *secretOut)
 	}
+	if p.Config != "" {
+		fmt.Fprintf(stdout, "note: the app keeps its settings in %s, so the traps hold a fake one with made-up secrets, after %s\n", p.Config, p.Sample)
+	}
+	if p.Thin != "" {
+		fmt.Fprintf(stdout, "warning: %s\n", thin(p))
+	}
 	if tree := workTree(*secretOut); tree != "" { // whoever reads the secret can tell the fakes and mint them for another client
 		fmt.Fprintf(stdout, "note: the secret is inside the git work tree at %s; make sure .gitignore covers %s\n", tree, *secretOut)
 	}
@@ -128,6 +134,12 @@ func scanCmd(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "next, against the running app: %s\n", next)
 	return nil
+}
+
+// thin says that the plan's fake settings may not be taken for the app's,
+// why, and what helps.
+func thin(p *scan.Project) string {
+	return p.Thin + ": someone who knows the app may see that the file is made up. Where the app keeps its settings in a file of its own, add a sample of it to the source, such as config.example.yml, or a trap for it with --add"
 }
 
 // errPartial is a source with more files than scan reads: a route it did

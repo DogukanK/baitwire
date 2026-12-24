@@ -35,7 +35,7 @@ type profile struct {
 
 type trap struct {
 	guard.Decoy
-	Unless string `json:"unless"` // spec, pprof or actuator: the app likely serves this path itself when it has one; hidden-env, hidden-mappings: its own /actuator lists no env, or no mappings
+	Unless string `json:"unless"` // spec, pprof or actuator: the app likely serves this path itself when it has one; hidden-env, hidden-mappings: its own /actuator lists no env, or no mappings; no-appsettings: an ASP.NET app that reads none
 	added  bool   // the operator's, from --add: it replaces the stack's at the path both render to
 }
 
@@ -56,6 +56,7 @@ type proposal struct {
 	openAI   bool              // the app talks to an LLM in OpenAI's form
 	claude   bool              // and in Anthropic's
 	bodies   map[string]string // the traps' bodies after a first pass, for size
+	own      *ownSettings      // the app's own config file, nil where it has none
 	gone     map[string]bool   // traps left out where the app answers, and those that lead to them
 }
 
@@ -91,6 +92,11 @@ func draft(p *Project, added [][]byte) (*proposal, *guard.Plan, error) {
 		return nil, nil, err
 	}
 	w := &proposal{p: p, prof: prof, d: newData(p), defaults: map[string]string{}, examples: map[string]string{}, gone: map[string]bool{}}
+	if p.Stack == "dotnet-aspnet" {
+		if w.d.BackupFile = "appsettings.Production.json"; p.noSettings {
+			w.d.BackupFile = "production.env"
+		}
+	}
 	if err := w.placeEndpoint(); err != nil {
 		return nil, nil, err
 	}
@@ -389,14 +395,14 @@ func within(pattern, folder string) bool {
 func (w *proposal) traps() (*guard.Plan, error) {
 	plan := &guard.Plan{}
 	var err error
-	serves := map[string]bool{"": false, "spec": w.p.HasSpec, "pprof": w.p.HasPprof, "actuator": w.p.HasActuator, "hidden-env": w.p.HasActuator && w.p.HidesEnv, "hidden-mappings": w.p.HasActuator && w.p.HidesMaps}
+	serves := map[string]bool{"": false, "spec": w.p.HasSpec, "pprof": w.p.HasPprof, "actuator": w.p.HasActuator, "hidden-env": w.p.HasActuator && w.p.HidesEnv, "hidden-mappings": w.p.HasActuator && w.p.HidesMaps, "no-appsettings": w.p.noSettings}
 	for pass := range 2 { // the second knows every body, so a listing can give a file's size
 		plan.Decoys = nil
 		added := map[string]bool{}
 		for _, x := range w.prof.Decoys {
 			skip, ok := serves[x.Unless]
 			if !ok {
-				return nil, fmt.Errorf("profile %s, trap %s: unless %q is not spec, pprof, actuator, hidden-env or hidden-mappings", w.p.Stack, x.ID, x.Unless)
+				return nil, fmt.Errorf("profile %s, trap %s: unless %q is not spec, pprof, actuator, hidden-env, hidden-mappings or no-appsettings", w.p.Stack, x.ID, x.Unless)
 			}
 			if skip {
 				continue

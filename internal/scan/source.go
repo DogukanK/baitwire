@@ -92,6 +92,8 @@ var sourceExt = map[string]bool{".js": true, ".mjs": true, ".cjs": true, ".ts": 
 func (in *inspection) source(path, text string) {
 	in.KeyPair = in.KeyPair || has(text, "256", "384", "512", "EdDSA") && reKeyPair.MatchString(text)
 	in.notes(text)
+	text = codeOnly(text, filepath.Ext(path))
+	in.ownNames(text)
 	switch ext := filepath.Ext(path); {
 	case ext == ".go":
 		in.goSource(path, text)

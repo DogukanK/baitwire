@@ -23,6 +23,11 @@ next, and how to write your own.
 | Two admin routes, such as `/api/v1/admin` and `/api/v1/admin/users` | Where an attacker who has seen your API guesses its admin side | The same 401, and with the client's own fake token a user list with more fake keys |
 | `robots.txt` | Your app's own file, plus `Disallow: /backup/`, the endpoint's folder, or both | A map to the traps. Compliant crawlers stay away |
 
+An app that keeps its settings in an INI or a YAML file of its own, as
+Gitea's `app.ini` or Wiki.js's `config.yml`, gets a fake of that file as well,
+after the sample in its repository, and has it in the backup folder too
+([how](stacks.md#an-apps-own-settings-file)).
+
 Some stacks have more: Go's `/debug/pprof/`, Spring Boot's `/actuator/env`,
 Rails' `/config/database.yml`, ASP.NET Core's
 `/appsettings.Production.json`, and an API document that lists the export
@@ -245,7 +250,7 @@ A profile is a JSON object:
 | `extra_env` | Setting names added to those scan found |
 | `env_defaults` | Values for setting names, which win over the example's |
 | `omit` | Paths the app serves itself: traps there or in a folder there, listings that lead to them and `robots.txt` lines for them are left out |
-| `decoys[].unless` | `spec`, `pprof`, `actuator` or `hidden-env`: leave the trap out when the app has an OpenAPI file, serves pprof, has the Spring actuator, or has it with settings that expose it without `env` |
+| `decoys[].unless` | `spec`, `pprof`, `actuator`, `hidden-env` or `no-appsettings`: leave the trap out when the app has an OpenAPI file, serves pprof, has the Spring actuator, or has it with settings that expose it without `env`, or is an ASP.NET app that reads no `appsettings.json` |
 
 A trap's `path`, `content_type`, `body`, `locked_body`, `requires` and
 header values, and the `robots_disallow`, `extra_env` and `env_defaults`

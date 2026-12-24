@@ -50,6 +50,12 @@ type Project struct {
 	Endpoint    string          // where the locked endpoint goes, from scan's --endpoint; "" lets Propose place it
 	Clash       string          // what of the app may answer at the locked endpoint, set by Propose where no place tried was free, or the one given is not
 	Partial     bool            // the walk stopped at MaxFiles: routes and settings past it were not read
+	Config      string          // the app's own settings file the traps hold a fake of, custom/conf/app.ini, "" for none
+	Sample      string          // and the sample of it that scan read
+	Thin        string          // what is missing where the fake .env holds next to nothing of the app's own, set by Propose; "" where nothing is
+	own         *ownConfig      // Config as the sample shows it
+	envPrefix   string          // what the app's settings start with in the environment: GITEA__, JELLYFIN_
+	noSettings  bool            // an ASP.NET app that reads no appsettings.json
 	Unread      []string        // folders the walk could not open, relative to the project: their routes and settings were not read
 }
 
@@ -93,6 +99,9 @@ type inspection struct {
 	*Project
 	dir       string
 	files     int             // read so far
+	samples   []sampleFile    // of the app's own config file
+	templates []sampleFile    // and what a container's start-up fills in
+	named     map[string]bool // the config files the source names
 	progress  func(files int) // told of each file read, if anyone asked
 	exampleIn map[string]bool // directories an example env file was read in
 
@@ -149,10 +158,10 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 	}
 	in := &inspection{
 		Project: &Project{Stack: stack, bare: map[string]bool{}}, dir: dir,
-		exampleIn: map[string]bool{}, seen: map[string]int{},
+		exampleIn: map[string]bool{}, named: map[string]bool{}, seen: map[string]int{},
 		routes: map[string]bool{}, mounts: map[string]bool{},
 		laravel: laravelApp{api: "api"},
-		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}},
+		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}, keys: map[string]string{}, defaults: map[string]string{}, named: map[string]bool{}},
 	}
 	if len(progress) > 0 {
 		in.progress = progress[0]
@@ -236,6 +245,10 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 		read = in.exampleEnv
 	case reSpec.MatchString(name):
 		read = in.spec
+	case ownsConfig(in.Stack) && sampleOf(name) != "":
+		read = in.configSample
+	case ownsConfig(in.Stack) && ext == ".ini":
+		read = in.configTemplate
 	case spring && reSpringConfig.MatchString(name):
 		read = in.springConfig
 	case spring && (name == "pom.xml" || strings.HasPrefix(name, "build.gradle") || strings.HasSuffix(name, ".versions.toml")): // a module's build, or a version catalog
@@ -314,6 +327,8 @@ func HasSource(dir string) bool {
 
 // resolve puts together what the files gave one by one.
 func (in *inspection) resolve() {
+	in.resolveConfig()
+	in.aspKeys()
 	for _, v := range in.settings {
 		in.addVar(v.Name, v.Example)
 	}
