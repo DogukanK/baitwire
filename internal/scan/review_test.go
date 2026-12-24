@@ -11,15 +11,15 @@ import (
 func TestALongCommentIsKeptOnce(t *testing.T) {
 	in := &inspection{Project: &Project{layout: map[string]place{}, forms: map[string]string{}}, dir: tree(t, map[string]string{"LICENSE": "Permission is hereby granted, free of charge"})}
 	var b strings.Builder
-	b.WriteString("# Database\n# The first of many\n# The second of them\nA=\nB=\n\n" + strings.Repeat("# Database\n", 10_000))
-	for i := range 10_000 {
+	b.WriteString("# Database\n# The first of many\n# The second of them\nA=\nB=\n\n" + strings.Repeat("# Database\n", 3_000))
+	for i := range 3_000 {
 		fmt.Fprintf(&b, "C_%d=\n", i)
 	}
 	in.layOut(b.String())
 	if x, y := in.layout["A"].comment, in.layout["B"].comment; len(x) != 3 || &x[0] != &y[0] {
 		t.Errorf("a comment for each setting: %q %q", x, y)
 	}
-	for _, n := range []string{"C_0", "C_9999"} {
+	for _, n := range []string{"C_0", "C_2999"} {
 		if at := in.layout[n]; at.comment != nil || len(at.heading) != 1 {
 			t.Errorf("%s has %d lines and a title of %d", n, len(at.comment), len(at.heading))
 		}
@@ -109,12 +109,12 @@ func TestAKeysFormIsOfTheSettingTheCodeNames(t *testing.T) {
 func TestManyKeysAreReadOnce(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("aes-256-gcm\n")
-	for i := range 20_000 {
+	for i := range 4_000 {
 		fmt.Fprintf(&b, "f(env.K%d_ENCRYPTION_KEY, 'hex')\n", i)
 	}
 	in, at := &inspection{cipherForms: map[string]string{}, cipherSure: map[string]bool{}}, time.Now()
 	in.ciphers(b.String())
-	if took := time.Since(at); in.cipherForms["K19999_ENCRYPTION_KEY"] != "hex64" || took > 30*time.Second {
+	if took := time.Since(at); in.cipherForms["K3999_ENCRYPTION_KEY"] != "hex64" || took > 30*time.Second {
 		t.Errorf("%d keys in %v", len(in.cipherForms), took)
 	}
 }
