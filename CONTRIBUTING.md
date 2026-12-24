@@ -21,7 +21,7 @@ You need Go 1.27.5 or later.
 
 ```sh
 go build ./...
-go test -race ./...
+go test -race -timeout 20m ./...
 gofmt -l .     # prints nothing
 go vet ./...
 ```
@@ -104,7 +104,9 @@ Kubernetes files the chart makes), then tag `vX.Y.Z` on `main` and push
 the tag. The release workflow
 tests, builds the binaries with their `SHA256SUMS` and a signed build
 provenance (`gh attestation verify` checks it), and opens a draft
-release; read it, then publish it. The workflow then pushes the image and
+release; read it, put the new sum in
+[Verifying a release](docs/reference/verify.md), then publish it: the site is
+deployed at that moment. The workflow then pushes the image and
 runs it once on amd64 and arm64: see that this passed too. `baitwire
 version` names the build.
 
