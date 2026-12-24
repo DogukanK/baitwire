@@ -22,7 +22,7 @@ echo "pre-push: go vet" >&2
 go vet ./...
 
 echo "pre-push: go test -race" >&2
-go test -race -count=1 ./...
+go test -race -count=1 -timeout 20m ./... # as in CI: internal/scan needs more than the default 10 on a busy machine
 
 # The chart against the files made from it, where Helm is installed.
 if command -v helm >/dev/null 2>&1; then
