@@ -647,7 +647,7 @@ const circleHeader = "X-Loop-Check"
 type circle struct {
 	keys [][]byte
 	edge bool         // the edge has a secret, and so is known
-	only bool         // what did not come through it is not passed on
+	only atomic.Bool  // what did not come through it is not passed on
 	base string       // the path of the upstream's URL, without a slash at its end
 	seen atomic.Bool  // a request came back
 	live atomic.Bool  // serve has started: one that comes back now is logged
@@ -739,9 +739,12 @@ func (c *circle) out(next, unknown http.Handler) http.Handler {
 		switch {
 		case proxy.IsAsked(r):
 		case proxy.Defers(r):
+			if !c.only.Swap(true) {
+				log.Print("the edge takes requests back, so it is the app itself: from now on only what comes through it is passed on. Run serve with --sensor, which says so from the start")
+			}
 			proxy.Defer(w, r)
 			return
-		case c.only && !proxy.FromTrusted(r):
+		case c.only.Load() && !proxy.FromTrusted(r):
 			unknown.ServeHTTP(w, r)
 			return
 		}
@@ -772,6 +775,31 @@ func (c *circle) wrap(next http.Handler, upstream *url.URL, logged func(http.Han
 		}
 		loop.ServeHTTP(w, r)
 	})
+}
+
+// edgeWord stands in a mark in place of a method: proxy.ts answers it itself, and so
+// tells that the upstream is its own edge.
+const edgeWord = "EDGE"
+
+// isApp asks the upstream whether it is an app that is its own edge, for one of
+// these paths.
+func (c *circle) isApp(cl *http.Client, upstream *url.URL, paths []string) bool {
+	for _, p := range paths {
+		req, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(upstream.String(), "/")+p, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set(circleHeader, c.mark(edgeWord, req.URL.EscapedPath(), time.Now()))
+		res, err := cl.Do(req)
+		if err != nil {
+			continue
+		}
+		res.Body.Close()
+		if res.Header.Get(proxy.DeferHeader) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // ask sends a marked request for each path, to where proxy.Forward would
@@ -1082,8 +1110,11 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
   if (!secret || !ROUTED) {
     return null;
   }
-  if (await asksTheApp(request, path, search, secret)) {
+  if (await signed(request, path, search, secret, request.method)) {
     return null;
+  }
+  if (await signed(request, path, search, secret, "` + edgeWord + `")) { // baitwire asks whether this is here
+    return new Response(null, { status: 204, headers: { "x-baitwire-defer": "1" } });
   }
   // The same request, to baitwire, but for who sent it: the client may have
   // written the headers for that itself. baitwire answers it, or gives it back:
@@ -1157,7 +1188,7 @@ function oneAddress(found: string | null | undefined): string | null {
 // no query and a mark, the time and an HMAC under the secret of the time, the method and
 // the path. That is the app's to answer. During a rotation there are two marks.
 // Anything else is not looked at.
-async function asksTheApp(request: NextRequest, path: string, search: string, secret: string): Promise<boolean> {
+async function signed(request: NextRequest, path: string, search: string, secret: string, word: string): Promise<boolean> {
   const marks = request.headers.get("x-loop-check") ?? "";
   const method = request.method;
   if (method !== "GET" && method !== "HEAD" || search !== "" || !/^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$/.test(marks)) {
@@ -1171,7 +1202,7 @@ async function asksTheApp(request: NextRequest, path: string, search: string, se
       continue;
     }
     const mac = Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${method}|${path}`" + `))) {
+    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${word}|${path}`" + `))) {
       return true;
     }
   }

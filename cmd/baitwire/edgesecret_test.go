@@ -318,7 +318,7 @@ async function run(name, answers, path, init = {}, more = {}) {
   out[name] = { got: res === "NEXT" ? res : res.status + " " + (await res.text()) + " " + (res.headers.get("location") ?? res.headers.get("etag")), calls: [...calls] };
 }
 const { BAITWIRE_EDGE_SECRET: secret, MARKS } = process.env;
-const [mine, both, other, elsewhere, posted, old, ahead, headed] = MARKS.split(";");
+const [mine, both, other, elsewhere, posted, old, ahead, headed, probe] = MARKS.split(";");
 await run("trap", "ok", "/.env?a=b");
 await run("page", "ok", "/cart");
 await run("json", "ok", "/.env.json");
@@ -364,6 +364,7 @@ await run("serve asks, rotated", "ok", "/robots.txt", {}, { "X-Loop-Check": both
 await run("another serve", "ok", "/robots.txt", {}, { "X-Loop-Check": other });
 await run("its mark with a query", "ok", "/robots.txt?a", {}, { "X-Loop-Check": mine });
 await run("serve asks for a head", "ok", "/robots.txt", { method: "HEAD" }, { "X-Loop-Check": headed });
+await run("serve asks who it is", "ok", "/robots.txt", {}, { "X-Loop-Check": probe });
 await run("a guess", "ok", "/robots.txt", {}, { "X-Loop-Check": "zz,,0" });
 await run("its mark for another path", "ok", "/robots.txt", {}, { "X-Loop-Check": elsewhere });
 await run("its mark for another method", "ok", "/robots.txt", {}, { "X-Loop-Check": posted });
@@ -448,7 +449,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	key := newCircle(up, []byte(edgeKey))
 	marks := []string{key.mark("GET", "/robots.txt", now), newCircle(up, []byte(oldEdgeKey), []byte(edgeKey)).mark("GET", "/robots.txt", now),
 		newCircle(up, []byte(oldEdgeKey)).mark("GET", "/robots.txt", now), key.mark("GET", "/.env", now), key.mark("POST", "/robots.txt", now),
-		key.mark("GET", "/robots.txt", now.Add(-12*time.Second)), key.mark("GET", "/robots.txt", now.Add(12*time.Second)), key.mark("HEAD", "/robots.txt", now)}
+		key.mark("GET", "/robots.txt", now.Add(-12*time.Second)), key.mark("GET", "/robots.txt", now.Add(12*time.Second)), key.mark("HEAD", "/robots.txt", now), key.mark(edgeWord, "/robots.txt", now)}
 	if strings.Contains(strings.Join(marks, ""), edgeKey) {
 		t.Fatal("a mark holds the secret")
 	}
@@ -485,7 +486,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		"silent": {"NEXT", 1}, "silent, a POST": {"NEXT", 1}, "short": {"10000,10000", 0},
 		"silent, other": {"NEXT", 1}, "silent, held": {"504  null", 1}, "silent, held, a POST": {"504  null", 1}, "held, away": {"NEXT", 1}, "waited": {"10000,40000,40000,40000,40000", 0},
 		"its mark for another path": {"200 TRAP W/1", 1}, "its mark for another method": {"200 TRAP W/1", 1}, "an old mark": {"200 TRAP W/1", 1}, "a mark from ahead": {"200 TRAP W/1", 1},
-		"serve asks for a trap": {"NEXT", 0}, "serve asks for a head": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0}, "its mark with a query": {"200 TRAP W/1", 1},
+		"serve asks for a trap": {"NEXT", 0}, "serve asks for a head": {"NEXT", 0}, "serve asks who it is": {"204  null", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0}, "its mark with a query": {"200 TRAP W/1", 1},
 		"status 404": {"404 TRAP W/1", 1}, "status 500": {"500 TRAP W/1", 1},
 		"status 502": {"NEXT", 1}, "status 503": {"NEXT", 1}, "status 504": {"NEXT", 1}, "held, a front's 504": {"NEXT", 1},
 		"serve asks": {"NEXT", 0}, "serve asks, rotated": {"NEXT", 0}, "another serve": {"200 TRAP W/1", 1}, "a guess": {"200 TRAP W/1", 1},
@@ -1049,6 +1050,56 @@ func TestTheKeptRobotsIsWholeAndNobodys(t *testing.T) {
 	set("limited")
 	if _, body, err := ask(context.Background()); err != nil || body != was {
 		t.Errorf("after a client hung up: %v %q", err, body)
+	}
+}
+
+// An upstream that is its own edge takes --sensor. One that is not stays as it
+// was: a client past the edge gets the app, by its own address.
+func TestServeAsksForSensorWhereTheAppIsItsOwnEdge(t *testing.T) {
+	known := newCircle(&url.URL{}, []byte(edgeKey))
+	var next atomic.Bool
+	var clients atomic.Int32
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if next.Load() && r.URL.Path == "/robots.txt" && known.own(r.Header.Get(circleHeader), edgeWord, r.URL.Path, time.Now()) { // as proxy.ts, made from a plan with that path alone
+			w.Header().Set(proxy.DeferHeader, "1")
+			w.WriteHeader(204)
+			return
+		}
+		if r.URL.Path == "/page" {
+			clients.Add(1)
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(app.Close)
+	args := []string{"--upstream", app.URL, "--plan", write(t, "plan.json", edgePlan), "--secret-file", write(t, "secret", testSecret),
+		"--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"), "--edge-secret", write(t, "edge", edgeKey)}
+	next.Store(true)
+	if err := run(append([]string{"serve", "--access-log", filepath.Join(t.TempDir(), "x")}, args...), io.Discard); err == nil || !strings.Contains(err.Error(), "its own edge: add --sensor") {
+		t.Errorf("without --sensor: %v", err)
+	}
+	next.Store(false)
+	addr, said := serving(t, args...)
+	get := func(headers ...string) *http.Response {
+		req, _ := http.NewRequest("GET", "http://"+addr+"/page", nil)
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res
+	}
+	if get(); clients.Load() != 1 {
+		t.Errorf("a client past the edge did not reach the app")
+	}
+	// The app gets its proxy.ts while serve runs: the first request tells.
+	if res := get("X-Baitwire-Edge", edgeKey, "X-Baitwire-Defer", "1"); res.Header.Get(proxy.DeferHeader) == "" {
+		t.Errorf("not given back: %d", res.StatusCode)
+	}
+	if res := get(); clients.Load() != 1 || res.StatusCode != 404 || !strings.Contains(said.String(), "the edge takes requests back") {
+		t.Errorf("then a client past the edge got %d, and %d requests at the app:\n%s", res.StatusCode, clients.Load(), said)
 	}
 }
 

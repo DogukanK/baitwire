@@ -418,9 +418,15 @@ func serve(args []string) error {
 	var routed []string                  // the paths an edge sends here: it asks the upstream for each
 	if *sensor || len(edgeSecrets) > 0 { // which may be an edge that takes its requests back, sensor or not
 		round = newCircle(u, edgeSecrets...)
-		round.only = *sensor && len(edgeSecrets) > 0
+		round.only.Store(*sensor && len(edgeSecrets) > 0)
 		round.live.Store(!*sensor) // a sensor asks its upstream first
-		h = round.out(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.NotFound(w, r) }))
+		h = round.out(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if g == nil { // without a plan there is no copy of the app's
+				http.NotFound(w, r)
+				return
+			}
+			g.NotFound(w, r)
+		}))
 	}
 	serving := "no plan, so no traps"
 	var learnOn func(context.Context) // where the app could not be learned yet: goes on asking it
@@ -526,6 +532,9 @@ func serve(args []string) error {
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: parity, SearchBudget: budget,
 			Block: *policy == "block", BlockSuspects: *blockSuspects, BlockTrail: *blockFrom == "trail", SpareUnlisted: noKnownEdge, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, ObserveFile: *observeOnly, Instance: *instance, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, As: as, Version: version()})
+		if !*sensor && len(edgeSecrets) > 0 && round.isApp(client(as), u, samplePaths(plan)) {
+			return fmt.Errorf("the upstream %s is a Next.js app with baitwire's proxy.ts, and so its own edge: add --sensor. Without it serve would pass on a request that comes past that edge, the app would send it back, and the alert would name serve's address", u)
+		}
 		if unlearned != nil {
 			g.NotLearned(unlearned)
 			learnOn = func(ctx context.Context) { learnLater(signed(ctx), g, u, as, plan) }
