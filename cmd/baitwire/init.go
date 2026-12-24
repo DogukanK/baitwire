@@ -185,9 +185,6 @@ func (s *setup) app() error {
 		if noRoutes(p) {
 			t.note("I found none of the app's routes, so only the check in step 3 can tell whether a trap sits on one.")
 		}
-		if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 {
-			t.note("the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app.", p.Routes[i])
-		}
 	} else {
 		t.done("Going by the app's address alone, with the generic profile, which fits any app.")
 		t.note("the traps name no setting of your app's, and I know none of its routes: the check in step 3 tells whether a trap sits on one.")
@@ -349,6 +346,9 @@ func (s *setup) traps() error {
 		if raw, err = s.moveEndpoint(raw); err != nil {
 			return err
 		}
+	}
+	for _, n := range notes(s.p) {
+		t.note("%s.", n)
 	}
 	reuse := false
 	s.planFile = t.ask("Write the trap plan to", "baitwire-plan.json")

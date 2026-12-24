@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -113,8 +112,8 @@ func scanCmd(args []string, stdout io.Writer) error {
 	if noRoutes(p) {
 		fmt.Fprintf(stdout, "note: scan found none of the app's routes, so it cannot tell whether a trap sits on one: run the check below. If this is not the app's own folder, name that with --dir\n")
 	}
-	if i := slices.IndexFunc(p.Routes, rootParam); i >= 0 { // it answers every one-segment path: check sees only the names taken by then
-		fmt.Fprintf(stdout, "note: the app answers %s, so a user who picks a trap's name, such as backup, would get the trap's page; reserve the plan's names in the app, or leave those traps out with --add and omit\n", p.Routes[i])
+	for _, n := range notes(p) {
+		fmt.Fprintf(stdout, "note: %s\n", n)
 	}
 	if site == "" {
 		fmt.Fprintf(stdout, "note: scan was not given the site's address, so the fake keys are of services elsewhere, where nobody here sees them tried. With --public-url the traps also name a git server on your own site and, where the app uses one, an LLM gateway, an object store and an MCP server: a fake key tried there confirms the client\n")
@@ -276,10 +275,20 @@ func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) err
 	return nil
 }
 
-// rootParam tells a route that is one parameter and nothing else, as the
-// /{username} of an app with a page for each user.
-func rootParam(route string) bool {
-	return strings.HasPrefix(route, "/{") && strings.HasSuffix(route, "}") && strings.Count(route, "/") == 1
+// notes are what a person should know of a proposed plan that no check
+// against the running app tells.
+func notes(p *scan.Project) (out []string) {
+	if len(p.Shadows) > 0 { // check sees only the names taken by then
+		out = append(out, fmt.Sprintf("the app answers %s, so a user who picks the name of a trap (%s) would get the trap's page; reserve %s in the app, or leave the trap out with --add and omit",
+			p.Names, strings.Join(p.Shadows, ", "), plural(len(p.Shadows), "it", "them")))
+	}
+	if p.ShowsEnv {
+		out = append(out, "the app's settings expose its own /actuator/env, which names the settings and the profiles it really runs with: a client can compare the fake ones with it. Take env out of management.endpoints.web.exposure.include, and leave the other endpoints you need")
+	}
+	if n := p.Indexed; n > 0 {
+		out = append(out, fmt.Sprintf("the fake /.git/index names %d of the project's own files, by path and size alone. If those names are private, leave it out with --add and omit", n))
+	}
+	return out
 }
 
 // workTree is the folder holding a .git above file, if any. It asks no git:

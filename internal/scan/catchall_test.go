@@ -1,0 +1,69 @@
+package scan
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The route that answers any one word is told from one written the same way
+// on a router that is mounted elsewhere, from one a constraint keeps to other
+// words, and from one whose word no user picks.
+func TestTheRouteThatAnswersAnyName(t *testing.T) {
+	const express, fastapi, django = `{"dependencies":{"express":"^5"}}`, "fastapi\n", "django\n"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"FastAPI, a router with a prefix": {map[string]string{"requirements.txt": fastapi,
+			"app/main.py":  "app = FastAPI()\napp.include_router(api_router, prefix=\"/api/v1\")\n",
+			"app/items.py": "router = APIRouter(prefix=\"/items\")\n@router.get(\"/{item}\")\ndef read(): ...\n"}, ""},
+		"FastAPI, an id":                      {map[string]string{"requirements.txt": fastapi, "main.py": "app = FastAPI()\n@app.get(\"/{id}\")\ndef read(): ...\n"}, ""},
+		"FastAPI, the app's own":              {map[string]string{"requirements.txt": fastapi, "main.py": "api = FastAPI()\napi.include_router(x, prefix=\"/api\")\n@api.get(\"/{username}\")\ndef read(): ...\n"}, "/{username}"},
+		"Express, on the app":                 {map[string]string{"package.json": express, "app.js": "app.use('/api', api)\napp.get('/:username', show)\n"}, "/{username}"},
+		"Express, on a mounted router":        {map[string]string{"package.json": express, "app.js": "app.use('/users', users)\n", "users.js": "router.get('/:username', show)\n"}, ""},
+		"Express, on a router with no mount":  {map[string]string{"package.json": express, "users.js": "router.get('/:username', show)\n"}, "/{username}"},
+		"Express, on a router at the root":    {map[string]string{"package.json": express, "app.js": "app.use('/', users)\napp.use('/api', api)\n", "users.js": "router.get('/:username', show)\n"}, "/{username}"},
+		"Django, in the root's":               {map[string]string{"requirements.txt": django, "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/urls.py": "urlpatterns = [path('api/', include('api.urls')), path('<slug:username>/', show)]\n"}, "/{username}"},
+		"Django, in an app's":                 {map[string]string{"requirements.txt": django, "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/urls.py": "urlpatterns = [path('blog/', include('blog.urls'))]\n", "blog/urls.py": "urlpatterns = [path('<slug:post>/', show)]\n"}, ""},
+		"Laravel":                             {map[string]string{"composer.json": `{"require":{"laravel/framework":"^12"}}`, "routes/web.php": "Route::prefix('blog')->group(function () {\n  Route::get('/{post}', X::class);\n});\nRoute::get('{user}', X::class);\n"}, "/{user}"},
+		"Laravel, in groups":                  {map[string]string{"composer.json": `{"require":{"laravel/framework":"^12"}}`, "routes/web.php": "Route::prefix('blog')->group(function () {\n  Route::get('/{post}', X::class);\n});\n", "routes/api.php": "Route::get('/{user}', X::class);\n"}, ""},
+		"Rails":                               {map[string]string{"Gemfile": "gem 'rails'\n", "config/routes.rb": "Rails.application.routes.draw do\n  get '/:username', to: 'users#show'\nend\n"}, "/{username}"},
+		"Rails, kept to other words":          {map[string]string{"Gemfile": "gem 'rails'\n", "config/routes.rb": "Rails.application.routes.draw do\n  constraints(encoded_path: /%40.*/) do\n    get '/:encoded_path', to: 'x#y'\n  end\nend\n"}, ""},
+		"Spring":                              {map[string]string{"pom.xml": springPom, "src/main/java/A.java": "@RestController class A {\n@GetMapping(\"/{username}\") String x() { return null; }\n}\n"}, "/{username}"},
+		"Next.js":                             {map[string]string{"package.json": `{"dependencies":{"next":"16"}}`, "app/(site)/[user]/page.tsx": ""}, "/{user}"},
+		"Go, in a group and on the mux":       {map[string]string{"go.mod": "module shop\n\nrequire github.com/go-chi/chi/v5 v5.2.0\n", "main.go": "package main\nfunc routes(m chi.Router) {\n m.Group(\"/{owner}/{repo}\", func() { // don't\n  m.Post(\"/{action:(pin|unpin)}\", pin)\n  m.Get(\"/{branch}\", show)\n }, auth)\n m.Group(\"\", func() {\n  m.Get(\"/{username}\", show)\n })\n}\n"}, "/{username}"},
+		"Go, kept to other words":             {map[string]string{"go.mod": "module shop\n", "main.go": "package main\nfunc routes(m chi.Router) {\n m.Post(\"/{action:(pin|unpin)}\", pin)\n}\n"}, ""},
+		"Go, in a function given to a prefix": {map[string]string{"go.mod": "module shop\n", "main.go": "package main\nfunc routes(m chi.Router) {\n m.Route(\"/users\", users)\n}\nfunc users(m chi.Router) {\n m.Get(\"/{username}\", show)\n}\n"}, ""},
+	} {
+		if p := inspectDir(t, app(t, c.files)); p.Names != c.want {
+			t.Errorf("%s: %q, want %q (routes %v, mounts %v)", name, p.Names, c.want, p.Routes, p.Mounts)
+		}
+	}
+}
+
+// Where such a route is, the backup's folder has a name no user has, and
+// what is left at a word is told.
+func TestTheBackupKeepsOffUserNames(t *testing.T) {
+	p := inspectDir(t, app(t, map[string]string{"package.json": `{"dependencies":{"express":"^5"}}`, "app.js": "app.get('/:username', show)\n"}))
+	plan := must(t, p)
+	if decoy(plan, "/backup/") != nil || decoy(plan, "/.backup/") == nil || !slices.Contains(plan.RobotsDisallow, "/.backup/") || len(p.Shadows) != 0 {
+		t.Errorf("robots.txt %v, traps a user may have the name of %v", plan.RobotsDisallow, p.Shadows)
+	}
+	must(t, p, []byte(`{"decoys":[{"id":"own","path":"/console","content_type":"text/plain","body":"x"}]}`))
+	if !slices.Equal(p.Shadows, []string{"/console"}) {
+		t.Errorf("%v", p.Shadows)
+	}
+}
+
+// A constraint in a route is no part of its name.
+func TestARoutesConstraintIsLeftOut(t *testing.T) {
+	for r, want := range map[string]string{"/{action:(pin|unpin)}": "/{action}", "/{id:[0-9]{4}}/x": "/{id}/x", "/files/{rest:.*}": "/files/*", "/f/{x:path}": "/f/*", "/{id:int}": "/{id}", "/<int:id>": "/{id}"} {
+		if got := normalize(r); got != want {
+			t.Errorf("%s: %s, want %s", r, got, want)
+		}
+	}
+	if !strings.HasPrefix(normalize("/a/:id"), "/a/{") {
+		t.Error("a colon alone")
+	}
+}

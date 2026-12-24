@@ -286,6 +286,11 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
 
 - **Settings:** `${NAME}` placeholders in `application*.properties` and
   `application*.yml` and in `@Value`, and `System.getenv`.
+- **Profiles:** where the settings are read in a profile's file alone, as
+  `MYSQL_URL` in `application-mysql.properties`, the `.env` sets
+  `SPRING_PROFILES_ACTIVE` to that profile, and the actuator's `env` lists it.
+  A `prod`, `production` or `live` profile of the project's comes first. Those
+  of another place (`dev`, `test`, `staging` and the like) are not taken.
 - **Routes:** `@GetMapping` and the other mapping annotations in Java and
   Kotlin, each of their paths, under the class's `@RequestMapping` and
   `server.servlet.context-path`. `src/test` and `target` are skipped.
@@ -298,7 +303,8 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   compose file or manifest, expose `env` or `*`, as the app serves it
   then. It is also left out when the build lists the actuator and the
   settings expose it without `env`: the app's own `/actuator` would list
-  no env beside it. They all go under the
+  no env beside it. Where the app shows its own `env`, scan says so: it names
+  the settings and profiles the app really has, and scan cannot know them. They all go under the
   context path, as Spring serves its actuator there, and are left out
   when the context path holds a word that would give them away.
 - **Spring Boot 2, 3 or 4:** the actuator's answers are those of the major
@@ -327,7 +333,12 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   `/openapi.json` gives the same. It is left out
   when a build file or version catalog lists springdoc or springfox, or the
   tree holds an OpenAPI file.
-- **Backup:** `application-prod.properties`. The locked endpoint answers
+- **Backup:** `application-prod.properties`, or the active profile's file or
+  `application.properties` where the project has profiles. A setting stands
+  under the property that reads it in the app's own files:
+  `spring.datasource.url` for `spring.datasource.url=${MYSQL_URL}`. One that
+  the code reads as `${NAME}` keeps its name, and one it takes from the
+  environment alone is left out. The locked endpoint answers
   as a bearer-token API does: an empty 401 with `WWW-Authenticate: Bearer`,
   and `Bearer error="invalid_token"` for a wrong token, as Spring Security
   6 does.
@@ -598,6 +609,28 @@ nginx's 301 page, naming nginx's version when
 the app's `Server` header does. Their listing is nginx's autoindex, sent
 chunked and dated as its file is, and that file's `ETag` is nginx's of
 that date.
+
+Where the app answers any name at its root, as with a page for each user at
+`/{username}`, the folder starts with a dot: `/.backup/`, a name users
+seldom can pick. If a trap is left at a word, such as `/actuator` or one of
+your own, scan names it.
+
+## The git index
+
+`/.git/index` lists the files of the folder scan was given, by path and size.
+Their hashes are made up. It leaves out:
+
+- what a `.gitignore` names, and `build`, `dist`, `vendor` and the like where
+  there is no `.gitignore`;
+- `.env` files that are no example, keys, credentials, databases and dumps;
+- names with a word that gives the traps away, or one mixed of digits and
+  letters as `admin-9f3` is;
+- the folders below a Next.js app's `app/` and `pages/`, which are its routes.
+
+Of more than 600 files it lists the top folder's and some of each other
+folder's, the shallow ones first. If the names themselves are private, leave
+the trap out: `{"omit": ["/.git/index"]}` in a file for `--add`. The listing
+at `/.git/` goes with it.
 
 ## The locked endpoint
 

@@ -15,7 +15,7 @@ next, and how to write your own.
 | `/.env` | The app's environment file, with its own setting names | Fake secrets, made for that client |
 | One older copy of it: `/.env.bak`, `/.env.old`, `/.env.production.bak` or `/.env.save` | The same file, one to seven months older than the backup | The same settings, and a retired token in place of the one the locks want |
 | `/.git/HEAD`, `/.git/config` | A checkout's git metadata | A fake deploy token in the remote's URL |
-| `/.git/logs/HEAD`, `/.git/packed-refs`, `/.git/index` | The rest of that clone: its log, its refs and git's list of files | Nothing secret. All name one commit and one remote |
+| `/.git/logs/HEAD`, `/.git/packed-refs`, `/.git/index` | The rest of that clone: its log, its refs and git's list of files | No secret. All name one commit and one remote. The list holds paths and sizes of your project's own files, up to 600: [what it leaves out](stacks.md#the-git-index) |
 | `/.git`, `/.git/` | The redirect and the listing of the `.git` folder, as the server gives the backup folder's | The names of those files, with their sizes and dates where the server lists them |
 | `/backup`, `/backup/` | The redirect and the listing of a folder the server indexes | The name of one file, with its size and date where the server lists them (Go's, Python's and Fastify's listings give the name only) |
 | `/backup/<file>` | A config file in the stack's format, its name drawn per scan from the stack's own, such as `config.json`, `production.json` or `config.production.json` for Express ([stacks.md](stacks.md#the-backup-folder) has each stack's) | Fake secrets, and the path of the export endpoint |
@@ -268,7 +268,7 @@ entries are Go templates with `[[ ]]` delimiters, filled in by scan. An
 | `[[.GitUser]]`, `[[.GitToken]]`, `[[.GitHost]]`, `[[.Branch]]` | The git remote and branch |
 | `[[.Modified]]` | The backup's date, as an HTTP date for `Last-Modified`; `[[.Listed]]` and `[[.Indexed]]` are the same date as `serve-index` and nginx list it |
 | `[[.Exported]]` | When the export was made, `2006-01-02T15:04:05` |
-| `[[.Backup]]`, `[[.BackupFile]]` | The backup's folder (`backup`, `backups` or `bak`) and its file's name, drawn per scan. Inside a `range`, write `[[$.Backup]]` |
+| `[[.Backup]]`, `[[.BackupFile]]` | The backup's folder (`backup`, `backups` or `bak`, with a dot before it where the app answers any name at its root) and its file's name, drawn per scan. Inside a `range`, write `[[$.Backup]]` |
 | `[[.Internal]]` | The export's folder, `internal`, `_internal`, `ops` or `backoffice` |
 | `[[.Tenant]]` | The parameter of the export's address that holds the client's own value |
 | `[[.InPath]]` | That value stands in the address's path, not in its query: `[[.Endpoint]]` is then `/api/internal/tenants/{tenant}/export`, as an OpenAPI document writes it |
@@ -289,6 +289,8 @@ Functions:
 | `lower`, `upper` | `[[lower .Token]]` |
 | `flag` | `DATABASE_URL` as `database-url` |
 | `prop` | `DB_PASSWORD` as `db.password` |
+| `properties` | `[[properties]]`: the settings as a Spring properties file has them, each under the property that reads it in the app's own files |
+| `profiles` | `[[profiles]]`: the active Spring profiles as a JSON list |
 | `snake` | `orders-api` as `orders_api` |
 | `section`, `rest`, `camel` | `ADMIN_API_TOKEN` as `admin`, `API_TOKEN`, `apiToken` |
 | `dotnet` | `ADMIN_API_TOKEN` as `Admin__ApiToken` |

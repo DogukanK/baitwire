@@ -30,6 +30,25 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - The Worker no longer sends a request that is not a `GET` or `HEAD` to the
   origin a second time after `serve` may have had it.
 
+### scan
+
+- Spring Boot: the fake backup holds each setting under the property that reads
+  it in the app's own files, `spring.datasource.url` and not `mysql.url`.
+- Spring Boot: settings read in a profile's file alone come with that profile,
+  in `SPRING_PROFILES_ACTIVE`, the backup and the fake `/actuator/env`.
+- scan says when a Spring Boot app exposes its own `/actuator/env`, which a
+  client can compare the fake settings with.
+- The fake `/.git/index` lists the project's own files with their folders, up to
+  600, and no longer a fixed list. It holds paths and sizes, and leaves out
+  secrets and ignored files
+  ([what it lists](docs/stacks.md#the-git-index)).
+- Where the app answers any name at its root, as `/{username}`, the fake backup
+  folder starts with a dot, so it stands on no user's page.
+- The note about such a route no longer names one that is under a prefix or held
+  to other words by a constraint, and names the traps it is about.
+- A route's constraint is read as one: chi's `{action:(pin|unpin)}` is
+  `{action}`, and `{rest:.*}` takes every path below.
+
 ### check
 
 - `check --served` no longer reports F2 for the `Vary: Accept-Encoding` that

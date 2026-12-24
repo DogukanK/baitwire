@@ -71,6 +71,15 @@ func Propose(p *Project, added ...[]byte) ([]byte, error) {
 		return nil, err
 	}
 	p.Clash = w.clash
+	p.Indexed = 0
+	var at []string
+	for _, d := range plan.Decoys {
+		at = append(at, d.Path)
+		if d.ID == "git-stage" {
+			p.Indexed = min(len(p.tree), maxIndexed)
+		}
+	}
+	p.Shadows = w.pickable(at)
 	if err := w.thin(plan); err != nil {
 		return nil, err
 	}
@@ -91,6 +100,8 @@ func draft(p *Project, added [][]byte) (*proposal, *guard.Plan, error) {
 		return nil, nil, err
 	}
 	w := &proposal{p: p, prof: prof, d: newData(p), defaults: map[string]string{}, examples: map[string]string{}, gone: map[string]bool{}}
+	w.keepOffNames()
+	w.placeProfiles()
 	if err := w.placeEndpoint(); err != nil {
 		return nil, nil, err
 	}

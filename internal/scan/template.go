@@ -49,6 +49,8 @@ func (w *proposal) funcs() template.FuncMap {
 		"prop":        func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", ".") }, // DB_PASSWORD as db.password, Spring's binding read backwards
 		"appsettings": appsettings,
 		"dotenv":      dotenv,
+		"properties":  w.springProperties, // the settings as Spring's own files name them
+		"profiles":    w.springProfiles,
 		"py":          py,
 		"yaml":        yaml,
 		"snake":       func(s string) string { return strings.ReplaceAll(s, "-", "_") },       // orders-api as orders_api, as Rails names its databases

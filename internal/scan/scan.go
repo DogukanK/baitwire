@@ -49,6 +49,14 @@ type Project struct {
 	S3          bool            // and S3's, or a store's that speaks as S3 does
 	Endpoint    string          // where the locked endpoint goes, from scan's --endpoint; "" lets Propose place it
 	Clash       string          // what of the app may answer at the locked endpoint, set by Propose where no place tried was free, or the one given is not
+	Names       string          // the route that answers any one word, /{username} of an app with a page for each user, or ""
+	Shadows     []string        // the traps at a word such a user may pick, set by Propose
+	Indexed     int             // how many of the project's own files the plan's /.git/index names, set by Propose
+	ShowsEnv    bool            // the app's own actuator shows its env, by its settings: a client can hold the fake settings against it
+	tree        []treeFile      // the files its repository likely tracks: see readTree
+	props       []springProp    // the properties Spring's own files give the settings to
+	profiles    []string        // the profiles those files are for
+	placeholder map[string]bool // whether a setting only the code reads is read as ${NAME}, which a properties file can hold, or from the environment alone
 	Partial     bool            // the walk stopped at MaxFiles: routes and settings past it were not read
 	Unread      []string        // folders the walk could not open, relative to the project: their routes and settings were not read
 }
@@ -76,6 +84,7 @@ var (
 	reYAMLPath   = regexp.MustCompile(`^ {2}['"]?(/[^'"\s]*)['"]?:\s*$`)
 	reParam      = regexp.MustCompile(`:(\w+)|<(?:\w+:)?(\w+)>|\{(\w+):\w+\}`)
 	reRest       = regexp.MustCompile(`<path:\w+>.*$|\{\w+:path\}.*$|\{\w+\.\.\.\}.*$|\{\*\*?\w+\}.*$|\*.*$`)
+	reConstraint = regexp.MustCompile(`\{(\w+):((?:[^{}]|\{[^{}]*\})*)\}`)
 	reSlug       = regexp.MustCompile(`[^a-z0-9-]+`)
 	reCamel      = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	reAcronym    = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`) // APIGateway as API-Gateway, as Rails' underscore reads it
@@ -112,6 +121,8 @@ type inspection struct {
 	python          []pyPrefix
 	spring          springApp
 	asp             aspApp
+	names           []rootName      // routes of one parameter, wherever they are mounted
+	mounted         map[string]bool // Go functions whose routes are under a prefix
 	goMain          goMain
 }
 
@@ -168,6 +179,7 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		return nil, err
 	}
 	in.resolve()
+	in.readTree()
 	return in.Project, nil
 }
 
@@ -262,6 +274,9 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 	}
 	if b, err := os.ReadFile(path); err == nil {
 		read(path, string(b))
+		if sourceExt[ext] {
+			in.rootNames(path, string(b))
+		}
 	}
 	if in.progress != nil {
 		in.progress(in.files)
@@ -344,6 +359,7 @@ func (in *inspection) resolve() {
 	}
 	sort.Strings(in.Routes)
 	sort.Strings(in.Mounts)
+	in.resolveNames()
 	in.resolveGo()
 }
 
@@ -447,6 +463,16 @@ func specPaths(b []byte, ext string) []string {
 // {id}, and Flask's <path:x>, FastAPI's {x:path} or Express's * matches the
 // rest of the path.
 func normalize(r string) string {
+	r = reConstraint.ReplaceAllStringFunc(r, func(p string) string { // chi's {id:[0-9]+} and {rest:.*}
+		m := reConstraint.FindStringSubmatch(p)
+		switch {
+		case m[2] == "path":
+			return p
+		case strings.HasSuffix(m[2], ".*"), strings.HasSuffix(m[2], ".+"):
+			return "*"
+		}
+		return "{" + m[1] + "}"
+	})
 	r = reParam.ReplaceAllString(reRest.ReplaceAllString(r, "*"), "{$1$2$3}")
 	if len(r) > 1 {
 		r = strings.TrimSuffix(r, "/")
