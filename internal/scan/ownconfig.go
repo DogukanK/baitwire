@@ -65,8 +65,9 @@ type ownConfig struct {
 	yaml  bool
 	lines []confLine
 
-	public bool // the project has an open-source licence, so the sample's comments may be served
-	brief  bool // cut from a reference, without its comments
+	public bool   // the project has an open-source licence, so the sample's comments may be served
+	app    string // the app's name alone
+	brief  bool   // cut from a reference, without its comments
 }
 
 // sampleOf is the file a sample's name stands for, or "".
@@ -221,7 +222,15 @@ func (in *inspection) resolveConfig() {
 	} else {
 		c.passwordOn()
 	}
-	c.public = in.published()
+	c.public, c.app = in.published(), appName(in.Repo)
+}
+
+// appName is a project's name without what says which part of it this is.
+func appName(repo string) string {
+	for _, s := range []string{"-backend", "-server", "-api"} {
+		repo = strings.TrimSuffix(repo, s)
+	}
+	return repo
 }
 
 // odd tells a path that a URL writes another way, or that leads out of the
@@ -406,10 +415,6 @@ func (w *proposal) ownConfig() error {
 	}
 	own := &ownSettings{}
 	w.own = own
-	repo := w.p.Repo
-	for _, s := range []string{"-backend", "-server", "-api"} {
-		repo = strings.TrimSuffix(repo, s)
-	}
 	prefix := ""
 	if !c.yaml {
 		prefix = strings.TrimSuffix(w.p.envPrefix, "__")
@@ -424,7 +429,7 @@ func (w *proposal) ownConfig() error {
 	if t, err := time.Parse(http.TimeFormat, w.d.Retired); err == nil {
 		since = t.Unix() - 1 - since%86400
 	}
-	repo = strings.ReplaceAll(repo, "-", "_")
+	repo := strings.ReplaceAll(c.app, "-", "_")
 	own.text = c.write(func(l confLine) (string, bool) {
 		name, env, to := c.name(l), c.environ(prefix, l), reaches[l.section]
 		value, share := "", true // scan's own, but for the last case
@@ -475,7 +480,7 @@ func (w *proposal) ownConfig() error {
 			if l.value == "" {
 				return "", c.yaml && l.quoted
 			}
-			if share = to != "" && reGroupType.MatchString(name); servedValue(name, l.value) {
+			if share = to != "" && reGroupType.MatchString(name); c.servedValue(l, l.value) {
 				value = l.value
 			}
 		}

@@ -18,6 +18,7 @@ var (
 	reServedNum  = regexp.MustCompile(`^-?\d{1,12}(?:\.\d{1,4})?$`)
 	reServedSpan = regexp.MustCompile(`^\d{1,9}(?:ms|[smhdw]|[kKMGT]B?)$`)                                                            // 30s, 200M
 	reServedPath = regexp.MustCompile(`^(?:\.{1,2}/)?[A-Za-z][A-Za-z_-]{0,23}(?:/[A-Za-z][A-Za-z_-]{0,23}){0,5}/?(?:\.[a-z]{2,4})?$`) // ./data, https/cert.pem
+	reCommonPath = regexp.MustCompile(`^(?:\.?/)?(?:data|logs?|uploads)/?$`)
 	reProse      = regexp.MustCompile(`^[A-Za-z][A-Za-z ,.;!?'"()-]{0,118}$`)
 	reHostLike   = regexp.MustCompile(`\w\.\w`)
 	reSecretWord = regexp.MustCompile(`(?i)pass|pwd|secret|token|\bkeys?\b|credential|login|\bpin\b`)
@@ -49,15 +50,28 @@ func drawn(w string) bool {
 	return len(w) >= 10 && short >= 3
 }
 
-// servedValue tells whether a value of the sample's may be served as it is:
-// a switch, a number, a span, a common word, a database's name or a plain
-// relative path.
-func servedValue(name, v string) bool {
-	if opens(name, v) || rePrivate.MatchString(v) || guard.HasTell(v) || has(v, planMarks...) {
+// servedValue tells whether a value the sample gives a setting may be served
+// as it is: a switch, a number, a span, a common word, a database's name or a
+// path. Under a name for secrets only a switch or a common word is.
+func (c *ownConfig) servedValue(l confLine, v string) bool {
+	if opens(c.name(l), v) || rePrivate.MatchString(v) || guard.HasTell(v) || has(v, planMarks...) {
 		return false
 	}
-	return reSwitch.MatchString(v) || reServedNum.MatchString(v) || reServedSpan.MatchString(v) || reSafe.MatchString(v) || family(v) != "" ||
-		strings.Contains(v, "/") && reServedPath.MatchString(v)
+	if c.manySecrets(l) {
+		return reSwitch.MatchString(v) || reSafe.MatchString(v) && !strings.ContainsAny(v, "0123456789")
+	}
+	return reSwitch.MatchString(v) || reServedNum.MatchString(v) || reServedSpan.MatchString(v) || reSafe.MatchString(v) || family(v) != "" || c.servedPath(v)
+}
+
+// servedPath tells whether a path may be served: one any app may have, and
+// where the project is public a plain relative one of the sample's. A path
+// of a private sample may name a customer or a host's layout.
+func (c *ownConfig) servedPath(v string) bool {
+	if !strings.Contains(v, "/") {
+		return false
+	}
+	return reCommonPath.MatchString(v) || v == "/var/lib/"+c.app ||
+		c.public && reServedPath.MatchString(v) && !slices.ContainsFunc(strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune("/._-", r) }), drawn)
 }
 
 // servedProse tells whether a comment's line is plain words.
@@ -107,7 +121,7 @@ func (c *ownConfig) write(value func(l confLine) (string, bool)) string {
 		}
 		pad := strings.Repeat(" ", l.indent)
 		if l.list {
-			fits := func(v string) bool { return servedValue(c.name(l), v) }
+			fits := func(v string) bool { return c.servedValue(l, v) }
 			if len(l.items) > 0 && !c.manySecrets(l) && !slices.ContainsFunc(l.items, func(v string) bool { return !fits(v) }) {
 				pieces[i] = pad + l.key + ":\n" + pad + "  - " + strings.Join(l.items, "\n"+pad+"  - ")
 			}

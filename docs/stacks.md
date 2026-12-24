@@ -167,7 +167,9 @@ takes the sample in the repository and serves a fake of the file:
   `--public-url`.
 - **What of the sample's own is served:** a plain name of a section or a key; a
   value that is a switch, a number, a duration, a common word, a database's
-  name or a relative path; a list of such values. Anything else is left out,
+  name; a list of such values; and where the project has an open-source
+  licence a relative path, else only one such as `./data`. In a section named
+  for secrets, a switch or a common word alone. Anything else is left out,
   commented-out settings too.
 - **Comments** are served only where the project has an open-source licence,
   and only those of plain words, with no digit, address or word such as

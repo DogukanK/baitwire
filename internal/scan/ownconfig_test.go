@@ -459,6 +459,30 @@ func TestPlainPartsOfASampleStay(t *testing.T) {
 	}
 }
 
+// A path of the sample's is served where the project is public, and else only
+// one that any app may have. Under a name for secrets none is, nor a number.
+func TestASamplesPaths(t *testing.T) {
+	for path, want := range map[string]string{ // for which samples
+		"./data": "both", "./logs": "both", "./uploads": "both", "data/": "both", "log/": "both", "/data": "both", "/var/lib/wiki": "both",
+		"acme-billing/keys": "public", "https/cert.pem": "public", "./storage/files": "public",
+		"/srv/acme-billing/keys": "none", "/var/lib/acme": "none", "keys/aGhKqLmZpQ": "none", "./MIIEvQbADaNgKqh/x": "none",
+	} {
+		for _, public := range []bool{true, false} {
+			serve := want == "both" || want == "public" && public
+			if got := sampled(t, "config.example.yml", dbYAML+"dir: "+path+"\nport: 80\n", public); strings.Contains(got, "dir: "+path+"\n") != serve || strings.Contains(got, "dir:") != serve {
+				t.Errorf("%s, public %v: served %v:\n%s", path, public, !serve, got)
+			}
+			if got := sampled(t, "app.example.ini", dbINI+"DIR = "+path+"\n", public); strings.Contains(got, "DIR = "+path+"\n") != serve || strings.Contains(got, "DIR") != serve {
+				t.Errorf("%s, public %v: served %v:\n%s", path, public, !serve, got)
+			}
+			got := sampled(t, "config.example.yml", dbYAML+"tokens:\n  dir: "+path+"\n  max: 48213\n  few: 12\n  on: true\n  mode: strict\n  dirs:\n    - "+path+"\nport: 80\n", public)
+			if lacks(t, got, "dir", path, "48213", "12"); !strings.Contains(got, "tokens:\n  on: true\n  mode: strict\nport: 80\n") {
+				t.Errorf("%s, public %v: a switch or a word is gone:\n%s", path, public, got)
+			}
+		}
+	}
+}
+
 func TestServedNames(t *testing.T) {
 	for name, want := range map[string]bool{"database": true, "SSH_AUTHORIZED_KEYS_BACKUP": true, "repository.upload": true, "rejectUnauthorized": true, "AUTH0_CLIENT_SECRET_PRODUCTION": true, "hmrClientPort": true,
 		"db.acme.internal": false, "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC": false, "3abc": false, "": false, "a b": false, "a[[b": false, "x" + strings.Repeat("y", 64): false, "aGhKqLmZpQ": false} {
