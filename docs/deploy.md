@@ -1243,8 +1243,9 @@ default, since `serve` believes the address it gives.
    `proxy.ts` runs, whatever its `matcher`. The lines keep that redirect for
    every other path, but one with a part that begins with an encoded slash or
    backslash, which gets the app's not-found answer.
-4. Run `serve` with `--sensor`, without which it does not start here, and `--edge-secret`, on a machine of yours the
-   app can reach over HTTPS. Its `--upstream` is the app's public address:
+4. Run `serve` with `--sensor` and `--edge-secret`, on a machine of yours the
+   app can reach over HTTPS. Its `--upstream` is the app's public address, and
+   without `--sensor` it does not start there.
    `serve` passes no client's request on to it, and asks it only a few questions
    of its own, with a mark by which `proxy.ts` leaves them to the app. The mark
    counts for ten seconds, so the clocks of both machines must agree to that.

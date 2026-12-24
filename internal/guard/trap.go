@@ -250,7 +250,7 @@ func (k *kept) again(p *Parity) *buffered {
 // gives the request back, and says so in its log. No client's request ends the
 // question, since the copy is for all of them.
 func (g *Guard) ownRobots(par *Parity) *buffered {
-	rec := g.ask(nil, "/robots.txt")
+	rec := g.ask(context.Background(), "/robots.txt")
 	if !par.refuses(rec.status, nil) {
 		g.robotsKept.Store(par.keep(rec))
 		return rec
@@ -272,14 +272,12 @@ func (p *Parity) strange(status int, d *Decoy) bool {
 }
 
 // ask is asked for a question of serve's own: see proxy.Ask. It ends with
-// until, if that is set. An answer that did not come whole is none, and a
+// until. An answer that did not come whole is none, and a
 // cookie in one is serve's, not a client's.
 func (g *Guard) ask(until context.Context, path string) *buffered {
 	ctx, cancel := context.WithTimeout(context.Background(), askWait)
 	defer cancel()
-	if until != nil {
-		defer context.AfterFunc(until, cancel)()
-	}
+	defer context.AfterFunc(until, cancel)()
 	none := &buffered{header: http.Header{}, status: http.StatusBadGateway}
 	q, err := proxy.Ask(ctx, g.As, path)
 	if err != nil {
