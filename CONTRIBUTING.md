@@ -108,6 +108,12 @@ release; read it, then publish it. The workflow then pushes the image and
 runs it once on amd64 and arm64: see that this passed too. `baitwire
 version` names the build.
 
+Homebrew's formula is in the tap,
+[DogukanK/homebrew-tap](https://github.com/DogukanK/homebrew-tap): put the new
+version in the four addresses of `Formula/baitwire.rb` and the four sums of
+`SHA256SUMS` beside them, then see that `brew install` and
+`brew test dogukank/tap/baitwire` pass.
+
 The binaries are reproducible, and
 [Verifying a release](docs/reference/verify.md) says how to rebuild one. A
 change to the `go build` line in `release.yml` changes that page too.

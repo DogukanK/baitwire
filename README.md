@@ -72,20 +72,27 @@ binary, standard library only, and works in front of an app in any language.
 
 ## Try it in a minute
 
-Install it with Go 1.27.5 or later, or take a
-[binary or the Docker image](docs/deploy.md#getting-it), and run the demo:
+Install it with Homebrew, on macOS or Linux, and run the demo:
 
 ```sh
-go install github.com/DogukanK/baitwire/cmd/baitwire@latest
-export PATH="$(go env GOPATH)/bin:$PATH"
+brew trust --formula dogukank/tap/baitwire   # Homebrew 7 asks you to trust a tap first
+brew install dogukank/tap/baitwire
 
 baitwire demo
 ```
 
-Without Go, the image runs the same demo:
+Or with Go 1.27.5 or later:
 
 ```sh
-docker run --rm ghcr.io/dogukank/baitwire:v0.2.1 demo
+go install github.com/DogukanK/baitwire/cmd/baitwire@latest
+export PATH="$(go env GOPATH)/bin:$PATH"
+```
+
+There is a [binary](docs/deploy.md#getting-it) too, and with Docker the image
+runs the same demo:
+
+```sh
+docker run --rm ghcr.io/dogukank/baitwire:v0.3.0 demo
 ```
 
 It needs nothing else. `demo` starts a small shop that is built in, puts

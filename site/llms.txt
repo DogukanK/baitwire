@@ -18,7 +18,8 @@
 ## Try it
 
 ```sh
-go install github.com/DogukanK/baitwire/cmd/baitwire@latest
+brew trust --formula dogukank/tap/baitwire
+brew install dogukank/tap/baitwire
 baitwire demo
 ```
 
