@@ -260,7 +260,7 @@ type Guard struct {
 	tunnelMu   sync.Mutex
 	tunnels    map[string]map[*heldConn]bool // each client's open WebSockets, which its block ends
 	robotsKept atomic.Pointer[kept]          // the app's last good robots.txt: see ownRobots
-	robotsSaid atomic.Int64                  // when the lack of one was last logged, in seconds
+	robotsSaid proxy.Minutely                // of the lack of one
 }
 
 // New wraps next, which serves everything that is not a trap.

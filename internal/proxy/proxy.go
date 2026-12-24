@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -206,6 +207,16 @@ type buffers struct{ sync.Pool }
 
 func (b *buffers) Get() []byte  { return *b.Pool.Get().(*[]byte) }
 func (b *buffers) Put(p []byte) { b.Pool.Put(&p) }
+
+// Minutely lets a line through at most once a minute, the first at once,
+// however steadily it is asked.
+type Minutely struct{ last atomic.Int64 }
+
+// Due says whether the line is to be logged now.
+func (m *Minutely) Due(now time.Time) bool {
+	last := m.last.Load()
+	return now.Unix()-last >= 60 && m.last.CompareAndSwap(last, now.Unix())
+}
 
 // failures logs what goes wrong again and again, at most once in ten seconds.
 type failures struct {

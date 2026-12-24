@@ -307,7 +307,7 @@ func (g *Guard) ownRobots(par *Parity) *buffered {
 	if k != nil {
 		return k.again(par)
 	}
-	if now := time.Now().Unix(); now-g.robotsSaid.Swap(now) >= 60 {
+	if g.robotsSaid.Due(time.Now()) {
 		log.Printf("the app answers serve's own request for robots.txt with %d %s, and there is no copy from before: clients get the app's without the plan's lines. Let serve's address past the app's limits and logins", rec.status, mediaTypeOf(rec.header.Get("Content-Type")))
 	}
 	return nil
