@@ -39,6 +39,12 @@ var (
 	// What even a published sample may name of someone's own network, and a login in a URL.
 	rePrivate = regexp.MustCompile(`(?i)\b[\w-]+\.(?:internal|local|lan|corp|intra|intranet|home)\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b|[\w.+-]+@[\w-]+\.\w|://[^/\s]*@|(?:password|pwd)=[^\s$]`)
 
+	rePEM        = regexp.MustCompile(`-----BEGIN |-----END `)
+	rePEMEnd     = regexp.MustCompile(`-----END `)
+	reLong       = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`) // a line of base64
+	reSaid       = regexp.MustCompile(`(?i)(?:pass(?:word|wd|phrase)?|pwd|secret|token|(?:api|access|private|secret)[_-]?key)s?["']?[ \t]*[:=][ \t]*[^\s,}]`)
+	rePlainPath  = regexp.MustCompile(`^(?:file:)?[\w.-]*(?:/[\w.-]+)+$`)
+	reINIComment = regexp.MustCompile(`^\s*[;#]`)
 	reGroupHost  = regexp.MustCompile(`(^|_)(HOST|HOSTNAME|SERVER|ADDR)$`)
 	reGroupUser  = regexp.MustCompile(`(^|_)(USER|USERNAME|LOGIN)$`)
 	reGroupName  = regexp.MustCompile(`(^|_)(DB|DBNAME|DATABASE|NAME)$`)
@@ -274,7 +280,9 @@ func (c *ownConfig) compact(tmpl []confLine) {
 		c.lines = slices.DeleteFunc(c.lines, func(l confLine) bool { return l.off || l.kind == confComment })
 		for i := range c.lines {
 			c.lines[i].after = ""
-			if l := &c.lines[i]; l.kind == confSetting && !l.list {
+			if l := &c.lines[i]; l.kind == confSection {
+				l.bareSection(true)
+			} else if l.kind == confSetting && !l.list {
 				l.set(l.value, true)
 			}
 		}
@@ -335,35 +343,118 @@ func (c *ownConfig) compact(tmpl []confLine) {
 	}
 }
 
-// keepPublic leaves out what a sample says that may name something of the
-// operator's: a host in someone's own network always, and where the project
-// has no open-source licence its comments too, and every value that is not
-// one any deployment may have.
+// keepPublic leaves out what a sample says that may be the operator's own:
+// a host in someone's network, a login or a key always, and where the project
+// has no open-source licence its comments and lists too. What a setting on one
+// line holds is looked at when it is filled in.
 func (c *ownConfig) keepPublic(public bool) {
-	c.lines = slices.DeleteFunc(c.lines, func(l confLine) bool {
-		if has(l.raw, "[[", "{{", "<%") { // a template's own marks, which the plan's would be taken for
-			return true
+	c.public = public
+	var out []confLine
+	pem := false
+	for i := 0; i < len(c.lines); i++ {
+		l := c.lines[i]
+		end := i + 1 // of the section or the list l opens
+		switch {
+		case l.kind == confSection || l.kind == confSetting && l.list:
+			end = c.blockEnd(i)
 		}
-		if l.kind == confSection {
-			return false
+		name := l.key // YAML's, or a setting's
+		if l.kind == confSection && !c.yaml {
+			name = l.section
 		}
-		if l.kind == confSetting && !l.off && !l.list {
-			return false // its value is looked at when it is filled in
+		switch {
+		case (l.kind == confSection || l.kind == confSetting) && (rePrivate.MatchString(name) || guard.HasTell(name)):
+			i = end - 1 // with all that is in it
+			continue
+		case l.kind == confSetting && l.list && (!public || c.leaksList(c.lines[i:end])):
+			i = end - 1
+			continue
+		case pem || rePEM.MatchString(l.raw): // to its last line, whatever the lines read as
+			pem = !rePEMEnd.MatchString(l.raw)
+			continue
+		case l.kind == confSection:
+			if !public || leaks(l.raw) {
+				l.bareSection(c.yaml)
+			}
+		case l.kind == confSetting && !l.off:
+			if !public || leaks(l.after) {
+				l.after = ""
+			}
+		case strings.TrimSpace(l.raw) == "":
+		case !public || leaks(l.raw), l.off && l.value != "" && c.secret(l) && !rePlainPath.MatchString(l.value):
+			continue
+		case !c.yaml && !reINIComment.MatchString(l.raw): // the rest of a value over lines, which is not taken for the setting's
+			continue
 		}
-		return !public && strings.TrimSpace(l.raw) != "" || rePrivate.MatchString(l.raw) || guard.HasTell(l.raw)
-	})
-	for i := range c.lines {
-		if l := &c.lines[i]; !public || guard.HasTell(l.after) || rePrivate.MatchString(l.after) {
-			l.after = ""
-			if l.kind == confSection && c.yaml {
-				l.raw, _, _ = strings.Cut(l.raw, " #")
+		out = append(out, l)
+	}
+	c.lines = out
+}
+
+// bareSection writes a section's line again from its name alone.
+func (l *confLine) bareSection(yaml bool) {
+	l.after, l.raw = "", "["+l.section+"]"
+	if yaml {
+		l.raw = strings.TrimRight(l.before, " \t")
+	}
+}
+
+// blockEnd is where what is in the section, or the list or the block of
+// text, that starts at line i ends.
+func (c *ownConfig) blockEnd(i int) int {
+	open := c.lines[i]
+	depth := func(s string) int { return len(s) - len(strings.TrimLeft(s, " ")) }
+	end := i + 1
+	for j := i + 1; j < len(c.lines); j++ {
+		l := c.lines[j]
+		switch {
+		case !c.yaml:
+			if l.section != open.section {
+				return j
+			}
+		case strings.TrimSpace(l.raw) == "":
+			continue
+		case open.list && l.kind == confOther: // every such line up to the next key is the list's
+		case depth(l.raw) <= depth(open.raw):
+			return end
+		}
+		end = j + 1
+	}
+	return end
+}
+
+// leaksList tells whether a list or a block of text, its key first, may
+// hold a secret: by the name it is under, in one or many, or by a line of it.
+func (c *ownConfig) leaksList(lines []confLine) bool {
+	if c.manySecrets(lines[0]) {
+		return true
+	}
+	return slices.ContainsFunc(lines, func(l confLine) bool { return leaks(l.raw) })
+}
+
+// manySecrets tells whether a setting, or a section it is in, is named for
+// secrets or for a key's text: tokens, api_keys, credentials.
+func (c *ownConfig) manySecrets(l confLine) bool {
+	for _, part := range append(strings.Split(l.section, "."), l.key) {
+		n := upperSnake(strings.Trim(reNotName.ReplaceAllString(part, "_"), "_"))
+		for _, n := range []string{n, strings.TrimSuffix(n, "S"), strings.TrimSuffix(n, "ES")} {
+			if n != "" && !reNotSecretV.MatchString(n) && !reCount.MatchString(n) && !reNoSecret.MatchString(n) && (holds(n, "") || reKeyFile.MatchString(n)) {
+				return true
 			}
 		}
-		if l := &c.lines[i]; l.kind == confSetting && l.list && !public {
-			l.list, l.value, l.quote = false, "", ""
-		}
 	}
-	c.public = public
+	return false
+}
+
+// leaks tells whether a text of the sample may say something of the
+// operator's own whatever its licence: a host in a private network, an
+// address, a login, a key.
+func leaks(s string) bool {
+	return rePrivate.MatchString(s) || guard.HasTell(s) || rePEM.MatchString(s) || reSaid.MatchString(s) ||
+		slices.ContainsFunc(strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" \t\"'`,;=:()[]{}", r) }), looksDrawn) ||
+		slices.ContainsFunc(reLong.FindAllString(s, -1), func(x string) bool {
+			return strings.ContainsAny(x, "0123456789") && strings.ToLower(x) != x && strings.ToUpper(x) != x
+		})
 }
 
 // ownSettings are the settings of an app's own config file as the .env
@@ -509,16 +600,18 @@ func (w *proposal) ownConfig() error {
 			}
 		case to != "" && reGroupType.MatchString(name):
 			share = true
-			fallthrough
+			keep = c.public || reSafe.MatchString(l.value) || family(l.value) != ""
+		case c.manySecrets(*l): // a name of someone's under tokens, or a key's text
+			keep = reSafe.MatchString(l.value) || rePlainPath.MatchString(l.value)
 		case c.public:
-			keep = !rePrivate.MatchString(l.value) && !guard.HasTell(l.value) && !looksDrawn(l.value)
 		default: // no name of something real, as in the .env
 			if value = ""; l.value != "" && k != plainValue {
 				value = w.d.make.render(k, env, l.value)
 			}
 			keep = value != ""
 		}
-		if !keep {
+		// What is still the sample's own word is looked at whichever rule kept it.
+		if !keep || value == l.value && leaks(value) {
 			l.kind, l.raw = confOther, dropped
 			continue
 		}

@@ -276,7 +276,7 @@ func TestASampleAboveTheAppIsRead(t *testing.T) {
 	repo := tree(t, files)
 	dir := filepath.Join(repo, "backend")
 	got := body(t, dir, "/config.yml")
-	for _, want := range []string{"# Wiki - CONFIGURATION\n", "  host: db\n", "  user: wiki\n", "  pass: '{{hex DB_PASS}}'\n", "    # passphrase: xyz\n", "languages:\n  - en\n"} {
+	for _, want := range []string{"# Wiki - CONFIGURATION\n", "  host: db\n", "  user: wiki\n", "  pass: '{{hex DB_PASS}}'\n", "languages:\n  - en\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -322,6 +322,99 @@ func TestALongYAMLReferenceIsCut(t *testing.T) {
 	if want := "a:\n  b:\n    c: 1\n  d: 2\ndb:\n  host: db\n  pass: '{{hex DB_PASS}}'\n"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
+}
+
+// sampled is the fake config.yml or app.ini of an app with that sample.
+func sampled(t *testing.T, name, sample string, public bool) string {
+	t.Helper()
+	files := map[string]string{"package.json": `{"name":"wiki","dependencies":{"fastify":"5"}}`, "index.js": "load('config.yml'); load('app.ini')\n", name: sample}
+	at := "/config.yml"
+	if strings.HasSuffix(name, ".ini") {
+		at = "/app.ini"
+	}
+	if public {
+		files["LICENSE"] = mit
+	}
+	return body(t, tree(t, files), at)
+}
+
+func lacks(t *testing.T, got string, words ...string) {
+	t.Helper()
+	for _, w := range words {
+		if strings.Contains(got, w) {
+			t.Errorf("the sample's %q is served:\n%s", w, got)
+		}
+	}
+}
+
+// A section's line is served by its name alone, and one named for a host in
+// the operator's network not at all.
+func TestASectionLineSaysNothingPrivate(t *testing.T) {
+	long := strings.Repeat("; more\n;OPTION = 1\n", compactFrom)
+	ini := "[database] ; prod at 10.2.3.4\nHOST = localhost\nPASSWD = x\n[build] ; the farm\nPORT = 80\n[db.acme.internal] ; old\nPORT = 81\n"
+	yml := "db: # prod at 10.2.3.4\n  host: localhost\n  pass: x\nbuild: # the farm\n  port: 80\n"
+	for _, public := range []bool{true, false} {
+		for name, sample := range map[string]string{"app.example.ini": ini, "config.example.yml": yml} {
+			for _, more := range []string{"", strings.ReplaceAll(long, ";", "#")} {
+				got := sampled(t, name, sample+more, public)
+				lacks(t, got, "10.2.3.4", "prod", "acme", "81")
+				if !strings.Contains(got, "80") || !strings.Contains(got, "{{hex ") {
+					t.Errorf("public %v, %s: a section is gone:\n%s", public, name, got)
+				}
+				if kept := strings.Contains(got, "the farm"); kept != (public && more == "") {
+					t.Errorf("public %v, %s: the farm's comment is served: %v", public, name, kept)
+				}
+			}
+		}
+	}
+}
+
+// Without a licence a database's kind is one scan knows, or is left out.
+func TestAPrivateDriverIsLeftOut(t *testing.T) {
+	sample := func(kind string) string { return "db:\n  host: localhost\n  type: " + kind + "\n  pass: x\n" }
+	lacks(t, sampled(t, "config.example.yml", sample("acme-ledger"), false), "acme-ledger", "type")
+	for kind, public := range map[string]bool{"acme-ledger": true, "postgres": false, "pgsql": false} {
+		if got := sampled(t, "config.example.yml", sample(kind), public); !strings.Contains(got, "type: "+kind+"\n") {
+			t.Errorf("public %v: no type %s in:\n%s", public, kind, got)
+		}
+	}
+	lacks(t, sampled(t, "config.example.yml", sample("db.acme.internal"), true), "acme")
+}
+
+// A list or a block of text that may hold a secret goes with its key,
+// whatever the licence. So does a key written over lines anywhere.
+func TestAListOfSecretsIsLeftOut(t *testing.T) {
+	const pem = "-----BEGIN PRIVATE KEY-----\n  MIIEvQIBADANBg/kqhkiG9w0BAQEFAASC\n  hunter+line==\n  -----END PRIVATE KEY-----\n"
+	for what, part := range map[string]string{
+		"list under a secret":  "api_tokens:\n  - hunter2\n",
+		"list at its indent":   "secrets:\n- hunter2\n",
+		"block under a secret": "session_secret: |\n  hunter2\n\n  hunter3\n",
+		"PEM":                  "private_key: |\n  " + pem,
+		"PEM, another name":    "blob: |\n  " + pem,
+		"credentials":          "credentials: >\n  hunter2\n",
+		"in a section":         "tokens:\n  deploy:\n    - hunter2\n  ci: hunter3\n",
+		"items with a login":   "users:\n  - name: root\n    password: hunter2\n",
+		"flow list":            "tokens: [hunter2, hunter3]\n",
+		"flow map":             "smtp: {user: a, password: hunter2}\n",
+		"drawn item":           "peers:\n  - hunter2Ab39XkQ81mNz07Yt\n",
+		"base64 lines":         "blob: |\n  MIIEvQIBADANBg/kqhkiG9w0BAQEFAAShunter\n",
+		"commented out":        "# token: hunter2\n# the admin password: hunter3\n",
+		"commented PEM":        "# -----BEGIN PRIVATE KEY-----\n# hunter\n# -----END PRIVATE KEY-----\n",
+	} {
+		for _, public := range []bool{true, false} {
+			got := sampled(t, "config.example.yml", "db:\n  host: localhost\n  pass: x\n"+part+"port: 3000\n", public)
+			if lacks(t, got, "hunter", "MIIE", "-----"); !strings.HasSuffix(got, "port: 3000\n") {
+				t.Errorf("%s, public %v: what follows it is gone:\n%s", what, public, got)
+			}
+			if _, ok := readYAML(got); !ok {
+				t.Errorf("%s, public %v: no YAML is left:\n%s", what, public, got)
+			}
+		}
+	}
+	if got := sampled(t, "config.example.yml", "db:\n  host: localhost\n  pass: x\nlanguages:\n  - en\n  - tr\n", true); !strings.Contains(got, "languages:\n  - en\n  - tr\n") {
+		t.Errorf("a list of plain words is gone:\n%s", got)
+	}
+	lacks(t, sampled(t, "app.example.ini", "[database]\nHOST = localhost\nPASSWD = x\nBLOB = -----BEGIN PRIVATE KEY-----\nhunter+line==\n-----END PRIVATE KEY-----\nNOTE = a\n  hunter2\nPORT = 1\n", true), "hunter", "-----")
 }
 
 // A sample no source file names, or with no secret in it, is no config of

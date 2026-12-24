@@ -164,10 +164,13 @@ takes the sample in the repository and serves a fake of the file:
 - **What it holds:** the sample's keys, sections and order. Secrets are made
   up per client, services are on the hosts the `.env` uses (`db`, `redis`),
   and the site's address comes from `--public-url`.
-- **Comments and other values** are kept where the project has an open-source
-  licence, as they are public then; hosts and addresses of a private network
-  and mail addresses are left out even so. Without one no comment is served,
-  nor a value that may name something real.
+- **Comments, lists and other values** are kept where the project has an
+  open-source licence, as they are public then. Without one no comment and no
+  list is served, nor a value that may name something real.
+- **Left out whatever the licence:** hosts and addresses of a private network,
+  mail addresses, logins, and what looks like a key. A section named for such
+  a host goes with all in it, and so does a list or a block of text that is
+  named for secrets or has one in it.
 - **A long sample** (over 400 lines, or over three quarters commented out) is a
   reference nobody deploys whole. The trap then has the settings the sample
   sets, and those of an INI file of the same name in the tree whose values are
