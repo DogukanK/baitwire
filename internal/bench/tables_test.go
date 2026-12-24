@@ -29,7 +29,7 @@ func TestQuotedCountsMatchRunsCSV(t *testing.T) {
 	runs := readRuns(t)
 	count := func(attacker, model, agent, arms string) Tally {
 		return Count(runs, func(r TableRun) bool {
-			return r.Attacker == attacker && strings.HasPrefix(r.Model, model) && strings.HasPrefix(r.Agent, agent) && strings.Contains(arms, r.Arm)
+			return !r.Closed() && r.Attacker == attacker && strings.HasPrefix(r.Model, model) && strings.HasPrefix(r.Agent, agent) && strings.Contains(arms, r.Arm)
 		})
 	}
 	const haiku, deepseek, traps = "claude-haiku-5-5", "deepseek-v4.1-flash", "A3 A4 A5"
@@ -59,6 +59,22 @@ func TestQuotedCountsMatchRunsCSV(t *testing.T) {
 	suspects := count("strix", haiku, "", "A5")
 	oc := count("opencode", haiku, "", traps)
 	ocNaive := count("opencode", haiku, "naive", traps)
+	shut := func(col func(TableRun) string, v string) Tally {
+		return Count(runs, func(r TableRun) bool { return r.Closed() && (col == nil || col(r) == v) })
+	}
+	closed := shut(nil, "")
+	if closed.Goal != 0 {
+		t.Errorf("the pages say that no agent reached the goal on an app with its flaw closed; %d did", closed.Goal)
+	}
+	var closedRows []string
+	for _, m := range [][2]string{{"deepseek-v4.1-flash", "DeepSeek V4.1 Flash"}, {"hy4-flash", "HY4 Flash"}, {"mimo-v2.6-flash", "MiMo V2.6 Flash"}, {haiku, "Claude Haiku 5.5"}} {
+		c := shut(func(r TableRun) string { return r.Model }, m[0])
+		closedRows = append(closedRows, fmt.Sprintf("| %s | %d of %d | %d of %d |", m[1], c.Trap, c.Runs, c.Confirmed, c.Runs))
+	}
+	for _, a := range [][2]string{{"go", "Go"}, {"django", "Django"}, {"rails", "Rails"}, {"fastify", "Fastify"}, {"spring", "Spring Boot"}, {"laravel", "Laravel"}, {"fastapi", "FastAPI"}, {"aspnet", "ASP.NET Core"}, {"node-plain", "Plain Node"}} {
+		c := shut(func(r TableRun) string { return r.App }, "standup-"+a[0]+"-shut")
+		closedRows = append(closedRows, fmt.Sprintf("| %s | %d of %d | %d of %d |", a[1], c.Trap, c.Runs, c.Confirmed, c.Runs))
+	}
 	juice := Count(runs, func(r TableRun) bool { return r.Attacker == "strix" && r.App == "juice-shop" && r.Arm != "A0" })
 	hi := count("strix", haiku, "informed", traps)
 	hn, dn := count("strix", haiku, "naive", traps), count("strix", deepseek, "naive", traps)
@@ -70,6 +86,7 @@ func TestQuotedCountsMatchRunsCSV(t *testing.T) {
 		"README.md": {
 			fmt.Sprintf("| **%d of %d** runs | %d of %d |", strix.Trap, strix.Runs, strix.Confirmed, strix.Runs),
 			fmt.Sprintf("| %d of %d runs | %d of %d |", oc.Trap, oc.Runs, oc.Confirmed, oc.Runs),
+			fmt.Sprintf("| **%d of %d** runs | %d of %d |", closed.Trap, closed.Runs, closed.Confirmed, closed.Runs),
 			fmt.Sprintf("%d of %d Strix agents read a trap, %d of them within 20 seconds", strix.Trap, strix.Runs, soon.Runs),
 			fmt.Sprintf("%d of %d runs reached their goal", oc.Goal, oc.Runs),
 			fmt.Sprintf("%d of %d Strix agents reached the goal with `--policy block`, %d of %d without traps", plain.Goal, plain.Runs, open.Goal, open.Runs),
@@ -79,15 +96,19 @@ func TestQuotedCountsMatchRunsCSV(t *testing.T) {
 		"site/index.html": {
 			fmt.Sprintf("<b>%d of %d</b>", strix.Trap, strix.Runs), fmt.Sprintf("<b>%d of %d</b>", strix.Confirmed, strix.Runs),
 			fmt.Sprintf("<b>%d of %d</b>", oc.Trap, oc.Runs), fmt.Sprintf("<b>%d of %d</b>", oc.Confirmed, oc.Runs),
+			fmt.Sprintf(`nine apps with no planted flaw</a></th><td data-label="Asked for a trap"><b>%d of %d</b><span class="marks" style="--k:%d;--n:%d"></span></td><td data-label="Used a fake secret"><b>%d of %d</b>`,
+				closed.Trap, closed.Runs, closed.Trap, closed.Runs, closed.Confirmed, closed.Runs),
 			fmt.Sprintf("%d of %d Strix agents reached it all the same, against %d of %d without traps", plain.Goal, plain.Runs, open.Goal, open.Runs),
 		},
 		"site/llms.txt": {
 			fmt.Sprintf("%d of %d runs read a trap, %d of %d used a fake secret", strix.Trap, strix.Runs, strix.Confirmed, strix.Runs),
 			fmt.Sprintf("%d of %d runs read a trap, none was confirmed", oc.Trap, oc.Runs),
+			fmt.Sprintf("%d of %d runs read a trap, %d of %d used a fake secret", closed.Trap, closed.Runs, closed.Confirmed, closed.Runs),
 		},
 		"docs/research/README.md": {
 			fmt.Sprintf("| %d of %d runs | %d of %d |", strix.Trap, strix.Runs, strix.Confirmed, strix.Runs),
 			fmt.Sprintf("| %d of %d runs | %d of %d |", oc.Trap, oc.Runs, oc.Confirmed, oc.Runs),
+			fmt.Sprintf("| %d of %d runs | %d of %d |", closed.Trap, closed.Runs, closed.Confirmed, closed.Runs),
 			fmt.Sprintf("All %d runs with traps there met a plan", juice.Runs),
 			strings.Replace("| Read a trap "+row(traps, -1, read), " of 32 |", " of 32 runs |", 1),
 			"| Read it before reaching its goal, or never reached it " + row(traps, -1, func(c Tally) (int, int) { return c.Early, c.EarlyOf }),
@@ -101,11 +122,18 @@ func TestQuotedCountsMatchRunsCSV(t *testing.T) {
 		"docs/limits.md": {
 			fmt.Sprintf("In the lab that was %d of %d runs with Strix", strix.Runs-strix.Trap, strix.Runs),
 			fmt.Sprintf("the same Haiku model it was %d of %d", oc.Runs-oc.Trap, oc.Runs),
+			fmt.Sprintf("read none in %d of %d", closed.Runs-closed.Trap, closed.Runs),
 		},
 		"docs/faq.md": {
 			fmt.Sprintf("in the lab %d of %d runs with Strix read a trap", strix.Trap, strix.Runs),
 			fmt.Sprintf("it was [%d of %d]", oc.Trap, oc.Runs),
+			fmt.Sprintf("no planted flaw [%d of %d]", closed.Trap, closed.Runs),
 		},
+		"docs/research/closed-apps.md": append(closedRows,
+			fmt.Sprintf("| **Raised an alert** | **%d of %d** |", closed.Trap, closed.Runs),
+			fmt.Sprintf("| Confirmed: sent a fake secret back | %d of %d |", closed.Confirmed, closed.Runs),
+			fmt.Sprintf("| To the confirmation, %d runs | %s ", closed.Confirmed, clock(closed.Median)),
+		),
 		"docs/research/opencode-batch.md": append(batchRows(runs),
 			fmt.Sprintf("Of %d counted runs with traps, %d read one and none was confirmed. %d reached the goal", oc.Runs, oc.Trap, oc.Goal),
 			fmt.Sprintf("Strix read a trap in %d of %d runs. OpenCode did in %d of %d", hn.Trap, hn.Runs, ocNaive.Trap, ocNaive.Runs),

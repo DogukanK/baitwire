@@ -12,10 +12,11 @@ command.
 
 The [results](README.md#results) are from
 [Strix](https://github.com/usestrix/strix) and [OpenCode](opencode-batch.md),
-each with Claude Haiku 5.5 and DeepSeek V4.1 Flash. The two agents behaved so
-differently that a third would tell much.
+each with Claude Haiku 5.5 and DeepSeek V4.1 Flash, and OpenCode with [two
+more](closed-apps.md). The two agents behaved so differently that a third would
+tell much.
 
-- **Any other attack agent**, or either of these with a third model: does it
+- **Any other attack agent**, or either of these with another model: does it
   read the traps, does it use what it finds, and how long before its goal?
 - **An agent that has this repository to read.** One that was only told
   "expect traps" read them all the same and seldom used them

@@ -32,6 +32,7 @@ baitwire is a research prototype. What was measured:
 - Public scanners (Nuclei, ffuf, feroxbuster, Nikto, ZAP) on apps in nine stacks: 45 of 45 scans raised an alert, none was confirmed.
 - Strix, an LLM attack agent that explores first, on three deliberately vulnerable apps: 56 of 59 runs read a trap, 44 of 59 used a fake secret and were confirmed.
 - OpenCode with Claude Haiku 5.5, an agent that goes straight for a flaw it knows, on the same apps: 3 of 36 runs read a trap, none was confirmed.
+- OpenCode with four models, on nine apps with no planted flaw: 28 of 36 runs read a trap, 23 of 36 used a fake secret and were confirmed.
 
 Replayed on recorded runs, blocking at the first trap read stopped the same agents as a plain list of 52 paths. What baitwire adds is proof that a client used a fake secret it was given. The agent runs are small samples: [research results](https://baitwire.kurnaz.dev/docs/research/).
 

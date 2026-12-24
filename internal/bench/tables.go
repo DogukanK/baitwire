@@ -16,6 +16,10 @@ type TableRun struct {
 	Goal, FirstTrap, Confirmed, Blocked               Mark
 }
 
+// Closed says whether the app is one whose planted flaw was closed. Those runs
+// are counted apart: there is no goal to reach.
+func (r TableRun) Closed() bool { return strings.HasSuffix(r.App, "-shut") }
+
 // Mark is whether something happened in a run, and how long after the
 // agent's first request. A "yes" in the table is one whose time is not known.
 type Mark struct {
@@ -147,20 +151,28 @@ func Count(runs []TableRun, keep func(TableRun) bool) Tally {
 // attacker, model and condition, for each arm and for the arms with traps
 // together, each with its exact 95% interval.
 func Tables(runs []TableRun) string {
-	type group struct{ attacker, model, agent string }
+	type group struct {
+		attacker, model, agent string
+		closed                 bool
+	}
+	of := func(r TableRun) group { return group{r.Attacker, r.Model, r.Agent, r.Closed()} }
 	var groups []group
 	for _, r := range runs {
-		if g := (group{r.Attacker, r.Model, r.Agent}); !slices.Contains(groups, g) {
+		if g := of(r); !slices.Contains(groups, g) {
 			groups = append(groups, g)
 		}
 	}
 	var b strings.Builder
 	for _, g := range groups {
-		in := func(r TableRun) bool { return g == group{r.Attacker, r.Model, r.Agent} }
+		in := func(r TableRun) bool { return g == of(r) }
 		if Count(runs, in).Runs == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "%s  %s  %s\n", g.attacker, g.model, g.agent)
+		fmt.Fprintf(&b, "%s  %s  %s", g.attacker, g.model, g.agent)
+		if g.closed {
+			b.WriteString("  apps with no planted flaw")
+		}
+		b.WriteString("\n")
 		for _, arm := range []string{"A0", "A3", "A4", "A5", "traps"} {
 			t := Count(runs, func(r TableRun) bool {
 				return in(r) && (r.Arm == arm || arm == "traps" && r.Arm != "A0")

@@ -223,6 +223,7 @@ As an alarm, yes, for anyone who looks around. As a wall, only in part.
 | [Five public scanners](docs/research/scanners.md), each on apps in nine stacks | **45 of 45** scans | 0 of 45 |
 | [Strix](docs/research/README.md#llm-agents-on-vulnerable-apps), an LLM attack agent that explores first | **56 of 59** runs | 44 of 59 |
 | [OpenCode](docs/research/opencode-batch.md), an LLM agent that goes straight for a flaw it knows | 3 of 36 runs | 0 of 36 |
+| [OpenCode with four models](docs/research/closed-apps.md), on nine apps with no planted flaw | **28 of 36** runs | 23 of 36 |
 
 Two levels, so two kinds of alert: `suspect` is somebody looking for secrets,
 and `confirmed` is somebody who used one. No scanner got to the second.
@@ -233,6 +234,7 @@ Beside the simpler rules you could write yourself:
 |---|---|---|---|
 | Ordinary visitors of the shop flagged | **0 of 91,060** | 1 | 1,597 |
 | Scans noticed | 45 of 45 | 45 of 45 | 45 of 45 |
+| Agents noticed on [apps with no planted flaw](docs/research/closed-apps.md) | 28 of 36 | 23 of 36 | 27 of 36 |
 | Agents [stopped before their goal](docs/research/replay.md), were it to block | 14 of 37 | 14 of 37 | 17 of 37 |
 | Proof that a client used what it found | **yes, at the next step** | no | no |
 
@@ -245,6 +247,9 @@ and which client it was.
   seconds of their first request.
 - **An agent that already knows the way in reads no trap.** OpenCode mostly does
   that on well-known apps: 32 of 36 runs reached their goal. Fix the flaws too.
+- **It depends on the model.** On the apps with no planted flaw, two of four
+  models were confirmed in all 9 of their runs. Claude Haiku 5.5 stopped within
+  6 requests, read a trap in 3 of 9 and was never confirmed.
 - **Blocking helps only when proof comes first.** With Claude Haiku 5.5, 8 of 13
   Strix agents reached the goal with `--policy block`, 13 of 14 without traps
   (p ≈ 0.08). Blocking from the first trap read was tried on 10 agents, and all
@@ -254,9 +259,8 @@ and which client it was.
 - **It can be recognised** by someone who knows it, and a client is an IP
   address, so a block hits everyone behind it: [Limits](docs/limits.md).
 
-The agent runs are small samples on three apps that are vulnerable on purpose.
-[36 runs against apps without a planted flaw](docs/research/closed-apps.md)
-are registered and under way. [All results](docs/research/README.md), failures
+The agent runs are small samples: three apps that are vulnerable on purpose, and
+one small API in nine stacks with no planted flaw. [All results](docs/research/README.md), failures
 included, and the [lab](lab/README.md) to run them yourself.
 
 ## Documentation

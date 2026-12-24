@@ -24,7 +24,8 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - Public scanners against nine apps, in CI: 45 of 45 scans noticed, none
   confirmed ([report](docs/research/scanners.md)).
 - The nine sample apps also with their flaw closed, and a registered round of
-  agent runs against them ([registration](docs/research/closed-apps.md)).
+  agent runs against them: 28 of 36 raised an alert, 23 were confirmed
+  ([report](docs/research/closed-apps.md)).
 
 ## 0.2.1 (2026-12-23)
 
