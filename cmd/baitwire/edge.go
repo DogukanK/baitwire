@@ -1118,7 +1118,7 @@ HOLD  let timer: ReturnType<typeof setTimeout> | undefined;
       body,
       redirect: "manual",
       cache: "no-store",
-      signal: late.signal,
+      signal: AbortSignal.any([late.signal, request.signal]), // a client that has gone ends it, and a hold with it
     });
     clearTimeout(timer); // a body may take as long as it takes
     if (answer.headers.has("x-baitwire-defer") || AWAY.has(answer.status)) {
