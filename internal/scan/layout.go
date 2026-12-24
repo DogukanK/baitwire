@@ -25,7 +25,7 @@ type place struct {
 
 var (
 	reCommentLine = regexp.MustCompile(`^[ \t]*(#+)[ \t]*(.*?)[ \t]*$`)
-	reDrawnLine   = regexp.MustCompile(`^[-*#_~]{3,100}$`)    // a line drawn across
+	reDrawnLine   = regexp.MustCompile(`^[-*#=_~]{3,}$`)      // a line drawn across
 	reTitleEnd    = regexp.MustCompile(`[ \t]*[-*#=_~]{3,}$`) // and one drawn out after a title
 	reUnfilled    = regexp.MustCompile(`(?i)\b(examples?|samples?|fake|dummy|placeholders?|templates?|test(ing|s)?|develop(ment|ers?)?|local(ly)?|copy)\b`)
 	reTitleWord   = regexp.MustCompile(`(?i)^(a|and|the|for|of|app|application|general|common|core|server|web|http|port|url|urls|environment|config|configuration|settings?|options?|optional|variables?|` +
@@ -86,13 +86,15 @@ func (in *inspection) layOut(text string) {
 		var said, texts, drawn []string
 		for _, l := range p.over {
 			said = append(said, l.text)
-			switch t := reTitleEnd.ReplaceAllString(l.text, ""); {
-			case reDrawnLine.MatchString(l.text):
-				drawn = append(drawn, l.mark+" "+l.text)
-			case t != l.text:
-				texts, drawn = append(texts, strings.TrimLeft(t, "-*#=_~ ")), append(drawn, "")
+			t := l.text
+			if reTitleEnd.MatchString(t) {
+				t = strings.TrimLeft(reTitleEnd.ReplaceAllString(t, ""), "-*#=_~ \t")
+			}
+			switch {
 			case t != "":
 				texts, drawn = append(texts, t), append(drawn, "")
+			case reDrawnLine.MatchString(l.text) && !strings.Contains(l.text, "="): // a = is never served
+				drawn = append(drawn, l.mark+" "+l.text[:min(len(l.text), 100)])
 			}
 		}
 		form := formSaid(strings.Join(said, "\n"))
@@ -132,7 +134,7 @@ func (in *inspection) layOut(text string) {
 // title. What a private project's comment says may be its own: of one, only
 // a title of common words, or of those in the name it stands over, is served.
 func servedComment(texts []string, name string, public bool) (whole, title bool) {
-	if len(texts) == 0 || texts[0][0] >= 'a' && texts[0][0] <= 'z' { // the end of something longer
+	if len(texts) == 0 || slices.Contains(texts, "") || texts[0][0] >= 'a' && texts[0][0] <= 'z' { // the end of something longer
 		return false, false
 	}
 	common := func(s string) bool {

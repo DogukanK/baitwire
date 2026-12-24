@@ -253,6 +253,31 @@ func TestWhichCommentsAreServed(t *testing.T) {
 	}
 }
 
+// A line drawn across is no title, whatever it is drawn with and however long.
+func TestALineDrawnAcrossIsNoText(t *testing.T) {
+	for over, want := range map[string]string{
+		"# =====\n":                            "",
+		"#\n":                                  "",
+		"# - -- ---\n":                         "",
+		"# " + strings.Repeat("-", 100) + "\n": "# " + strings.Repeat("-", 100) + "\n",
+		"# " + strings.Repeat("-", 300) + "\n# Database\n":    "# " + strings.Repeat("-", 100) + "\n# Database\n",
+		"# ======\n# Database\n# ======\n":                    "# Database\n",
+		"# ==== Database ====\n":                              "# Database\n",
+		"# " + strings.Repeat("=", 200) + "\n#\n# Database\n": "# Database\n",
+	} {
+		_, body := envOf(t, tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": over + "DB_PASSWORD=\n"}), "")
+		if strings.HasPrefix(want, "# -") && !strings.Contains(want, "Database") {
+			want = "" // with no words around it there is nothing to draw it for
+		}
+		if !strings.HasPrefix(body, "# shop production\n"+want+"DB_PASSWORD=") {
+			t.Errorf("%q: got\n%s", over, body)
+		}
+		if whole, title := servedComment([]string{"Database", ""}, "DB_PASSWORD", true); whole || title {
+			t.Error("an empty line passed for text")
+		}
+	}
+}
+
 // The export's settings are put between two runs of the example's, not in one.
 func TestTheExportStandsBetweenRuns(t *testing.T) {
 	dir := tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": "PORT=3000\nA_SECRET=\n\nB_SECRET=\nC_SECRET=\n\nD_SECRET=\nE_SECRET=\n"})

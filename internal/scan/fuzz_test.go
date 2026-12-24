@@ -137,6 +137,42 @@ var fuzzPaths = []string{
 
 // Whatever a project's files hold, Inspect does not panic, and a plan
 // Propose makes from what it found is one the guard loads.
+// No example env file stops a scan, and what of its comments is kept is one
+// line each, a comment, with no =, no address and no URL.
+func FuzzLayOut(f *testing.F) {
+	files, _ := filepath.Glob("testdata/*/.env.example")
+	more, _ := filepath.Glob("testdata/env/*/.env.example")
+	for _, name := range append(files, more...) {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(string(b), true)
+	}
+	for _, s := range []string{laidOut, "# =====\nA=\n", "# " + strings.Repeat("-", 100) + "\nA=\n", "#\n# \nA=1\n", "## Mail ---\n#A=\nA=2\nA=3\n", "#\tDB\r\nDB_HOST=x\r\n\r\n"} {
+		f.Add(s, false)
+		f.Add(s, true)
+	}
+	f.Fuzz(func(t *testing.T, text string, public bool) {
+		dir := t.TempDir()
+		if public {
+			if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("Permission is hereby granted, free of charge"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		in := &inspection{Project: &Project{layout: map[string]place{}, forms: map[string]string{}}, dir: dir}
+		in.layOut(text)
+		in.layOut(text) // as a second example file
+		for n, at := range in.layout {
+			for _, l := range slices.Concat(at.comment, at.heading) {
+				if !strings.HasPrefix(l, "#") || strings.ContainsAny(l, "\r\n=@/{[<") || reHostLike.MatchString(l) || len(strings.TrimLeft(l, "# ")) > 119 {
+					t.Fatalf("over %s: %q", n, l)
+				}
+			}
+		}
+	})
+}
+
 func FuzzInspect(f *testing.F) {
 	f.Add(uint8(0), uint8(0), `{"name":"shop","dependencies":{"express":"^4.21.0"}}`, uint8(13), `app.use("/api", router); router.get("/orders/:id", h)`)
 	f.Add(uint8(2), uint8(6), "fastapi\npydantic-settings\n", uint8(10), "class S(BaseSettings):\n    api_prefix: str = \"/v2\"\napp.include_router(r, prefix=settings.api_prefix)\n")
