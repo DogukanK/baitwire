@@ -1,0 +1,23 @@
+name: deploy-site
+
+# https://baitwire.kurnaz.dev is deployed when a release is published, or by
+# hand. Pushes deploy nothing (git.deploymentEnabled in site/vercel.json):
+# Vercel allows a limited number of deployments a day. The hook builds main as
+# it is at that moment, not the tag, and ignoreCommand in site/vercel.json
+# still skips a build that would change nothing.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: call the deploy hook
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }} # whoever has this URL can deploy main
+        run: curl --fail --silent --show-error --max-time 30 --output /dev/null --request POST "$HOOK"

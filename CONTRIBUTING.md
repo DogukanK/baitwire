@@ -73,7 +73,7 @@ never paste it into a model prompt or run it.
 | `internal/check` | `baitwire check`'s gates and fingerprint tests |
 | `cmd/bwbench`, `cmd/llmgw`, `internal/bench`, `internal/llmgw`, `lab/` | The benchmark lab, see [lab/README.md](lab/README.md) |
 | `docs/` | User documentation; `docs/research/` holds the lab reports and reviews |
-| `site/` | The project's web page: the landing page, static files with no build step, and `docs-site/`, which builds the docs under `/docs/` from the Markdown in this repository (`cd site/docs-site && npm ci && npm run dev` to see them). A new page under `docs/` also goes in `site/docs-site/sidebar.mjs`; `npm test` there says when one is missing, and the build stops on a link to a page or heading that does not exist. Vercel deploys both to <https://baitwire.kurnaz.dev> from every push to `main` that changes them, as `site/vercel.json` says |
+| `site/` | The project's web page: the landing page, static files with no build step, and `docs-site/`, which builds the docs under `/docs/` from the Markdown in this repository (`cd site/docs-site && npm ci && npm run dev` to see them). A new page under `docs/` also goes in `site/docs-site/sidebar.mjs`; `npm test` there says when one is missing, and the build stops on a link to a page or heading that does not exist. Publishing a release deploys both to <https://baitwire.kurnaz.dev>, from `main` as it then is; a push deploys nothing. To put a change up sooner, a maintainer runs the `deploy-site` workflow |
 
 ## Adding a stack
 
