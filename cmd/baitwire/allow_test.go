@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -385,12 +384,7 @@ func TestServeReadsTheAllowFile(t *testing.T) {
 	}
 	os.WriteFile(file, []byte("127.0.0.1 this test\n"), 0o644)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := freeAddr(t)
 	out := &shared{}
 	log.SetOutput(out)
 	defer log.SetOutput(os.Stderr)

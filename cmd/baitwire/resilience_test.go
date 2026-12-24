@@ -21,16 +21,6 @@ func soon(t *testing.T) {
 	t.Cleanup(func() { learnWait, learnAgain = wait, again })
 }
 
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().String()
-}
-
 // waitFor asks url until what comes back holds want.
 func waitFor(t *testing.T, done <-chan error, url, want string) {
 	t.Helper()

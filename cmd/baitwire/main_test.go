@@ -713,12 +713,7 @@ func TestServeBlocksAClientThatUsesItsSecret(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer up.Close()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := freeAddr(t)
 	dir := t.TempDir()
 	alerts, access := filepath.Join(dir, "alerts.jsonl"), filepath.Join(dir, "access.jsonl")
 	done := make(chan error, 1)
@@ -840,12 +835,7 @@ func TestAScannedPlanBlocksOneClientAndSparesAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := freeAddr(t)
 	alerts, access := filepath.Join(dir, "alerts.jsonl"), filepath.Join(dir, "access.jsonl")
 	done := make(chan error, 1)
 	go func() {

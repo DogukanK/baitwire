@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,16 +24,27 @@ import (
 	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
+// freeAddr is an address that nothing listens on. Its port is below those a
+// system gives out by itself, from 32768 up, so nothing takes it before the
+// test does.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	for range 100 {
+		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(20000+rand.IntN(12000)))
+		if err == nil {
+			defer l.Close()
+			return l.Addr().String()
+		}
+	}
+	t.Fatal("no free port")
+	return ""
+}
+
 // serving runs serve with args until the test ends, and gives its address
 // and what it logs.
 func serving(t *testing.T, args ...string) (addr string, said *shared) {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr = l.Addr().String()
-	l.Close()
+	addr = freeAddr(t)
 	said = &shared{}
 	log.SetOutput(said)
 	done := make(chan error, 1)
@@ -96,12 +109,7 @@ func TestAProxyLeftOutOfTrustedProxiesCutsNobodyOff(t *testing.T) {
 		io.WriteString(w, "the account")
 	}))
 	defer up.Close()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin := l.Addr().String()
-	l.Close()
+	admin := freeAddr(t)
 	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
 	addr, said := serving(t, "--upstream", up.URL, "--plan", write(t, "plan.json", testPlan), "--secret-file", write(t, "secret", testSecret),
 		"--alert-log", alerts, "--policy", "block", "--admin", admin)
@@ -193,12 +201,7 @@ func TestSIGHUPFromAClosedTerminalStopsServe(t *testing.T) {
 	said := &shared{}
 	log.SetOutput(said)
 	defer log.SetOutput(os.Stderr)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := freeAddr(t)
 	done := make(chan error, 1)
 	go func() {
 		done <- run([]string{"serve", "--listen", addr, "--upstream", up.URL, "--access-log", filepath.Join(t.TempDir(), "access.jsonl")}, io.Discard)
