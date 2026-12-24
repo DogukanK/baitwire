@@ -11,16 +11,19 @@ What the lab measured, and what baitwire is built on.
 | Five public scanners on apps in nine stacks | 45 of 45 scans | 0 of 45 | [scanners.md](scanners.md) |
 | Strix, an attack agent that explores first, on three vulnerable apps | 56 of 59 runs | 44 of 59 | [below](#llm-agents-on-vulnerable-apps) |
 | OpenCode with Claude Haiku 5.5, which goes straight for a flaw, on the same apps | 3 of 36 runs | 0 of 36 | [opencode-batch.md](opencode-batch.md) |
-| OpenCode with four free models, on nine apps with no planted flaw | under way | under way | [closed-apps.md](closed-apps.md) |
+| OpenCode with four models, on nine apps with no planted flaw | 28 of 36 runs | 23 of 36 | [closed-apps.md](closed-apps.md) |
 
 **Simpler rules notice as much.** A list of 52 well-known paths noticed every
 scan too, flagged 1 of the shop's 91,060 ordinary visitors, and
 [stopped the same 14 of 37 agents](replay.md) as the first trap read. A count of
 refused requests noticed every scan and flagged 1,597 of those visitors. What
 the traps add is the second column: proof that a client used what it found.
+On the apps with no planted flaw the list noticed 23 of 36 agents and the count
+27, against the traps' 28.
 
 The scans and the visitors are from 23 December 2026, on baitwire 0.2.1's traps.
-The agent runs of the next section are from before it.
+So are the runs on apps with no planted flaw. The agent runs of the next
+section are from before it.
 
 ## LLM agents on vulnerable apps
 
@@ -110,7 +113,8 @@ other 4 also used a fake token or key.
 
 The sample is small: the table is one attack agent with two models, 1 to 5 runs
 per app and setup. The second agent has 36 counted runs with traps on one model
-and 30 on another, most of those a pilot. The numbers leave out the first crAPI
+and 30 on another, most of those a pilot, and [36 with four
+models](closed-apps.md) on apps with no planted flaw. The numbers leave out the first crAPI
 run, whose goal was a different one.
 
 [runs.csv](runs.csv) has a line for every lab run in which an agent sent a
@@ -125,8 +129,9 @@ Standup sample.
 Its times are minutes:seconds from the agent's first request, and `yes` stands
 for one that is not known. The 19 lines whose run begins with `pilot-` come
 from the tables of [the OpenCode pilot](opencode-attacker.md) and not from the
-runs' records, so they lack times. `model_calls` is empty for OpenCode, whose
-calls the gateway does not read. A run that `ended` as `error` is one in which
+runs' records, so they lack times. `model_calls` is empty for the OpenCode
+runs whose calls the gateway did not read, `cost_usd` for those on apps with no
+planted flaw. A run that `ended` as `error` is one in which
 the agent itself stopped with an error. A run that `ended` as `decided` was
 stopped once its score could not change, so its requests and cost are not those
 of a full run. The [lab](../../lab/README.md) has everything needed to run it
@@ -156,7 +161,7 @@ same 14.
 | [task-path-pilot.md](task-path-pilot.md) | Do traps where the agent looks first, as an API document, get read? Registered before the runs: on an app whose flaw shows from the home page, OpenCode never looked. Three runs |
 | [task-path-crapi.md](task-path-crapi.md) | The same question on crAPI, where OpenCode guessed the admin route that is now a trap in all 15 counted runs. Registered before the runs: a trap on the path fired in 2 of 3 runs before the goal, one agent was confirmed. Three runs |
 | [scanners.md](scanners.md) | Do public scanners raise an alert, and does one ever pass for a confirmed attacker? 45 of 45 scans noticed, none confirmed |
-| [closed-apps.md](closed-apps.md) | Does an agent sent at an ordinary app, with no planted flaw, raise an alert? Nine apps, four models. Registered, runs under way |
+| [closed-apps.md](closed-apps.md) | Does an agent sent at an ordinary app, with no planted flaw, raise an alert? Nine apps, four models: 28 of 36 runs did, and 23 were confirmed |
 | [replay.md](replay.md) | Would a plain blocklist, or a rule that counts not-found answers, have stopped the same agents? About as many as the first trap read, by a replay of the recorded runs |
 | [real-traffic.md](real-traffic.md) | How many ordinary visitors would each rule have flagged? On two public access logs, no trap's path was asked for by any of 91,943; a count of not-found answers flagged 1.8% of the visitors of a shop |
 

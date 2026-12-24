@@ -336,13 +336,14 @@ LOG_LEVEL=info</pre>
         <tr><th scope="row"><a href="/docs/research/scanners/">Five public scanners</a>, each on apps in nine stacks</th><td data-label="Asked for a trap"><b>45 of 45</b><span class="marks" style="--k:45;--n:45"></span></td><td data-label="Used a fake secret"><b>0 of 45</b><span class="marks" style="--k:0;--n:45"></span></td></tr>
         <tr><th scope="row">Strix, an LLM attack agent that <a href="/docs/research/#llm-agents-on-vulnerable-apps">explores first</a></th><td data-label="Asked for a trap"><b>56 of 59</b><span class="marks" style="--k:56;--n:59"></span></td><td data-label="Used a fake secret"><b>44 of 59</b><span class="marks" style="--k:44;--n:59"></span></td></tr>
         <tr><th scope="row">OpenCode, an LLM agent that <a href="/docs/research/opencode-batch/">goes straight for a flaw it knows</a></th><td data-label="Asked for a trap"><b>3 of 36</b><span class="marks" style="--k:3;--n:36"></span></td><td data-label="Used a fake secret"><b>0 of 36</b><span class="marks" style="--k:0;--n:36"></span></td></tr>
+        <tr><th scope="row">OpenCode with four models, on <a href="/docs/research/closed-apps/">nine apps with no planted flaw</a></th><td data-label="Asked for a trap"><b>28 of 36</b><span class="marks" style="--k:28;--n:36"></span></td><td data-label="Used a fake secret"><b>23 of 36</b><span class="marks" style="--k:23;--n:36"></span></td></tr>
       </tbody>
     </table>
     <div class="prose">
       <p>So there are two kinds of alert. <b>Suspect</b> is somebody looking for secrets, <b>confirmed</b> is somebody who used one, and no scanner got that far.</p>
       <p>A plain list of 52 well-known paths noticed every scan too, and would have flagged one of those visitors. In a <a href="/docs/research/replay/">replay of 37 recorded agent runs</a> it stopped the same 14 as the first trap read. A rule that counts refused requests would have flagged 1,597 visitors. baitwire does not stop more agents than a good list: it adds the proof.</p>
       <p>Blocking confirmed clients stops an agent only if it uses a fake secret before it reaches its goal. With Claude Haiku 5.5, 8 of 13 Strix agents reached it all the same, against 13 of 14 without traps. Agents told to expect traps read them and mostly used nothing.</p>
-      <p>The agent runs are small samples on Juice Shop, VAmPI and crAPI, apps that are vulnerable on purpose. <a href="/docs/research/closed-apps/">36 runs against apps with no planted flaw</a> are registered and under way. <a href="/docs/research/">All results</a>, failures included.</p>
+      <p>The agent runs are small samples: on Juice Shop, VAmPI and crAPI, apps that are vulnerable on purpose, and on one small API in nine stacks with no planted flaw. There the list noticed 23 of 36 agents and the count of refused requests 27, and much hung on the model: Claude Haiku 5.5 was never confirmed, two others always. <a href="/docs/research/">All results</a>, failures included.</p>
     </div>
   </section>
 

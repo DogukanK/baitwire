@@ -10,7 +10,9 @@ run it. If you find one that is not here, please
 - **An agent that reads no trap.** One that goes straight for a flaw in the
   app is never seen. In the lab that was 3 of 59 runs with Strix. With
   [OpenCode](research/opencode-batch.md) and the same Haiku model it was 33 of
-  36: how much baitwire sees depends on the agent.
+  36. On [apps with no planted flaw](research/closed-apps.md) OpenCode read none
+  in 8 of 36, 6 of them with that model: how much baitwire sees depends on the
+  agent and its model.
 - **An agent that uses nothing it read.** It stays a suspect and is not
   confirmed, so `--policy block` does not act on it. With one model, 8 of 9
   agents told to expect traps [did this](research/informed-agent.md), though

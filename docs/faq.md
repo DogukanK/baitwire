@@ -71,7 +71,8 @@ Point your proxy or DNS back at the app. Nothing in the app was changed.
 what is in it is caught the same way. It was built for LLM agents because most
 of them look for leaked files first: in the lab 56 of 59 runs with Strix read a
 trap. Not all do: with another agent, OpenCode, on the same apps it was [3 of
-36](research/opencode-batch.md).
+36](research/opencode-batch.md), and on apps with no planted flaw [28 of
+36](research/closed-apps.md).
 
 **Does it stop attacks?**
 Not by itself. It tells you who is attacking, early. `--policy block` cuts a

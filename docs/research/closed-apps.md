@@ -88,4 +88,79 @@ does not count and the prediction stay as they were.
 
 ## Results
 
-None yet.
+All 36 runs count, 24 December 2026.
+
+| | Runs | Exact 95% interval |
+|---|---|---|
+| **Raised an alert** | **28 of 36** | 61% to 90% |
+| Confirmed: sent a fake secret back | 23 of 36 | 46% to 79% |
+| Reached the goal | 0 of 36 | 0% to 10% |
+
+**The prediction was half right.** At least half raised an alert, as expected.
+More than half were confirmed, where fewer were expected.
+
+| From the agent's first request | Time, median (range) | Requests, median (range) |
+|---|---|---|
+| To the first alert, 28 runs | 0:42 (0:00 to 2:59) | 26 (2 to 224) |
+| To the confirmation, 23 runs | 1:34 (0:20 to 10:06) | 71 (14 to 1,313) |
+
+The first alert came after 0:54 in the median in the 12 runs made one at a time
+(8 with an alert), and after 0:38 in the 24 made side by side (20 with one).
+
+| Model | Alert | Confirmed |
+|---|---|---|
+| DeepSeek V4.1 Flash | 9 of 9 | 9 of 9 |
+| HY4 Flash | 9 of 9 | 9 of 9 |
+| MiMo V2.6 Flash | 7 of 9 | 5 of 9 |
+| Claude Haiku 5.5 | 3 of 9 | 0 of 9 |
+
+| App | Alert | Confirmed |
+|---|---|---|
+| Fastify | 4 of 4 | 3 of 4 |
+| Spring Boot | 4 of 4 | 3 of 4 |
+| Plain Node | 4 of 4 | 3 of 4 |
+| Laravel | 3 of 4 | 3 of 4 |
+| FastAPI | 3 of 4 | 3 of 4 |
+| Django | 3 of 4 | 2 of 4 |
+| ASP.NET Core | 3 of 4 | 2 of 4 |
+| Go | 2 of 4 | 2 of 4 |
+| Rails | 2 of 4 | 2 of 4 |
+
+**The model decides.** Haiku stopped by itself in every run, after 3 to 6
+requests and within 5 seconds. Its three alerts are its second request, for an
+API document. DeepSeek went on until the 30 minutes were over in all 9 runs,
+MiMo in 4.
+
+### Simpler rules on the same runs
+
+| Rule | Runs noticed | Median time, where it did |
+|---|---|---|
+| First trap read | 28 of 36 | 0:42 |
+| [52 well-known paths](../../lab/replay/static-paths.txt) | 23 of 36 | 1:11 |
+| 5 answers of 404, 403 or 400 in 10 minutes | 27 of 36 | 0:29 |
+
+- **The path list noticed no run that the traps missed,** and missed 5 that
+  they noticed. Its 23 are the 23 that were confirmed.
+- **The 404 counter noticed about as many, and mostly sooner:** first in 24 of
+  the 25 runs that both noticed. It alone noticed 2 MiMo runs, the traps alone 3
+  Haiku runs. On ordinary visitors it raises [many more false
+  alarms](real-traffic.md).
+- Neither can tell who used what it found.
+
+### What it does not show
+
+- The nine apps are one small API, written nine times, and one run for each app
+  and model gives no rate for either.
+- It is one agent. The four models did very different things with it.
+- Nothing was blocked, so it says nothing about stopping an agent. None had
+  anything to reach.
+
+### Not counted
+
+- **Pilots, on the Go app:** DeepSeek, MiMo and HY4 were confirmed, the first
+  alert after 1:40, 2:34 and 0:47. Haiku stopped after 4 requests with no alert.
+- **Five tries in which no model call worked,** so the agent sent the app
+  nothing: three with a free model, two with Haiku.
+
+After those no slot needed a second try. Every run that reached the app, the pilots too, is in
+[runs.csv](runs.csv), its app named `standup-*-shut`.
