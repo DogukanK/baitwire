@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -64,7 +65,7 @@ func (in *inspection) onlyInCode() {
 	for pkg := range b.npm {
 		in.notes(`"` + pkg + `"`)
 	}
-	listed := map[string]bool{}
+	listed := maps.Clone(in.listedAbove)
 	for dir := range in.exampleIn {
 		files, _ := os.ReadDir(dir)
 		for _, f := range files {
@@ -126,7 +127,7 @@ func (in *inspection) source(path, text string) {
 		{reNodeEnv, has(text, "process.env")},
 		{rePyEnv, has(text, "os.environ", "os.getenv")},
 		{reEnvCall, has(text, "env(", "env.", "config(")},
-		{reNestConfig, has(text, ".get(", ".get<", ".getOrThrow") && has(text, "onfig")},
+		{reNestConfig, filepath.Ext(path) != ".py" && filepath.Ext(path) != ".php" && has(text, ".get(", ".get<", ".getOrThrow") && has(text, "onfig")}, // Python's email_config.get("EMAIL_HOST") reads a dict
 	} {
 		if !x.may {
 			continue

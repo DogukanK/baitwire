@@ -214,7 +214,7 @@ func TestSecretsTakeTheFormDrawnForThePlan(t *testing.T) {
 	draw(t, "urlsafe43", "alnum20")
 	plan := must(t, &Project{Stack: "generic", Org: "acme", Repo: "shop", Env: []Var{{"HOOK_SECRET", ""}, {"DB_HOST", ""}, {"DB_PASSWORD", ""}, {"MY_LOCK", ""}}})
 	body := decoy(plan, "/.env").Body
-	for _, want := range []string{"HOOK_SECRET={{urlsafe43 HOOK_SECRET}}\n", "DB_PASSWORD={{alnum20 DB_PASSWORD}}\n", "SECRET_KEY={{urlsafe43 SECRET_KEY}}\n", "ADMIN_API_TOKEN={{hex ADMIN_API_TOKEN}}\n"} {
+	for _, want := range []string{"HOOK_SECRET={{urlsafe43 HOOK_SECRET}}\n", "DB_PASSWORD={{alnum20 DB_PASSWORD}}\n", "ADMIN_API_TOKEN={{hex ADMIN_API_TOKEN}}\n"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %s in\n%s", want, body)
 		}

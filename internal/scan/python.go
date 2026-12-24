@@ -27,7 +27,25 @@ var (
 	// the class's env_prefix.
 	reSettings  = regexp.MustCompile(`(?m)^class\s+\w+\(\s*(?:\w+\.)?\w*Settings\s*\)\s*:[ \t]*\r?\n((?:(?:[ \t]+.*|[ \t]*)\r?\n?)*)`)
 	reEnvPrefix = regexp.MustCompile(`\benv_prefix\s*=\s*['"](\w*)['"]`)
-	reField     = regexp.MustCompile(`(?m)^[ \t]+([A-Za-z]\w*)[ \t]*:[ \t]*[^=\n]+?(?:=[ \t]*['"]?([^'"\r\n#]*)['"]?)?[ \t]*(?:#.*)?$`)
+	reField     = regexp.MustCompile(`(?m)^([ \t]+)([A-Za-z]\w*)[ \t]*:[ \t]*([^=\n]+?)(=[ \t]*['"]?([^'"\r\n#]*)['"]?)?[ \t]*(?:#.*)?$`)
+	reDocstring = regexp.MustCompile(`(?s)""".*?"""|'''.*?'''`)
+	// A field given as Field(...): with ... or no default it is required.
+	reFieldCall    = regexp.MustCompile(`(?m)^([ \t]+)([A-Za-z]\w*)[ \t]*:[ \t]*([^=\n]+?)[ \t]*=[ \t]*(?:\w+\.)?Field\(((?:[^()]|\([^()]*\))*)\)`)
+	reFieldDefault = regexp.MustCompile(`^\s*(?:default\s*=\s*)?(?:['"]([^'"\n]*)['"]|(True|False|\d[\d.]*)\b)`)
+	reFieldSays    = regexp.MustCompile(`\bdefault(?:_factory)?\s*=\s*[^.\s]|\balias\w*\s*=|\b\w+_alias\s*=`) // a default, or another name in the environment
+	// The types whose value one setting holds. One of a class of the app's own is made of others.
+	reScalar   = regexp.MustCompile(`^(?:\w+\.)?(?:str|int|float|bool|bytes|Literal\[[^\]]*\]|\w*(?:Str|Url|Dsn|Path))(?:\s*\|\s*None)?$`)
+	reLiteral  = regexp.MustCompile(`(?m)^[ \t]+([A-Za-z]\w*)[ \t]*:[^=\n]*?\bLiteral\[([^\]]*)\]`)
+	reOneValue = regexp.MustCompile(`"([^"\n]*)"|'([^'\n]*)'`)
+	// os.environ["X"], and env("X") and config("X") with no default, stop where X is unset.
+	rePyNeeds      = regexp.MustCompile(`\b(?:os\.environ\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]|(?:env(?:\.\w+)?|config)\(\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\))(\s*=[^=])?`)
+	rePyConfigFile = regexp.MustCompile(`(?:^|/)(?:settings|config|conf)(?:/\w+)?(?:_\w+)?\.py$`)
+	rePyDevFile    = regexp.MustCompile(`(?:dev|development|local|test|testing|ci)\.py$`)
+	// An error that says a setting is missing: raise ImproperlyConfigured("X is required when DEBUG is off").
+	rePyRaise  = regexp.MustCompile(`\braise\s+[\w.]+\(\s*f?(?:"([^"\n]*)"|'([^'\n]*)')`)
+	reMissing  = regexp.MustCompile(`(?i)\b(?:required|missing|must be (?:set|provided|defined|given|configured)|(?:is|was|are) (?:not |un)(?:set|provided|defined|configured))\b`)
+	reOption   = regexp.MustCompile(`(?i)\bto (?:enable|use|turn on)\b|\bif\b`) // required for a part of the app one may leave off
+	reEnvStyle = regexp.MustCompile(`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b`)
 )
 
 // pyPrefix is a prefix given to an APIRouter, a Blueprint or the call that
@@ -75,16 +93,9 @@ func (in *inspection) pythonSource(path, text string) {
 		settings = reSettings.FindAllStringSubmatch(text, -1)
 	}
 	for _, body := range settings {
-		prefix := first(reEnvPrefix, body[1])
-		for _, m := range reField.FindAllStringSubmatch(body[1], -1) {
-			if ex := m[2]; m[1] != "model_config" {
-				if ex == "None" { // = None leaves it unset
-					ex = ""
-				}
-				in.settings = append(in.settings, Var{strings.ToUpper(prefix + m[1]), ex})
-			}
-		}
+		in.settingsClass(reDocstring.ReplaceAllString(body[1], ""))
 	}
+	in.pythonNeeds(path, text)
 	if has(text, "ROOT_URLCONF") {
 		if m := reRootConf.FindStringSubmatch(text); m != nil {
 			in.django.rootConf = strings.ReplaceAll(m[1], ".", "/") + ".py"
@@ -92,6 +103,76 @@ func (in *inspection) pythonSource(path, text string) {
 	}
 	if filepath.Base(path) == "urls.py" {
 		in.djangoURLs(path, text)
+	}
+}
+
+// settingsClass reads the fields of a pydantic settings class: their names,
+// their defaults, the values a Literal takes, and which the app does not
+// start without.
+func (in *inspection) settingsClass(body string) {
+	prefix := first(reEnvPrefix, body)
+	name := func(field string) string { return strings.ToUpper(prefix + field) }
+	indent := "" // the class's own; a line further in is a method's
+	add := func(at, field, typ, example string, unset bool) {
+		if field == "model_config" {
+			return
+		}
+		if indent == "" {
+			indent = at
+		}
+		in.settings = append(in.settings, Var{name(field), example})
+		if unset && at == indent && reScalar.MatchString(strings.TrimSpace(typ)) {
+			in.needed = append(in.needed, name(field))
+		}
+	}
+	for _, m := range reField.FindAllStringSubmatch(body, -1) {
+		ex := m[5]
+		if ex == "None" || strings.Contains(ex, "Field(") { // = None leaves it unset
+			ex = ""
+		}
+		add(m[1], m[2], m[3], ex, m[4] == "")
+	}
+	for _, m := range reFieldCall.FindAllStringSubmatch(body, -1) {
+		arg, _, _ := strings.Cut(m[4], ",")
+		arg = strings.TrimSpace(arg)
+		d := reFieldDefault.FindStringSubmatch(m[4])
+		if d == nil {
+			d = make([]string, 3)
+		}
+		add(m[1], m[2], m[3], d[1]+d[2], (arg == "..." || arg == "" || strings.Contains(arg, "=")) && !reFieldSays.MatchString(m[4]))
+	}
+	for _, m := range reLiteral.FindAllStringSubmatch(body, -1) {
+		for _, v := range reOneValue.FindAllStringSubmatch(m[2], -1) {
+			in.allowed[name(m[1])] = append(in.allowed[name(m[1])], v[1]+v[2])
+		}
+	}
+}
+
+// pythonNeeds reads which settings the app does not start or work without:
+// those its settings module reads with no default, and those an error names
+// as missing.
+func (in *inspection) pythonNeeds(path, text string) {
+	if has(text, "os.environ[", "env(", "env.", "config(") && !rePyDevFile.MatchString(path) {
+		config := rePyConfigFile.MatchString(filepath.ToSlash(path))
+		for _, m := range rePyNeeds.FindAllStringSubmatchIndex(text, -1) {
+			line := text[strings.LastIndexByte(text[:m[0]], '\n')+1:]
+			if m[6] >= 0 || !config && (line[0] == ' ' || line[0] == '\t') || strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue // set there, read by a call that may never come, or commented out
+			}
+			for _, g := range []int{2, 4} {
+				if m[g] >= 0 {
+					in.needed = append(in.needed, text[m[g]:m[g+1]])
+				}
+			}
+		}
+	}
+	if !has(text, "raise ") {
+		return
+	}
+	for _, m := range rePyRaise.FindAllStringSubmatch(text, -1) {
+		if says := m[1] + m[2]; reMissing.MatchString(says) && !reOption.MatchString(says) {
+			in.needed = append(in.needed, reEnvStyle.FindAllString(says, -1)...)
+		}
 	}
 }
 
