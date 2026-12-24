@@ -127,12 +127,12 @@ func ignoreRules(base, text string) (rules []ignoreRule) {
 // globbed writes a .gitignore's pattern as a regular expression.
 func globbed(p string) string {
 	var b strings.Builder
-	unclosed := false // a bracket before closes nowhere, so of the rest only a class alone, as [:a:], does
 	for i := 0; i < len(p); i++ {
 		end := -1
-		if p[i] == '[' && (!unclosed || strings.HasPrefix(p[i:], "[:")) {
-			end = bracketEnd(p[i:], unclosed)
-			unclosed = unclosed || end < 0
+		if p[i] == '[' {
+			if end = bracketEnd(p[i:]); end < 0 { // git takes such a pattern for none
+				return matchesNone
+			}
 		}
 		switch rest := p[i:]; {
 		case strings.HasPrefix(rest, "**/"):
@@ -145,12 +145,8 @@ func globbed(p string) string {
 			b.WriteString(`[^/]*`)
 		case p[i] == '?':
 			b.WriteString(`[^/]`)
-		case end > 1:
-			class := strings.ReplaceAll(rest[1:end], `\`, `\\`)
-			if class[0] == '!' {
-				class = "^" + class[1:]
-			}
-			b.WriteString(withoutSlash("[" + class + "]"))
+		case end > 0:
+			b.WriteString(bracket(rest[1:end]))
 			i += end
 		case p[i] == '\\' && len(rest) > 1:
 			i++
@@ -162,49 +158,85 @@ func globbed(p string) string {
 	return b.String()
 }
 
-// withoutSlash is a bracket expression that matches no slash, as git's never
-// do: [[:punct:]] and [!a] would.
-func withoutSlash(class string) string {
-	re, err := syntax.Parse(class, syntax.Perl)
-	if err != nil {
-		return class
+// matchesNone is an expression no text matches.
+const matchesNone = `[^\x00-\x{10FFFF}]`
+
+// gitClasses are the named classes git knows. Go has [:ascii:] and [:word:] too.
+var gitClasses = []string{"alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit"}
+
+// bracket writes what stands in a bracket expression as one that matches no
+// slash, as git's never do: [[:punct:]] and [!a] would.
+func bracket(in string) string {
+	var c strings.Builder
+	c.WriteByte('[')
+	if in[0] == '!' || in[0] == '^' {
+		c.WriteByte('^')
+		in = in[1:]
 	}
+	for i := 0; i < len(in); i++ {
+		if n := namedClass(in[i:]); n > 0 {
+			if !slices.Contains(gitClasses, in[i+2:i+n-2]) {
+				return matchesNone
+			}
+			c.WriteString(in[i : i+n])
+			i += n - 1
+			continue
+		}
+		if in[i] == '\\' && i+1 < len(in) { // the next one as it is
+			i++
+			if in[i] == '-' {
+				c.WriteString(`\-`)
+				continue
+			}
+		}
+		if strings.IndexByte(`[]^\`, in[i]) >= 0 {
+			c.WriteByte('\\')
+		}
+		c.WriteByte(in[i])
+	}
+	c.WriteByte(']')
+	re, err := syntax.Parse(c.String(), syntax.Perl)
+	if err != nil { // a range the wrong way round
+		return matchesNone
+	}
+	var ranges []rune
 	switch re.Op {
 	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
 		return `[^/]`
 	case syntax.OpLiteral:
-		if string(re.Rune) != "/" {
-			return class
-		}
-		return `[^\x00-\x{10FFFF}]`
+		ranges = []rune{re.Rune[0], re.Rune[0]}
 	case syntax.OpCharClass:
-		var b strings.Builder
-		for i := 0; i < len(re.Rune); i += 2 {
-			for _, r := range [][2]rune{{re.Rune[i], min(re.Rune[i+1], '/'-1)}, {max(re.Rune[i], '/'+1), re.Rune[i+1]}} {
-				if r[0] <= r[1] {
-					fmt.Fprintf(&b, `\x{%x}-\x{%x}`, r[0], r[1])
-				}
+		ranges = re.Rune
+	}
+	var b strings.Builder
+	for i := 0; i < len(ranges); i += 2 {
+		for _, r := range [][2]rune{{ranges[i], min(ranges[i+1], '/'-1)}, {max(ranges[i], '/'+1), ranges[i+1]}} {
+			if r[0] <= r[1] {
+				fmt.Fprintf(&b, `\x{%x}-\x{%x}`, r[0], r[1])
 			}
 		}
-		if b.Len() > 0 {
-			return "[" + b.String() + "]"
-		}
-		return `[^\x00-\x{10FFFF}]`
 	}
-	return class
+	if b.Len() == 0 {
+		return matchesNone
+	}
+	return "[" + b.String() + "]"
+}
+
+// namedClass is how long the class is that p starts with, as [:lower:], or 0.
+func namedClass(p string) int {
+	if !strings.HasPrefix(p, "[:") {
+		return 0
+	}
+	rest := strings.TrimLeft(p[2:], "abcdefghijklmnopqrstuvwxyz")
+	if !strings.HasPrefix(rest, ":]") {
+		return 0
+	}
+	return len(p) - len(rest) + 2
 }
 
 // bracketEnd is where the ] stands that closes the bracket expression p
-// starts with, past those of the classes in it, as [:lower:], or -1. alone
-// looks no further than a class that p itself starts with.
-func bracketEnd(p string, alone bool) int {
-	if alone {
-		name := strings.TrimLeft(p[2:], "abcdefghijklmnopqrstuvwxyz")
-		if !strings.HasPrefix(name, ":]") {
-			return -1
-		}
-		return len(p) - len(name) + 1
-	}
+// starts with, past those of the classes in it, as [:lower:], or -1.
+func bracketEnd(p string) int {
 	first := 1 // a ] there is one of the characters
 	if len(p) > 1 && (p[1] == '!' || p[1] == '^') {
 		first = 2
@@ -213,14 +245,10 @@ func bracketEnd(p string, alone bool) int {
 		if p[i] == ']' && i > first {
 			return i
 		}
-		if strings.HasPrefix(p[i:], "[:") {
-			name := i + 2
-			for name < len(p) && 'a' <= p[name] && p[name] <= 'z' {
-				name++
-			}
-			if strings.HasPrefix(p[name:], ":]") {
-				i = name + 1
-			}
+		if n := namedClass(p[i:]); n > 0 {
+			i += n - 1
+		} else if p[i] == '\\' {
+			i++
 		}
 	}
 	return -1

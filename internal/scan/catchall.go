@@ -26,6 +26,8 @@ var (
 	reWordAlone  = regexp.MustCompile(`^\w+$`)
 	reGoFunc     = regexp.MustCompile(`(?m)^func (?:\([^)]*\) ?)?(\w+)\(`)
 	reGoMounted  = regexp.MustCompile(`\.(?:Group|Route|Mount)\(\s*"/[^"]+"\s*,\s*(?:\w+\.)*(\w+)`)
+	rePyApp      = regexp.MustCompile(`(?m)^[ \t]*(\w+)\s*(?::[^=\n]*)?=\s*(?:\w+\.)?(?:FastAPI|Flask|APIFlask|Quart)\(`)
+	rePyPrefixed = regexp.MustCompile(`\b(\w+)\s*(?::[^=\n]*)?=\s*(?:\w+\.)?(?:APIRouter|Blueprint)\((?:[^()]|\([^()]*\))*\b(?:url_)?prefix\s*=\s*['"]/`)
 	// A call that puts what is written in it under a prefix: chi's Route and Laravel's group.
 	reUnderPrefix = regexp.MustCompile(`\.(?:Group|Route)\(\s*"/[^"]+"|\bprefix\(\s*['"]/?[^'"/][^'"]*['"]\s*\)(?:\s*->\w+\([^()]*\))*\s*->group\(`)
 )
@@ -83,7 +85,15 @@ func (in *inspection) rootNames(file, text string) {
 	if ext == ".go" {
 		funcs = reGoFunc.FindAllStringSubmatchIndex(text, -1)
 	}
-	onApp, prefix := map[string]bool{}, map[string]bool{} // of Python's, by what the route is called on
+	apps, prefixes := map[string]bool{}, map[string]bool{} // of Python's, by the names they are put in
+	if ext == ".py" {
+		for _, m := range rePyApp.FindAllStringSubmatch(text, -1) {
+			apps[m[1]] = true
+		}
+		for _, m := range rePyPrefixed.FindAllStringSubmatch(text, -1) {
+			prefixes[m[1]] = true
+		}
+	}
 	fn := ""
 	for _, at := range calls {
 		for len(spans) > 0 && spans[0][1] <= at[0] {
@@ -113,11 +123,8 @@ func (in *inspection) rootNames(file, text string) {
 			x.onApp = true // but for a function given to a mount: see resolveNames
 			x.fn = fn
 		case ".py":
-			if _, known := onApp[recv]; !known {
-				onApp[recv] = reAppName.MatchString(recv) || regexp.MustCompile(`(?m)^\s*`+recv+`\s*(?::[^=\n]*)?=\s*(?:\w+\.)?(?:FastAPI|Flask|APIFlask|Quart)\(`).MatchString(text)
-				prefix[recv] = !onApp[recv] && regexp.MustCompile(`\b`+recv+`\s*(?::[^=\n]*)?=\s*(?:\w+\.)?(?:APIRouter|Blueprint)\((?:[^()]|\([^()]*\))*\b(?:url_)?prefix\s*=\s*['"]/`).MatchString(text)
-			}
-			if x.onApp = onApp[recv]; prefix[recv] {
+			x.onApp = reAppName.MatchString(recv) || apps[recv]
+			if !x.onApp && prefixes[recv] {
 				continue
 			}
 		default:
@@ -189,8 +196,10 @@ func takesAName(constraint, ext string) bool {
 	case !reWordAlone.MatchString(constraint):
 	case ext == ".php": // Laravel's {user:username} is a user by that column
 		return true
-	default: // Starlette's {username:str}
+	case ext == ".py": // Starlette's {username:str}
 		return convertsAName(constraint)
+	case constraint == "path":
+		return false
 	}
 	re, err := regexp.Compile(`^(?:` + constraint + `)$`)
 	return err != nil || slices.ContainsFunc(backupFolders, re.MatchString)
