@@ -40,6 +40,9 @@ var (
 // signed with one are not looked for.
 var opensslForms = map[string]string{"hex 16": "hex", "hex 32": "hex64", "base64 24": "alnum32"}
 
+// mostOver is how many lines of the comment over a setting are read.
+const mostOver = 20
+
 // layOut keeps where an example env file has each setting it is the first to
 // name, and what a comment over one says of its secret's form.
 func (in *inspection) layOut(text string) {
@@ -77,7 +80,11 @@ func (in *inspection) layOut(text string) {
 			p.names = append(p.names, m[2])
 			blank, over = false, nil
 		} else if m := reCommentLine.FindStringSubmatch(l); m != nil {
-			over = append(over, line{m[1], m[2]})
+			if len(over) < mostOver {
+				over = append(over, line{m[1], m[2]})
+			} else if len(over) == mostOver { // too long to be served whole
+				over = append(over, line{m[1], "..."})
+			}
 			blank = false
 		}
 	}
@@ -97,6 +104,17 @@ func (in *inspection) layOut(text string) {
 				drawn = append(drawn, l.mark+" "+l.text[:min(len(l.text), 100)])
 			}
 		}
+		lines, next := slices.Clone(drawn), 0 // one for all the part's settings
+		for i, d := range drawn {             // with the lines drawn across around it
+			if d == "" {
+				lines[i] = p.over[0].mark + " " + texts[next]
+				next++
+			}
+		}
+		var first []string
+		if len(texts) > 0 {
+			first = []string{p.over[0].mark + " " + texts[0]}
+		}
 		form := formSaid(strings.Join(said, "\n"))
 		for _, n := range p.names {
 			at := in.layout[n]
@@ -105,21 +123,13 @@ func (in *inspection) layOut(text string) {
 			}
 			// Asked for each name: the title may go with it alone.
 			comment, heading := servedComment(texts, n, public)
-			lines, next := slices.Clone(drawn), 0
-			for i, d := range drawn { // with the lines drawn across around it
-				if d == "" {
-					lines[i] = p.over[0].mark + " " + texts[next]
-					next++
-				}
-			}
-			if heading {
-				lines = []string{p.over[0].mark + " " + texts[0]}
-			}
-			if comment {
+			switch {
+			case heading:
+				at.heading = first
+			case comment && len(texts) == 1:
+				at.comment, at.heading = lines, lines
+			case comment:
 				at.comment = lines
-			}
-			if heading || comment && len(texts) == 1 {
-				at.heading = lines
 			}
 			in.layout[n] = at
 			if form != "" && in.forms[n] == "" {
@@ -172,26 +182,91 @@ func formSaid(comment string) string {
 var (
 	reAES256    = regexp.MustCompile(`(?i)\baes[-_]?256|\bA256GCM\b`)
 	reCipherKey = regexp.MustCompile(`(ENCRYPTION|ENCRYPT|CIPHER|CRYPTO|AES(_?256)?)_?KEY$`)
-	reDerived   = regexp.MustCompile(`(?i)scrypt|pbkdf2|hkdf|createHash|hashlib|sha256\.|argon2`)
-	reHexKey    = regexp.MustCompile(`(?i)key\w*(?:\(\))?!?,\s*['"]hex['"]|fromhex\(|unhexlify\(|hex2bin\(|hex\.DecodeString\(`)
-	reBase64Key = regexp.MustCompile(`(?i)key\w*(?:\(\))?!?,\s*['"]base64['"]|b64decode\(|base64_decode\(|base64\.\w+Encoding\.DecodeString\(`)
+	// A setting as code reads it: process.env.X, os.environ["X"], ENV['X'].
+	reNamedInCode = regexp.MustCompile(`(?:\benv\.|['"])([A-Z][A-Z0-9_]*)\b`)
+	reUpperName   = regexp.MustCompile(`\b[A-Z][A-Z0-9_]*\b`)
+	reDecodedAs   = regexp.MustCompile(`,\s*['"](hex|base64)['"]`)
+	reDecodes     = regexp.MustCompile(`(?:(fromhex|unhexlify|hex2bin|hex\.DecodeString)|b64decode|base64_decode|base64\.\w+Encoding\.DecodeString)\(`)
+	reDerived     = regexp.MustCompile(`(?i)scrypt|pbkdf2|hkdf|createHash|hashlib|sha256\.|argon2`)
+	reHexKey      = regexp.MustCompile(`(?i)key\w*['"]?\]?(?:\(\))?!?(?:\s+as\s+\w+)?\)?\s*,\s*['"]hex['"]|fromhex\(|unhexlify\(|hex2bin\(|hex\.DecodeString\(`)
+	reBase64Key   = regexp.MustCompile(`(?i)key\w*['"]?\]?(?:\(\))?!?(?:\s+as\s+\w+)?\)?\s*,\s*['"]base64['"]|b64decode\(|base64_decode\(|base64\.\w+Encoding\.DecodeString\(`)
 )
 
 // ciphers notes how the code takes its key where it encrypts with AES-256: 32
 // characters as they are, 64 of hex, or 32 bytes in base64. A key it derives
-// from the setting may be any text.
+// from the setting may be any text. A file that reads the setting says it of
+// that one; a helper that is given the key, of those no file does.
 func (in *inspection) ciphers(text string) {
-	if in.cipherKey != "" || !has(text, "256") || !reAES256.MatchString(text) || reDerived.MatchString(text) {
+	if !has(text, "256") || !reAES256.MatchString(text) || reDerived.MatchString(text) {
 		return
 	}
+	form := "alnum32"
 	switch {
 	case reHexKey.MatchString(text):
-		in.cipherKey = "hex64"
+		form = "hex64"
 	case reBase64Key.MatchString(text):
-		in.cipherKey = "base64"
-	default:
-		in.cipherKey = "alnum32"
+		form = "base64"
 	}
+	names := map[string]bool{}
+	for _, m := range reNamedInCode.FindAllStringSubmatch(text, -1) {
+		if reCipherKey.MatchString(m[1]) {
+			names[m[1]] = true
+		}
+	}
+	direct := map[string]string{} // what a call with the setting itself in it says
+	says := func(call, form string) {
+		if form == "hex" {
+			form = "hex64"
+		}
+		for _, n := range reUpperName.FindAllString(call, -1) {
+			if names[n] && direct[n] == "" {
+				direct[n] = form
+			}
+		}
+	}
+	for _, m := range reDecodedAs.FindAllStringSubmatchIndex(text, -1) { // Buffer.from(process.env.X, 'hex')
+		before := text[max(m[0]-120, 0):m[0]]
+		says(before[strings.LastIndexAny(before, ",;\n")+1:], text[m[2]:m[3]])
+	}
+	for _, m := range reDecodes.FindAllStringSubmatchIndex(text, -1) { // bytes.fromhex(os.environ["X"])
+		after, form := text[m[1]:min(m[1]+120, len(text))], "base64"
+		if m[2] >= 0 {
+			form = "hex"
+		}
+		if i := strings.IndexAny(after, ";\n)"); i >= 0 {
+			after = after[:i]
+		}
+		says(after, form)
+	}
+	for n := range names {
+		switch {
+		case in.cipherForms[n] != "":
+		case direct[n] != "":
+			in.cipherForms[n] = direct[n]
+		case len(direct) > 0:
+			in.cipherForms[n] = "alnum32"
+		default:
+			in.cipherForms[n] = form
+		}
+	}
+	if len(names) == 0 {
+		if in.cipherKey == "" {
+			in.cipherKey = form
+		} else if in.cipherKey != form { // two helpers: which has whose key is not known
+			in.cipherKey = "mixed"
+		}
+	}
+}
+
+// cipherForm is the kind of fake secret in the form the code takes a key in.
+func (in *inspection) cipherForm(name string) string {
+	if f := in.cipherForms[name]; f != "" {
+		return f
+	}
+	if in.cipherKey == "mixed" || !reCipherKey.MatchString(upperSnake(name)) {
+		return ""
+	}
+	return in.cipherKey
 }
 
 // lay writes above each setting what the example has there: a blank line

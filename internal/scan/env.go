@@ -171,10 +171,14 @@ func (w *proposal) fillEnv() error {
 	if err := w.honour(held); err != nil {
 		return err
 	}
-	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" })
 	must := func(name string) bool { return added[name] || w.p.required[name] }
+	asSet := func(name string) bool { return must(name) || w.prof.operators[name] }
+	w.mailAPI(held, asSet)
+	w.unpicked(held, asSet)
+	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" })
 	w.whole(held, must)
 	w.trim(held, must)
+	w.relay(domain)
 	w.p.Thin = w.thinEnv(held, added)
 	w.railsDatabase(held)
 	w.lay()

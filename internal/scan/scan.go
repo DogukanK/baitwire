@@ -146,8 +146,9 @@ type inspection struct {
 	mounted         map[string]bool // Go functions whose routes are under a prefix
 	goMain          goMain
 
-	blocks, parts int    // of the example env files: see layOut
-	cipherKey     string // the kind of fake secret in the form of the key the code encrypts with: see ciphers
+	blocks, parts int               // of the example env files: see layOut
+	cipherForms   map[string]string // by the settings the code names
+	cipherKey     string            // the kind of fake secret in the form of the key the code encrypts with: see ciphers
 }
 
 // NoSource is an app known by its address alone, for the generic profile:
@@ -183,7 +184,7 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		return nil, err
 	}
 	in := &inspection{
-		Project: &Project{Stack: stack, bare: map[string]bool{}, allowed: map[string][]string{}, required: map[string]bool{}, layout: map[string]place{}, forms: map[string]string{}}, dir: dir,
+		Project: &Project{Stack: stack, bare: map[string]bool{}, allowed: map[string][]string{}, required: map[string]bool{}, layout: map[string]place{}, forms: map[string]string{}}, dir: dir, cipherForms: map[string]string{},
 		above: foldersAbove(dir), listedAbove: map[string]bool{},
 		exampleIn: map[string]bool{}, named: map[string]bool{}, seen: map[string]int{},
 		routes: map[string]bool{}, mounts: map[string]bool{},
@@ -395,8 +396,8 @@ func (in *inspection) resolve() {
 		}
 	}
 	for _, v := range in.Env {
-		if in.cipherKey != "" && in.forms[v.Name] == "" && reCipherKey.MatchString(upperSnake(v.Name)) {
-			in.forms[v.Name] = in.cipherKey
+		if f := in.cipherForm(v.Name); f != "" && in.forms[v.Name] == "" {
+			in.forms[v.Name] = f
 		}
 	}
 	for r := range in.routes {

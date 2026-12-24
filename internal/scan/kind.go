@@ -279,6 +279,7 @@ var services = []struct {
 	{regexp.MustCompile(`(?i)TWILIO_(ACCOUNT_)?SID$`), "AC{{hex %s}}"},
 	{regexp.MustCompile(`(?i)TWILIO_API_(KEY|SID|KEY_SID)$`), "SK{{hex %s}}"},
 	{regexp.MustCompile(`(?i)TWILIO_(AUTH_)?TOKEN$`), "{{hex %s}}"},
+	{regexp.MustCompile(`(?i)POSTMARK(_SERVER)?(_API)?_(KEY|TOKEN)$`), "{{uuid %s}}"},
 	{regexp.MustCompile(`(?i)MAILGUN(_API|_PRIVATE)?_KEY$`), "key-{{hex %s}}"},
 	{regexp.MustCompile(`(?i)(^|_)VAPID_PRIVATE_KEY$`), "{{urlsafe43 %s}}"}, // 32 bytes, no PEM
 	{regexp.MustCompile(`^RAILS_MASTER_KEY$`), "{{hex %s}}"},                // 32 hex characters in every app

@@ -153,12 +153,21 @@ func (w *proposal) whole(held map[string]kind, must func(name string) bool) {
 	for i, s := range w.d.Env {
 		switch key := upperSnake(s.Name); {
 		case filled[groups[s.Name]] && reSwitchOn.MatchString(key):
-			w.d.Env[i].Value = on(s.Value)
+			w.set(i, on(s.Value))
 		case filled["mail"] && reMailer.MatchString(key) && reNoMailer.MatchString(s.Value):
-			w.d.Env[i].Value = "smtp"
+			w.set(i, "smtp")
 		case bucket && filled["store s3"] && w.p.Stack == "php-laravel" && reLaravelFS.MatchString(key) && s.Value == "local":
-			w.d.Env[i].Value = "s3"
+			w.set(i, "s3")
 		}
+	}
+}
+
+// set gives a setting a value that fits those it stands with, but where the
+// operator chose its value or its type does not take this one.
+func (w *proposal) set(i int, value string) {
+	name := w.d.Env[i].Name
+	if takes := w.p.allowed[name]; !w.prof.operators[name] && (len(takes) == 0 || slices.Contains(takes, value)) {
+		w.d.Env[i].Value = value
 	}
 }
 

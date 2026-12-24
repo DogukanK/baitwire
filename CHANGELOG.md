@@ -60,6 +60,22 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   Trigger.dev, Vonage and Azure storage keys, and Rails' Active Record
   encryption keys, have their own form. New placeholders: `{{turnstile NAME}}`
   and `{{azure_storage NAME}}`.
+- Mail that the app signs in to send goes through a server a live app would use,
+  not `localhost`: that of Postmark, Mailgun, SendGrid, Resend or Amazon SES
+  where the settings name one, else `smtp.` and the site's domain, else Amazon
+  SES. The user and the password have that service's form
+  ([how](docs/stacks.md#values-in-the-trap-files)). New placeholder:
+  `{{ses_smtp NAME}}`.
+- A service that no driver setting picks, as Memcached with
+  `CACHE_STORE=database`, gets no credentials that only the code names, and
+  `REDIS_PASSWORD=null` stays `null`.
+- An encryption key's form is that of the setting the code uses it for, also
+  through TypeScript's `as string`, and no longer the first file's for all.
+- A profile's `env_defaults` and a setting typed `Literal[...]` keep their value
+  where scan turns a group of settings on.
+- Services at `::1` are written `[::1]` in URLs.
+- A long comment in an example env file no longer costs a copy for each setting
+  under it.
 - A part of a repository named for it and a role, as `wiki-backend` in `wiki`,
   takes the repository's name.
 - Spring Boot: the fake backup holds each setting under the property that reads

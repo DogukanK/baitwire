@@ -31,6 +31,7 @@ type profile struct {
 	Robots      []string          `json:"robots_disallow"`
 	Omit        []string          `json:"omit"` // paths the app serves where scan cannot see, as check finds them: no trap goes there
 	Decoys      []trap            `json:"decoys"`
+	operators   map[string]bool   // the defaults the operator's own profiles give: these stand as they are
 	stackRobots int               // how many of Robots, the first, are the stack's own
 }
 
@@ -47,6 +48,7 @@ type proposal struct {
 	d                     data    // what the profile's templates are filled from
 	defaults              map[string]string
 	examples              map[string]string // each setting's example, "" where it has none
+	viaAPI                bool              // the app sends mail through a provider's API, not a mail server
 	layout                map[string]place  // where the app's example env file has each setting
 	loop                  string            // the loopback address the settings reach the app's services at, "" for each by its container's name
 	clash                 string            // what of the app may answer at the locked endpoint all the same
@@ -168,6 +170,12 @@ func loadProfile(stack string, added [][]byte) (prof profile, err error) {
 			prof.EnvDefaults = map[string]string{}
 		}
 		maps.Copy(prof.EnvDefaults, own.EnvDefaults)
+		if prof.operators == nil {
+			prof.operators = map[string]bool{}
+		}
+		for n := range own.EnvDefaults {
+			prof.operators[n] = true
+		}
 	}
 	return prof, nil
 }

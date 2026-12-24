@@ -1,0 +1,102 @@
+package scan
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A long comment over many settings costs no copy of it for each.
+func TestALongCommentIsKeptOnce(t *testing.T) {
+	in := &inspection{Project: &Project{layout: map[string]place{}, forms: map[string]string{}}, dir: tree(t, map[string]string{"LICENSE": "Permission is hereby granted, free of charge"})}
+	var b strings.Builder
+	b.WriteString("# Database\n# The first of many\n# The second of them\nA=\nB=\n\n" + strings.Repeat("# Database\n", 10_000))
+	for i := range 10_000 {
+		fmt.Fprintf(&b, "C_%d=\n", i)
+	}
+	in.layOut(b.String())
+	if x, y := in.layout["A"].comment, in.layout["B"].comment; len(x) != 3 || &x[0] != &y[0] {
+		t.Errorf("a comment for each setting: %q %q", x, y)
+	}
+	for _, n := range []string{"C_0", "C_9999"} {
+		if at := in.layout[n]; at.comment != nil || len(at.heading) != 1 {
+			t.Errorf("%s has %d lines and a title of %d", n, len(at.comment), len(at.heading))
+		}
+	}
+}
+
+func TestAnIPv6LoopbackIsBracketedInAURL(t *testing.T) {
+	for _, host := range []string{"::1", "[::1]"} {
+		_, body := envOf(t, tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`,
+			".env.example": "DB_HOST=" + host + "\nDB_PASSWORD=\nREDIS_URL=redis://localhost:6379/0\nMEMCACHED_HOST=\n"}), "")
+		if got := lines(body); !strings.HasSuffix(got["REDIS_URL"], "//[::1]:6379/0") && !strings.HasSuffix(got["REDIS_URL"], "@[::1]:6379/0") || got["MEMCACHED_HOST"] != "::1" {
+			t.Errorf("%s:\n%s", host, body)
+		}
+	}
+}
+
+// What a type takes, and what the operator set, is not turned on.
+func TestAGroupTurnsOnOnlyWhatMayBe(t *testing.T) {
+	env := []Var{{"TELEGRAM_ENABLED", "false"}, {"TELEGRAM_BOT_TOKEN", ""}, {"MAIL_MAILER", "log"}, {"MAIL_HOST", ""}, {"MAIL_PASSWORD", ""}, {"ZOOM_ENABLED", "false"}, {"ZOOM_TOKEN", ""},
+		{"FILESYSTEM_DISK", "local"}, {"AWS_ACCESS_KEY_ID", ""}, {"AWS_SECRET_ACCESS_KEY", ""}, {"AWS_BUCKET", ""}}
+	p := &Project{Stack: "generic", Org: "acme", Repo: "shop", Env: env, allowed: map[string][]string{"TELEGRAM_ENABLED": {"false"}, "MAIL_MAILER": {"log"}, "ZOOM_ENABLED": {"true", "false"}}}
+	got := lines(decoy(must(t, p), "/.env").Body)
+	for n, want := range map[string]string{"TELEGRAM_ENABLED": "false", "MAIL_MAILER": "log", "ZOOM_ENABLED": "true"} {
+		if got[n] != want {
+			t.Errorf("a Literal's %s=%s, want %s", n, got[n], want)
+		}
+	}
+	p = &Project{Stack: "php-laravel", Org: "acme", Repo: "shop", Env: env}
+	raw, err := Propose(p, []byte(`{"env_defaults":{"TELEGRAM_ENABLED":"false","MAIL_MAILER":"log","FILESYSTEM_DISK":"local","MAIL_HOST":"relay.shop.internal"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`TELEGRAM_ENABLED=false\n`, `MAIL_MAILER=log\n`, `FILESYSTEM_DISK=local\n`, `MAIL_HOST=relay.shop.internal\n`, `ZOOM_ENABLED=true\n`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the operator's: no %s", want)
+		}
+	}
+	if s := lines(decoy(must(t, p), "/.env").Body)["FILESYSTEM_DISK"]; s != "s3" { // the stack's own default is not the operator's
+		t.Errorf("FILESYSTEM_DISK=%s", s)
+	}
+}
+
+func TestAKeysFormIsOfTheSettingTheCodeNames(t *testing.T) {
+	const raw = "createCipheriv('aes-256-gcm', process.env.APP_ENCRYPTION_KEY, iv)\n"
+	for _, c := range []struct {
+		a, b string
+		want map[string]string
+	}{
+		{raw, "createCipheriv('aes-256-gcm', Buffer.from(process.env.BACKUP_ENCRYPTION_KEY, 'hex'), iv)", map[string]string{"APP_ENCRYPTION_KEY": "alnum32", "BACKUP_ENCRYPTION_KEY": "hex64"}},
+		{raw + "createCipheriv('aes-256-gcm', Buffer.from(process.env.BACKUP_ENCRYPTION_KEY, 'hex'), iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "alnum32", "BACKUP_ENCRYPTION_KEY": "hex64"}},
+		{"createCipheriv('aes-256-gcm',\n  Buffer.from(process.env.APP_ENCRYPTION_KEY as string, 'hex'), iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
+		{"createCipheriv('aes-256-gcm', Buffer.from(process.env['APP_ENCRYPTION_KEY'] as string, 'base64'), iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "base64"}},
+		{"const KEY = process.env.APP_ENCRYPTION_KEY\ncreateCipheriv('aes-256-gcm', Buffer.from(KEY, 'hex'), iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
+		{"export const e = (key: string) => createCipheriv('aes-256-gcm', Buffer.from(key as string, 'hex'), iv)", "e(process.env.APP_ENCRYPTION_KEY)", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
+		{"export const e = (key: string) => createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", "e(process.env.OLD_ENCRYPTION_KEY); " + "\n// \n", map[string]string{"OLD_ENCRYPTION_KEY": "hex64"}},
+		{"AES.new(bytes.fromhex(os.environ['APP_ENCRYPTION_KEY']), x=os.environ['BACKUP_ENCRYPTION_KEY']) # aes-256", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64", "BACKUP_ENCRYPTION_KEY": "alnum32"}},
+	} {
+		draw(t, "alnum48", "")
+		_, body := envOf(t, tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, "a.ts": c.a, "b.ts": c.b}), "")
+		for n, form := range c.want {
+			if got := lines(body)[n]; got != "{{"+form+" "+n+"}}" {
+				t.Errorf("%s\n%s: %s=%s, want %s", c.a, c.b, n, got, form)
+			}
+		}
+	}
+}
+
+// Names by the thousand cost one reading of the file, not one each.
+func TestManyKeysAreReadOnce(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("aes-256-gcm\n")
+	for i := range 20_000 {
+		fmt.Fprintf(&b, "f(env.K%d_ENCRYPTION_KEY, 'hex')\n", i)
+	}
+	in, at := &inspection{cipherForms: map[string]string{}}, time.Now()
+	in.ciphers(b.String())
+	if took := time.Since(at); in.cipherForms["K19999_ENCRYPTION_KEY"] != "hex64" || took > 30*time.Second {
+		t.Errorf("%d keys in %v", len(in.cipherForms), took)
+	}
+}
