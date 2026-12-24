@@ -122,6 +122,7 @@ type inspection struct {
 	spring          springApp
 	asp             aspApp
 	names           []rootName      // routes of one parameter, wherever they are mounted
+	served          map[string]bool // folders the source has served as they are
 	mounted         map[string]bool // Go functions whose routes are under a prefix
 	goMain          goMain
 }
@@ -276,6 +277,7 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 		read(path, string(b))
 		if sourceExt[ext] {
 			in.rootNames(path, string(b))
+			in.servedFolders(string(b))
 		}
 	}
 	if in.progress != nil {

@@ -617,15 +617,24 @@ your own, scan names it.
 
 ## The git index
 
-`/.git/index` lists the files of the folder scan was given, by path and size.
-Their hashes are made up. It leaves out:
+`/.git/index` has the structure of the repository and is no map of it. It
+lists source, build and settings files of the folder scan was given, by path
+and size, no more than six folders deep. Their hashes are made up. It leaves out:
 
-- what a `.gitignore` names, and `build`, `dist`, `vendor` and the like where
-  there is no `.gitignore`;
-- `.env` files that are no example, keys, credentials, databases and dumps;
-- names with a word that gives the traps away, or one mixed of digits and
-  letters as `admin-9f3` is;
-- the folders below a Next.js app's `app/` and `pages/`, which are its routes.
+- what a `.gitignore` in or above that folder or `.git/info/exclude` names.
+  Where one of them cannot be read, it lists a few files every project of the
+  stack has, and none of yours. `build`, `dist`, `vendor` and the like are left
+  out where there is no ignore file;
+- `.env` files that are no example, keys, credentials, databases, dumps, and
+  folders named `secrets`, `private`, `keys`, `certs` and the like;
+- files that are named for their routes: Next.js's `app/` and `pages/`,
+  controllers, handlers, route and view files, and any name that is part of a
+  route scan read. Of such folders it lists names every project may have, as
+  `index.js`, `_app.tsx` and `routes/web.php`;
+- what the app serves as it is: of `public/`, `static/`, `wwwroot/` and a folder
+  the source serves, only `favicon.ico`, `robots.txt`, `index.php` and the like;
+- tests, documents, data and pictures, names with a word that gives the traps
+  away, and one mixed of digits and letters as `admin-9f3` is.
 
 Of more than 600 files it lists the top folder's and some of each other
 folder's, the shallow ones first. If the names themselves are private, leave

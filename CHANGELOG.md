@@ -40,7 +40,7 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   client can compare the fake settings with.
 - The fake `/.git/index` lists the project's own files with their folders, up to
   600, and no longer a fixed list. It holds paths and sizes, and leaves out
-  secrets and ignored files
+  ignored files, secrets, tests, and what is named for a route or served as it is
   ([what it lists](docs/stacks.md#the-git-index)).
 - Where the app answers any name at its root, as `/{username}`, the fake backup
   folder starts with a dot, so it stands on no user's page.
