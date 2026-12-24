@@ -223,7 +223,7 @@ G2 and G3 cannot see a route where the app answers every unknown path with the s
 
 ## scan
 
-Reads a project and writes a plan and a secret, each file mode 0600. It never replaces either. To scan again, move the old plan away or name another with `--plan-out`: an existing secret is kept, so fake secrets already handed out are still recognised.
+Reads a project and writes a plan and a secret, each file mode 0600. It never replaces either. To scan again, move the old plan away or name another with `--plan-out`: an existing secret is kept, so fake secrets already handed out [still raise an alert](../deploy.md#restarts-and-several-instances).
 
 | Flag | Default | Meaning |
 |---|---|---|

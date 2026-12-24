@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -24,13 +25,17 @@ import (
 	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
+var nextPort atomic.Uint32
+
+func init() { nextPort.Store(rand.Uint32N(12000)) }
+
 // freeAddr is an address that nothing listens on. Its port is below those a
 // system gives out by itself, from 32768 up, so nothing takes it before the
-// test does.
+// test does, and no two calls give the same.
 func freeAddr(t *testing.T) string {
 	t.Helper()
 	for range 100 {
-		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(20000+rand.IntN(12000)))
+		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(20000+int(nextPort.Add(1)%12000)))
 		if err == nil {
 			defer l.Close()
 			return l.Addr().String()

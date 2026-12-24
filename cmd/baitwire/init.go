@@ -466,7 +466,7 @@ func (s *setup) traps() error {
 	t.say("    The traps, as JSON you can read and review. No secret is in it, so it can go in")
 	t.say("    version control, in a private repository: it names the traps.")
 	if kept {
-		t.done("Kept the secret in %s: fake secrets already handed out stay recognised.", s.secretFile)
+		t.done("Kept the secret in %s: fake secrets already handed out still raise an alert.", s.secretFile)
 	} else {
 		t.done("Wrote %s, mode 600: only you can read it.", s.secretFile)
 	}

@@ -1486,6 +1486,10 @@ once, and `--resend` the alerts it missed
 - **Keep the secret across deploys**, and back it up. A new secret means
   that fake secrets already handed out are no longer recognised, unless
   `serve` is [given the old one too](reference/clients.md#rotating-it).
+- **A new plan confirms fewer of the old values.** Each scan draws the forms of
+  its fake secrets anew. With the same secret, one from the old plan that the new
+  one does not make in that name and form is `foreign_secret`: it raises an alert
+  and makes a suspect, and confirms nobody.
 - **Several instances** behind one balancer share the plan, the secret and `--secret-period`,
   and each keeps its own levels. A client confirmed on one is normal on
   another until it reads a trap or sends a fake secret there. Keep a client
@@ -1569,7 +1573,7 @@ its file was read against GitHub's and Vercel's documentation.
 
 After a conflict, take the trap out of the plan, or scan again into a new
 file with `--plan-out` and run `check` on it. The secret stays, so fake
-secrets already handed out are still recognised.
+secrets already handed out [still raise an alert](#restarts-and-several-instances).
 
 ## Before going live
 

@@ -48,7 +48,7 @@ esac
 if [ -f baitwire/plan.json ] && { [ -n "$dir" ] || [ -n "$stack" ]; }; then
 	echo "baitwire/plan.json is there already, and a plan is never replaced." >&2
 	echo "To scan again, move it away and keep baitwire/secret, so that fake secrets" >&2
-	echo "already handed out are still recognised. Then run this again." >&2
+	echo "already handed out still raise an alert. Then run this again." >&2
 	exit 2
 fi
 if [ -z "$dir" ]; then
