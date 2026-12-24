@@ -11,7 +11,7 @@ func TestNotesOfAPlan(t *testing.T) {
 	if n := notes(&scan.Project{}); len(n) != 0 {
 		t.Errorf("%q", n)
 	}
-	if n := notes(&scan.Project{Names: "/{username}"}); len(n) != 1 || !strings.Contains(n[0], "starts with a dot") {
+	if n := notes(&scan.Project{Names: "/{username}", Dotted: true}); len(n) != 1 || !strings.Contains(n[0], "starts with a dot") {
 		t.Errorf("no trap is at a user's name: %q", n)
 	}
 	got := strings.Join(notes(&scan.Project{Names: "/{username}", Shadows: []string{"/actuator", "/console"}, ShowsEnv: true}), "\n")

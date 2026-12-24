@@ -150,11 +150,12 @@ func (in *inspection) readTree() {
 				base = top + rel + "/"
 			}
 			text, ok := ignoreFile(filepath.Join(p, ".gitignore"))
-			if !ok { // what it names is not known
-				if rel == "." {
-					return fs.SkipAll
+			if !ok {
+				if _, err := os.Lstat(filepath.Join(p, ".gitignore")); err != nil && rel != "." { // the folder is closed, to git too
+					return filepath.SkipDir
 				}
-				return filepath.SkipDir
+				in.tree = nil // what it names is not known
+				return fs.SkipAll
 			}
 			rules = append(rules, ignoreRules(base, text)...)
 			return nil

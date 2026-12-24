@@ -97,6 +97,9 @@ func TestInitAsksWhatToDoWithAPlanThatIsThere(t *testing.T) {
 		if !strings.Contains(out, "plan.json is already there") || strings.Contains(out, "--plan-out") {
 			t.Errorf("%v: the plan that is there is not met in init's own words:\n%s", c.choice, out)
 		}
+		if at := strings.Index(out, "The old plan is now"); at >= 0 && at < strings.Index(out, "Write the deployment secret to") {
+			t.Errorf("%v: the old plan is moved before the last question about it:\n%s", c.choice, out)
+		}
 		if now, err := os.ReadFile(filepath.Join(dir, c.old)); err != nil || !bytes.Equal(now, was) {
 			t.Errorf("%v: the old plan is not whole at %s: %v", c.choice, c.old, err)
 		}
@@ -116,6 +119,59 @@ func TestInitAsksWhatToDoWithAPlanThatIsThere(t *testing.T) {
 		}
 		if _, err := guard.ParsePlan(raw); err != nil {
 			t.Errorf("%v: the plan in use does not parse: %v", c.choice, err)
+		}
+	}
+}
+
+// The old plan does not go where the new secret is to be written.
+func TestInitKeepsTheOldPlanOffTheSecret(t *testing.T) {
+	dir := t.TempDir()
+	plan := filepath.Join(dir, "plan.json")
+	if err := run([]string{"scan", "--dir", nodeApp, "--plan-out", plan, "--secret-out", filepath.Join(dir, "secret")}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	was, _ := os.ReadFile(plan)
+	if out, err := initWith(t, nodeApp, "", plan, "replace", plan+".old", closedPort(t), "skip", "observe", ""); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := guard.LoadSecret(plan + ".old"); err != nil {
+		t.Error(err)
+	}
+	if now, err := os.ReadFile(plan + ".old.old"); err != nil || !bytes.Equal(now, was) {
+		t.Errorf("the old plan is not whole: %v", err)
+	}
+}
+
+// What init says of the backup and of the traps at a user's name is of the
+// plan taken: one made before the app had such a route has neither moved.
+func TestInitsNotesAreOfThePlanTaken(t *testing.T) {
+	down := closedPort(t)
+	for choice, want := range map[string]map[string]bool{
+		"use":     {"starts with a dot": false, "the name of a trap (/backup/, /console)": true},
+		"replace": {"starts with a dot": true, "the name of a trap": false},
+	} {
+		dir := t.TempDir()
+		src, plan := filepath.Join(dir, "app"), filepath.Join(dir, "plan.json")
+		if err := os.Mkdir(src, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{
+			filepath.Join(src, "package.json"): `{"dependencies":{"express":"^5"}}`,
+			filepath.Join(src, "app.js"):       "app.get('/:username', show)\n",
+			plan:                               `{"decoys":[{"id":"backup-index-slash","path":"/backup/","content_type":"text/html","body":"x"},{"id":"own","path":"/console","content_type":"text/plain","body":"x"}]}`,
+		} {
+			if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := initWith(t, src, "", plan, choice, filepath.Join(dir, "secret"), down, "skip", "observe", "")
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", choice, err, out)
+		}
+		for says, is := range want {
+			if strings.Contains(strings.Join(strings.Fields(out), " "), says) != is {
+				t.Errorf("%s: %q, want %v:\n%s", choice, says, is, out)
+			}
 		}
 	}
 }

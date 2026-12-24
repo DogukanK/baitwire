@@ -464,3 +464,77 @@ func TestTheAPIDocumentStandsWhereSpringdocIsNot(t *testing.T) {
 		}
 	}
 }
+
+// The profiles the operator names are the ones of every trap that names any,
+// and choose the properties and the backup's file.
+func TestTheOperatorsSpringProfiles(t *testing.T) {
+	t.Cleanup(func() { drawNames = fixedNames })
+	drawNames = func(org, repo string) names {
+		n := fixedNames(org, repo)
+		n.File = 0
+		return n
+	}
+	files := map[string]string{"src/main/resources/application-cloud.properties": "spring.datasource.url=${CLOUD_URL:jdbc:mysql://localhost/x}\n"}
+	for n, b := range petclinic {
+		files[n] = b
+	}
+	files["src/main/resources/application-mysql.properties"] += "ledger.addr=${DB_HOST}:9092\n"
+	files["src/main/resources/application-cloud.properties"] += "ledger.addr=${DB_HOST}:9093\n"
+	for _, c := range []struct{ set, env, active, file, addr string }{
+		{"", "cloud,mysql", `["cloud","mysql"]`, "application-mysql.properties", "9092"},
+		{"mysql, cloud", "mysql, cloud", `["mysql","cloud"]`, "application-cloud.properties", "9093"},
+		{"cloud,mysql", "cloud,mysql", `["cloud","mysql"]`, "application-mysql.properties", "9092"},
+		{"prod", "prod", `["prod"]`, "application-prod.properties", "9093"},
+		{"mysql,a+b", "mysql,a+b", `["mysql","a+b"]`, "application.properties", "9092"},
+	} {
+		var added [][]byte
+		if c.set != "" {
+			added = append(added, []byte(`{"env_defaults":{"SPRING_PROFILES_ACTIVE":"`+c.set+`"}}`))
+		}
+		plan := must(t, inspectDir(t, app(t, files)), added...)
+		b := decoy(plan, "/backup/"+c.file)
+		if b == nil || !strings.Contains(b.Body, "\nledger.addr=db:"+c.addr+"\n") {
+			t.Errorf("%q: %+v", c.set, b)
+		}
+		if env := decoy(plan, "/.env").Body; strings.Trim(lines(env)["SPRING_PROFILES_ACTIVE"], `"`) != c.env {
+			t.Errorf("%q: the .env:\n%s", c.set, env)
+		}
+		if env := decoy(plan, "/actuator/env").Body; !strings.Contains(env, `"activeProfiles":`+c.active) {
+			t.Errorf("%q: the actuator's env:\n%s", c.set, env)
+		}
+	}
+	// Where the app's files name no profile, the operator's are still the ones.
+	plan := must(t, inspectDir(t, app(t, map[string]string{"pom.xml": petclinic["pom.xml"]})), []byte(`{"env_defaults":{"SPRING_PROFILES_ACTIVE":"cloud"}}`))
+	if env := decoy(plan, "/actuator/env").Body; !strings.Contains(env, `"activeProfiles":["cloud"]`) || decoy(plan, "/backup/application-cloud.properties") == nil {
+		t.Errorf("the actuator's env:\n%s", env)
+	}
+}
+
+// A property two of the app's files set has the value of the one Spring takes:
+// an active profile's before the plain file's, whichever setting comes first.
+func TestTheActiveProfilesPropertyWins(t *testing.T) {
+	const doc = "ledger:\n  addr: ${DB_HOST}:9092\n---\nspring:\n  config:\n    activate:\n      on-profile: prod\nledger:\n  addr: ${DB_HOST}:9093\n---\nspring:\n  config:\n    activate:\n      on-profile: dev\nledger:\n  addr: ${DB_HOST}:9094\ndebug:\n  addr: ${DB_HOST}:9095\n"
+	const one = "spring:\n  config:\n    activate:\n      on-profile: prod\nauth:\n  secret: "
+	const twice = one + "${API_SECRET}\n---\n" + one + "${PROD_SECRET}\n"
+	for name, c := range map[string]struct {
+		files     map[string]string
+		want, not []string
+	}{
+		"documents of one file": {map[string]string{"src/main/resources/application.yml": doc}, []string{"ledger.addr=db:9093", "debug.addr=db:9095"}, []string{"9092", "9094"}},
+		"settings in the example's order": {map[string]string{".env.example": "API_SECRET=changeme\n", "src/main/resources/application.properties": "auth.secret=${API_SECRET}\nmail.secret=${API_SECRET}\n",
+			"src/main/resources/application-prod.properties": "auth.secret=${PROD_SECRET}\n"}, []string{"auth.secret={{hex PROD_SECRET}}", "mail.secret={{hex API_SECRET}}"}, []string{"auth.secret={{hex API_SECRET}}"}},
+		"two documents of one profile":   {map[string]string{".env.example": "API_SECRET=changeme\nPROD_SECRET=changeme\n", "src/main/resources/application.yml": twice}, []string{"auth.secret={{hex PROD_SECRET}}"}, []string{"auth.secret={{hex API_SECRET}}"}},
+		"the same, listed the other way": {map[string]string{".env.example": "PROD_SECRET=changeme\nAPI_SECRET=changeme\n", "src/main/resources/application.yml": twice}, []string{"auth.secret={{hex PROD_SECRET}}"}, []string{"auth.secret={{hex API_SECRET}}"}},
+		"a value the file cannot have": {map[string]string{"src/main/resources/application.properties": "auth.realm=${DB_HOST}\n",
+			"src/main/resources/application-prod.properties": "auth.realm=${PROD_REALM}\n"}, []string{"auth.realm=db"}, nil},
+	} {
+		c.files["pom.xml"] = springPom
+		body := decoy(must(t, inspectDir(t, app(t, c.files))), "/backup/application-prod.properties").Body
+		for _, want := range c.want {
+			if strings.Count(body, "\n"+want+"\n") != 1 {
+				t.Errorf("%s: no %s in\n%s", name, want, body)
+			}
+		}
+		lacks(t, body, c.not...)
+	}
+}

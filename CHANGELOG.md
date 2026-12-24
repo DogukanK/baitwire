@@ -105,6 +105,38 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - Without `--public-url`, the fake `.env` no longer says
   `APP_URL=http://localhost`. `APP_URL`, `LOCAL_DOMAIN`, `NEXTAUTH_URL` and the
   like are left out, and a note names them.
+- A route held to numbers, a UUID or a whole path is no `/{username}`: Flask's
+  `<int:year>`, Django's `<uuid:key>`, ASP.NET's `{id:int}` and `{x:regex(...)}`,
+  Spring's `{n:[0-9]+}`. ASP.NET's `{name:alpha}` is one.
+- Go: `"GET /{username}"` at the root is read as such a route.
+- Django: a `<str:username>` route counts only where its `urls.py` is served at
+  the root, by the `include()` calls that lead to it.
+- The note on traps at a user's name also names those with a slash or a query
+  at the end, as `/console/`.
+- `init` gives that note, and the one on the backup folder, for the plan you
+  keep, not for a new one you turned down.
+- `init` moves the old plan aside only when it writes the new one, after the last
+  question about it.
+- Python: a settings field with an `alias`, a `validation_alias` or pydantic 1's
+  `env` goes by that name, a `Literal[...]` over several lines is read, and a `#` line in an
+  f-string over lines is no comment.
+- A required setting whose `Literal[...]` names the database decides the fake
+  connection URL too. One whose first value looks like a secret or a host takes
+  a later value that does not.
+- `extra_env` in a file for `--add` is always in the fake `.env`, also for a name
+  scan would leave out.
+- ASP.NET: a setting read both from the configuration and from the environment
+  itself is there under both names.
+- Spring Boot: `SPRING_PROFILES_ACTIVE` in `env_defaults` decides the profiles in
+  the backup and the fake `/actuator/env` too.
+- Spring Boot: of a property set in several files, the fake backup has the value
+  of the last active profile.
+- `.gitignore` patterns with a class such as `[[:upper:]]` are read as git does,
+  and none in brackets matches a slash.
+- A database driver scan does not know, as in `postgresql+name://`, is left out
+  of the fake connection URL.
+- Where a `.gitignore` in a folder below cannot be read, the fake `/.git/index`
+  lists the stack's files, and none of the project's.
 
 ## 0.3.0 (2026-12-24)
 

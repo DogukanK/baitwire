@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
 )
@@ -201,5 +202,57 @@ func TestTheIndexNamesNoSettingsFile(t *testing.T) {
 	got := lists(t, app(t, map[string]string{"package.json": expressPkg, "custom/conf/app.ini": "", "custom/conf/app.example.ini": "", "app.ini": "", "config.yml": "", "config/config.yaml": "", "config.sample.yml": "", "conf/app.ini.sample": ""}))
 	if want := []string{"conf/app.ini.sample", "config.sample.yml", "custom/conf/app.example.ini", "package.json"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// An ignore file below that cannot be read leaves the whole list to the
+// stack's: what it names is not known. A folder that is closed has none.
+func TestTheIndexIsTheStacksWhereAnIgnoreFileBelowCannotBeRead(t *testing.T) {
+	generic := []string{".dockerignore", ".env.example", ".gitignore", "Dockerfile", "README.md", "package-lock.json", "package.json"}
+	files := map[string]string{"package.json": expressPkg, "app.js": "", "src/index.js": "", "src/.gitignore/x": "", "src/utils.js": ""}
+	if got := lists(t, app(t, files)); !slices.Equal(got, generic) {
+		t.Errorf("%q", got)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root opens every folder")
+	}
+	dir := app(t, map[string]string{"package.json": expressPkg, "app.js": "", "data/index.js": "", "src/index.js": ""})
+	if err := os.Chmod(filepath.Join(dir, "data"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "data"), 0o755) })
+	if got, want := lists(t, dir), []string{"app.js", "package.json", "src/index.js"}; !slices.Equal(got, want) {
+		t.Errorf("beside a closed folder: %q", got)
+	}
+}
+
+// A bracket expression ends at its own bracket, not at a class's in it.
+func TestAnIgnoreRulesBrackets(t *testing.T) {
+	for _, c := range []struct {
+		rule, name string
+		want       bool
+	}{
+		{"[[:lower:]]*", "ecosystem.config.js", true}, {"[[:lower:]]*", "Makefile", false}, {"[![:lower:]]*", "Makefile", true}, {"[![:lower:]]*", "app.js", false},
+		{"v[_[:digit:]x]", "v7", true}, {"v[_[:digit:]x]", "vx", true}, {"v[_[:digit:]x]", "vy", false}, {"[[:upper:][:digit:]]*", "Makefile", true},
+		{"[a-c]pp.js", "app.js", true}, {"[!a-c]pp.js", "app.js", false}, {"[[]x", "[x", true}, {"[]a]x", "]x", true}, {"[]a]x", "ax", true}, {"[!]a]x", "ax", false}, {"[!]a]x", "bx", true}, {"[[:x]y", ":y", true},
+		{"src[[:punct:]]index.js", "src/index.js", false}, {"src[[:punct:]]index.js", "src-index.js", true}, {"src[!a]index.js", "src/index.js", false},
+		{"src[+-9]index.js", "src/index.js", false}, {"src[+-9]index.js", "src.index.js", true}, {"src[/]index.js", "src/index.js", false}, {"src[^a]index.js", "src\u00e9index.js", true},
+		{"[" + strings.Repeat("i", 255) + "]ndex.js", "index.js", true}, {"[" + strings.Repeat("ij", 5000) + "]ndex.js", "index.js", true}, {"[[:a:][:b:", "[a[b", false}, {"[!]", "[!]", false}, {"[[:word:]]*", "app.js", false}, {"[[:ascii:]]*", "app.js", false},
+		{`[\d]*`, "7", false}, {`[\d]*`, "d", true}, {`[a\]b]`, "]", true}, {`[a\]b]`, "b", true}, {`[a\-c]`, "b", false}, {`[a\-c]`, "-", true}, {"[z-a]x", "zx", true}, {"[z-a]x", "ax", false}, {"[a-c-e]", "d", false}, {"[a-c-e]", "-", true}, {"[a-]", "-", true}, {"[\u00e9-\u00eb]", "\u00ea", true}, {`[a^]`, "^", true}, {"[^]", "[^]", false}, {"[]", "[]", false}, {"a[", "a[", false}, {`a\[`, "a[", true}, {"[!]]", "x", true}, {"[!]]", "]", false},
+	} {
+		if got := ignored(ignoreRules("", c.rule), c.name, false); got != c.want {
+			t.Errorf("%s, %s: %v", c.rule, c.name, got)
+		}
+	}
+}
+
+// Brackets that nothing closes cost no reading of the rest for each.
+func TestManyBracketsAreReadOnce(t *testing.T) {
+	at := time.Now()
+	for _, s := range []string{"[", "[:", "[:a:]", "[[:a:]", "[:a", "[a]", "[:a:]["} {
+		globbed(strings.Repeat(s, 100_000))
+	}
+	if took := time.Since(at); took > 30*time.Second {
+		t.Error(took)
 	}
 }

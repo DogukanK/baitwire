@@ -177,7 +177,7 @@ class Settings(BaseSettings):
 `)
 	holdsLines(t, body, map[string]string{"PROJECT_NAME": "shop", "STAGE_ENV": "prod", "RUN_ENVIRONMENT": "development", "SECRET_KEY": "{{hex SECRET_KEY}}",
 		"SMTP_HOST": "smtp", "EMAILS_FROM_EMAIL": "noreply@shop.internal"}, "APP_ENV", "ENVIRONMENT", "NOTE", "NESTED", "REGION_CODE", "SCHEME_NAME", "PLAN_KIND")
-	if !slices.Equal(p.Unfilled, []string{"REGION_CODE"}) {
+	if !slices.Equal(p.Unfilled, []string{"REGION_CODE", "AREA"}) { // AREA_NAME by its alias
 		t.Errorf("required, and left out: %v", p.Unfilled)
 	}
 }
@@ -285,6 +285,103 @@ def key():
 	// Without the error that asks for it the key is left out, as any PEM is.
 	if _, body = pyApp(t, "django\n", "shop/settings.py", strings.ReplaceAll(src, "is required", "helps")); strings.Contains(body, "RSA_PRIVATE") {
 		t.Errorf("a key no one asks for:\n%s", body)
+	}
+}
+
+// A Literal over lines is read as one on a line is: with no default its
+// setting is required, and with one it is not.
+func TestALiteralOverLines(t *testing.T) {
+	p, body := pyApp(t, "fastapi\n", "app/config.py", `
+class Settings(BaseSettings):
+    REGION_CODE: Literal[
+        "tenant-east"
+    ]
+    OUTPUT_KIND: Literal[
+        "json",  # the default
+        "text",
+    ]
+    THEME: Literal[
+        "tenant-blue",
+    ] = "tenant-blue"
+    AREA: Literal[
+        "tenant-west",
+    ] | None = None
+`)
+	holdsLines(t, body, map[string]string{"OUTPUT_KIND": "json"}, "REGION_CODE", "THEME", "AREA")
+	if !slices.Equal(p.Unfilled, []string{"REGION_CODE"}) {
+		t.Errorf("required, and left out: %v", p.Unfilled)
+	}
+}
+
+// Of what a required setting takes, a word any app may have is served where
+// the first is not one.
+func TestALiteralsSafeValueIsTaken(t *testing.T) {
+	p, body := pyApp(t, "fastapi\n", "app/config.py", `
+class Settings(BaseSettings):
+    OUTPUT_FORMAT: Literal["tenant-specific", "json"]
+    QUEUE_KIND: Literal["redis", "sync"]
+    ADMIN_PIN: Literal["4821", "9034"]
+    TENANT: Literal["globex-emea", "json"] | None = None
+`)
+	holdsLines(t, body, map[string]string{"OUTPUT_FORMAT": "json", "QUEUE_KIND": "redis"}, "ADMIN_PIN", "TENANT")
+	if !slices.Equal(p.Unfilled, []string{"ADMIN_PIN"}) {
+		t.Errorf("required, and left out: %v", p.Unfilled)
+	}
+}
+
+// The database a Literal names is the one the connection URL is of.
+func TestALiteralNamesTheDatabase(t *testing.T) {
+	for provider, want := range map[string][2]string{
+		`Literal["mysql"]`:                             {"mysql", "mysql://"},
+		`Literal["sqlite", "mysql"]`:                   {"mysql", "mysql://"},
+		`Literal["mysql", "postgresql"]`:               {"postgresql", "postgresql://"},
+		`Literal["sqlite", "postgres"]`:                {"postgres", "postgresql://"},
+		`Literal["mysql", "postgresql"] = "mysql"`:     {"mysql", "mysql://"},
+		`Literal["postgresql", "mysql"] | None = None`: {"", "postgresql://"},
+	} {
+		_, body := pyApp(t, "fastapi\n", "app/config.py", "class Settings(BaseSettings):\n    DATABASE_PROVIDER: "+provider+"\n    DATABASE_URL: str\n")
+		if got := lines(body); got["DATABASE_PROVIDER"] != want[0] || !strings.HasPrefix(got["DATABASE_URL"], want[1]) {
+			t.Errorf("%s:\n%s", provider, body)
+		}
+	}
+}
+
+// Every required setting is in the file, however many there are.
+func TestRequiredSettingsAreNotCut(t *testing.T) {
+	src := "class Settings(BaseSettings):\n"
+	for i := range 60 {
+		src += "    FORMAT_" + string(rune('A'+i/26)) + string(rune('A'+i%26)) + ": Literal[\"json\"]\n"
+	}
+	_, body := pyApp(t, "fastapi\n", "app/config.py", src)
+	if n := strings.Count(body, "=json\n"); n != 60 {
+		t.Errorf("%d of 60", n)
+	}
+}
+
+// A setting the operator asks for with extra_env is in the file, whatever
+// scan would say of the stack's own of that name.
+func TestTheOperatorsExtraSettingsStay(t *testing.T) {
+	for _, c := range []struct{ stack, name, has string }{
+		{"python-fastapi", "SECRET_KEY", "LOG_LEVEL"}, {"ruby-rails", "RAILS_MASTER_KEY", "LOG_LEVEL"}, {"node-express", "JWT_SECRET", "LOG_LEVEL"}, {"go-http", "DATABASE_URL", "DB_HOST"},
+	} {
+		p := &Project{Stack: c.stack, Org: "acme", Repo: "shop", Env: []Var{{c.has, "info"}}, bare: map[string]bool{}}
+		for want, added := range map[bool][][]byte{false: nil, true: {[]byte(`{"extra_env":["` + c.name + `"]}`)}} {
+			if got := lines(decoy(must(t, p, added...), "/.env").Body)[c.name] != ""; got != want {
+				t.Errorf("%s, %s: %v, want %v", c.stack, c.name, got, want)
+			}
+		}
+	}
+}
+
+// A setting that the app and the operator both name has one line.
+func TestASettingNamedTwiceHasOneLine(t *testing.T) {
+	p := inspectDir(t, app(t, map[string]string{"requirements.txt": "fastapi\npydantic-settings\n",
+		"app/config.py": "class Settings(BaseSettings):\n    log_kind: Literal[\"json\", \"text\"]\n    api_token: str\n"}))
+	body := decoy(must(t, p, []byte(`{"extra_env":["LOG_KIND","API_TOKEN"]}`)), "/.env").Body
+	for _, n := range []string{"\nLOG_KIND=", "\nAPI_TOKEN="} {
+		if strings.Count(body, n) != 1 {
+			t.Errorf("%s in\n%s", n, body)
+		}
 	}
 }
 

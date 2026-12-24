@@ -40,6 +40,7 @@ type aspApp struct {
 	keys, defaults map[string]string       // the settings' names the source has as constants, and what a dictionary gives them
 	reads          []string                // the constants a configuration is asked for
 	named          map[string]bool         // the settings read from a configuration, not from the environment itself
+	direct         map[string]bool         // and those read from the environment itself
 	prefix         string                  // what a configuration's variables start with, JELLYFIN_
 	plain          bool                    // one is read without a prefix too
 	conventional   bool                    // MapControllerRoute: a controller without [Route] answers under its name
@@ -97,6 +98,8 @@ func (in *inspection) csSource(text string) {
 		in.fromSource = append(in.fromSource, n)
 		if m[4] == "" {
 			in.asp.named[n] = true
+		} else {
+			in.asp.direct[n] = true
 		}
 	}
 	in.aspConstants(text)
@@ -171,6 +174,9 @@ func (in *inspection) aspKeys() {
 	for i, n := range in.fromSource {
 		if in.asp.named[n] {
 			in.fromSource[i] = in.envPrefix + n
+			if in.envPrefix != "" && in.asp.direct[n] { // read both ways, it is two variables
+				in.fromSource = append(in.fromSource, n)
+			}
 		}
 	}
 	for _, r := range in.asp.reads {
