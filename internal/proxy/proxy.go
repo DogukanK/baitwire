@@ -458,6 +458,9 @@ func Defer(w http.ResponseWriter, r *http.Request) {
 // Forward's. IsAsked tells it from a client's.
 func Ask(ctx context.Context, as *url.URL, path string) (*http.Request, error) {
 	ctx = context.WithValue(context.WithValue(ctx, askedKey{}, true), viaProxyKey{}, true) // so that the scheme goes on
+	// ReverseProxy gives up an answer that is cut off with a panic only in a
+	// server's request, and else ends it as if it were whole.
+	ctx = context.WithValue(ctx, http.ServerContextKey, asker)
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+as.Host+path, nil)
 	if err != nil {
 		return nil, err
@@ -467,6 +470,8 @@ func Ask(ctx context.Context, as *url.URL, path string) (*http.Request, error) {
 	r.Header.Set("X-Forwarded-Proto", as.Scheme)
 	return r, nil
 }
+
+var asker = &http.Server{}
 
 func IsAsked(r *http.Request) bool { return r.Context().Value(askedKey{}) != nil }
 

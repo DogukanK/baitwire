@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -956,6 +957,99 @@ func TestASecondInstanceLearnsTheAppAndNotTheFirst(t *testing.T) {
 	}
 	l.Close()
 	<-done
+}
+
+// The copy of robots.txt is for every client: it holds nothing of one answer,
+// and only an answer that came whole is kept.
+func TestTheKeptRobotsIsWholeAndNobodys(t *testing.T) {
+	var mode atomic.Pointer[string]
+	set := func(s string) { mode.Store(&s) }
+	set("ok")
+	var n atomic.Int32
+	reached := make(chan bool, 8)
+	app := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := fmt.Sprintf("%08x", 0x10000000+n.Add(1)*7919)
+		w.Header().Set("X-Request-Id", id)
+		w.Header().Set("Set-Cookie", "sid="+id)
+		w.Header().Set("X-Frame-Options", "DENY")
+		if r.URL.Path != "/robots.txt" {
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("X-Trace-Id", id) // on this answer alone, so not learned
+		whole := "User-agent: *\nDisallow: /admin/\nDisallow: /more/\n"
+		switch *mode.Load() {
+		case "ok":
+			w.Header().Set("Expires", "Thu, 01 Jan 2026 00:00:00 GMT")
+			io.WriteString(w, whole)
+		case "cut": // with a length, and then without
+			w.Header().Set("Content-Length", strconv.Itoa(len(whole)))
+			io.WriteString(w, whole[:20])
+			panic(http.ErrAbortHandler)
+		case "cut, chunked":
+			io.WriteString(w, whole[:20])
+			http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		case "slow":
+			io.WriteString(w, whole[:20])
+			http.NewResponseController(w).Flush()
+			reached <- true
+			time.Sleep(300 * time.Millisecond)
+			io.WriteString(w, whole[20:])
+		case "limited":
+			w.WriteHeader(429)
+		}
+	}))
+	app.Config.ErrorLog = log.New(io.Discard, "", 0)
+	app.Start()
+	defer app.Close()
+	addr, _ := serving(t, "--upstream", app.URL, "--sensor", "--plan", write(t, "plan.json", edgePlan), "--secret-file", write(t, "secret", testSecret),
+		"--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"), "--edge-secret", write(t, "edge", edgeKey))
+	ask := func(ctx context.Context) (http.Header, string, error) {
+		req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+addr+"/robots.txt", nil)
+		req.Header.Set("X-Baitwire-Edge", edgeKey)
+		req.Header.Set("X-Baitwire-Defer", "1")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		return res.Header, string(b), err
+	}
+	_, was, err := ask(context.Background())
+	if err != nil || !strings.Contains(was, "/more/") || !strings.Contains(was, "/backup/") {
+		t.Fatalf("%v %q", err, was)
+	}
+	ids := map[string]bool{}
+	for _, m := range []string{"limited", "cut", "cut, chunked", "limited", "ok"} {
+		set(m)
+		h, body, err := ask(context.Background())
+		if err != nil || body != was {
+			t.Errorf("%s: %v %q, want %q", m, err, body, was)
+		}
+		if h.Get("Set-Cookie") != "" || h.Get("X-Frame-Options") != "DENY" || m != "ok" && (h.Get("X-Trace-Id") != "" || h.Get("Expires") != "") {
+			t.Errorf("%s: headers %v", m, h)
+		}
+		if id := h.Get("X-Request-Id"); len(id) != 8 || ids[id] {
+			t.Errorf("%s: the id is %q, after %v", m, id, ids)
+		} else {
+			ids[id] = true
+		}
+	}
+	// A client that hangs up midway ends its own request and not the question.
+	set("slow")
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-reached; cancel() }()
+	if _, _, err := ask(ctx); err == nil {
+		t.Error("the client did not hang up")
+	}
+	time.Sleep(500 * time.Millisecond)
+	set("limited")
+	if _, body, err := ask(context.Background()); err != nil || body != was {
+		t.Errorf("after a client hung up: %v %q", err, body)
+	}
 }
 
 func TestEdgeRefusesATrapThatNextjsCannotCarry(t *testing.T) {

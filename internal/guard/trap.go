@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,7 +149,7 @@ func (g *Guard) beside(r *http.Request, d *Decoy) (res *buffered, whole bool) {
 	}
 	// shortcut: the answer is read to its end; stop at its head if an app streams one without end at unknown paths.
 	if proxy.Defers(r) {
-		res = g.ask(r, made)
+		res = g.ask(r.Context(), made)
 	} else {
 		res = g.asked(up)
 	}
@@ -195,30 +196,70 @@ const askWait = 3 * time.Second
 
 // KeepRobots asks the app for its robots.txt once, so that there is a copy
 // before the first client asks: see ownRobots.
-func (g *Guard) KeepRobots(ctx context.Context) {
-	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/robots.txt", nil)
-	if err == nil && len(g.Plan.RobotsDisallow) > 0 {
-		g.ownRobots(r, g.parity.Load())
+func (g *Guard) KeepRobots() {
+	if len(g.Plan.RobotsDisallow) > 0 {
+		g.ownRobots(g.parity.Load())
 	}
+}
+
+// kept is an answer of the app's to be given again: without the headers that
+// belong to one answer, of which varying are the names of those that serve can
+// make anew.
+type kept struct {
+	answer  *buffered
+	varying []string
+}
+
+// reOneAnswer tells a header that belongs to one answer by its name, where
+// learning the app did not.
+var reOneAnswer = regexp.MustCompile(`(?i)(request|correlation|trace|transaction|session)-?id$|^(traceparent|cf-ray|server-timing|x-runtime|x-timer|x-served-by|retry-after|date|age|expires|set-cookie)$|ratelimit|rate-limit`)
+
+// keep takes such a copy.
+func (p *Parity) keep(b *buffered) *kept {
+	k := &kept{answer: &buffered{header: http.Header{}, status: b.status, body: *bytes.NewBuffer(bytes.Clone(b.body.Bytes())), overflow: b.overflow}}
+	for name, vs := range b.header {
+		if p != nil {
+			if _, varies := p.varying[name]; varies {
+				k.varying = append(k.varying, name)
+				continue
+			}
+		}
+		if !reOneAnswer.MatchString(name) {
+			k.answer.header[name] = slices.Clone(vs)
+		}
+	}
+	return k
+}
+
+// again is the copy as an answer of this moment.
+func (k *kept) again(p *Parity) *buffered {
+	b := &buffered{header: k.answer.header.Clone(), status: k.answer.status, body: *bytes.NewBuffer(bytes.Clone(k.answer.body.Bytes())), overflow: k.answer.overflow}
+	for _, name := range k.varying {
+		if p != nil {
+			if sh, ok := p.varying[name]; ok {
+				b.header.Set(name, sh.value())
+			}
+		}
+	}
+	return b
 }
 
 // ownRobots is the app's robots.txt, asked for in serve's own name. All such
 // questions come from one address, which may meet a limit of the app's that no
 // client has: then the last good copy is used. Without one it is nil: serve
-// gives the request back, and says so in its log.
-func (g *Guard) ownRobots(r *http.Request, par *Parity) *buffered {
-	rec := g.ask(r, "/robots.txt")
+// gives the request back, and says so in its log. No client's request ends the
+// question, since the copy is for all of them.
+func (g *Guard) ownRobots(par *Parity) *buffered {
+	rec := g.ask(nil, "/robots.txt")
 	if !par.refuses(rec.status, nil) {
-		g.robotsKept.Store(rec)
+		g.robotsKept.Store(par.keep(rec))
 		return rec
 	}
-	if kept := g.robotsKept.Load(); kept != nil {
-		return kept
+	if k := g.robotsKept.Load(); k != nil {
+		return k.again(par)
 	}
-	if r.Context().Err() == nil {
-		if now := time.Now().Unix(); now-g.robotsSaid.Swap(now) >= 60 {
-			log.Printf("the app answers serve's own request for robots.txt with %d, and there is no copy from before: clients get the app's without the plan's lines. Let serve's address past the app's limits", rec.status)
-		}
+	if now := time.Now().Unix(); now-g.robotsSaid.Swap(now) >= 60 {
+		log.Printf("the app answers serve's own request for robots.txt with %d, and there is no copy from before: clients get the app's without the plan's lines. Let serve's address past the app's limits", rec.status)
 	}
 	return nil
 }
@@ -230,17 +271,26 @@ func (p *Parity) strange(status int, d *Decoy) bool {
 	return p.refuses(status, nil) && (p == nil || status != p.besideStatus[d.Path])
 }
 
-// ask is asked for a question of serve's own: see proxy.Ask. It ends with the
-// client's request.
-func (g *Guard) ask(r *http.Request, path string) *buffered {
+// ask is asked for a question of serve's own: see proxy.Ask. It ends with
+// until, if that is set. An answer that did not come whole is none, and a
+// cookie in one is serve's, not a client's.
+func (g *Guard) ask(until context.Context, path string) *buffered {
 	ctx, cancel := context.WithTimeout(context.Background(), askWait)
 	defer cancel()
-	defer context.AfterFunc(r.Context(), cancel)()
+	if until != nil {
+		defer context.AfterFunc(until, cancel)()
+	}
+	none := &buffered{header: http.Header{}, status: http.StatusBadGateway}
 	q, err := proxy.Ask(ctx, g.As, path)
 	if err != nil {
-		return &buffered{header: http.Header{}, status: http.StatusBadGateway}
+		return none
 	}
-	return g.asked(q)
+	b := g.asked(q)
+	if n, err := strconv.Atoi(b.header.Get("Content-Length")); ctx.Err() != nil || err == nil && !b.overflow && n != b.body.Len() {
+		return none
+	}
+	b.header.Del("Set-Cookie")
+	return b
 }
 
 // busyProfile is pprof's answer while another CPU profile is being recorded.
@@ -679,7 +729,7 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, par *Parity, bloc
 	}
 	var rec *buffered
 	if proxy.Defers(r) {
-		if rec = g.ownRobots(r, par); rec == nil {
+		if rec = g.ownRobots(par); rec == nil {
 			g.next.ServeHTTP(w, pass)
 			return
 		}
