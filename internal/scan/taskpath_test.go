@@ -435,29 +435,32 @@ func TestTheMappingsNameTrapsAlone(t *testing.T) {
 		"an actuator":          spring(func(p *Project) { p.HasActuator = true }),
 		"a route for any name": spring(func(p *Project) { p.Routes = []string{"/api/{kind}/{id}", "/{a}/{b}/{c}"} }),
 	} {
-		for range 60 {
-			p := project()
-			plan := must(t, p)
-			var locks, named []string
-			for _, d := range plan.Decoys {
-				if d.Requires != "" && (!d.Guessed || !strings.HasPrefix(d.Path, "/identity/")) {
-					locks = append(locks, strings.TrimPrefix(d.Path, p.ContextPath))
+		t.Run(name, func(t *testing.T) {
+			t.Parallel() // each only reads drawNames, put back once all are done
+			for range 60 {
+				p := project()
+				plan := must(t, p)
+				var locks, named []string
+				for _, d := range plan.Decoys {
+					if d.Requires != "" && (!d.Guessed || !strings.HasPrefix(d.Path, "/identity/")) {
+						locks = append(locks, strings.TrimPrefix(d.Path, p.ContextPath))
+					}
+				}
+				for _, m := range rePatterns.FindAllStringSubmatch(decoy(plan, p.ContextPath+"/actuator/mappings").Body, -1) {
+					if m[1] == "/actuator/info" && p.HasActuator {
+						t.Fatalf("%s: the mappings name %s, which the app does not expose", name, m[1])
+					}
+					if m[1] != "/error" && !slices.Contains([]string{"/actuator", "/actuator/env", "/actuator/env/{toMatch}", "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/mappings"}, m[1]) {
+						named = append(named, m[1])
+					}
+				}
+				slices.Sort(locks)
+				slices.Sort(named)
+				if len(locks) == 0 || !slices.Equal(locks, named) {
+					t.Fatalf("%s: the mappings name %v, the locks are %v", name, named, locks)
 				}
 			}
-			for _, m := range rePatterns.FindAllStringSubmatch(decoy(plan, p.ContextPath+"/actuator/mappings").Body, -1) {
-				if m[1] == "/actuator/info" && p.HasActuator {
-					t.Fatalf("%s: the mappings name %s, which the app does not expose", name, m[1])
-				}
-				if m[1] != "/error" && !slices.Contains([]string{"/actuator", "/actuator/env", "/actuator/env/{toMatch}", "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/mappings"}, m[1]) {
-					named = append(named, m[1])
-				}
-			}
-			slices.Sort(locks)
-			slices.Sort(named)
-			if len(locks) == 0 || !slices.Equal(locks, named) {
-				t.Fatalf("%s: the mappings name %v, the locks are %v", name, named, locks)
-			}
-		}
+		})
 	}
 }
 
