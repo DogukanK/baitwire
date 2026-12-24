@@ -810,7 +810,7 @@ that is read, so it needs the app itself as its `--upstream`.
    address, not the edge's.
 
 **The upstream is the app, never the edge.** (Only [a Next.js app](#a-nextjs-app-as-the-edge)
-is both, and tells the two apart.) `serve` asks its upstream for
+is both, and `serve` passes no request on to it.) `serve` asks its upstream for
 `robots.txt`, and passes on a trap's path that is spelled another way. An
 edge that is named as the upstream sends both straight back, and the
 request would go round between the two until one of them is out of
@@ -1123,11 +1123,12 @@ baitwire serve --sensor --edge-secret baitwire-edge-secret --upstream https://sh
 - **The secret goes no further than `serve`.** It takes the header off before
   anything is searched, logged or sent to the app. It must not be the
   deployment secret, and `serve` refuses to start if it is.
-- **An app that shows a client the headers it got** shows it the mark that
-  `serve` puts on what it passes on, `X-Loop-Check`. Out of headers `serve`
-  takes it, and not out of a body. The mark counts for that one request, while
-  it is open: a client can have its own request taken for a loop, never another
-  client's. An alert on such a replay has `"replayed":true`.
+- **An app that shows the headers it got** in a page's body shows the mark that
+  `serve` puts on what it sends the app, `X-Loop-Check`; `serve` takes it out of
+  headers. It is good for that method and path, for ten seconds. Sent to a
+  Next.js app's `/robots.txt` it gets the file without the plan's lines, and
+  who compares the two sees which paths the plan names. That needs an app that
+  writes request headers into its `robots.txt`.
 - **Send it over HTTPS only.** Whoever reads it can name any client.
 
 To rotate it, start `serve` with the new file as `--edge-secret` and the old
@@ -1244,12 +1245,10 @@ default, since `serve` believes the address it gives.
    backslash, which gets the app's not-found answer.
 4. Run `serve` with `--sensor` and `--edge-secret`, on a machine of yours the
    app can reach over HTTPS. Its `--upstream` is the app's public address:
-   `proxy.ts` tells `serve`'s own requests by an HMAC in `X-Loop-Check` and
-   leaves them to the app. The HMAC is of the time, the method, the path and
-   the query, and counts for a minute: the clocks of both machines must agree to that.
-   A request of its own that comes back all the same, `serve` answers as not
-   found: its log says that it cut a loop, and the
-   [access log](reference/logs.md#access-log) has `"loop":true`.
+   `serve` passes no client's request on to it, and asks it only a few questions
+   of its own, with a mark by which `proxy.ts` leaves them to the app. The mark
+   counts for ten seconds, so the clocks of both machines must agree to that.
+   Any number of instances of `serve` may share the secret.
 5. Check it. `--upstream` must be the app without the traps, as a build of it
    on your machine with `BAITWIRE_EDGE_SECRET` not set:
 
@@ -1268,23 +1267,24 @@ if (trap) return trap;
 
 **What it does:**
 
-- **A trap's request** goes to `serve` with its method, headers and body, and
-  `serve`'s answer comes back with its status, headers and body. Redirects are
-  not followed. `Accept-Encoding` is left out, since `fetch` would unpack a
-  compressed answer, and so are Vercel's own `x-vercel-*` headers, which are
-  for the app alone.
-- **While `serve` is away,** the path is the app's. `serve` is away when no
-  connection is made, when its answer has not begun after 10 seconds, or when
-  a `GET` or `HEAD` gets a 502, 503 or 504, from `serve` or from what takes TLS
-  off in front of it.
+- **A request for a trap's path** goes to `serve` with its method, headers and
+  body. `serve` answers it, with status, headers and body, or gives it back, and
+  then the app answers the client's own request, once. A `POST` or `PUT` to a
+  trap's path so is searched for fake secrets and still the app's.
+- **For `robots.txt`** `serve` asks the app for its own, with a `GET` that has
+  nothing of the client's in it, and adds the plan's lines.
+- **While `serve` is away,** the path is the app's: when no connection is made,
+  when the answer has not begun after 10 seconds, or when what takes TLS off in
+  front of `serve` answers 413, 431, 502, 503 or 504 in its place.
 - **A trap with [`seconds`](traps.md)** has that much longer to answer, and gets
-  a 504 when that is over: `serve` was reached, and the app's answer would tell
-  the trap. A web server in front of `serve` must wait as long, as with nginx's
-  `proxy_read_timeout 300s`.
-- **No request that changes something runs twice.** One other than `GET` and
-  `HEAD` goes to the app only where no connection was made, or where the app's
-  server refused it unread for the length of its headers (431), to which
-  `serve` adds a few. Else it gets the error that came, or a 502.
+  a 504 when that is over: the app's answer would tell the trap. A web server in
+  front of `serve` must wait as long, as with nginx's `proxy_read_timeout 300s`.
+- **Left out:** `Accept-Encoding`, since `fetch` would unpack a compressed
+  answer, and Vercel's own `x-vercel-*` headers, which are for the app alone.
+  Redirects are not followed.
+- **In the logs:** a request given back has `"deferred":true` and the status 0 in
+  the [access log](reference/logs.md#access-log), since `serve` does not see the
+  app's answer.
 - **Every other path** does not run it, but for the forms Next.js adds to each
   entry of a `matcher`: `/.env.json` is left to the app, and `/.env.rsc` and
   `/_next/data/BUILD/.env.json` get the trap.
@@ -1343,8 +1343,9 @@ is not available here.
 the lock, named by the address a proxy in front added, with a made-up one
 before it; no address sent where the app was reached directly, also with the variables
 that `vercel env pull` writes; a `serve` that takes the connection and stays
-silent; a `POST` the app answers with a 502, run once; a mark sent again with
-another path, method or time; the redirect
+silent; two instances of `serve` in turn; `PUT`s of 4 MB, one sent over 13
+seconds and six at once, each at the app whole and once; 6,000 requests with odd
+queries, each once at `serve` and none under its address; the redirect
 with 13 paths that name another site; requests straight to `serve` with no
 secret or a wrong one; a rotation; `serve` stopped; and a search of both logs
 for the secret. **Not tried on Vercel.** There, look at three things first: the

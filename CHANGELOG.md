@@ -21,15 +21,15 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   ([how](docs/deploy.md#an-edge-with-no-address-of-its-own-the-edge-secret)).
 - `serve` takes the header `X-Baitwire-Edge` off every request, with the flag or
   without it.
-- With `--edge-secret`, a request `serve` passed on that comes back through the
-  edge is cut: `"loop":true` in the access log. An alert on a client that sends
-  `serve`'s own mark back has `"replayed":true`.
+- Behind an app that is its own edge, `serve` answers a request or gives it back,
+  and passes none on: `"deferred":true` in the access log.
 
 ### edge
 
 - `--for nextjs` writes a `proxy.ts` for Next.js 16 that sends the trap paths to
   `serve` ([how](docs/deploy.md#a-nextjs-app-as-the-edge)). `--client-ip` says
-  where it finds the client's address, and has no default. Tried under `next start`, not on Vercel.
+  where it finds the client's address, and has no default. Tried
+  under `next start`, not on Vercel.
 - The Worker sends the edge secret from its binding `BAITWIRE_EDGE_SECRET`. With
   it another customer's Worker can no longer raise an alert on an address it
   chooses. Make the Worker again, set the binding, and run `serve` with
