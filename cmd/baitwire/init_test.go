@@ -120,6 +120,40 @@ func TestInitAsksWhatToDoWithAPlanThatIsThere(t *testing.T) {
 	}
 }
 
+// What init says of the backup and of the traps at a user's name is of the
+// plan taken: one made before the app had such a route has neither moved.
+func TestInitsNotesAreOfThePlanTaken(t *testing.T) {
+	down := closedPort(t)
+	for choice, want := range map[string]map[string]bool{
+		"use":     {"starts with a dot": false, "the name of a trap (/backup/, /console)": true},
+		"replace": {"starts with a dot": true, "the name of a trap": false},
+	} {
+		dir := t.TempDir()
+		src, plan := filepath.Join(dir, "app"), filepath.Join(dir, "plan.json")
+		if err := os.Mkdir(src, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{
+			filepath.Join(src, "package.json"): `{"dependencies":{"express":"^5"}}`,
+			filepath.Join(src, "app.js"):       "app.get('/:username', show)\n",
+			plan:                               `{"decoys":[{"id":"backup-index-slash","path":"/backup/","content_type":"text/html","body":"x"},{"id":"own","path":"/console","content_type":"text/plain","body":"x"}]}`,
+		} {
+			if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := initWith(t, src, "", plan, choice, filepath.Join(dir, "secret"), down, "skip", "observe", "")
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", choice, err, out)
+		}
+		for says, is := range want {
+			if strings.Contains(strings.Join(strings.Fields(out), " "), says) != is {
+				t.Errorf("%s: %q, want %v:\n%s", choice, says, is, out)
+			}
+		}
+	}
+}
+
 // A plan taken as it is, with its secret gone, gets a new one of the mode
 // serve asks for.
 func TestInitMakesASecretForAPlanThatLostIts(t *testing.T) {

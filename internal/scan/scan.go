@@ -51,6 +51,7 @@ type Project struct {
 	Clash       string          // what of the app may answer at the locked endpoint, set by Propose where no place tried was free, or the one given is not
 	Names       string          // the route that answers any one word, /{username} of an app with a page for each user, or ""
 	Shadows     []string        // the traps at a word such a user may pick, set by Propose
+	Dotted      bool            // the fake backup is in a folder that starts with a dot, off that route, set by Propose
 	ShowsEnv    bool            // the app's own actuator shows its env, by its settings: a client can hold the fake settings against it
 	tree        []treeFile      // the files its repository likely tracks: see readTree
 	props       []springProp    // the properties Spring's own files give the settings to
@@ -188,7 +189,7 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		exampleIn: map[string]bool{}, named: map[string]bool{}, seen: map[string]int{},
 		routes: map[string]bool{}, mounts: map[string]bool{},
 		laravel: laravelApp{api: "api"},
-		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}, keys: map[string]string{}, defaults: map[string]string{}, named: map[string]bool{}},
+		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}, keys: map[string]string{}, defaults: map[string]string{}, named: map[string]bool{}, direct: map[string]bool{}},
 	}
 	if len(progress) > 0 {
 		in.progress = progress[0]
@@ -394,6 +395,7 @@ func (in *inspection) resolve() {
 			in.required[n] = true
 		}
 	}
+	in.literalEngine()
 	for _, v := range in.Env {
 		if in.cipherKey != "" && in.forms[v.Name] == "" && reCipherKey.MatchString(upperSnake(v.Name)) {
 			in.forms[v.Name] = in.cipherKey

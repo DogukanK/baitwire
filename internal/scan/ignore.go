@@ -137,8 +137,8 @@ func globbed(p string) string {
 			b.WriteString(`[^/]*`)
 		case p[i] == '?':
 			b.WriteString(`[^/]`)
-		case p[i] == '[' && strings.IndexByte(rest, ']') > 1:
-			end := strings.IndexByte(rest, ']')
+		case p[i] == '[' && bracketEnd(rest) > 1:
+			end := bracketEnd(rest)
 			class := strings.ReplaceAll(rest[1:end], `\`, `\\`)
 			if class[0] == '!' {
 				class = "^" + class[1:]
@@ -153,6 +153,20 @@ func globbed(p string) string {
 		}
 	}
 	return b.String()
+}
+
+var reCharClass = regexp.MustCompile(`^\[:\w*:\]`)
+
+// bracketEnd is where the ] stands that closes the bracket expression p
+// starts with, past those of the classes in it, as [:lower:], or -1.
+func bracketEnd(p string) int {
+	for i := 1; i < len(p); i++ {
+		if p[i] == ']' {
+			return i
+		}
+		i += max(len(reCharClass.FindString(p[i:]))-1, 0)
+	}
+	return -1
 }
 
 // ignored tells whether the last rule that names a path leaves it out.

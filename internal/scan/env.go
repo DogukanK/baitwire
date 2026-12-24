@@ -256,7 +256,15 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 	for _, n := range w.prof.UsualEnv {
 		usual[n] = true
 	}
-	for _, n := range slices.Concat(w.prof.UsualEnv, w.prof.ExtraEnv) {
+	for i, n := range slices.Concat(w.prof.UsualEnv, w.prof.ExtraEnv) {
+		if i >= len(w.prof.UsualEnv) && w.prof.asked[n] { // the operator's word goes over what scan would infer
+			if n, err = w.render(n); err != nil {
+				return nil, nil, fmt.Errorf("added setting %s: %w", n, err)
+			}
+			added[n] = true
+			vars = append(vars, Var{Name: n})
+			continue
+		}
 		own := slices.ContainsFunc(w.p.Env, func(v Var) bool { return v.Name == n })
 		// A setting the app never reads is a tell to whoever has its source.
 		if usual[n] && !own && len(w.p.Env) > 0 || n == "RAILS_MASTER_KEY" && !own && !w.p.bare[notesRailsKey] {
@@ -418,11 +426,21 @@ func (w *proposal) honour(held map[string]kind) error {
 		}
 		refused := false
 		if takes := w.p.allowed[s.Name]; len(takes) > 0 && (needs || s.Value != "") && !held[s.Name].holdsSecret() {
-			v := oneOf(takes, s.Value, w.examples[s.Name], reEnvName.MatchString(key), needs)
+			example := w.examples[s.Name]
+			if example == "" && reEngine.MatchString(key) { // the database the connection URL is of
+				example = w.d.make.engine
+			}
+			v := oneOf(takes, s.Value, example, reEnvName.MatchString(key), needs)
 			// The source's own word may be a host, a tenant or a key: it is
 			// served only where any other example would be.
-			if refused = v != "" && v != s.Value && (!reSafe.MatchString(v) && !reLive.MatchString(v) && family(v) == "" || opens(key, v)); refused {
+			serves := func(v string) bool {
+				return (reSafe.MatchString(v) || reLive.MatchString(v) || family(v) != "") && !opens(key, v)
+			}
+			if refused = v != "" && v != s.Value && !serves(v); refused {
 				v = ""
+				if i := slices.IndexFunc(takes, serves); i >= 0 && needs {
+					v, refused = takes[i], false
+				}
 			}
 			s.Value = v
 		}

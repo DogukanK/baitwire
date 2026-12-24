@@ -184,3 +184,19 @@ func TestFlattenLeavesOutADictionary(t *testing.T) {
 		}
 	}
 }
+
+// A variable read from the environment itself has its own name, also where
+// the configuration has a setting of that name under the app's prefix.
+func TestAVariableReadDirectlyTakesNoPrefix(t *testing.T) {
+	const direct, config = "var a = Environment.GetEnvironmentVariable(\"API_TOKEN\");\n", "var b = configuration[\"API_TOKEN\"];\n"
+	for src, want := range map[string][]string{direct + config: {"API_TOKEN", "MEDIA_API_TOKEN"}, config + direct: {"API_TOKEN", "MEDIA_API_TOKEN"}, direct: {"API_TOKEN"}, config: {"MEDIA_API_TOKEN"}} {
+		p := inspectDir(t, app(t, map[string]string{"Media.csproj": `<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`, "Program.cs": "builder.AddEnvironmentVariables(\"MEDIA_\");\n" + src}))
+		var got []string
+		for _, v := range p.Env {
+			got = append(got, v.Name)
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", src, got, want)
+		}
+	}
+}
