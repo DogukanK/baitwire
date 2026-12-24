@@ -105,6 +105,20 @@ func TestRoutesOfAnyNameByOtherWords(t *testing.T) {
 			t.Errorf("%s: %d", file, n)
 		}
 	}
+	var many strings.Builder // each on a router of its own, and each held to a pattern of its own
+	for i := range 20_000 {
+		fmt.Fprintf(&many, "r%d = APIRouter(prefix='/x')\n@r%d.get('/{item}')\n", i, i)
+	}
+	in := &inspection{}
+	in.rootNames("app.py", "main: FastAPI = FastAPI()\n"+many.String()+"@main.get('/{username}')\n")
+	if len(in.names) != 1 || !in.names[0].onApp {
+		t.Errorf("%d names", len(in.names))
+	}
+	many.Reset()
+	for i := range 20_000 {
+		fmt.Fprintf(&many, "r.Get(\"/{item:[a-z]{%d}}\", h)\n", 900+i%100)
+	}
+	in.rootNames("main.go", many.String())
 	if took := time.Since(at); took > 30*time.Second {
 		t.Error(took)
 	}
