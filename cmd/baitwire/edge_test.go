@@ -793,6 +793,10 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 		"without the upstream's path": c.own(mark, "GET", "/x", "", now),
 		"half a minute on":            c.own(mark, "GET", "/x", "", now.Add(30*time.Second)),
 		"spelled with dots":           c.own(c.mark("GET", `/shop/y/%2E./.\x`, "", now), "GET", "/shop/x", "", now),
+		"any request, as a loop":      c.looped(mark, now) && newCircle(up, []byte(oldEdgeKey)).looped(mark, now),
+		"no loop of another secret":   !newCircle(up).looped(mark, now),
+		"no loop later":               !c.looped(mark, after) && !c.looped(strconv.FormatInt(after.Unix(), 10)+mark[10:140], after),
+		"no loop made of the mark":    !c.looped(mark[:75]+mark[10:75], now),
 		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", "", now),
 		"with its query":              c.own(c.mark("GET", "/shop/x", "a&b=%7e", now), "GET", "/x", "a=&b=~", now),
 		"not another query":           !c.own(mark, "GET", "/x", "service=git-upload-pack", now),
@@ -800,10 +804,10 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 		"not another path":            !c.own(mark, "GET", "/.env", "", now),
 		"not another method":          !c.own(mark, "POST", "/x", "", now),
 		"not later":                   !c.own(mark, "GET", "/x", "", after),
-		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:75], "GET", "/x", "", after),
-		"not three":                   !c.own(mark+","+mark[:75], "GET", "/x", "", now),
+		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:140], "GET", "/x", "", after),
+		"not three":                   !c.own(mark+","+mark[:140], "GET", "/x", "", now),
 		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", "", now),
-		"not cut":                     !c.own(mark[:74], "GET", "/x", "", now),
+		"not cut":                     !c.own(mark[:139], "GET", "/x", "", now),
 	} {
 		if !ok {
 			t.Error(name)

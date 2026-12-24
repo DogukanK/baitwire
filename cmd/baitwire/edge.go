@@ -648,6 +648,7 @@ type circle struct {
 	edge bool         // the edge has a secret, and so is known
 	base string       // the path of the upstream's URL, without a slash at its end
 	seen atomic.Bool  // a request came back
+	cuts atomic.Int64 // when a loop was last logged as cut, in seconds
 	live atomic.Bool  // serve has started: one that comes back now is logged
 	said atomic.Int64 // when one was last logged, in seconds
 }
@@ -684,22 +685,41 @@ func (c *circle) mark(method, path, query string, now time.Time) string {
 func markOf(key []byte, at, method, path, query string) string {
 	m := hmac.New(sha256.New, key)
 	m.Write([]byte(at + "|" + method + "|" + resolved(path) + "?" + plainQuery(query)))
-	return at + "." + hex.EncodeToString(m.Sum(nil))
+	return at + "." + hex.EncodeToString(m.Sum(nil)) + "." + loopOf(key, at)
 }
 
-var reMarks = regexp.MustCompile(`^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$`)
+// loopOf is the last part of a mark: it says that the request is serve's own,
+// whatever became of it on the way. See cut.
+func loopOf(key []byte, at string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(at + "|loop"))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+const oneMark = `[0-9]{10}(?:\.[0-9a-f]{64}){2}`
+
+var reMarks = regexp.MustCompile("^" + oneMark + "(?:," + oneMark + ")?$")
+
+// lately are the marks in a header's value, if it is one of serve's, whose
+// time is not over.
+func lately(marks string, now time.Time) (out []string) {
+	if !reMarks.MatchString(marks) {
+		return nil
+	}
+	for mark := range strings.SplitSeq(marks, ",") {
+		at, _, _ := strings.Cut(mark, ".")
+		if sec, _ := strconv.ParseInt(at, 10, 64); sec >= now.Unix()-markLasts && sec <= now.Unix()+markLasts {
+			out = append(out, mark)
+		}
+	}
+	return out
+}
 
 // own says whether marks are of a request like this one that serve passed on
 // lately. The edge may have taken the upstream's own path off it.
 func (c *circle) own(marks, method, path, query string, now time.Time) bool {
-	if !reMarks.MatchString(marks) {
-		return false
-	}
-	for mark := range strings.SplitSeq(marks, ",") {
+	for _, mark := range lately(marks, now) {
 		at, _, _ := strings.Cut(mark, ".")
-		if sec, _ := strconv.ParseInt(at, 10, 64); sec < now.Unix()-markLasts || sec > now.Unix()+markLasts {
-			continue
-		}
 		for _, key := range c.keys {
 			for _, p := range []string{path, c.base + path} {
 				if hmac.Equal([]byte(mark), []byte(markOf(key, at, method, p, query))) {
@@ -709,6 +729,40 @@ func (c *circle) own(marks, method, path, query string, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// looped says whether marks are of any request that serve passed on lately.
+func (c *circle) looped(marks string, now time.Time) bool {
+	for _, mark := range lately(marks, now) {
+		at, _, _ := strings.Cut(mark, ".")
+		for _, key := range c.keys {
+			if hmac.Equal([]byte(mark[len(mark)-64:]), []byte(loopOf(key, at))) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// cut ends a loop through an edge that has the secret, whatever changed the
+// request on its way: Next.js rewrites paths and queries by rules of its own,
+// and one that it made another of is no client's. It gets unknown, the app's
+// not-found answer, with no alert and no line in the access log.
+//
+// An app that shows a client the headers it got gives this part of the mark
+// away too: with it that client gets no trap, for a minute.
+func (c *circle) cut(next, unknown http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+		if !c.edge || !proxy.FromTrusted(r) || !c.looped(r.Header.Get(circleHeader), now) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if at := now.Unix(); at-c.cuts.Swap(at) >= 60 {
+			log.Printf("cut a loop: a request serve passed on to the app came back through the edge as %s %.200q. It was answered as not found, and so is each that comes back", r.Method, r.URL.Path)
+		}
+		unknown.ServeHTTP(w, r)
+	})
 }
 
 // resolved is a path as JavaScript's URL reads it, and so proxy.ts: with its
@@ -794,10 +848,11 @@ func (c *circle) out(next, unknown http.Handler) http.Handler {
 	})
 }
 
-// wrap answers a marked request itself: it is no client's.
+// wrap answers a marked request itself: it is no client's. Where the edge has a
+// secret it does so only while serve asks its upstream at start, and then cut does.
 func (c *circle) wrap(next http.Handler, upstream *url.URL) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if marks := r.Header.Get(circleHeader); marks == "" || !c.own(marks, r.Method, sentPath(r), r.URL.RawQuery, time.Now()) {
+		if marks := r.Header.Get(circleHeader); marks == "" || c.edge && c.live.Load() || !c.own(marks, r.Method, sentPath(r), r.URL.RawQuery, time.Now()) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -1208,7 +1263,7 @@ function oneAddress(found: string | null | undefined): string | null {
 // rotation there are two marks. Anything else is not looked at.
 async function asksTheApp(request: NextRequest, path: string, search: string, secret: string): Promise<boolean> {
   const marks = request.headers.get("x-loop-check") ?? "";
-  if (!/^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$/.test(marks)) {
+  if (!/^` + oneMark + "(?:," + oneMark + `)?$/.test(marks)) {
     return false;
   }
   const text = new TextEncoder();

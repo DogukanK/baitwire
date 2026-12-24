@@ -653,6 +653,87 @@ func TestWhoComesPastTheEdgeDoesNotReachTheApp(t *testing.T) {
 	}
 }
 
+// Whatever an app that is its own edge makes of a request that serve passed
+// on, it is cut when it comes back: one pass, no alert, one line in the log.
+func TestServeCutsALoopItDoesNotKnow(t *testing.T) {
+	const notFound = "<h1>this app has no such page</h1>"
+	var serve atomic.Pointer[string]
+	var passes atomic.Int32
+	var mark atomic.Pointer[string]
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m := r.Header.Get(circleHeader); serve.Load() != nil && m != "" {
+			passes.Add(1)
+			mark.Store(&m)
+			// Another path, query and method than was signed, and an address that is serve's.
+			req, _ := http.NewRequest("GET", "http://"+*serve.Load()+"/.env?made=up", nil)
+			req.Header.Set(circleHeader, m)
+			req.Header.Set("X-Baitwire-Edge", edgeKey)
+			req.Header.Set("X-Forwarded-For", "192.0.2.1")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer res.Body.Close()
+			w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
+			w.WriteHeader(res.StatusCode)
+			io.Copy(w, res.Body)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, notFound)
+	}))
+	t.Cleanup(app.Close)
+	asked := make(chan struct{})
+	upstreamAsked = func() { close(asked) }
+	t.Cleanup(func() { upstreamAsked = func() {} })
+	alerts := filepath.Join(t.TempDir(), "alerts.jsonl")
+	addr, said := serving(t, "--upstream", app.URL, "--sensor", "--plan", write(t, "plan.json", edgePlan), "--secret-file", write(t, "secret", testSecret),
+		"--alert-log", alerts, "--edge-secret", write(t, "edge", edgeKey))
+	select {
+	case <-asked:
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve did not finish asking its upstream")
+	}
+	serve.Store(&addr)
+	ask := func(path string, headers ...string) (int, string) {
+		req, _ := http.NewRequest("GET", "http://"+addr+path, nil)
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	for range 3 {
+		if code, body := ask("/page", "X-Baitwire-Edge", edgeKey, "X-Forwarded-For", "203.0.113.24"); code != 404 || body != notFound {
+			t.Errorf("got %d %q", code, body)
+		}
+	}
+	if n := passes.Load(); n != 3 {
+		t.Errorf("three requests went to the app %d times", n)
+	}
+	if b, _ := os.ReadFile(alerts); len(b) != 0 {
+		t.Errorf("a loop raised an alert:\n%s", b)
+	}
+	if n := strings.Count(said.String(), "cut a loop:"); n != 1 || !strings.Contains(said.String(), `as GET "/.env"`) {
+		t.Errorf("%d lines for three loops:\n%s", n, said)
+	}
+	// The mark is nothing without the secret, and no other passes for it.
+	if _, body := ask("/.env", circleHeader, *mark.Load()); !strings.Contains(body, "KEY=") {
+		t.Errorf("a client with a mark, past the edge: %q", body)
+	}
+	forged := newCircle(&url.URL{}, []byte(oldEdgeKey)).mark("GET", "/page", "", time.Now())
+	if _, body := ask("/.env", circleHeader, forged, "X-Baitwire-Edge", edgeKey, "X-Forwarded-For", "203.0.113.25"); !strings.Contains(body, "KEY=") {
+		t.Errorf("a client with a mark of its own: %q", body)
+	}
+}
+
 func TestEdgeRefusesATrapThatNextjsCannotCarry(t *testing.T) {
 	for trap, want := range map[string]string{
 		`"status":503,"content_type":"text/plain","body":"x"`:  "the trap odd answers 503",

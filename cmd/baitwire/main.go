@@ -620,7 +620,11 @@ func serve(args []string) error {
 	if *sensor {
 		h = proxy.Sensor(h)
 	}
-	handler := proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted, edgeSecrets...)
+	h = proxy.Logged(h, access, *logQueryValues)
+	if round != nil {
+		h = round.cut(h, http.HandlerFunc(g.NotFound))
+	}
+	handler := proxy.RealIP(h, trusted, edgeSecrets...)
 	if round != nil {
 		handler = round.wrap(handler, u)
 	}
