@@ -255,6 +255,8 @@ func (w *proposal) railsDatabase(held map[string]kind) {
 
 var (
 	reAtHost   = regexp.MustCompile(`((?://|@|Host=|Server=)(?:[^/@]*@)?)(\[::1\]|[\w.-]+)`) // the host of a URL or a connection string
+	reLoopURL  = regexp.MustCompile(`^(https?://)(?:localhost|127\.0\.0\.1)(:\d{2,5})/?$`)
+	reOneHost  = regexp.MustCompile(`^(?:[A-Za-z][\w-]*|127\.0\.0\.1)$`)
 	reIsLoop   = regexp.MustCompile(`^(?:localhost|127\.0\.0\.1|\[?::1\]?)$`)
 	reOneLabel = regexp.MustCompile(`^[A-Za-z][\w-]*$`) // a container's name: no dot, no address
 )
@@ -317,6 +319,14 @@ func (w *proposal) oneStyle() {
 	made := func(host string) bool { // a container's name scan gives
 		return slices.Contains([]string{"db", "mongo", "redis", "rabbitmq", "smtp", "clickhouse", "nats"}, host)
 	}
+	defer func() { // MEILISEARCH_HOST=http://127.0.0.1:7700 is a URL, whatever its name says
+		for i, s := range w.d.Env {
+			m := reLoopURL.FindStringSubmatch(w.examples[s.Name])
+			if m != nil && !OwnAddress(s.Name) && reHostName.MatchString(upperSnake(s.Name)) && reOneHost.MatchString(s.Value) {
+				w.d.Env[i].Value = m[1] + s.Value + m[2]
+			}
+		}
+	}()
 	if w.loop == "" && !slices.ContainsFunc(w.d.Env, func(s setting) bool {
 		m := reAtHost.FindStringSubmatch(s.Value)
 		return m != nil && made(m[2]) || reHostName.MatchString(upperSnake(s.Name)) && reOneLabel.MatchString(s.Value) && !reIsLoop.MatchString(s.Value)

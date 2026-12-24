@@ -305,6 +305,8 @@ func TestServicesAreReachedOneWay(t *testing.T) {
 		{"DB_HOST=127.0.0.1\nDB_PASSWORD=\nMAIL_HOST=mailpit\nMAIL_PASSWORD=\nREDIS_URL=redis://redis:6379\n", "DB_HOST=127.0.0.1 MAIL_HOST=127.0.0.1 REDIS_URL=redis://127.0.0.1:6379/0"},
 		{"DATABASE_URL=postgres://u:p@localhost:5450/x\nSMTP_HOST=\nMEMCACHED_HOST=\n", "DATABASE_URL=postgres://shop:{{hex DATABASE_URL}}@localhost:5432/shop SMTP_HOST=localhost MEMCACHED_HOST=localhost"},
 		{"DB_HOST=postgres\nDB_PASSWORD=\nREDIS_HOST=localhost\nMEMCACHED_HOST=127.0.0.1\n", "DB_HOST=postgres REDIS_HOST=redis MEMCACHED_HOST=memcached"},
+		{"DB_HOST=127.0.0.1\nDB_PASSWORD=\nMEILI_HOST=http://127.0.0.1:7700\n", "DB_HOST=127.0.0.1 MEILI_HOST=http://127.0.0.1:7700"},
+		{"DB_HOST=postgres\nDB_PASSWORD=\nMEILI_HOST=http://localhost:7700\n", "DB_HOST=postgres MEILI_HOST=http://meili:7700"},
 		{"DB_HOST=\nDB_PASSWORD=\nHTTP_HOST=0.0.0.0\n", "DB_HOST=db HTTP_HOST=0.0.0.0"},
 		{"MONGO_URL=mongodb://localhost/x\nREDIS_HOST=\n", "MONGO_URL=mongodb://shop:{{hex MONGO_URL}}@localhost:27017/shop REDIS_HOST=localhost"},
 		{"DB_HOST=localhost\nDB_PASSWORD=\nCACHE_DRIVER=redis\n", "DB_HOST=localhost CACHE_DRIVER=redis"},
