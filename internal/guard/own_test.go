@@ -89,7 +89,7 @@ func TestAnAnswerForServeAloneIsNotTheApps(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Type", "Text/Plain; Charset=UTF-8")
 		w.Header().Set("ETag", `"5e1a2b3c-21"`)
 		w.Header().Set("Last-Modified", "Mon, 02 Jan 2026 03:04:05 GMT")
 		w.Header().Set("Content-Security-Policy", "script-src 'nonce-"+base64.StdEncoding.EncodeToString(nonce)+"'")
@@ -125,7 +125,14 @@ func TestAnAnswerForServeAloneIsNotTheApps(t *testing.T) {
 			t.Errorf("%s: a trap: %d %v %q", m, trap.Code, trap.Header(), trap.Body)
 		}
 	}
-	set("404") // twice in a row: the app has none any more
+	set("404") // for a minute: the app has none any more
+	keptFor = time.Hour
+	for range 3 {
+		if b := ask("/robots.txt").Body.String(); b != was.Body.String() {
+			t.Errorf("a robots.txt that is gone for a moment: %q", b)
+		}
+	}
+	keptFor = 0
 	if b := ask("/robots.txt").Body.String(); strings.Contains(b, "/admin/") || !strings.Contains(b, "/backup/") || !g.robotsKept.Load().gone {
 		t.Errorf("a robots.txt that is gone: %q", b)
 	}

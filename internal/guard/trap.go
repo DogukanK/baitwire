@@ -286,14 +286,18 @@ func (p *Parity) robotsOf(b *buffered) (file, gone bool) {
 // gives the request back, and says so in its log. No client's request ends the
 // question, since the copy is for all of them.
 //
-// Every answer to make a copy of is asked for twice, for keep to compare, and
-// for a file that seems gone to be so indeed.
+// Every answer to make a copy of is asked for twice, for keep to compare. A
+// file that seems gone keeps its copy until it has been so for keptFor.
 func (g *Guard) ownRobots(par *Parity) *buffered {
 	rec, k := g.ask(context.Background(), "/robots.txt"), g.robotsKept.Load()
 	file, gone := par.robotsOf(rec)
+	if file {
+		g.robotsGone.Store(0)
+	}
 	switch {
 	case file && k != nil && !k.gone && time.Since(k.at) < keptFor, gone && k != nil && k.gone:
 		return rec
+	case gone && k != nil && !g.goneLong(): // a limiter may answer so, for a while
 	case file || gone:
 		other := g.ask(context.Background(), "/robots.txt")
 		if f, n := par.robotsOf(other); f == file && n == gone {
@@ -311,6 +315,12 @@ func (g *Guard) ownRobots(par *Parity) *buffered {
 		log.Printf("the app answers serve's own request for robots.txt with %d %s, and there is no copy from before: clients get the app's without the plan's lines. Let serve's address past the app's limits and logins", rec.status, mediaTypeOf(rec.header.Get("Content-Type")))
 	}
 	return nil
+}
+
+// goneLong says whether the app has said for keptFor that it has no robots.txt.
+func (g *Guard) goneLong() bool {
+	now := time.Now().UnixNano()
+	return !g.robotsGone.CompareAndSwap(0, now) && now-g.robotsGone.Load() >= int64(keptFor)
 }
 
 // strange says whether the app's answer to a question of serve's own beside a
@@ -800,7 +810,7 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, par *Parity, bloc
 	}
 	body, made := "User-agent: *\n", false
 	var etag func([]byte) string
-	if rec.status == http.StatusOK && strings.HasPrefix(rec.header.Get("Content-Type"), "text/plain") {
+	if rec.status == http.StatusOK && mediaTypeOf(rec.header.Get("Content-Type")) == "text/plain" {
 		body = strings.TrimRight(rec.body.String(), "\n") + "\n"
 		etag = etagLike(rec.header.Get("Etag"), rec.body.Len())
 		for k, v := range rec.header {
