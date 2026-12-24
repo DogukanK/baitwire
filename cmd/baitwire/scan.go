@@ -285,9 +285,6 @@ func notes(p *scan.Project) (out []string) {
 	if p.ShowsEnv {
 		out = append(out, "the app's settings expose its own /actuator/env, which names the settings and the profiles it really runs with: a client can compare the fake ones with it. Take env out of management.endpoints.web.exposure.include, and leave the other endpoints you need")
 	}
-	if n := p.Indexed; n > 0 {
-		out = append(out, fmt.Sprintf("the fake /.git/index names %d of the project's own files, by path and size alone. If those names are private, leave it out with --add and omit", n))
-	}
 	return out
 }
 

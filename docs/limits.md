@@ -339,10 +339,9 @@ and an internal folder are in many a real robots.txt. What it gives away:
   the first the app leaves free;
 - with `--stack generic`, the backup's redirect and listing are nginx's own
   pages, whatever server the app's `Server` header names;
-- `/.git/index` lists a part of the project: no routes, served files or tests,
-  and at most 600 files. In a monorepo it lists what is below `--dir` as if that
-  were the whole repository. The names it does list are real ones, so it tells
-  how the source is laid out;
+- `/.git/index` lists only files with common paths, some tens of them, where a
+  real index has them all. In a monorepo it lists what is below `--dir` as if
+  that were the whole repository;
 - where a Spring Boot app exposes its own `/actuator/env`, a client can hold
   the fake settings against the names and profiles there. scan says so;
 - on Spring Boot, `/v3/api-docs` lists the export alone and not the app's

@@ -617,29 +617,20 @@ your own, scan names it.
 
 ## The git index
 
-`/.git/index` has the structure of the repository and is no map of it. It
-lists source, build and settings files of the folder scan was given, by path
-and size, no more than six folders deep. Their hashes are made up. It leaves out:
+`/.git/index` lists files your project has, by path and size, where the whole
+path is one that projects of the stack commonly have: manifests and build files,
+a framework's fixed files (`manage.py`, `config/routes.rb`, `app/layout.tsx`),
+and general source files such as `src/index.js` or `app/utils.py`. A folder or
+file named after the project itself counts too (`cmd/shop/main.go`). Every other
+file is left out, whatever folder it is in, so the index tells no route, no
+secret's file and no file that nothing links to.
 
-- what a `.gitignore` in or above that folder or `.git/info/exclude` names.
-  Where one of them cannot be read, it lists a few files every project of the
-  stack has, and none of yours. `build`, `dist`, `vendor` and the like are left
-  out where there is no ignore file;
-- `.env` files that are no example, keys, credentials, databases, dumps, and
-  folders named `secrets`, `private`, `keys`, `certs` and the like;
-- files that are named for their routes: Next.js's `app/` and `pages/`,
-  controllers, handlers, route and view files, and any name that is part of a
-  route scan read. Of such folders it lists names every project may have, as
-  `index.js`, `_app.tsx` and `routes/web.php`;
-- what the app serves as it is: of `public/`, `static/`, `wwwroot/` and a folder
-  the source serves, only `favicon.ico`, `robots.txt`, `index.php` and the like;
-- tests, documents, data and pictures, names with a word that gives the traps
-  away, and one mixed of digits and letters as `admin-9f3` is.
+It also leaves out what a `.gitignore` in or above the folder given to scan, or
+`.git/info/exclude`, names. Where one of them cannot be read, it lists a few
+files of the stack's and looks at none of yours. The hashes are made up.
 
-Of more than 600 files it lists the top folder's and some of each other
-folder's, the shallow ones first. If the names themselves are private, leave
-the trap out: `{"omit": ["/.git/index"]}` in a file for `--add`. The listing
-at `/.git/` goes with it.
+To leave the trap out, put `{"omit": ["/.git/index"]}` in a file for `--add`.
+The listing at `/.git/` goes with it.
 
 ## The locked endpoint
 

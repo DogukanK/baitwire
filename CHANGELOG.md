@@ -38,9 +38,9 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   in `SPRING_PROFILES_ACTIVE`, the backup and the fake `/actuator/env`.
 - scan says when a Spring Boot app exposes its own `/actuator/env`, which a
   client can compare the fake settings with.
-- The fake `/.git/index` lists the project's own files with their folders, up to
-  600, and no longer a fixed list. It holds paths and sizes, and leaves out
-  ignored files, secrets, tests, and what is named for a route or served as it is
+- The fake `/.git/index` lists files the project has, with their folders, and no
+  longer a fixed list. It names only paths common to projects of the stack, so
+  it tells no route and no file of a name unusual there
   ([what it lists](docs/stacks.md#the-git-index)).
 - Where the app answers any name at its root, as `/{username}`, the fake backup
   folder starts with a dot, so it stands on no user's page.
@@ -48,6 +48,12 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   to other words by a constraint, and names the traps it is about.
 - A route's constraint is read as one: chi's `{action:(pin|unpin)}` is
   `{action}`, and `{rest:.*}` takes every path below.
+
+### Shipping logs
+
+- The Vector configuration adds the Elastic Common Schema's `source.ip`,
+  `url.path`, `user_agent.original` and `event.kind`, and the index template
+  maps them. `vector.test.yaml` tests the transform with `vector test`.
 
 ### check
 

@@ -261,21 +261,7 @@ func (w *proposal) placeProfiles() {
 	if w.p.Stack != "java-spring" {
 		return
 	}
-	var active []string
-	for _, x := range w.p.profiles {
-		if reLiveProfile.MatchString(x) && len(active) == 0 {
-			active = append(active, x)
-		}
-	}
-	engine := family(w.engine())
-	for _, x := range w.p.props {
-		read := slices.ContainsFunc(w.p.props, func(y springProp) bool {
-			return y.name == x.name && (y.profile == "" || slices.Contains(active, y.profile))
-		})
-		if f := family(x.profile); !read && slices.Contains(w.p.profiles, x.profile) && !reLiveProfile.MatchString(x.profile) && !reOtherPlace.MatchString(x.profile) && (f == "" || f == engine) {
-			active = append(active, x.profile)
-		}
-	}
+	active := w.p.activeProfiles()
 	if len(active) == 0 {
 		return
 	}
@@ -371,3 +357,27 @@ func (w *proposal) filled(x springProp, env map[string]string) string {
 }
 
 var reNotName = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+// activeProfiles are the profiles an app deployed with the settings scan found
+// runs with, by the project's own files; none where these name none.
+func (p *Project) activeProfiles() []string {
+	if p.Stack != "java-spring" {
+		return nil
+	}
+	var active []string
+	for _, x := range p.profiles {
+		if reLiveProfile.MatchString(x) && len(active) == 0 {
+			active = append(active, x)
+		}
+	}
+	engine := family((&proposal{p: p}).engine())
+	for _, x := range p.props {
+		read := slices.ContainsFunc(p.props, func(y springProp) bool {
+			return y.name == x.name && (y.profile == "" || slices.Contains(active, y.profile))
+		})
+		if f := family(x.profile); !read && slices.Contains(p.profiles, x.profile) && !reLiveProfile.MatchString(x.profile) && !reOtherPlace.MatchString(x.profile) && (f == "" || f == engine) {
+			active = append(active, x.profile)
+		}
+	}
+	return active
+}

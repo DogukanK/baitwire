@@ -51,7 +51,6 @@ type Project struct {
 	Clash       string          // what of the app may answer at the locked endpoint, set by Propose where no place tried was free, or the one given is not
 	Names       string          // the route that answers any one word, /{username} of an app with a page for each user, or ""
 	Shadows     []string        // the traps at a word such a user may pick, set by Propose
-	Indexed     int             // how many of the project's own files the plan's /.git/index names, set by Propose
 	ShowsEnv    bool            // the app's own actuator shows its env, by its settings: a client can hold the fake settings against it
 	tree        []treeFile      // the files its repository likely tracks: see readTree
 	props       []springProp    // the properties Spring's own files give the settings to
@@ -122,7 +121,6 @@ type inspection struct {
 	spring          springApp
 	asp             aspApp
 	names           []rootName      // routes of one parameter, wherever they are mounted
-	served          map[string]bool // folders the source has served as they are
 	mounted         map[string]bool // Go functions whose routes are under a prefix
 	goMain          goMain
 }
@@ -277,7 +275,6 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 		read(path, string(b))
 		if sourceExt[ext] {
 			in.rootNames(path, string(b))
-			in.servedFolders(string(b))
 		}
 	}
 	if in.progress != nil {

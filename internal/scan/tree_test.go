@@ -2,7 +2,6 @@ package scan
 
 import (
 	"encoding/base64"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,141 +57,116 @@ func dumped(t *testing.T, plan *guard.Plan, args ...string) []string {
 	return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 }
 
-// The index names the files the project has, with their folders, in git's
-// order, and none that its repository would not hold or that says what it
-// should not. git reads it.
-func TestTheIndexListsTheProjectsFiles(t *testing.T) {
-	files := map[string]string{
-		"package.json": `{"name":"shop","dependencies":{"express":"^5"}}`, "yarn.lock": "", ".env.example": "PORT=3000\n",
-		".gitignore": "/out/\n*.gen.js\n!keep.gen.js\ndata/**/raw\n", "src/app.js": "", "src-old/a.js": "", "src/a b.js": "", "bin/start.js": "",
-		"keep.gen.js": "", "lib/.gitignore": "local.js\n", "lib/index.js": "",
-	}
-	want := []string{".env.example", ".gitignore", "bin/start.js", "keep.gen.js", "lib/.gitignore", "lib/index.js", "package.json", "src-old/a.js", "src/a b.js", "src/app.js", "yarn.lock"}
-	for _, n := range []string{".env", ".env.production", ".envrc", "config/prod.env", "node_modules/x/index.js", "dist.gen.js", "out/a.js", "data/x/raw/a.csv", "lib/local.js",
-		"certs/server.key", "config/secrets.yml", "id_rsa", "shop.sqlite", "baitwire-secret", "honeypot/a.js", "src/routes/admin-9f3.js", "other/.git", "other/a.js", ".aws/config"} {
-		files[n] = "x"
-	}
-	dir := app(t, files)
-	if err := os.Chmod(filepath.Join(dir, "bin/start.js"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("src/app.js", filepath.Join(dir, "link.js")); err != nil { // may lead anywhere
-		t.Fatal(err)
-	}
-	p := inspectDir(t, dir)
-	plan := must(t, p)
-	if got := dumped(t, plan, "ls-files"); !slices.Equal(got, want) || p.Indexed != len(want) {
-		t.Errorf("git ls-files:\n got %q\nwant %q", got, want)
-	}
-	stage := strings.Join(dumped(t, plan, "ls-files", "-s"), "\n")
-	if strings.Count(stage, "100755 ") != 1 {
-		t.Errorf("want one file that runs:\n%s", stage)
-	}
-	if got := dumped(t, plan, "status", "--porcelain"); len(got) < len(want) {
-		t.Errorf("git status: %q", got)
-	}
-}
-
-// Without a .gitignore nothing says a folder such as build is kept, and the
-// index lists none of it. Of a tree with no source at all it lists what the
-// stack's projects have.
-func TestTheIndexWithoutAGitignore(t *testing.T) {
-	p := inspectDir(t, app(t, map[string]string{"package.json": `{"dependencies":{"express":"^5"}}`, "build/a.js": "", "index.js": ""}))
-	if got := dumped(t, must(t, p), "ls-files"); !slices.Equal(got, []string{"index.js", "package.json"}) {
-		t.Errorf("%q", got)
-	}
-	if got := dumped(t, must(t, NoSource("shop.example")), "ls-files"); !slices.Equal(got, []string{".dockerignore", ".env.example", ".gitignore", "Dockerfile", "README.md"}) {
-		t.Errorf("%q", got)
-	}
-}
-
-// What is in app/ and pages/ is a Next.js app's routes, which no trap tells.
-// Nor does the name of another file, where it is a route's.
-func TestTheIndexIsNoMapOfRoutes(t *testing.T) {
-	p := inspectDir(t, app(t, map[string]string{"package.json": `{"dependencies":{"next":"16"}}`, "app/layout.tsx": "", "app/page.tsx": "", "app/ops/users/page.tsx": "", "app/ops-panel.tsx": "",
-		"pages/_app.tsx": "", "pages/404.tsx": "", "pages/index.tsx": "", "pages/ops-panel.tsx": "", "pages/ops2/index.tsx": "", "lib/[user]/props.ts": "", "components/ops/Users.tsx": "", "components/OpsPanel.tsx": "", "components/Menu.tsx": ""}))
-	if got := dumped(t, must(t, p), "ls-files"); !slices.Equal(got, []string{"app/layout.tsx", "app/page.tsx", "components/Menu.tsx", "package.json", "pages/404.tsx", "pages/_app.tsx", "pages/index.tsx"}) {
-		t.Errorf("%q", got)
-	}
-}
-
-// Of a large project the index lists a part: the top whole and some files of
-// each folder, not as many of each. The plan stays small enough for a ConfigMap.
-func TestTheIndexOfALargeProject(t *testing.T) {
-	files := map[string]string{"go.mod": "module shop\n", "main.go": "package main\n", "README.md": ""}
-	for d := range 60 {
-		for f := range 40 {
-			files[fmt.Sprintf("internal/part%d/file%d.go", d, f)] = "package x\n"
-		}
-	}
-	p := inspectDir(t, app(t, files))
-	plan := must(t, p)
-	got := dumped(t, plan, "ls-files")
-	held := map[string]int{}
-	for _, f := range got {
-		held[filepath.Dir(f)]++
-	}
-	sizes := map[int]bool{}
-	for _, n := range held {
-		sizes[n] = true
-	}
-	if len(got) != maxIndexed || p.Indexed != maxIndexed || held["."] != 3 || len(held) < 45 || len(sizes) < 5 || !slices.IsSorted(got) {
-		t.Errorf("%d files, %v", len(got), held)
-	}
-	if must(t, p, []byte(`{"omit":["/.git/index"]}`)); p.Indexed != 0 {
-		t.Errorf("%d files of an index left out", p.Indexed)
-	}
-	if n := len(decoy(plan, "/.git/index").Body); n > 128<<10 {
-		t.Errorf("the index is %d bytes of the plan", n)
-	}
-}
-
 // lists are the files the index of a project at dir names, by git.
 func lists(t *testing.T, dir string) []string {
 	t.Helper()
 	return dumped(t, must(t, inspectDir(t, dir)), "ls-files")
 }
 
-const expressPkg = `{"dependencies":{"express":"^5"}}`
+const expressPkg = `{"name":"shop","dependencies":{"express":"^5"}}`
 
-// A Next.js app below the folder scanned, and the files of other stacks that
-// are named for their routes.
-func TestTheIndexNamesNoRouteFile(t *testing.T) {
-	got := lists(t, app(t, map[string]string{"package.json": expressPkg, "apps/web/next.config.mjs": "", "apps/web/app/page.tsx": "", "apps/web/app/ops-panel/page.tsx": "", "apps/web/src/app/panel/page.tsx": "",
-		"src/routes/index.js": "", "src/routes/ops-panel.js": "", "src/routes/v1/panel.js": "", "src/controllers/ops-panel.js": "", "src/ops-panel.controller.js": "", "src/OpsPanelController.js": "",
-		"src/router.js": "", "src/billing.js": "app.get('/billing', x)\n", "src/db.js": "", "docs/ops-panel.md": "", "test/ops-panel.js": "", "src/ops-panel.test.js": "", "notes-on-acme.txt": "", "acme.csv": ""}))
-	if want := []string{"apps/web/app/page.tsx", "apps/web/next.config.mjs", "package.json", "src/db.js", "src/router.js", "src/routes/index.js"}; !slices.Equal(got, want) {
-		t.Errorf("\n got %q\nwant %q", got, want)
+// The index names files the project has, with their folders, in git's order,
+// less what its .gitignore names. git reads it.
+func TestTheIndexListsTheProjectsFiles(t *testing.T) {
+	want := []string{".env.example", ".gitignore", "bin/rails", "lib/index.js", "package.json", "src/config/index.js", "src/index.js", "yarn.lock"}
+	files := map[string]string{"dist/index.js": "", "src/utils.js": "", "lib/types.js": "", "lib/.gitignore": "types.js\n", "node_modules/x/index.js": "", ".env": "", ".env.production": "", ".envrc": ""}
+	for _, f := range want {
+		files[f] = "x"
+	}
+	files["package.json"], files[".gitignore"] = expressPkg, "/dist/\nutils.*\n"
+	dir := app(t, files)
+	if err := os.Chmod(filepath.Join(dir, "bin/rails"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("index.js", filepath.Join(dir, "src/app.js")); err != nil { // may lead anywhere
+		t.Fatal(err)
+	}
+	plan := must(t, inspectDir(t, dir))
+	if got := dumped(t, plan, "ls-files"); !slices.Equal(got, want) {
+		t.Errorf("git ls-files:\n got %q\nwant %q", got, want)
+	}
+	if stage := strings.Join(dumped(t, plan, "ls-files", "-s"), "\n"); strings.Count(stage, "100755 ") != 1 {
+		t.Errorf("want one file that runs:\n%s", stage)
+	}
+	if got := dumped(t, plan, "status", "--porcelain"); len(got) < len(want) {
+		t.Errorf("git status: %q", got)
+	}
+	if got := dumped(t, must(t, NoSource("shop.example")), "ls-files"); !slices.Equal(got, []string{".dockerignore", ".env.example", ".gitignore", "Dockerfile", "README.md"}) {
+		t.Errorf("an app with no source: %q", got)
+	}
+}
+
+// A path that projects of the stack do not commonly have is not told,
+// whatever its folder: it may be a route, a file nothing links to or a secret.
+func TestTheIndexNamesNothingOfTheProjectsOwn(t *testing.T) {
+	const next = `{"name":"shop","dependencies":{"next":"16"}}`
+	for name, c := range map[string]struct {
+		pkg   string
+		files []string // that the index must not name
+		want  []string // and those it does, beside package.json
+	}{
+		"Next.js": {next, []string{"pages/ops-panel.tsx", "pages/ops/index.tsx", "app/ops-panel/page.tsx", "app/ops-panel.tsx", "app/(site)/[user]/page.tsx", "components/OpsPanel.tsx"},
+			[]string{"app/layout.tsx", "pages/_app.tsx", "pages/index.tsx"}},
+		"a Next.js app below, with no next.config": {expressPkg, []string{"apps/web/app/ops-panel/page.tsx", "apps/web/pages/ops-panel.tsx", "apps/ops/app/page.tsx", "sites/ops/app/page.tsx"},
+			[]string{"apps/web/app/page.tsx"}},
+		"routes": {expressPkg, []string{"routes/api.ops-panel.tsx", "routes/web.ops-panel.php", "src/routes/ops-panel.js", "src/routes/index.ops-panel.js", "src/controllers/ops.js", "src/ops-panel.js", "src/admin-9f3/index.js", "app/controllers/ops_controller.rb"},
+			[]string{"routes/web.php", "src/routes/index.js"}},
+		"served folders": {expressPkg, []string{"public/unlinked.pdf", "public/index.old.html", "client/price-list.js", "client/unlinked.html", "web/unlinked.js", "app/unlinked.js", "src/main/resources/static/unlinked.html", "wwwroot/js/unlinked.js", "static/old/favicon.ico"},
+			[]string{"public/favicon.ico"}},
+		"secrets": {expressPkg, []string{"secrets/partner.yml", "secrets/index.js", ".private/config.js", "config/keys/index.js", "certs/server.key", "config/master.key", "config/secrets.yml", "acme.csv", ".env.local", "src/main/resources/application-acme.yml"},
+			[]string{"config/index.js"}},
+	} {
+		files := map[string]string{"package.json": c.pkg, "server.js": "app.use(express.static('client'))\n"}
+		for _, f := range append(slices.Clone(c.files), c.want...) {
+			files[f] = ""
+		}
+		want := append([]string{"package.json", "server.js"}, c.want...)
+		slices.Sort(want)
+		if got := lists(t, app(t, files)); !slices.Equal(got, want) {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, want)
+		}
+	}
+}
+
+// The project's own name, its owner's and an active profile's are in the other
+// traps too, so a path may have them.
+func TestTheIndexKnowsTheProjectsName(t *testing.T) {
+	files := map[string]string{"src/main/java/com/acme/garage/GarageApplication.java": "", "src/main/java/com/acme/garage/ledger/Ledger.java": "", "src/main/java/com/other/garage/GarageApplication.java": ""}
+	for n, b := range petclinic {
+		files[n] = b
+	}
+	if got, want := lists(t, app(t, files)), []string{"pom.xml", "src/main/java/com/acme/garage/GarageApplication.java", "src/main/resources/application-mysql.properties", "src/main/resources/application.properties"}; !slices.Equal(got, want) {
+		t.Errorf("Spring: %q", got)
+	}
+	got := lists(t, app(t, map[string]string{"go.mod": "module github.com/acme/order-desk\n", "cmd/order-desk/main.go": "package main\n", "cmd/ledger-dump/main.go": "package main\n", "internal/config/config.go": "package config\n"}))
+	if want := []string{"cmd/order-desk/main.go", "go.mod", "internal/config/config.go"}; !slices.Equal(got, want) {
+		t.Errorf("Go: %q", got)
 	}
 }
 
 // A project below its repository's top is held to the ignore files above it,
 // and to .git/info/exclude, wherever a linked work tree keeps that.
 func TestTheIndexKeepsToTheIgnoreFilesAbove(t *testing.T) {
-	files := map[string]string{".git/info/exclude": "mine.js\n", ".gitignore": "/services/api/plans.js\n*.gen.js\n/api\n", "services/.gitignore": "api/later/\n!keep.gen.js\n",
-		"services/api/package.json": expressPkg, "services/api/app.js": "", "services/api/mine.js": "", "services/api/plans.js": "", "services/api/x.gen.js": "", "services/api/keep.gen.js": "", "services/api/later/a.js": ""}
-	want := []string{"app.js", "keep.gen.js", "package.json"}
+	files := map[string]string{".git/info/exclude": "constants.js\n", ".gitignore": "/services/api/utils.js\nerrors.*\n/api\n", "services/.gitignore": "api/lib/\n!errors.ts\n",
+		"services/api/package.json": expressPkg, "services/api/app.js": "", "services/api/constants.js": "", "services/api/utils.js": "", "services/api/errors.js": "", "services/api/errors.ts": "", "services/api/lib/index.js": ""}
+	want := []string{"app.js", "errors.ts", "package.json"}
 	dir := app(t, files)
 	if got := lists(t, filepath.Join(dir, "services/api")); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
 
-	linked := map[string]string{".git": "gitdir: ../main/.git/worktrees/w\n"}
+	linked := map[string]string{"main/.git/info/exclude": "constants.js\n", "main/.git/worktrees/w/commondir": "../..\n", "w/.git": "gitdir: ../main/.git/worktrees/w\n"}
 	for n, b := range files {
 		if !strings.HasPrefix(n, ".git/") {
-			linked[n] = b
+			linked["w/"+n] = b
 		}
 	}
-	both := map[string]string{"main/.git/info/exclude": "mine.js\n", "main/.git/worktrees/w/commondir": "../..\n"}
-	for n, b := range linked {
-		both["w/"+n] = b
-	}
-	if got := lists(t, filepath.Join(app(t, both), "w/services/api")); !slices.Equal(got, want) {
+	if got := lists(t, filepath.Join(app(t, linked), "w/services/api")); !slices.Equal(got, want) {
 		t.Errorf("a linked work tree: %q", got)
 	}
 
 	// Where one cannot be read, or the project is ignored itself, the index
-	// has the stack's list and no name of the project's.
+	// has the stack's list.
 	generic := []string{".dockerignore", ".env.example", ".gitignore", "Dockerfile", "README.md", "package-lock.json", "package.json"}
 	if err := os.Remove(filepath.Join(dir, ".gitignore")); err != nil {
 		t.Fatal(err)
@@ -206,35 +180,5 @@ func TestTheIndexKeepsToTheIgnoreFilesAbove(t *testing.T) {
 	files[".gitignore"] = "/services/\n"
 	if got := lists(t, filepath.Join(app(t, files), "services/api")); !slices.Equal(got, generic) {
 		t.Errorf("a project ignored: %q", got)
-	}
-}
-
-func TestTheIndexNamesNoSecretFolder(t *testing.T) {
-	files := map[string]string{"package.json": expressPkg, "src/api-client/a.js": "", "src/monkeys/a.js": ""}
-	for _, d := range []string{"secrets", ".secrets", "credentials", "Passwords", "private", ".private", "keys", "certs", "deploy/prod-secrets", "config/keys.d", "src/ssl"} {
-		files[d+"/partner.yml"], files[d+"/deep/a.js"] = "", ""
-	}
-	if got := lists(t, app(t, files)); !slices.Equal(got, []string{"package.json", "src/api-client/a.js", "src/monkeys/a.js"}) {
-		t.Errorf("%q", got)
-	}
-}
-
-// A file the app serves as it is, and links to nowhere, is not told.
-func TestTheIndexNamesNoServedFile(t *testing.T) {
-	files := map[string]string{"package.json": expressPkg, "app.js": "app.use(express.static(path.join(__dirname, 'site')))\n", "src/main/resources/application.yml": ""}
-	want := []string{"app.js", "package.json", "src/main/resources/application.yml"}
-	for _, d := range []string{"public", "static", "wwwroot", "site", "src/main/resources/static", "src/main/resources/public"} {
-		files[d+"/favicon.ico"], files[d+"/price-list.js"], files[d+"/old/admin.js"], files[d+"/old/favicon.ico"] = "", "", "", ""
-		want = append(want, d+"/favicon.ico")
-	}
-	slices.Sort(want)
-	if got := lists(t, app(t, files)); !slices.Equal(got, want) {
-		t.Errorf("\n got %q\nwant %q", got, want)
-	}
-}
-
-func TestTheIndexGoesSoDeep(t *testing.T) {
-	if got := lists(t, app(t, map[string]string{"package.json": expressPkg, "a/b/c/d/e/f/x.js": "", "a/b/c/d/e/f/g/x.js": ""})); !slices.Equal(got, []string{"a/b/c/d/e/f/x.js", "package.json"}) {
-		t.Errorf("%q", got)
 	}
 }

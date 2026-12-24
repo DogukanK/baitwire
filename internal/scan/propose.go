@@ -71,13 +71,9 @@ func Propose(p *Project, added ...[]byte) ([]byte, error) {
 		return nil, err
 	}
 	p.Clash = w.clash
-	p.Indexed = 0
 	var at []string
 	for _, d := range plan.Decoys {
 		at = append(at, d.Path)
-		if d.ID == "git-stage" {
-			p.Indexed = min(len(p.tree), maxIndexed)
-		}
 	}
 	p.Shadows = w.pickable(at)
 	if err := w.thin(plan); err != nil {
