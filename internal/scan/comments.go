@@ -43,11 +43,41 @@ func pythonComments(text string) string {
 	at := 0
 	for _, m := range rePyToken.FindAllStringSubmatchIndex(text, -1) {
 		if m[2] >= 0 {
-			b.WriteString(lineComments(text[at:m[2]], "#", false) + text[m[2]:m[3]])
+			b.WriteString(lineComments(text[at:m[2]], "#", false) + fieldComments(text[m[2]:m[3]]))
 			at = m[3]
 		}
 	}
 	return b.String() + lineComments(text[at:], "#", false)
+}
+
+// fieldComments puts spaces for the comments that start a line of the code
+// that an f-string's braces hold.
+func fieldComments(s string) string {
+	b, depth, quote := []byte(s), 0, byte(0)
+	for i := strings.IndexAny(s, `"'`) + 3; i < len(s)-3; i++ {
+		switch c := s[i]; {
+		case quote != 0:
+			if c == '\\' {
+				i++
+			} else if c == quote || c == '\n' {
+				quote = 0
+			}
+		case c == '{' && depth == 0 && s[i+1] == '{': // a brace of the text
+			i++
+		case c == '{':
+			depth++
+		case depth == 0:
+		case c == '}':
+			depth--
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '#' && strings.TrimSpace(s[strings.LastIndexByte(s[:i], '\n')+1:i]) == "":
+			for ; i < len(s)-3 && s[i] != '\n'; i++ {
+				b[i] = ' '
+			}
+		}
+	}
+	return string(b)
 }
 
 // lineComments puts spaces for the lines that start with mark, and with

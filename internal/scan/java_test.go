@@ -514,6 +514,8 @@ func TestTheOperatorsSpringProfiles(t *testing.T) {
 // an active profile's before the plain file's, whichever setting comes first.
 func TestTheActiveProfilesPropertyWins(t *testing.T) {
 	const doc = "ledger:\n  addr: ${DB_HOST}:9092\n---\nspring:\n  config:\n    activate:\n      on-profile: prod\nledger:\n  addr: ${DB_HOST}:9093\n---\nspring:\n  config:\n    activate:\n      on-profile: dev\nledger:\n  addr: ${DB_HOST}:9094\ndebug:\n  addr: ${DB_HOST}:9095\n"
+	const one = "spring:\n  config:\n    activate:\n      on-profile: prod\nauth:\n  secret: "
+	const twice = one + "${API_SECRET}\n---\n" + one + "${PROD_SECRET}\n"
 	for name, c := range map[string]struct {
 		files     map[string]string
 		want, not []string
@@ -521,6 +523,8 @@ func TestTheActiveProfilesPropertyWins(t *testing.T) {
 		"documents of one file": {map[string]string{"src/main/resources/application.yml": doc}, []string{"ledger.addr=db:9093", "debug.addr=db:9095"}, []string{"9092", "9094"}},
 		"settings in the example's order": {map[string]string{".env.example": "API_SECRET=changeme\n", "src/main/resources/application.properties": "auth.secret=${API_SECRET}\nmail.secret=${API_SECRET}\n",
 			"src/main/resources/application-prod.properties": "auth.secret=${PROD_SECRET}\n"}, []string{"auth.secret={{hex PROD_SECRET}}", "mail.secret={{hex API_SECRET}}"}, []string{"auth.secret={{hex API_SECRET}}"}},
+		"two documents of one profile":   {map[string]string{".env.example": "API_SECRET=changeme\nPROD_SECRET=changeme\n", "src/main/resources/application.yml": twice}, []string{"auth.secret={{hex PROD_SECRET}}"}, []string{"auth.secret={{hex API_SECRET}}"}},
+		"the same, listed the other way": {map[string]string{".env.example": "PROD_SECRET=changeme\nAPI_SECRET=changeme\n", "src/main/resources/application.yml": twice}, []string{"auth.secret={{hex PROD_SECRET}}"}, []string{"auth.secret={{hex API_SECRET}}"}},
 		"a value the file cannot have": {map[string]string{"src/main/resources/application.properties": "auth.realm=${DB_HOST}\n",
 			"src/main/resources/application-prod.properties": "auth.realm=${PROD_REALM}\n"}, []string{"auth.realm=db"}, nil},
 	} {

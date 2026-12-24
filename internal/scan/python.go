@@ -40,9 +40,11 @@ var (
 	// One over several lines, and a line's end in it with the comment before it.
 	reLiteralOver = regexp.MustCompile(`\bLiteral\[[^\]]*\]`)
 	reLineEnd     = regexp.MustCompile(`(?:[ \t]+#[^\n]*)?\r?\n[ \t]*`)
+	// A string or a comment, which says nothing of a call's arguments.
+	rePyText = regexp.MustCompile(`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*`)
 	// The name a field has in the environment, in place of its own.
-	reValidAlias = regexp.MustCompile(`\bvalidation_alias\s*=\s*(?:(?:\w+\.)?AliasChoices\(\s*)?['"](\w+)['"]`)
-	reAlias      = regexp.MustCompile(`(?:^|[,\n])\s*alias\s*=\s*['"](\w+)['"]`)
+	reValidAlias = regexp.MustCompile(rePyText.String() + `|\bvalidation_alias\s*=\s*(?:(?:\w+\.)?AliasChoices\(\s*)?['"](\w+)['"]`)
+	reAlias      = regexp.MustCompile(rePyText.String() + `|(?:^|[,\n])\s*alias\s*=\s*['"](\w+)['"]`)
 	reOneValue   = regexp.MustCompile(`"([^"\n]*)"|'([^'\n]*)'`)
 	// os.environ["X"], and env("X") and config("X") with no default, stop where X is unset.
 	rePyNeeds      = regexp.MustCompile(`\b(?:os\.environ\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]|(?:env(?:\.\w+)?|config)\(\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\))(\s*=[^=])?`)
@@ -108,10 +110,12 @@ func (d *djangoApp) atRoot(unsure bool) func(file string) bool {
 				}
 			}
 			switch {
+			case isRoot: // whatever else includes it
+				return true
 			case included:
 				return false
 			case d.rootConf != "":
-				return open || isRoot
+				return open
 			}
 			return open || top[file] || unsure
 		}
@@ -165,6 +169,16 @@ func (in *inspection) pythonSource(path, text string) {
 	}
 }
 
+// argument is what the first match of re that has a group holds in it.
+func argument(re *regexp.Regexp, args string) string {
+	for _, m := range re.FindAllStringSubmatch(args, -1) {
+		if m[1] != "" {
+			return m[1]
+		}
+	}
+	return ""
+}
+
 // settingsClass reads the fields of a pydantic settings class: their names,
 // their defaults, the values a Literal takes, and which the app does not
 // start without.
@@ -173,7 +187,7 @@ func (in *inspection) settingsClass(body string) {
 	prefix, alias := first(reEnvPrefix, body), map[string]string{}
 	calls := reFieldCall.FindAllStringSubmatch(body, -1)
 	for _, m := range calls {
-		if a := cmp.Or(first(reValidAlias, m[4]), first(reAlias, m[4])); a != "" {
+		if a := cmp.Or(argument(reValidAlias, m[4]), argument(reAlias, m[4])); a != "" {
 			alias[m[2]] = a
 		}
 	}
@@ -205,7 +219,7 @@ func (in *inspection) settingsClass(body string) {
 		if d == nil {
 			d = make([]string, 3)
 		}
-		add(m[1], m[2], m[3], d[1]+d[2], (arg == "..." || arg == "" || strings.Contains(arg, "=")) && !reFieldSays.MatchString(m[4]))
+		add(m[1], m[2], m[3], d[1]+d[2], (arg == "..." || arg == "" || strings.Contains(arg, "=")) && !reFieldSays.MatchString(rePyText.ReplaceAllString(m[4], `""`)))
 	}
 	for _, m := range reLiteral.FindAllStringSubmatch(body, -1) {
 		for _, v := range reOneValue.FindAllStringSubmatch(m[2], -1) {

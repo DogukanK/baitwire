@@ -373,6 +373,18 @@ func TestTheOperatorsExtraSettingsStay(t *testing.T) {
 	}
 }
 
+// A setting that the app and the operator both name has one line.
+func TestASettingNamedTwiceHasOneLine(t *testing.T) {
+	p := inspectDir(t, app(t, map[string]string{"requirements.txt": "fastapi\npydantic-settings\n",
+		"app/config.py": "class Settings(BaseSettings):\n    log_kind: Literal[\"json\", \"text\"]\n    api_token: str\n"}))
+	body := decoy(must(t, p, []byte(`{"extra_env":["LOG_KIND","API_TOKEN"]}`)), "/.env").Body
+	for _, n := range []string{"\nLOG_KIND=", "\nAPI_TOKEN="} {
+		if strings.Count(body, n) != 1 {
+			t.Errorf("%s in\n%s", n, body)
+		}
+	}
+}
+
 // What many an app of a stack reads is in the file of one that reads it, and
 // of one whose settings scan found none of.
 func TestAnUnreadSettingOfTheProfileIsLeftOut(t *testing.T) {

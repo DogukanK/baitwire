@@ -2,10 +2,12 @@ package scan
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 )
@@ -125,7 +127,13 @@ func ignoreRules(base, text string) (rules []ignoreRule) {
 // globbed writes a .gitignore's pattern as a regular expression.
 func globbed(p string) string {
 	var b strings.Builder
+	unclosed := false // a bracket before closes nowhere, so of the rest only a class alone, as [:a:], does
 	for i := 0; i < len(p); i++ {
+		end := -1
+		if p[i] == '[' && (!unclosed || strings.HasPrefix(p[i:], "[:")) {
+			end = bracketEnd(p[i:], unclosed)
+			unclosed = unclosed || end < 0
+		}
 		switch rest := p[i:]; {
 		case strings.HasPrefix(rest, "**/"):
 			b.WriteString(`(?:.*/)?`)
@@ -137,13 +145,12 @@ func globbed(p string) string {
 			b.WriteString(`[^/]*`)
 		case p[i] == '?':
 			b.WriteString(`[^/]`)
-		case p[i] == '[' && bracketEnd(rest) > 1:
-			end := bracketEnd(rest)
+		case end > 1:
 			class := strings.ReplaceAll(rest[1:end], `\`, `\\`)
 			if class[0] == '!' {
 				class = "^" + class[1:]
 			}
-			b.WriteString("[" + class + "]")
+			b.WriteString(withoutSlash("[" + class + "]"))
 			i += end
 		case p[i] == '\\' && len(rest) > 1:
 			i++
@@ -155,13 +162,49 @@ func globbed(p string) string {
 	return b.String()
 }
 
-// mostBracket is the longest bracket expression that is read as one.
-const mostBracket = 256
+// withoutSlash is a bracket expression that matches no slash, as git's never
+// do: [[:punct:]] and [!a] would.
+func withoutSlash(class string) string {
+	re, err := syntax.Parse(class, syntax.Perl)
+	if err != nil {
+		return class
+	}
+	switch re.Op {
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return `[^/]`
+	case syntax.OpLiteral:
+		if string(re.Rune) != "/" {
+			return class
+		}
+		return `[^\x00-\x{10FFFF}]`
+	case syntax.OpCharClass:
+		var b strings.Builder
+		for i := 0; i < len(re.Rune); i += 2 {
+			for _, r := range [][2]rune{{re.Rune[i], min(re.Rune[i+1], '/'-1)}, {max(re.Rune[i], '/'+1), re.Rune[i+1]}} {
+				if r[0] <= r[1] {
+					fmt.Fprintf(&b, `\x{%x}-\x{%x}`, r[0], r[1])
+				}
+			}
+		}
+		if b.Len() > 0 {
+			return "[" + b.String() + "]"
+		}
+		return `[^\x00-\x{10FFFF}]`
+	}
+	return class
+}
 
 // bracketEnd is where the ] stands that closes the bracket expression p
-// starts with, past those of the classes in it, as [:lower:], or -1.
-func bracketEnd(p string) int {
-	p = p[:min(len(p), mostBracket)]
+// starts with, past those of the classes in it, as [:lower:], or -1. alone
+// looks no further than a class that p itself starts with.
+func bracketEnd(p string, alone bool) int {
+	if alone {
+		name := strings.TrimLeft(p[2:], "abcdefghijklmnopqrstuvwxyz")
+		if !strings.HasPrefix(name, ":]") {
+			return -1
+		}
+		return len(p) - len(name) + 1
+	}
 	for i := 1; i < len(p); i++ {
 		if p[i] == ']' {
 			return i

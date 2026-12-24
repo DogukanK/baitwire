@@ -55,17 +55,19 @@ func TestTheRouteThatAnswersAnyName(t *testing.T) {
 			"shop/urls.py": "urlpatterns = [path('blog/', include('blog.urls'))]\n", "blog/urls.py": "urlpatterns = [path('', include('people.urls'))]\n", "people/urls.py": "urlpatterns = [path('<slug:username>/', show)]\n"}, ""},
 		"Django, by a name scan cannot follow": {map[string]string{"requirements.txt": django, "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n",
 			"shop/urls.py": "from people import urls as people\nurlpatterns = [path('', include(people))]\n", "people/urls.py": "urlpatterns = [path('<slug:username>/', show)]\n"}, "/{username}"},
-		"Django, with no ROOT_URLCONF":  {map[string]string{"requirements.txt": django, "shop/urls.py": "urlpatterns = [path('<slug:username>/', show)]\n"}, "/{username}"},
-		"Go, a method before the path":  {map[string]string{"go.mod": "module shop\n", "main.go": "package main\nfunc main() {\n mux.HandleFunc(\"GET /{username}\", show)\n}\n"}, "/{username}"},
-		"Go, a method before the root":  {map[string]string{"go.mod": "module shop\n", "main.go": "package main\nfunc main() {\n mux.HandleFunc(\"GET /{$}\", home)\n mux.HandleFunc(\"GET /{id}\", show)\n}\n"}, ""},
-		"Spring, a number":              {map[string]string{"pom.xml": springPom, "src/main/java/A.java": "@RestController class A {\n@GetMapping(\"/{username:[0-9]+}\") String x() { return null; }\n}\n"}, ""},
-		"Spring, word characters":       {map[string]string{"pom.xml": springPom, "src/main/java/A.java": "@RestController class A {\n@GetMapping(\"/{username:\\\\w+}\") String x() { return null; }\n}\n"}, "/{username}"},
-		"Spring, a number and any word": {map[string]string{"pom.xml": springPom, "src/main/java/A.java": "@RestController class A {\n@GetMapping(\"/{username:[0-9]+}\") String x() { return null; }\n@PutMapping(\"/{username}\") String y() { return null; }\n}\n"}, "/{username}"},
-		"ASP.NET, a number":             {aspCtl("[HttpGet(\"/{username:int}\")]"), ""},
-		"ASP.NET, a pattern of digits":  {aspCtl("[HttpGet(\"/{username:regex(^\\\\d+$)}\")]"), ""},
-		"ASP.NET, letters":              {aspCtl("[HttpGet(\"/{username:alpha:minlength(3)}\")]"), "/{username}"},
-		"ASP.NET, any word":             {aspCtl("[HttpGet(\"/{username}\")]"), "/{username}"},
-		"ASP.NET, a minimal API":        {map[string]string{"Shop.csproj": `<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`, "Program.cs": "app.MapGet(\"/{username:alpha}\", Show);\n"}, "/{username}"},
+		"Django, with no ROOT_URLCONF":   {map[string]string{"requirements.txt": django, "shop/urls.py": "urlpatterns = [path('<slug:username>/', show)]\n"}, "/{username}"},
+		"Go, a method before the path":   {map[string]string{"go.mod": "module shop\n", "main.go": "package main\nfunc main() {\n mux.HandleFunc(\"GET /{username}\", show)\n}\n"}, "/{username}"},
+		"Go, a method before the root":   {map[string]string{"go.mod": "module shop\n", "main.go": "package main\nfunc main() {\n mux.HandleFunc(\"GET /{$}\", home)\n mux.HandleFunc(\"GET /{id}\", show)\n}\n"}, ""},
+		"Spring, a number":               {map[string]string{"pom.xml": springPom, "src/main/java/A.java": "@RestController class A {\n@GetMapping(\"/{username:[0-9]+}\") String x() { return null; }\n}\n"}, ""},
+		"Spring, word characters":        {map[string]string{"pom.xml": springPom, "src/main/java/A.java": "@RestController class A {\n@GetMapping(\"/{username:\\\\w+}\") String x() { return null; }\n}\n"}, "/{username}"},
+		"Spring, a number and any word":  {map[string]string{"pom.xml": springPom, "src/main/java/A.java": "@RestController class A {\n@GetMapping(\"/{username:[0-9]+}\") String x() { return null; }\n@PutMapping(\"/{username}\") String y() { return null; }\n}\n"}, "/{username}"},
+		"ASP.NET, a number":              {aspCtl("[HttpGet(\"/{username:int}\")]"), ""},
+		"ASP.NET, a pattern of digits":   {aspCtl("[HttpGet(\"/{username:regex(^\\\\d+$)}\")]"), ""},
+		"ASP.NET, letters":               {aspCtl("[HttpGet(\"/{username:alpha:minlength(3)}\")]"), "/{username}"},
+		"ASP.NET, any word":              {aspCtl("[HttpGet(\"/{username}\")]"), "/{username}"},
+		"ASP.NET, digits after a length": {aspCtl("[HttpGet(\"/{username:minlength(1):regex(^[0-9]+$)}\")]"), ""},
+		"ASP.NET, a colon in a pattern":  {aspCtl("[HttpGet(\"/{username:regex(^(?:[a-z]+)$):minlength(1)}\")]"), "/{username}"},
+		"ASP.NET, a minimal API":         {map[string]string{"Shop.csproj": `<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`, "Program.cs": "app.MapGet(\"/{username:alpha}\", Show);\n"}, "/{username}"},
 	} {
 		if p := inspectDir(t, app(t, c.files)); p.Names != c.want {
 			t.Errorf("%s: %q, want %q (routes %v, mounts %v)", name, p.Names, c.want, p.Routes, p.Mounts)
@@ -98,6 +100,15 @@ func TestARoutesConstraintIsLeftOut(t *testing.T) {
 	}
 	if !strings.HasPrefix(normalize("/a/:id"), "/a/{") {
 		t.Error("a colon alone")
+	}
+}
+
+// The root's own routes stay its own where another file includes it too.
+func TestAnIncludedRootIsStillTheRoot(t *testing.T) {
+	p := inspectDir(t, app(t, map[string]string{"requirements.txt": "django\n", "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n",
+		"shop/urls.py": "urlpatterns = [path('<slug:username>/', show)]\n", "archive/urls.py": "urlpatterns = [path('legacy/', include('shop.urls'))]\n"}))
+	if p.Names != "/{username}" {
+		t.Errorf("%q", p.Names)
 	}
 }
 

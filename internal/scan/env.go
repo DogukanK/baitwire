@@ -154,11 +154,17 @@ func (w *proposal) fillEnv() error {
 			w.layout[v.Name] = at
 		}
 	}
-	held := map[string]kind{}
+	held, line := map[string]kind{}, map[string]int{}
 	for _, v := range vars {
 		if held[v.Name] == unknown {
 			held[v.Name] = w.d.make.classify(v.Name, v.Example)
-			w.d.Env = append(w.d.Env, setting{Name: v.Name, Value: w.d.make.render(held[v.Name], v.Name, v.Example)})
+			value := w.d.make.render(held[v.Name], v.Name, v.Example)
+			if i, again := line[v.Name]; !again {
+				line[v.Name] = len(w.d.Env)
+				w.d.Env = append(w.d.Env, setting{Name: v.Name, Value: value})
+			} else if w.d.Env[i].Value == "" { // named again, by the operator
+				w.d.Env[i].Value = value
+			}
 		}
 		w.examples[v.Name] = cmp.Or(w.examples[v.Name], v.Example)
 	}

@@ -124,7 +124,24 @@ func convertsAName(converter string) bool {
 	return !slices.Contains([]string{"int", "float", "uuid", "path"}, converter)
 }
 
-var reAspPattern = regexp.MustCompile(`^regex\((.*)\)$`)
+// aspConstraints are the parts of int:regex(^\d+$), split at the colons that
+// stand in no parentheses.
+func aspConstraints(s string) (out []string) {
+	depth, from := 0, 0
+	for i := range len(s) {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ':':
+			if depth <= 0 {
+				out, from = append(out, s[from:i]), i+1
+			}
+		}
+	}
+	return append(out, s[from:])
+}
 
 // takesAName tells whether a parameter held to a constraint may be a word
 // such as the backup folder's. One that Go cannot read is taken to. ext is
@@ -132,14 +149,21 @@ var reAspPattern = regexp.MustCompile(`^regex\((.*)\)$`)
 func takesAName(constraint, ext string) bool {
 	constraint = strings.ReplaceAll(constraint, `\\`, `\`) // as a string in quotes has them
 	if ext == ".cs" {
-		m := reAspPattern.FindStringSubmatch(constraint)
-		if m == nil {
-			return !slices.ContainsFunc(strings.Split(constraint, ":"), func(c string) bool {
-				c, _, _ = strings.Cut(c, "(")
-				return slices.Contains([]string{"int", "long", "guid", "bool", "datetime", "decimal", "double", "float", "min", "max", "range"}, c)
-			})
+		words := backupFolders
+		for _, c := range aspConstraints(constraint) {
+			c, arg, _ := strings.Cut(c, "(")
+			if slices.Contains([]string{"int", "long", "guid", "bool", "datetime", "decimal", "double", "float", "min", "max", "range"}, c) {
+				return false
+			}
+			if c != "regex" {
+				continue
+			}
+			arg = strings.NewReplacer("[[", "[", "]]", "]").Replace(strings.TrimSuffix(arg, ")"))
+			if re, err := regexp.Compile(arg); err == nil { // it may match a part of the word
+				words = slices.DeleteFunc(slices.Clone(words), func(w string) bool { return !re.MatchString(w) })
+			}
 		}
-		constraint = strings.NewReplacer("[[", "[", "]]", "]").Replace(m[1])
+		return len(words) > 0
 	}
 	if constraint == "" || constraint == "path" {
 		return constraint == ""
