@@ -95,7 +95,7 @@ func TestAControllerInheritsItsBaseRoute(t *testing.T) {
 // setting with no value is left out, of the .env too: .NET reads "" as set,
 // past the default of configuration["X"] ?? "y".
 func TestAppsettingsMergesSections(t *testing.T) {
-	out, err := appsettings([]setting{{"Jwt__Key", "{{hex Jwt__Key}}"}, {"Jwt", "x"}, {"jwt__Issuer", "acme"}, {"Jwt__ExpiryMinutes", "60"}, {"ApiPrefix", ""}, {"Database__Provider", ""}})
+	out, err := appsettings([]setting{{Name: "Jwt__Key", Value: "{{hex Jwt__Key}}"}, {Name: "Jwt", Value: "x"}, {Name: "jwt__Issuer", Value: "acme"}, {Name: "Jwt__ExpiryMinutes", Value: "60"}, {Name: "ApiPrefix", Value: ""}, {Name: "Database__Provider", Value: ""}})
 	var got map[string]map[string]any
 	if err != nil || json.Unmarshal([]byte(out), &got) != nil || len(got) != 1 || got["Jwt"]["Key"] != "{{hex Jwt__Key}}" || got["Jwt"]["Issuer"] != "acme" || got["Jwt"]["ExpiryMinutes"] != 60.0 {
 		t.Fatalf("got\n%s", out)

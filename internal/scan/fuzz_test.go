@@ -58,7 +58,7 @@ func FuzzValue(f *testing.F) {
 		rest := token.ReplaceAllStringFunc(got, func(m string) string {
 			k := token.FindStringSubmatch(m)
 			if !slices.Contains([]string{"hex", "aws", "aws_secret", "google_secret", "github", "npm", "slack", "sendgrid", "resend", "openai", "anthropic",
-				"openrouter", "groq", "huggingface", "google_api", "gitlab", "telegram", "alnum24", "alnum32", "urlsafe43"}, k[1]) || k[2] != name {
+				"openrouter", "groq", "huggingface", "google_api", "gitlab", "telegram", "turnstile", "azure_storage", "uuid", "alnum24", "alnum32", "urlsafe43"}, k[1]) || k[2] != name {
 				t.Fatalf("%s=%q in %s: %q asks for %s", name, example, repo, got, m)
 			}
 			return ""

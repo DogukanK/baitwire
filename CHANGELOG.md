@@ -44,6 +44,24 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ### scan
 
+- Settings that mean something only together are kept or left out together: a
+  key and its secret, a store's keys and its bucket, a mail password with its
+  host and `MAIL_MAILER`, a secret and its `*_ENABLED` switch, which is then on.
+  One object store is named, not S3, Azure and Swift at once
+  ([how](docs/stacks.md#values-in-the-trap-files)).
+- The fake `.env` keeps the example file's blank lines and those of its comments
+  that are plain words. Of a project with no open-source licence it keeps only
+  titles of common words.
+- Every service is reached one way, as in the example file: all on `localhost`,
+  or each at its container's name. An example with its database on `localhost`
+  now gives `@localhost:5432`, and no longer `@db:5432`.
+- An `*ENCRYPTION_KEY` the code uses with AES-256 has 32 characters, or the hex
+  or base64 the code decodes. Cloudflare Turnstile, Resend webhook, Axiom,
+  Trigger.dev, Vonage and Azure storage keys, and Rails' Active Record
+  encryption keys, have their own form. New placeholders: `{{turnstile NAME}}`
+  and `{{azure_storage NAME}}`.
+- A part of a repository named for it and a role, as `wiki-backend` in `wiki`,
+  takes the repository's name.
 - Spring Boot: the fake backup holds each setting under the property that reads
   it in the app's own files, `spring.datasource.url` and not `mysql.url`.
 - Spring Boot: settings read in a profile's file alone come with that profile,

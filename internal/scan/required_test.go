@@ -63,7 +63,7 @@ func TestAPartReadsTheRepositorysExample(t *testing.T) {
 	if p.Repo != "parcel" || p.Org != "parcel" {
 		t.Errorf("the project is %s/%s", p.Org, p.Repo)
 	}
-	holdsLines(t, decoy(must(t, p), "/.env").Body, map[string]string{"MAIL_TRANSPORT": "smtp", "DATABASE_URL": "mysql://parcel:{{hex DATABASE_URL}}@db:3306/parcel"}, "VITE_THEME", "FRONT_TOKEN")
+	holdsLines(t, decoy(must(t, p), "/.env").Body, map[string]string{"MAIL_TRANSPORT": "smtp", "DATABASE_URL": "mysql://parcel:{{hex DATABASE_URL}}@localhost:3306/parcel"}, "VITE_THEME", "FRONT_TOKEN")
 
 	// Of a folder in no repository, what is over it is not read.
 	if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
@@ -121,7 +121,7 @@ func TestAWorkspaceAppsPackagesCount(t *testing.T) {
 
 // A part that has a name of its own keeps it.
 func TestOnlyARolesNameGivesWay(t *testing.T) {
-	for name, want := range map[string]string{"api-v2": "parcel", "backend": "parcel", "web": "parcel", "billing": "billing", "billing-api": "billing-api", "webhooks": "webhooks"} {
+	for name, want := range map[string]string{"api-v2": "parcel", "backend": "parcel", "web": "parcel", "billing": "billing", "billing-api": "billing-api", "parcel-backend": "parcel", "parcel-api-server": "parcel", "parcel-billing": "parcel-billing", "webhooks": "webhooks"} {
 		root := tree(t, map[string]string{".git/HEAD": "", "package.json": `{"name":"parcel"}`, "x/package.json": `{"name":"@acme/` + name + `","dependencies":{"express":"5"}}`})
 		p, err := Inspect(filepath.Join(root, "x"), "")
 		if err != nil || p.Repo != want || p.Org != "acme" {

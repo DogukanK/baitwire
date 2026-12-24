@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-type setting struct{ Name, Value string }
+type setting struct {
+	Name, Value string
+	Above       string // the blank line and the comment an env file has over it
+}
 
 // account is a service account in the export, and the setting its key is
 // shown under.

@@ -47,6 +47,8 @@ type proposal struct {
 	d                     data    // what the profile's templates are filled from
 	defaults              map[string]string
 	examples              map[string]string // each setting's example, "" where it has none
+	layout                map[string]place  // where the app's example env file has each setting
+	loop                  string            // the loopback address the settings reach the app's services at, "" for each by its container's name
 	clash                 string            // what of the app may answer at the locked endpoint all the same
 	prefix                string            // where the app's API is, as the locked endpoint is put under it
 	mount                 string            // and as the admin routes are: /identity/api/v2 for /identity/api/v2/user/login

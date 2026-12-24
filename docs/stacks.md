@@ -106,7 +106,8 @@ own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).
   from the group id), `config/application.rb`'s module, or the web
   project's `.csproj`. Where it names none, or only a placeholder such as
   an Nx workspace's `@name/source`, the folder's name. A part of a
-  repository named for its role alone (`backend`, `apps/web`, `api-v2`)
+  repository named for its role alone (`backend`, `apps/web`, `api-v2`), or
+  for the repository and its role (`wiki-backend` in `wiki`),
   takes the repository's name.
 - **Setting names:** from example env files (`.env.example`, `.env.sample`,
   `.env.template`, `.env.dist`, `example.env`, `env.example`, and with a
@@ -510,10 +511,16 @@ The document names the locked traps and no route of the app's own.
   Laravel's names (`AWS_KEY`, `SES_SECRET`), Stripe keys their `sk_live_` or
   `whsec_` prefix, OpenAI, Anthropic, OpenRouter, Groq, LiteLLM, Hugging Face,
   Google (Gemini, Firebase, Maps), GitHub, GitLab, npm, Slack, Telegram,
-  SendGrid, Resend, Twilio and Mailgun keys those services' own form, a Sentry
+  SendGrid, Resend, Twilio, Mailgun, Axiom, Trigger.dev, Vonage, Cloudflare
+  Turnstile and Azure storage keys those services' own form, a Sentry
   DSN Sentry's URL with the fake secret as its key, and a Google OAuth client
   its `….apps.googleusercontent.com` ID and `GOCSPX-` secret. A Google or
-  Firebase project ID is a name, as `shop-123456`.
+  Firebase project ID is a name, as `shop-123456`. Vonage's API key has eight
+  characters, too few for a fake secret: its API secret holds one.
+- **A key in the form the app takes:** where the source encrypts with AES-256,
+  an `*ENCRYPTION_KEY` has 32 characters, or 64 of hex or 44 of base64 where
+  the code decodes it so. A comment in the example that says how to make a key
+  (`openssl rand -hex 32`, `openssl rand -base64 24`) is followed too.
 - **Left out, as a fake would show:** settings a build writes into the page's
   JavaScript (`NEXT_PUBLIC_*`, `VITE_*`, `REACT_APP_*`, `PUBLIC_*`, `MIX_*`) and
   publishable or site keys, private keys and credentials files
@@ -533,13 +540,16 @@ The document names the locked traps and no route of the app's own.
   own loader would read it whole.
 - **Connection URLs:** they keep only their scheme, with its driver
   (`postgresql+asyncpg`, `mongodb+srv`), and get made-up
-  credentials and a host such as `db:5432`. A database host setting
-  beside one says `db` too, not the example's `localhost`. In Django,
+  credentials and a host such as `db:5432`. In Django,
   `dj_database_url.config()` and `env.db()` read `DATABASE_URL` without
   naming it, and `dj_email_url.config()` reads `EMAIL_URL`. A SQLite URL to a
   file in the app's folder is kept.
-- **Mail:** a mail server on the developer's machine (`localhost`, port 1025
-  or 2525) becomes `smtp` and 587.
+- **One way to reach the services:** where the example file has its database
+  at `localhost` or `127.0.0.1`, every service is there, also in the made-up
+  URLs. Else each is at its container's name: `db`, `redis`, `smtp`. With no
+  database in it, what most of its other hosts are decides.
+- **Mail:** a mail catcher (`mailhog`, port 1025 or 2525) becomes a mail server
+  on port 587, and `MAIL_MAILER=log` says `smtp` beside a mail password.
 - **Example values:** from an example file, or the default a setting is
   read with (`env('SESSION_SECURE_COOKIE', false)`,
   `os.environ.get('X', 'y')`, `ENV.fetch("PORT") { 3000 }`, `process.env.PORT ?? 3000`,
@@ -572,8 +582,9 @@ The document names the locked traps and no route of the app's own.
   and `PUSHER_APP_ID` and `FACEBOOK_APP_ID` the provider's shape of
   number, an AWS region `us-east-1` (`AWS_S3_REGION_NAME`), a JWT
   algorithm `HS256` beside the fake secret, and S3's signature `s3v4`; an
-  example's own region or algorithm is kept. A bucket's name is left
-  out: a made-up one may be someone else's. A mail address gets a made-up one at the site's domain (from
+  example's own region or algorithm is kept. A bucket's name is made up
+  from the project's, with a number that makes it nobody's
+  (`shop-uploads-481207`). A mail address gets a made-up one at the site's domain (from
   `--public-url`, or the accounts' made-up domain): `FIRST_SUPERUSER` and
   `ADMIN_EMAIL` `admin@`, `SUPPORT_EMAIL` `support@`, a sender such as
   `MAIL_FROM_ADDRESS` or `EMAILS_FROM_EMAIL` `noreply@`, and a sender's
@@ -607,7 +618,7 @@ The document names the locked traps and no route of the app's own.
   `Host=db;Port=5432;…`, `mysql` MySQL's, and `sqlite`, which no deployed
   app runs on, says `sqlserver` beside SQL Server's (as
   `Conduit_DatabaseProvider` in an ASP.NET Core app). A database host of
-  `localhost` names the made-up URL's host, `db`, or `mongo` where the
+  `localhost` names the made-up URL's host, `db` or `localhost`, or `mongo` where the
   app's own `DATABASE_URL` is MongoDB's; a `MONGO_URL` beside the
   database leaves `DB_HOST` alone.
 - **No key without a lock:** where the source names an algorithm that signs
@@ -619,6 +630,18 @@ The document names the locked traps and no route of the app's own.
   `HOME`, `PATHEXT`, `KUBERNETES_*`, `XDG_*`, `SSH_AUTH_SOCK`, `CI`,
   `GITHUB_ACTIONS`, Bundler's `BUNDLE_GEMFILE`), a mail catcher's, and names
   with `TEST`, `E2E`, `SEED_` or `CI_`, which no deployed app holds.
+- **Groups:** settings that mean something only together are all in the file or
+  none is: a key's id and its secret, a store's keys and its bucket, a mail
+  password with its host and `MAIL_MAILER`, a secret and its `*_ENABLED`
+  switch, which is then on. Of several object stores (S3, Google Cloud Storage,
+  Azure, Swift) one is named. An OAuth client's secret goes where scan has no
+  value for the client's ID, which the app names.
+- **Layout:** the file keeps the order and the blank lines of the example file.
+  Of its comments it keeps, where the project has an open-source licence, those
+  of plain words: no `=`, address, URL, long word or word such as `password`.
+  Where only a comment's first line is, and is a title, it keeps that. Of any
+  other project it keeps one-line titles of common words or of words in the
+  setting's own name, as `# Database`.
 - **What a person would deploy:** a setting scan has no value for is left out,
   so no line stands empty. A setting only the code reads is taken when it holds
   a secret or reaches a service. The file has up to about 42 to 56 lines, drawn per

@@ -367,11 +367,13 @@ func TestALaravelPayloadMadeWithAFakeKeyIsReuse(t *testing.T) {
 // comes back.
 func TestEveryKeyShapeComesBack(t *testing.T) {
 	shapes := map[string]*regexp.Regexp{
-		"hex":        regexp.MustCompile(`^[0-9a-f]{32}$`),
-		"uuid":       regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`),
-		"aws":        regexp.MustCompile(`^AKIA[A-Z2-7]{16}$`),
-		"aws_secret": regexp.MustCompile(`^[A-Za-z0-9+/]{40}$`),
-		"base64":     regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`),
+		"hex":           regexp.MustCompile(`^[0-9a-f]{32}$`),
+		"uuid":          regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`),
+		"aws":           regexp.MustCompile(`^AKIA[A-Z2-7]{16}$`),
+		"aws_secret":    regexp.MustCompile(`^[A-Za-z0-9+/]{40}$`),
+		"base64":        regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`),
+		"turnstile":     regexp.MustCompile(`^0x4AAAAAAA[\w-]{25}$`),
+		"azure_storage": regexp.MustCompile(`^[A-Za-z0-9+/]{76}\+ASt[A-Za-z0-9+/]{5}[AQgw]==$`),
 	}
 	for _, kind := range strings.Split(kinds, "|") {
 		if shapes[kind] == nil {

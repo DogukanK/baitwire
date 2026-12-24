@@ -39,10 +39,12 @@ const (
 type maker struct {
 	repo             string
 	defaults         map[string]string
-	pinned           map[string]bool // names the traps' own bodies hold as {{hex NAME}}
-	secret, password string          // the placeholder kinds drawn for this plan, hex where empty
-	engine           string          // the scheme of the app's database where no example says it
-	llm, store       string          // the URLs of the LLM gateway and the object store on the site's own host, "" for none
+	pinned           map[string]bool   // names the traps' own bodies hold as {{hex NAME}}
+	secret, password string            // the placeholder kinds drawn for this plan, hex where empty
+	forms            map[string]string // the kind a secret has where the app says its form
+	seed             uint64            // draws the names of buckets and accounts
+	engine           string            // the scheme of the app's database where no example says it
+	llm, store       string            // the URLs of the LLM gateway and the object store on the site's own host, "" for none
 }
 
 // value is what a setting holds in the trap files, "" where scan can give
@@ -117,6 +119,8 @@ func (m maker) classify(name, example string) kind {
 		return word
 	case m.provided(name, key) != "":
 		return provider
+	case m.made(name, key) != "":
+		return plainValue
 	case reSwitch.MatchString(example): // ENABLE_AUTH=true, or compared with 'true'
 		return boolean
 	case reKeyFile.MatchString(key), reKeyPass.MatchString(key):
@@ -213,7 +217,7 @@ func (m maker) render(k kind, name, example string) string {
 	case address:
 		return m.url(name, key, example)
 	case plainValue:
-		return plain(key, m.repo)
+		return cmp.Or(m.made(name, key), plain(key, m.repo))
 	}
 	return ""
 }
@@ -221,7 +225,7 @@ func (m maker) render(k kind, name, example string) string {
 // fake is the placeholder of a secret or a password, in the kind drawn for
 // this plan. The export's lock and the traps' own bodies ask for {{hex NAME}}.
 func (m maker) fake(k kind, name string) string {
-	shape := m.secret
+	shape := cmp.Or(m.forms[name], m.secret)
 	if k == password {
 		shape = m.password
 	}
@@ -247,6 +251,7 @@ var services = []struct {
 	value string
 }{
 	{regexp.MustCompile(`(?i)STRIPE.*WEBHOOK(.*_?(SECRET|KEY|TOKEN))?$`), "whsec_{{alnum32 %s}}"},
+	{regexp.MustCompile(`(?i)(RESEND|SVIX)_(WEBHOOKS?_)?(SIGNING_)?SECRET$`), "whsec_{{alnum32 %s}}"},            // Svix signs Resend's: 24 bytes of base64
 	{regexp.MustCompile(`(?i)STRIPE.*(SECRET|SECRET_KEY|PRIVATE_KEY|API_KEY|TOKEN)$`), "sk_live_{{alnum24 %s}}"}, // stripe.api_key is the secret key
 	{regexp.MustCompile(`(?i)AZURE_?OPEN_?AI.*KEY$`), "{{hex %s}}"},
 	{regexp.MustCompile(`(?i)OPEN_?AI(_API)?_?(KEY|TOKEN|SECRET|SECRET_KEY)$`), "{{openai %s}}"},
@@ -264,6 +269,13 @@ var services = []struct {
 	{regexp.MustCompile(`(?i)SLACK_SIGNING_SECRET$`), "{{hex %s}}"},
 	{regexp.MustCompile(`(?i)SEND_?GRID(_API)?_(KEY|TOKEN|PASSWORD)$`), "{{sendgrid %s}}"}, // its SMTP password is the key
 	{regexp.MustCompile(`(?i)RESEND(_API)?_(KEY|TOKEN)$`), "{{resend %s}}"},
+	{regexp.MustCompile(`(?i)TURNSTILE_(SECRET|SECRET_KEY|PRIVATE_KEY)$`), "{{turnstile %s}}"},
+	{regexp.MustCompile(`(?i)(^|_)AXIOM(_API|_INGEST)?_(TOKEN|KEY)$`), "xaat-{{uuid %s}}"},
+	{regexp.MustCompile(`(?i)(^|_)TRIGGER(_DEV)?_(SECRET|API|SECRET_API)_KEY$`), "tr_prod_{{alnum24 %s}}"},
+	{regexp.MustCompile(`(?i)(^|_)(VONAGE|NEXMO)(_API)?_SECRET$`), "{{alnum24 %s}}"}, // 8 to 25 characters
+	{regexp.MustCompile(`(?i)(^|_)AZURE_(STORAGE_|BLOB_)*((ACCOUNT|ACCESS)_)+KEY$|(^|_)AZURE_(STORAGE|BLOB)_KEY$`), "{{azure_storage %s}}"},
+	{regexp.MustCompile(`^ACTIVE_RECORD_ENCRYPTION_(PRIMARY_KEY|DETERMINISTIC_KEY|KEY_DERIVATION_SALT)$`), "{{alnum32 %s}}"}, // as rails db:encryption:init makes them
+	{regexp.MustCompile(`(?i)(^|_)(ENTRA|AZURE|AZURE_AD|MICROSOFT|MS_GRAPH|MSAL|OUTLOOK)_(APP_)?CLIENT_ID$`), "{{uuid %s}}"},
 	{regexp.MustCompile(`(?i)TWILIO_(ACCOUNT_)?SID$`), "AC{{hex %s}}"},
 	{regexp.MustCompile(`(?i)TWILIO_API_(KEY|SID|KEY_SID)$`), "SK{{hex %s}}"},
 	{regexp.MustCompile(`(?i)TWILIO_(AUTH_)?TOKEN$`), "{{hex %s}}"},

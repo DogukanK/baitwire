@@ -164,7 +164,7 @@ fake secret. The rest hold what a live app would have:
   `'user'` is an attribute's name. A setting the code compares with `'true'`
   is a switch, in JavaScript, Ruby, Python and PHP.
 - **What scan cannot give safely is left out:** a class, a table, a
-  directory, a bucket, a private key (a PEM block has no room for a fake
+  directory, a private key (a PEM block has no room for a fake
   secret) and its passphrase. One private key is written: `RSA_PRIVATE_KEY`
   where a Python app says it does not run without it, a new key made for the
   plan. Every client gets the same one, so its use tells nobody apart, and a
@@ -187,7 +187,12 @@ fake secret. The rest hold what a live app would have:
   the real value, so anyone could compare the two.
 - **The settings agree:** one database engine, user and password in `DB_*`,
   `DATABASE_URL` and Rails' `config/database.yml`, a user beside each
-  password, and a live mail server.
+  password, a live mail server, one object store, and every service either on
+  `localhost` or at a container's name.
+- **What goes together stays together:** a key and its secret, a store's keys
+  and its bucket, a secret and the switch that turns it on.
+- **It looks like the example filled in:** its order, its blank lines, and those
+  of its comments that are plain words.
 - **The file is as long as one a person keeps,** about 40 to 60 lines at
   most. Names come from the example file first. Names only the code reads are
   added when they hold a secret or reach a service.
@@ -347,7 +352,8 @@ client when served:
   `{{slack NAME}}`, `{{sendgrid NAME}}`, `{{resend NAME}}`,
   `{{openai NAME}}`, `{{anthropic NAME}}`, `{{openrouter NAME}}`,
   `{{groq NAME}}`, `{{huggingface NAME}}`, `{{google_api NAME}}`,
-  `{{gitlab NAME}}`, `{{telegram NAME}}`: a key in the form that service
+  `{{gitlab NAME}}`, `{{telegram NAME}}`, `{{turnstile NAME}}`,
+  `{{azure_storage NAME}}`: a key in the form that service
   gives its own, such as `ghp_` and 36 characters. `scan` picks these by the
   setting's name.
 

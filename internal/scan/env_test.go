@@ -201,9 +201,9 @@ func TestTheDatabaseHostAgreesWithTheURL(t *testing.T) {
 		{[]Var{{"DB_HOST", "localhost"}, {"DATABASE_URL", "postgres://u:p@localhost:5432/shop"}}, "DB_HOST=db\n"},
 		{[]Var{{"SPRING_DATASOURCE_URL", "jdbc:postgresql://${DB_HOST:localhost}:5432/shop"}, {"DB_HOST", "localhost"}}, "DB_HOST=db\n"},
 		{[]Var{{"MYSQL_HOST", "127.0.0.1"}, {"ConnectionStrings__Default", "Server=127.0.0.1;Port=3306;Database=shop"}}, "MYSQL_HOST=db\n"},
-		{[]Var{{"DB_HOST", "127.0.0.1"}}, "DB_HOST=127.0.0.1\n"}, // no URL to agree with
-		{[]Var{{"DB_HOST", "localhost"}, {"REDIS_URL", "redis://localhost:6379/0"}}, "DB_HOST=localhost\n"},
-		{[]Var{{"DB_HOST", "localhost"}, {"MONGO_URL", "mongodb://localhost:27017/shop"}}, "DB_HOST=localhost\n"},       // mongodb: is no host db
+		{[]Var{{"DB_HOST", "127.0.0.1"}}, "DB_HOST=127.0.0.1\n"},                                                        // no URL to agree with
+		{[]Var{{"DB_HOST", "localhost"}, {"REDIS_URL", "redis://localhost:6379/0"}}, "DB_HOST=db\n"},                    // beside redis://…@redis
+		{[]Var{{"DB_HOST", "localhost"}, {"MONGO_URL", "mongodb://localhost:27017/shop"}}, "DB_HOST=db\n"},              // beside …@mongo
 		{[]Var{{"DATABASE_HOST", ""}, {"DATABASE_URL", "mongodb://localhost:27017/shop"}}, "DATABASE_HOST=mongo\n"},     // unless it is the database's own URL
 		{[]Var{{"SMTP_HOST", "localhost"}, {"DATABASE_URL", "postgres://u:p@localhost:5432/shop"}}, "SMTP_HOST=smtp\n"}, // a mail server is not the database, nor on a live app's own machine
 		{[]Var{{"DB_PORT", "5432"}, {"DATABASE_URL", "postgres://u:p@localhost:5432/shop"}}, "DB_PORT=5432\n"},          // not a host
@@ -281,13 +281,13 @@ func TestNoJWTSecretIsAddedBesideAKeyPair(t *testing.T) {
 
 // A framework's driver names are served as the example gives them: an
 // empty CACHE_DRIVER in a Laravel .env would be a tell. A name of something
-// real, such as a bucket, still is not.
+// real, such as a bucket, still is not: one is made up.
 func TestDriverNamesAreServed(t *testing.T) {
 	for name, c := range map[string][2]string{
 		"CACHE_DRIVER": {"file", "file"}, "QUEUE_CONNECTION": {"sync", "sync"}, "BROADCAST_DRIVER": {"log", "log"},
 		"SESSION_DRIVER": {"database", "database"}, "MAIL_MAILER": {"smtp", "smtp"}, "FILESYSTEM_DISK": {"local", "local"},
 		"LOG_CHANNEL": {"stack", "stack"}, "SESSION_SAME_SITE": {"lax", "lax"},
-		"AWS_BUCKET": {"acme-prod-uploads", ""},
+		"AWS_BUCKET": {"acme-prod-uploads", "shop-uploads-100000"},
 		"DB_PATH":    {"./data/gorm.db", "./data/gorm.db"}, "SQLITE_PATH": {"/home/alice/app.db", ""}, // a file in the app's folder, not a person's
 	} {
 		if got := value(name, c[0], "shop", nil); got != c[1] {

@@ -67,6 +67,10 @@ const (
 	GoogleAPI    Kind = "google_api"
 	GitLab       Kind = "gitlab"
 	Telegram     Kind = "telegram"
+	Turnstile    Kind = "turnstile"
+	// An Azure storage account's key: 64 bytes of standard base64, 88
+	// characters, with the mark Azure writes near its end.
+	AzureStorage Kind = "azure_storage"
 )
 
 // Generic are the kinds an app's own secret may have, any of which it may
@@ -77,6 +81,11 @@ var Generic = []Kind{Hex, Hex64, Alnum20, Alnum24, Alnum32, Alnum40, Alnum48, UR
 var alnums = map[int]Kind{20: Alnum20, 24: Alnum24, 32: Alnum32, 40: Alnum40, 48: Alnum48}
 
 const awsPrefix = "AKIA"
+
+// An Azure storage key is the canary in 40 characters of base64, filler, and
+// this mark: Microsoft's own scanners know a key by it (microsoft/security-utilities,
+// "an Azure storage account access key"). Of the last character two bits are the key's.
+const azureCanary, azureFiller, azureMark, azureLen = 40, 36, "+ASt", 88
 
 // shape is a service's own form of key: a prefix, filler, the canary in
 // URL-safe base64 and an end. In the filler an x stands for a letter or
@@ -115,6 +124,7 @@ var shaped = map[Kind]shape{
 	GoogleAPI:   {prefix: "AIzaSy", filler: strings.Repeat("x", 9), size: 18},
 	GitLab:      {prefix: "glpat-", size: 15},
 	Telegram:    {lead: "0000000000", prefix: ":AA", filler: strings.Repeat("x", 9), size: 18},
+	Turnstile:   {prefix: "0x4AAAAAAA", filler: "x", size: 18},
 }
 
 // Hit is a verified canary found in some data.
@@ -174,7 +184,7 @@ func sizes(k Kind) (nonce, tag int) {
 		return 5, 5
 	case Base64Key:
 		return 6, 26
-	case AWSSecret:
+	case AWSSecret, AzureStorage:
 		return 6, 24
 	case Hex, UUID:
 		return 6, 10
@@ -237,7 +247,7 @@ func isUUID(b []byte) bool {
 // tagPrefix is the start of every tag's MAC input for a kind, written once.
 var tagPrefix = func() map[Kind][]byte {
 	out := map[Kind][]byte{}
-	for _, k := range slices.Concat(Generic, []Kind{UUID, Hex40, AWSKeyID, Base64Key, AWSSecret}, shapes) {
+	for _, k := range slices.Concat(Generic, []Kind{UUID, Hex40, AWSKeyID, Base64Key, AWSSecret, AzureStorage}, shapes) {
 		var b []byte
 		for _, p := range []string{"tag", string(k)} {
 			b = binary.BigEndian.AppendUint64(b, uint64(len(p)))
@@ -282,6 +292,9 @@ func (m *Minter) MintIn(period string, kind Kind, client, decoy, name string) (v
 			}
 		case Base64Key, AWSSecret:
 			return base64.StdEncoding.EncodeToString(raw), id
+		case AzureStorage:
+			f := m.fill(strings.Repeat("x", azureFiller+5), nonce)
+			return base64.StdEncoding.EncodeToString(raw) + f[:azureFiller] + azureMark + f[azureFiller:] + string("AQgw"[raw[0]%4]) + "==", id
 		case AWSKeyID:
 			if realAccount(raw) {
 				return awsPrefix + base32.StdEncoding.EncodeToString(raw), id
@@ -317,6 +330,8 @@ func Ends(k Kind) (start, end, bits int) {
 		return 0, 2, 6 // the padding, and before it a character of four bits
 	case AWSSecret:
 		return 0, 0, 6
+	case AzureStorage:
+		return 0, azureLen - azureCanary - azureFiller, 5
 	}
 	s := shaped[k]
 	if s.hex {
@@ -380,6 +395,11 @@ func (s *macState) verify(k Kind, token []byte) (Hit, bool) {
 			return Hit{}, false
 		}
 		size, err = hex.Decode(s.raw[:], token)
+	case AzureStorage:
+		if len(token) != azureLen || string(token[azureCanary+azureFiller:][:len(azureMark)]) != azureMark {
+			return Hit{}, false
+		}
+		size, err = base64.StdEncoding.Decode(s.raw[:], token[:azureCanary])
 	case UUID:
 		if len(token) != uuidLen {
 			return Hit{}, false
@@ -499,6 +519,9 @@ func (m *Minter) Find(data []byte) []Hit {
 			}
 			if p+43 == e && pad && (e+1 == len(data) || data[e+1] != '=') {
 				try(Base64Key, p, data[p:e+1])
+			}
+			if q := p + azureLen - 2; q == e && e+1 < len(data) && data[e] == '=' && data[e+1] == '=' && (e+2 == len(data) || data[e+2] != '=') {
+				try(AzureStorage, p, data[p:e+2])
 			}
 			if q := p + 40; q == e && !pad || q < e && data[q] == '/' {
 				try(AWSSecret, p, data[p:q])
