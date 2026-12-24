@@ -1,6 +1,7 @@
 {
   "env_defaults": {"NODE_ENV": "production", "LOG_LEVEL": "info", "REDIS_URL": "redis://redis:6379/0"},
-  "extra_env": ["NODE_ENV", "JWT_SECRET", "[[.Token]]", "[[.Export]]"],
+  "usual_env": ["JWT_SECRET"],
+  "extra_env": ["NODE_ENV", "[[.Token]]", "[[.Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
     {

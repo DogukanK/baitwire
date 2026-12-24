@@ -109,7 +109,7 @@ func (in *inspection) resolveGo() {
 	in.onlyInCode() // resolve's last step: every file has been read
 	if in.goMain.file != "" {
 		v := goMajor(first(reGoModule, in.read("go.mod")))
-		in.GoMain = strings.TrimPrefix(v+"/"+in.goMain.file, "/") // github.com/acme/orders/v2 keeps its v2
+		in.GoMain = path.Join(in.part, v, in.goMain.file) // github.com/acme/orders/v2 keeps its v2, and shop/server its folder
 	}
 }
 

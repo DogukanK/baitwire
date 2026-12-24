@@ -57,6 +57,12 @@ type Project struct {
 	envPrefix   string          // what the app's settings start with in the environment: GITEA__, JELLYFIN_
 	noSettings  bool            // an ASP.NET app that reads no appsettings.json
 	Unread      []string        // folders the walk could not open, relative to the project: their routes and settings were not read
+	Unaddressed []string        // settings of the app that hold the site's own address, left out of the traps by Propose as PublicURL gives none
+	Unfilled    []string        // settings the app's code requires, or gives the values of, that Propose has no safe and believable value for
+
+	allowed  map[string][]string // the values a setting's type takes, as Python's Literal names them
+	required map[string]bool     // settings the app's code does not start or work without
+	madeKey  string              // the private key of the traps, made once
 }
 
 const maxSize = 1 << 20
@@ -104,6 +110,11 @@ type inspection struct {
 	named     map[string]bool // the config files the source names
 	progress  func(files int) // told of each file read, if anyone asked
 	exampleIn map[string]bool // directories an example env file was read in
+
+	above       []string        // the folders over dir in its repository, nearest first
+	part        string          // dir's place in that repository, where the project has the repository's name
+	listedAbove map[string]bool // settings an example env file there names
+	needed      []string        // names the code may require: each is one only if it is a setting
 
 	seen       map[string]int // each setting's place in Env
 	settings   []Var          // names and defaults the source gives, as an example file does
@@ -157,7 +168,8 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		return nil, err
 	}
 	in := &inspection{
-		Project: &Project{Stack: stack, bare: map[string]bool{}}, dir: dir,
+		Project: &Project{Stack: stack, bare: map[string]bool{}, allowed: map[string][]string{}, required: map[string]bool{}}, dir: dir,
+		above: foldersAbove(dir), listedAbove: map[string]bool{},
 		exampleIn: map[string]bool{}, named: map[string]bool{}, seen: map[string]int{},
 		routes: map[string]bool{}, mounts: map[string]bool{},
 		laravel: laravelApp{api: "api"},
@@ -167,6 +179,7 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		in.progress = progress[0]
 	}
 	in.name(filepath.Base(abs))
+	in.nameAbove()
 	if stack == "node-nextjs" {
 		in.nextApp()
 	}
@@ -329,6 +342,8 @@ func HasSource(dir string) bool {
 func (in *inspection) resolve() {
 	in.resolveConfig()
 	in.aspKeys()
+	in.librarySettings()
+	in.examplesAbove()
 	for _, v := range in.settings {
 		in.addVar(v.Name, v.Example)
 	}
@@ -349,6 +364,15 @@ func (in *inspection) resolve() {
 		if _, ok := in.seen[n]; !ok {
 			in.addVar(n, "")
 			in.bare[n] = true
+		}
+	}
+	defaulted := map[string]bool{}
+	for _, v := range in.settings {
+		defaulted[v.Name] = defaulted[v.Name] || v.Example != ""
+	}
+	for _, n := range in.needed {
+		if _, ok := in.seen[n]; ok && !defaulted[n] {
+			in.required[n] = true
 		}
 	}
 	for r := range in.routes {
@@ -389,6 +413,14 @@ func (in *inspection) exampleEnv(path, text string) {
 	// values would mix a MongoDB URL with a Postgres host, so it gives names.
 	other := in.exampleIn[filepath.Dir(path)]
 	in.exampleIn[filepath.Dir(path)] = true
+	for _, v := range exampleVars(text, other) {
+		in.addVar(v.Name, v.Example)
+	}
+}
+
+// exampleVars are the settings an example env file lists, with other for
+// their names alone.
+func exampleVars(text string, other bool) (vars []Var) {
 	for _, m := range reEnvLine.FindAllStringSubmatch(envLines(text), -1) {
 		// A commented-out setting is one the app reads when it is set
 		// (Laravel's DB_HOST and the rest); prose has no NAME= in capitals.
@@ -396,9 +428,10 @@ func (in *inspection) exampleEnv(path, text string) {
 			if other {
 				example = ""
 			}
-			in.addVar(m[2], example)
+			vars = append(vars, Var{m[2], example})
 		}
 	}
+	return vars
 }
 
 // envLines is an env file without the lines inside a quoted value that

@@ -57,6 +57,20 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - An API under `/_api` is taken for the app's API, and the locked traps go there.
 - `scan` and `init` say so where the fake `.env` has next to nothing of the app's
   own in it.
+- For a part of a repository (`--dir backend`, `--dir apps/web`), `scan` also
+  reads the example env files of the folders over it, up to the repository's
+  top, for the names the part's code reads. A part named for its role alone
+  takes the repository's name.
+- A Python setting typed `Literal[...]` holds one of its values or is left out.
+  A setting the code requires is in the fake `.env`, with a private key made
+  for the plan where `RSA_PRIVATE_KEY` is required. `scan` names the ones it
+  has no value for.
+- Settings of the profile that the app never reads are left out: `ENVIRONMENT`
+  for FastAPI, `DATABASE_URL` for Go, `RAILS_MASTER_KEY` with no credentials
+  file. So is a private key's passphrase.
+- Without `--public-url`, the fake `.env` no longer says
+  `APP_URL=http://localhost`. `APP_URL`, `LOCAL_DOMAIN`, `NEXTAUTH_URL` and the
+  like are left out, and a note names them.
 
 ## 0.3.0 (2026-12-24)
 

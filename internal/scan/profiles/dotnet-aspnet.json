@@ -1,6 +1,7 @@
 {
   "env_defaults": {"ASPNETCORE_ENVIRONMENT": "Production", "DOTNET_ENVIRONMENT": "Production", "ASPNETCORE_URLS": "http://+:8080", "[[dotnet .Export]]": "[[.ExportURL]]"},
-  "extra_env": ["ASPNETCORE_ENVIRONMENT", "Jwt__Key", "[[dotnet .Token]]", "[[dotnet .Export]]"],
+  "usual_env": ["Jwt__Key"],
+  "extra_env": ["ASPNETCORE_ENVIRONMENT", "[[dotnet .Token]]", "[[dotnet .Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
     {"id": "env", "path": "/.env", "content_type": "application/octet-stream", "body": "[[range .Env]][[if .Value]][[.Name]]=[[dotenv .Value]]\n[[end]][[end]]"},

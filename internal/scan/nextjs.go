@@ -302,7 +302,7 @@ var nextLibraries = []struct {
 }
 
 // resolveNext puts every route under the app's basePath, once the whole
-// configuration is read, and adds the settings its libraries read.
+// configuration is read.
 func (in *inspection) resolveNext() {
 	if in.Stack != "node-nextjs" {
 		return
@@ -318,8 +318,19 @@ func (in *inspection) resolveNext() {
 	for _, r := range x.outside {
 		in.route(r)
 	}
+}
+
+// librarySettings adds the settings the app's libraries read.
+func (in *inspection) librarySettings() {
+	if in.Stack != "node-nextjs" {
+		return
+	}
+	x := &in.next
 	need := func(names ...string) {
-		if !slices.ContainsFunc(names, func(n string) bool { _, ok := in.seen[n]; return ok || slices.Contains(in.fromSource, n) }) {
+		if !slices.ContainsFunc(names, func(n string) bool {
+			_, ok := in.seen[n]
+			return ok || slices.Contains(in.fromSource, n) || slices.ContainsFunc(in.settings, func(v Var) bool { return v.Name == n })
+		}) {
 			in.fromSource = append(in.fromSource, names[0])
 		}
 	}

@@ -210,6 +210,28 @@ func TestAnAppsOwnINIIsServed(t *testing.T) {
 	}
 }
 
+// Its own address is left out of the file and the .env where scan was not
+// given it, and named for the operator.
+func TestAnOwnFilesAddressNeedsThePublicURL(t *testing.T) {
+	files := goForge()
+	files["conf/app.example.ini"] += "[server]\nROOT_URL = http://localhost:3000/\n"
+	p := read(t, tree(t, files))
+	raw, err := Propose(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "ROOT_URL") || !slices.Contains(p.Unaddressed, "FORGE__server__ROOT_URL") {
+		t.Errorf("ROOT_URL is served, or not named: %v", p.Unaddressed)
+	}
+	p.PublicURL = "https://forge.example"
+	if raw, err = Propose(p); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "FORGE__server__ROOT_URL=https://forge.example") || !strings.Contains(string(raw), "ROOT_URL = https://forge.example") || len(p.Unaddressed) > 0 {
+		t.Errorf("the address given is not in both files; left out: %v", p.Unaddressed)
+	}
+}
+
 // Of a long reference a deployed file has what the container's template
 // sets, and no comments. A template with a value of its own is left alone.
 func TestALongReferenceIsCutToADeployedFile(t *testing.T) {
@@ -265,6 +287,10 @@ func TestASampleAboveTheAppIsRead(t *testing.T) {
 	plan := planOf(t, dir)
 	if !slices.ContainsFunc(plan.Decoys, func(d guard.Decoy) bool { return strings.HasPrefix(d.Path, "/_api/") && d.Requires != "" }) {
 		t.Error("the locked endpoint is not under the app's /_api")
+	}
+	t.Chdir(dir)
+	if p := read(t, "."); p.Sample != "../config.sample.yml" {
+		t.Errorf("with --dir . the sample is %q", p.Sample)
 	}
 	// Without a repository around it nothing above --dir is read.
 	if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {

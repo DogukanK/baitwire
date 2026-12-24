@@ -129,19 +129,11 @@ func (in *inspection) ownNames(text string) {
 // config.sample.yml beside that folder. It reads nothing else there, and
 // nothing at all outside a repository.
 func (in *inspection) aboveSamples() {
-	var dirs []string
-	for dir, n := in.dir, 0; ; n++ {
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			break
-		}
-		up := filepath.Dir(dir)
-		if up == dir || n == 4 {
-			return
-		}
-		dir = up
-		dirs = append(dirs, dir)
+	app, err := filepath.Abs(in.dir) // as in.above has them
+	if err != nil {
+		return
 	}
-	for _, dir := range dirs {
+	for _, dir := range in.above {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			of := sampleOf(e.Name())
@@ -150,7 +142,7 @@ func (in *inspection) aboveSamples() {
 				continue
 			}
 			if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
-				rel, _ := filepath.Rel(in.dir, filepath.Join(dir, e.Name()))
+				rel, _ := filepath.Rel(app, filepath.Join(dir, e.Name()))
 				in.samples = append(in.samples, sampleFile{filepath.ToSlash(rel), of, string(b)})
 			}
 		}
@@ -160,18 +152,12 @@ func (in *inspection) aboveSamples() {
 // published tells whether the project is under an open-source licence, so
 // that what its sample says is public already.
 func (in *inspection) published() bool {
-	for dir, n := in.dir, 0; n < 5; n++ {
+	for _, dir := range append([]string{in.dir}, in.above...) {
 		for _, name := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING"} {
-			f := filepath.Join(dir, name)
-			if info, err := os.Lstat(f); err == nil && info.Mode().IsRegular() && info.Size() < maxSize {
-				b, _ := os.ReadFile(f)
+			if b := readIn(dir, name); len(b) > 0 {
 				return reOpenLicense.Match(b)
 			}
 		}
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return false
-		}
-		dir = filepath.Dir(dir)
 	}
 	return false
 }
@@ -431,8 +417,12 @@ func (w *proposal) ownConfig() error {
 		if pre := w.p.envPrefix; pre != "" && w.defaults[v.Name] == "" {
 			if dir, ok := homeDirs(v.Name, pre); ok {
 				w.defaults[v.Name] = dir
-			} else if site != "" && strings.HasPrefix(v.Name, pre) && reOwnRootURL.MatchString(upperSnake(v.Name)) {
+			} else if !strings.HasPrefix(v.Name, pre) || !reOwnRootURL.MatchString(upperSnake(v.Name)) {
+				continue
+			} else if site != "" {
 				w.defaults[v.Name] = site
+			} else {
+				w.unaddressed = append(w.unaddressed, v.Name)
 			}
 		}
 	}
@@ -489,6 +479,9 @@ func (w *proposal) ownConfig() error {
 		case reOwnRootURL.MatchString(name):
 			if value, share = site, true; site == "" {
 				keep = false
+				if prefix != "" {
+					w.unaddressed = append(w.unaddressed, env)
+				}
 			}
 		case reOwnHost.MatchString(name):
 			if keep = u != nil; keep {
@@ -662,7 +655,7 @@ func (w *proposal) thinEnv(held map[string]kind, added map[string]bool) string {
 	var names []string
 	secrets := 0
 	for _, s := range w.d.Env {
-		if added[s.Name] {
+		if added[s.Name] && !slices.ContainsFunc(w.p.Env, func(v Var) bool { return v.Name == s.Name }) {
 			continue
 		}
 		names = append(names, s.Name)

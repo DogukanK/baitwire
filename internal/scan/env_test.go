@@ -229,7 +229,8 @@ func TestNoSecondDatabaseURLBesideTheAppsOwn(t *testing.T) {
 		{nil, true},
 		{[]Var{{"DATABASE_HOST", "localhost"}, {"DATABASE_PORT", "3306"}}, false},
 		{[]Var{{"MYSQL_HOST", ""}}, false},
-		{[]Var{{"REDIS_HOST", ""}}, true},
+		{[]Var{{"REDIS_HOST", ""}}, false}, // nor one the app never reads
+		{[]Var{{"REDIS_HOST", ""}, {"DATABASE_URL", ""}}, true},
 		{[]Var{{"DB_PATH", "./data/gorm.db"}}, false}, // SQLite's file
 		{[]Var{{"SQLITE_FILE", ""}}, false},
 	} {
@@ -389,7 +390,8 @@ func TestAWSKeysUnderOtherNames(t *testing.T) {
 
 // Given the URL clients reach the app at, the trap files name it where the
 // app's settings would: APP_URL, ALLOWED_HOSTS and the like. Without it
-// they stay as before, never the request's Host, which a scanner sends.
+// they are left out and Unaddressed names them, never localhost, nor the
+// request's Host, which a scanner sends.
 func TestThePublicURLIsTheAppsOwn(t *testing.T) {
 	p := &Project{Stack: "php-laravel", Org: "acme", Repo: "shop", Env: []Var{
 		{"APP_URL", "http://localhost"}, {"ALLOWED_HOSTS", ""}, {"NEXTAUTH_URL", ""}, {"DJANGO_BASE_BACKEND_URL", ""},
@@ -412,14 +414,15 @@ func TestThePublicURLIsTheAppsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := env(raw)
-	for _, want := range []string{"APP_URL=http://localhost\n", "ALLOWED_HOSTS=*\n"} {
-		if !strings.Contains(before, want) {
-			t.Errorf("without a public URL, want %q in:\n%s", want, before)
-		}
+	if !strings.Contains(before, "ALLOWED_HOSTS=*\n") || regexp.MustCompile(`(?m)^APP_URL=|localhost$`).MatchString(before) {
+		t.Errorf("without a public URL:\n%s", before)
+	}
+	if want := []string{"APP_URL", "NEXTAUTH_URL", "DJANGO_BASE_BACKEND_URL", "APP_DOMAIN", "BACKEND_DOMAIN", "SERVER_NAME"}; !slices.Equal(p.Unaddressed, want) {
+		t.Errorf("left out for want of the site's address: %v, want %v", p.Unaddressed, want)
 	}
 	p.PublicURL = "https://shop.example:8443/some/path?q=1"
-	if raw, err = Propose(p); err != nil {
-		t.Fatal(err)
+	if raw, err = Propose(p); err != nil || len(p.Unaddressed) > 0 {
+		t.Fatal(err, p.Unaddressed)
 	}
 	after := env(raw)
 	for _, want := range []string{"APP_URL=https://shop.example:8443\n", "ALLOWED_HOSTS=shop.example\n", "NEXTAUTH_URL=https://shop.example:8443\n",

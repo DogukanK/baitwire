@@ -1,6 +1,7 @@
 {
   "env_defaults": {"FLASK_ENV": "production", "FLASK_DEBUG": "0", "DEBUG": "False", "REDIS_URL": "redis://redis:6379/0"},
-  "extra_env": ["FLASK_ENV", "SECRET_KEY", "[[.Token]]", "[[.Export]]"],
+  "usual_env": ["FLASK_ENV", "SECRET_KEY"],
+  "extra_env": ["[[.Token]]", "[[.Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
     {

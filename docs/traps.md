@@ -165,7 +165,23 @@ fake secret. The rest hold what a live app would have:
   is a switch, in JavaScript, Ruby, Python and PHP.
 - **What scan cannot give safely is left out:** a class, a table, a
   directory, a bucket, a private key (a PEM block has no room for a fake
-  secret).
+  secret) and its passphrase. One private key is written: `RSA_PRIVATE_KEY`
+  where a Python app says it does not run without it, a new key made for the
+  plan. Every client gets the same one, so its use tells nobody apart, and a
+  secret scanner reports it in a plan you commit.
+- **What the code requires is there:** a Python setting typed `Literal[...]`
+  holds one of its values, or is left out where none is a live app's or a
+  common word: one may name a host or a customer. A field
+  with no default, `os.environ["X"]` in a settings module, and a name an
+  error says must be set stay in the file. `scan` names those it has no value
+  for, so you can give one with `--add`.
+- **What nobody reads is not:** a setting many an app of the stack has, such
+  as FastAPI's `ENVIRONMENT`, goes in only where yours reads it, or where
+  scan found none of your settings.
+- **The site's address comes from `--public-url`.** Without it `APP_URL`,
+  `LOCAL_DOMAIN`, `NEXTAUTH_URL` and the like are left out and `scan` names
+  them. `localhost` is no live app's, and a client compares a made-up domain
+  with the one it has just asked.
 - **Public settings are left out:** `NEXT_PUBLIC_*`, `VITE_*`,
   `REACT_APP_*`, `PUBLIC_*` and publishable keys. The app's JavaScript holds
   the real value, so anyone could compare the two.
@@ -233,6 +249,7 @@ gets its own value.
 
 ### A plan by hand
 
+| `usual_env` | Setting names of the stack's profile that go in only where the app reads them, or where scan found none of its settings |
 The plan is the only thing `serve` reads, so you can also write one
 yourself, or edit the one scan wrote. Placeholders work there, but the
 `[[ ]]` templates below do not: those are filled in by scan. The next
