@@ -13,8 +13,12 @@ var (
 	reMailVia   = regexp.MustCompile(`^(?:E?MAIL|MAILER)_(?:MAILER|DRIVER|TRANSPORT|PROVIDER)$`)
 	reMailAPI   = regexp.MustCompile(`(?i)^(?:postmark|mailgun|ses|ses-v2|resend|sendgrid|mailersend|brevo|mailjet|mandrill|sparkpost)$`) // drivers that send through a provider's API
 	reMailStays = regexp.MustCompile(`_(FROM|FROM_ADDRESS|FROM_NAME|FROM_EMAIL|SENDER|ADDRESS|NAME|ENABLED)$`)                            // of a mail setting, whatever sends it
-	reMailURL   = regexp.MustCompile(`^(\w+)://[^@]*@smtp:(\d+)`)                                                                         // one url made
-	reRegion    = regexp.MustCompile(`^[a-z]{2}(?:-gov)?-[a-z]+-\d$`)
+	reMailURL   = regexp.MustCompile(`^([\w+.-]+)://[^@]*@smtp:(\d+)`)                                                                    // one url made
+	reRegion    = regexp.MustCompile(`^[a-z]{2}(?:-gov)?-(?:north|south|east|west|central)(?:east|west)?-\d$`)
+	reMailTLS   = regexp.MustCompile(`_(?:TLS|USE_TLS|STARTTLS)$`)
+	reMailCrypt = regexp.MustCompile(`_ENCRYPTION$`)
+	reMailAddr  = regexp.MustCompile(`^((?:\w+_)*?)(?:SMTP|E?MAIL|MAILER)(?:_\w+)?$`) // a URL's name, with what is before the mail in it
+	rePort      = regexp.MustCompile(`:(\d{1,5})$`)
 
 	// The services an app's mail may go through, by their key in the file or
 	// their server in the example. Each has the server and the user its SMTP
@@ -34,9 +38,16 @@ var (
 	reNoValue = regexp.MustCompile(`(?i)^(null|none)$`)
 )
 
+// longestName is the longest name of a setting that is looked into for more
+// than one account.
+const longestName = 128
+
 // mailSet tells which account a mail setting is of: "" for the app's own,
 // BULK_ for BULK_SMTP_PASSWORD's.
 func mailSet(key string) (set string, ok bool) {
+	if len(key) > longestName {
+		return "", false
+	}
 	rest, more := key, true
 	for more {
 		if reMailPart.MatchString(rest) {
@@ -47,12 +58,23 @@ func mailSet(key string) (set string, ok bool) {
 	return "", false
 }
 
+// accountOf is mailSet, also for a setting that holds the account's URL.
+func accountOf(s setting) (set string, ok bool) {
+	key := upperSnake(s.Name)
+	if set, ok = mailSet(key); !ok && len(key) <= longestName && strings.Contains(s.Value, "@smtp:") {
+		if m := reMailAddr.FindStringSubmatch(key); m != nil {
+			return m[1], true
+		}
+	}
+	return set, ok
+}
+
 // mailAPI keeps the driver of an app whose example sends mail through a
 // provider's own API. No mail server is used then, so its settings stay as the
 // example has them.
 func (w *proposal) mailAPI(held map[string]kind, must func(name string) bool) {
 	at := slices.IndexFunc(w.d.Env, func(s setting) bool {
-		return reMailVia.MatchString(upperSnake(s.Name)) && !w.prof.operators[s.Name] && reMailAPI.MatchString(w.examples[s.Name])
+		return reMailVia.MatchString(upperSnake(s.Name)) && !w.given(s.Name) && reMailAPI.MatchString(w.examples[s.Name])
 	})
 	if at < 0 {
 		return
@@ -60,8 +82,8 @@ func (w *proposal) mailAPI(held map[string]kind, must func(name string) bool) {
 	w.viaAPI = true
 	w.set(at, w.examples[w.d.Env[at].Name])
 	for i, s := range w.d.Env {
-		key := upperSnake(s.Name)
-		if i != at && reMailPart.MatchString(key) && !reMailStays.MatchString(key) && !must(s.Name) {
+		set, ok := accountOf(s)
+		if i != at && ok && set == "" && !reMailStays.MatchString(upperSnake(s.Name)) && !must(s.Name) {
 			w.asExample(i, held)
 		}
 	}
@@ -96,15 +118,16 @@ func (w *proposal) mailAccounts() map[string]string {
 	return out
 }
 
-// relayed tells a setting of a mail server that the app signs in to.
-func relayed(s setting, accounts map[string]string) bool {
+// relayed tells a setting of a mail server that the app signs in to. Rails'
+// MAILER_HOST=http://localhost:3000 is where a mail's links lead.
+func (w *proposal) relayed(s setting, accounts map[string]string) bool {
 	set, ok := mailSet(upperSnake(s.Name))
-	return ok && accounts[set] != "" || strings.Contains(s.Value, "@smtp:")
+	return ok && accounts[set] != "" && !strings.HasPrefix(w.examples[s.Name], "http") || strings.Contains(s.Value, "@smtp:")
 }
 
 // through is the mail server that a live app would use, and how its users sign
-// in there: that of the mail service whose key is in the file or whose server
-// is in the example, else the one at the site's domain, else Amazon SES.
+// in there: that of the mail service whose server is in the example or whose
+// key is in the file, else the one at the site's domain, else Amazon SES.
 // secret is the service's key where that is the password, and kind its form.
 func (w *proposal) through(domain string) (host, user, secret, kind string) {
 	said := func(host string) bool { // by a mail setting's example
@@ -112,10 +135,11 @@ func (w *proposal) through(domain string) (host, user, secret, kind string) {
 			return service(upperSnake(s.Name)) == "smtp" && strings.Contains(w.examples[s.Name], host)
 		})
 	}
-	for _, byKey := range []bool{true, false} {
+	ses := said("email-smtp.")
+	for _, byKey := range []bool{false, true} {
 		for _, r := range relays {
 			i := slices.IndexFunc(w.d.Env, func(s setting) bool { return r.key.MatchString(upperSnake(s.Name)) && reFakeIn.MatchString(s.Value) })
-			if byKey && i < 0 || !byKey && !said(r.host) {
+			if byKey && (i < 0 || ses) || !byKey && !said(r.host) {
 				continue
 			}
 			if user = r.user; strings.HasSuffix(user, ".") {
@@ -138,7 +162,7 @@ func (w *proposal) through(domain string) (host, user, secret, kind string) {
 			region = s.Value
 		}
 	}
-	aws := said("email-smtp.") || slices.ContainsFunc(w.d.Env, func(s setting) bool { return reAWSMail.MatchString(upperSnake(s.Name)) })
+	aws := ses || slices.ContainsFunc(w.d.Env, func(s setting) bool { return reAWSMail.MatchString(upperSnake(s.Name)) })
 	if u, err := siteOf(w.p); !aws && err == nil && u != nil && net.ParseIP(u.Hostname()) == nil && strings.Contains(u.Hostname(), ".") {
 		return "smtp." + domain, "noreply@" + domain, "", ""
 	}
@@ -146,55 +170,88 @@ func (w *proposal) through(domain string) (host, user, secret, kind string) {
 }
 
 // relay has mail that the app signs in to send go through a server a live app
-// would use, and gives the account there the form that service's have.
+// would use, and gives the account there the form that service's have. An
+// account the operator gave the server or the user of is at a server of the
+// site's own, and so is one whose password a trap shows in a form of its own.
 func (w *proposal) relay(domain string) {
-	if w.own != nil || w.viaAPI { // the app's own config file names the server too
+	if w.own != nil { // the app's own config file names the server too
 		return
 	}
+	type account struct {
+		host, user, port string // the first two as the operator gave them
+		hosted           bool
+	}
 	host, user, secret, kind := w.through(domain)
-	accounts, hosted := w.mailAccounts(), map[string]bool{}
+	accounts, of := w.mailAccounts(), map[string]*account{}
 	for _, s := range w.d.Env {
 		key := upperSnake(s.Name)
-		if set, ok := mailSet(key); ok && reHostName.MatchString(key) && !w.prof.operators[s.Name] { // the operator's own server has their account
-			hosted[set] = true
+		set, ok := mailSet(key)
+		if !ok {
+			continue
+		}
+		if of[set] == nil {
+			of[set] = &account{}
+		}
+		switch at := of[set]; {
+		case strings.HasSuffix(key, "_PORT"):
+			at.port = s.Value
+		case reHostName.MatchString(key) && !strings.HasPrefix(w.examples[s.Name], "http"):
+			at.hosted = true
+			if w.given(s.Name) {
+				at.host = rePort.ReplaceAllString(s.Value, "")
+			}
+		case reMailUser.MatchString(key) && w.given(s.Name):
+			at.user = s.Value
 		}
 	}
 	for i, s := range w.d.Env {
-		if !relayed(s, accounts) {
+		set, ok := accountOf(s)
+		if !w.relayed(s, accounts) || ok && set == "" && w.viaAPI {
 			continue
 		}
-		key := upperSnake(s.Name)
-		set, _ := mailSet(key)
-		// The parts and the URL of one account share its fake password.
-		pw := cmp.Or(accounts[set], reFakeIn.FindString(s.Value))
+		key, at, pw := upperSnake(s.Name), account{}, reFakeIn.FindString(s.Value)
+		if ok { // the parts and the URL of one account share its fake password
+			pw = cmp.Or(accounts[set], pw)
+			if of[set] != nil {
+				at = *of[set]
+			}
+		}
 		m := reFakeIn.FindStringSubmatch(pw)
 		if m == nil {
 			continue
 		}
-		u, p := user, cmp.Or(secret, pw)
-		if name := m[1]; secret == "" && kind != "" && !w.d.make.pinned[name] {
+		h, u, p := host, user, cmp.Or(secret, pw)
+		switch name := m[1]; {
+		case at.host != "" || at.user != "" || kind != "" && w.d.make.pinned[name]:
+			h, u, p = cmp.Or(at.host, "smtp."+domain), cmp.Or(at.user, "noreply@"+domain), pw
+		case kind == "ses_smtp":
+			u, p = "{{aws "+name+"}}", "{{ses_smtp "+name+"}}"
+		case secret == "" && kind != "":
 			p = "{{" + kind + " " + name + "}}"
-			if kind == "ses_smtp" {
-				u = "{{aws " + name + "}}"
-			}
 		}
 		u = cmp.Or(u, p)
 		if x := reMailURL.FindStringSubmatch(s.Value); x != nil {
-			w.set(i, x[1]+"://"+strings.ReplaceAll(u, "@", "%40")+":"+p+"@"+host+":"+x[2]+s.Value[len(x[0]):])
+			w.set(i, x[1]+"://"+strings.ReplaceAll(u, "@", "%40")+":"+p+"@"+h+":"+x[2]+s.Value[len(x[0]):])
 			continue
 		}
 		switch {
-		case !hosted[set]:
+		case !at.hosted:
 		case reHostName.MatchString(key):
-			_, port, ok := strings.Cut(s.Value, ":")
-			if ok {
-				port = ":" + port
+			if x := rePort.FindStringSubmatch(s.Value); x != nil && reDevPort.MatchString(x[1]) {
+				h += ":587"
+			} else if x != nil {
+				h += x[0]
 			}
-			w.set(i, host+port)
+			w.set(i, h)
 		case reMailUser.MatchString(key):
 			w.set(i, u)
 		case rePasswordName.MatchString(key) && reFakeOnly.MatchString(s.Value):
 			w.set(i, p)
+		case at.port == "465": // TLS from the start, by a setting of its own
+		case reMailTLS.MatchString(key) && reSwitch.MatchString(s.Value): // a server on another machine takes no password without it
+			w.set(i, on(s.Value))
+		case reMailCrypt.MatchString(key) && reNoValue.MatchString(s.Value):
+			w.set(i, "tls")
 		}
 	}
 }
@@ -205,14 +262,16 @@ var (
 	reCastBy   = regexp.MustCompile(`^BROADCAST_(CONNECTION|DRIVER)$`)
 	reFilesBy  = regexp.MustCompile(`^FILESYSTEM_(DISK|DRIVER|CLOUD)$`)
 	reSearchBy = regexp.MustCompile(`^SCOUT_DRIVER$`)
+	// The words of a driver setting that pick none of the services below.
+	reNoService = regexp.MustCompile(`(?i)^(?:database|db|file|filesystem|files|array|cookie|null|none|log|sync|async|local|public|memory|in-?memory|simple|apcu?|collection|dummy|locmem|inline)$`)
+	reMadeID    = regexp.MustCompile(`_(?:APP|CLIENT|ACCOUNT|KEY)_ID$`)
+	// What else than S3 an app's AWS keys are for.
+	reAWSOther = regexp.MustCompile(`(?:^|_)(?:SES|SQS|SNS|DYNAMODB|BEDROCK|CLOUDFRONT|LAMBDA|KINESIS|COGNITO|TEXTRACT|REKOGNITION|CLOUDWATCH)(?:_|$)`)
+	reAWSBy    = regexp.MustCompile(`(?i)^(?:ses|ses-v2|sqs|sns|dynamodb)$`)
 
 	// The services that a driver setting picks, by what their settings start
 	// with, and the settings that may pick each.
-	drivers = []struct {
-		of     *regexp.Regexp
-		name   string // as the driver setting says it
-		picked []*regexp.Regexp
-	}{
+	drivers = []driver{
 		{regexp.MustCompile(`(^|_)MEMCACHED?_`), "memcached", []*regexp.Regexp{reCacheBy}},
 		{regexp.MustCompile(`(^|_)REDIS_`), "redis", []*regexp.Regexp{reCacheBy, reQueueBy, reCastBy}},
 		{regexp.MustCompile(`^DYNAMODB_`), "dynamodb", []*regexp.Regexp{reCacheBy}},
@@ -232,17 +291,39 @@ var (
 
 // unpicked takes the credentials of the services that no driver setting in
 // the file picks: with CACHE_STORE=database nobody set MEMCACHED_PASSWORD.
-// One the example lists stays as it is there, as REDIS_PASSWORD=null. A file
-// with no such driver setting, or with the service's URL, says nothing of it.
+// One the example lists stays as it is there, as REDIS_PASSWORD=null. An app
+// with no such driver setting, with one of a word not known here, or with the
+// service's URL, says nothing of it.
 func (w *proposal) unpicked(held map[string]kind, must func(name string) bool) {
+	said, aws := map[string]string{}, false // what each driver setting says, in the file or else in the source
+	for _, v := range w.p.Env {
+		said[upperSnake(v.Name)] = v.Example
+	}
+	for _, s := range w.d.Env {
+		if key := upperSnake(s.Name); s.Value != "" {
+			said[key] = s.Value
+		}
+	}
+	for key, word := range said {
+		if word == "" || !slices.ContainsFunc([]*regexp.Regexp{reCacheBy, reQueueBy, reCastBy, reFilesBy, reSearchBy, reMailVia}, func(re *regexp.Regexp) bool { return re.MatchString(key) }) {
+			aws = aws || reAWSOther.MatchString(key)
+			continue
+		}
+		aws = aws || reAWSBy.MatchString(word)
+	}
+	known := func(word string) bool {
+		return reNoService.MatchString(word) || slices.ContainsFunc(drivers, func(d driver) bool { return strings.EqualFold(word, d.name) })
+	}
 	for _, d := range drivers {
 		chosen, asked := false, false
+		for key, word := range said {
+			if word != "" && slices.ContainsFunc(d.picked, func(re *regexp.Regexp) bool { return re.MatchString(key) }) {
+				asked = true
+				chosen = chosen || strings.EqualFold(word, d.name) || !known(word)
+			}
+		}
 		for _, s := range w.d.Env {
 			key := upperSnake(s.Name)
-			if s.Value != "" && slices.ContainsFunc(d.picked, func(re *regexp.Regexp) bool { return re.MatchString(key) }) {
-				asked = true
-				chosen = chosen || strings.EqualFold(s.Value, d.name)
-			}
 			chosen = chosen || strings.Contains(s.Value, d.name+"://") || strings.Contains(s.Value, d.name+"s://") ||
 				d.of.MatchString(key) && reURLName.MatchString(key) && s.Value != "" && !OwnAddress(s.Name)
 			if d.name == "s3" && d.of.MatchString(key) && held[s.Name].holdsSecret() { // whole turns its disk on
@@ -255,7 +336,10 @@ func (w *proposal) unpicked(held map[string]kind, must func(name string) bool) {
 		}
 		for i, s := range w.d.Env {
 			key := upperSnake(s.Name)
-			if !d.of.MatchString(key) || must(s.Name) || !held[s.Name].holdsSecret() && !reMailUser.MatchString(key) && !reBucket.MatchString(key) {
+			if !d.of.MatchString(key) || must(s.Name) || !held[s.Name].holdsSecret() && !reMailUser.MatchString(key) && !reBucket.MatchString(key) && !reMadeID.MatchString(key) {
+				continue
+			}
+			if d.name == "s3" && aws && !stores[0].sure.MatchString(key) { // another service of Amazon's may need the keys
 				continue
 			}
 			if _, code := w.p.bare[s.Name]; code {
@@ -265,4 +349,10 @@ func (w *proposal) unpicked(held map[string]kind, must func(name string) bool) {
 			}
 		}
 	}
+}
+
+type driver struct {
+	of     *regexp.Regexp
+	name   string // as the driver setting says it
+	picked []*regexp.Regexp
 }

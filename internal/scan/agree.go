@@ -283,7 +283,7 @@ func (w *proposal) style() string {
 			continue
 		}
 		host := hostSaid(key, v.Example)
-		if host == "" || relayed(setting{Name: v.Name, Value: v.Example}, accounts) || service(key) == "" && !strings.HasSuffix(key, "HOST") {
+		if host == "" || w.relayed(setting{Name: v.Name, Value: v.Example}, accounts) || service(key) == "" && !strings.HasSuffix(key, "HOST") {
 			continue
 		}
 		at := reIsLoop.MatchString(host)
@@ -335,13 +335,13 @@ func (w *proposal) oneStyle() {
 	}()
 	if w.loop == "" && !slices.ContainsFunc(w.d.Env, func(s setting) bool {
 		m := reAtHost.FindStringSubmatch(s.Value)
-		return !relayed(s, accounts) && (m != nil && made(m[2]) || reHostName.MatchString(upperSnake(s.Name)) && reOneLabel.MatchString(s.Value) && !reIsLoop.MatchString(s.Value))
+		return !w.relayed(s, accounts) && (m != nil && made(m[2]) || reHostName.MatchString(upperSnake(s.Name)) && reOneLabel.MatchString(s.Value) && !reIsLoop.MatchString(s.Value))
 	}) {
 		return // none by a container's name
 	}
 	for i, s := range w.d.Env {
 		key := upperSnake(s.Name)
-		if OwnAddress(s.Name) || rePublicName.MatchString(key) || reListens.MatchString(key) || s.Value == "" || relayed(s, accounts) {
+		if OwnAddress(s.Name) || rePublicName.MatchString(key) || reListens.MatchString(key) || s.Value == "" || w.relayed(s, accounts) {
 			continue
 		}
 		named := cmp.Or(service(key), plain(key, w.p.Repo)) // the container's name for this one

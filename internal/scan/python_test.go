@@ -283,3 +283,54 @@ func TestAFlaskWithItsOwnSpecGetsNoSpecTrap(t *testing.T) {
 		}
 	}
 }
+
+// A # in a string of many lines is text, and what an f-string has in braces
+// is code. A comment stays one, also where it holds quotes.
+func TestAHashInAnFStringIsNoComment(t *testing.T) {
+	for src, want := range map[string][]string{
+		"text = f\"\"\"\n#{os.getenv('API_TOKEN')}\n\"\"\"\n":                         {"API_TOKEN"},
+		"text = rf'''\n  # {os.getenv('API_TOKEN')}\n'''\n# os.getenv('OLD_TOKEN')\n": {"API_TOKEN"},
+		"# f\"\"\" it's\n# os.getenv('OLD_TOKEN')\nx = f\"\"\"a\"\"\"\n":              nil,
+		"x = 1  # f\"\"\"\n# os.getenv('OLD_TOKEN')\ny = 'f\"\"\"'\n":                 nil,
+		"\"\"\"Set it:\n# os.getenv('OLD_TOKEN')\n\"\"\"\nx = f\"\"\"\n#{y}\"\"\"\n":  nil,
+		"x = f\"\"\"never closed\n# os.getenv('OLD_TOKEN')\n":                         nil,
+	} {
+		p := inspectDir(t, app(t, map[string]string{"requirements.txt": "flask\n", "app.py": "import os\n" + src}))
+		var got []string
+		for _, v := range p.Env {
+			got = append(got, v.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", src, got, want)
+		}
+	}
+}
+
+// A field with an alias is read from the environment by that name, without
+// the class's prefix.
+func TestAFieldsAliasIsItsName(t *testing.T) {
+	p := inspectDir(t, app(t, map[string]string{"requirements.txt": "fastapi\n", "app/config.py": `
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="shop_")
+    webhook_secret: str = Field(alias="CALLBACK_SECRET")
+    mail_token: str = Field(
+        default="",
+        alias="other",
+        validation_alias=AliasChoices("mail_key", "MAIL_TOKEN"),
+    )
+    log_kind: Literal["json"] = Field("json", validation_alias="LOG_FORMAT")
+    api_token: str = Field(..., serialization_alias="token")
+    plain_token: str = Field(..., description="an alias = 'x'")
+`}))
+	var got []string
+	for _, v := range p.Env {
+		got = append(got, v.Name)
+	}
+	slices.Sort(got)
+	if want := []string{"CALLBACK_SECRET", "LOG_FORMAT", "MAIL_KEY", "SHOP_API_TOKEN", "SHOP_PLAIN_TOKEN"}; !slices.Equal(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
+	if !slices.Equal(p.allowed["LOG_FORMAT"], []string{"json"}) {
+		t.Errorf("%v", p.allowed)
+	}
+}

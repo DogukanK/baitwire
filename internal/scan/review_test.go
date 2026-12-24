@@ -36,6 +36,14 @@ func TestAnIPv6LoopbackIsBracketedInAURL(t *testing.T) {
 	}
 }
 
+// The loopback address is no class's name.
+func TestAnIPv6DatabaseHostIsKept(t *testing.T) {
+	_, body := envOf(t, tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": "DB_HOST=::1\nDB_PASSWORD=\n"}), "")
+	if got := lines(body)["DB_HOST"]; got != "::1" {
+		t.Errorf("DB_HOST=%s", got)
+	}
+}
+
 // What a type takes, and what the operator set, is not turned on.
 func TestAGroupTurnsOnOnlyWhatMayBe(t *testing.T) {
 	env := []Var{{"TELEGRAM_ENABLED", "false"}, {"TELEGRAM_BOT_TOKEN", ""}, {"MAIL_MAILER", "log"}, {"MAIL_HOST", ""}, {"MAIL_PASSWORD", ""}, {"ZOOM_ENABLED", "false"}, {"ZOOM_TOKEN", ""},
@@ -75,6 +83,11 @@ func TestAKeysFormIsOfTheSettingTheCodeNames(t *testing.T) {
 		{"const KEY = process.env.APP_ENCRYPTION_KEY\ncreateCipheriv('aes-256-gcm', Buffer.from(KEY, 'hex'), iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
 		{"export const e = (key: string) => createCipheriv('aes-256-gcm', Buffer.from(key as string, 'hex'), iv)", "e(process.env.APP_ENCRYPTION_KEY)", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
 		{"export const e = (key: string) => createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", "e(process.env.OLD_ENCRYPTION_KEY); " + "\n// \n", map[string]string{"OLD_ENCRYPTION_KEY": "hex64"}},
+		// A file that only names the cipher beside the setting says less than the helper that decodes the key.
+		{"createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", "module.exports = { algorithm: 'aes-256-gcm', key: process.env.APP_ENCRYPTION_KEY }", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
+		{"module.exports = { algorithm: 'aes-256-gcm', key: process.env.APP_ENCRYPTION_KEY }", "createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
+		{"const KEY = process.env.APP_ENCRYPTION_KEY; Buffer.from(process.env.OLD_ENCRYPTION_KEY,'hex'); createCipheriv('aes-256-gcm', Buffer.from(KEY,'hex'), iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64", "OLD_ENCRYPTION_KEY": "hex64"}},
+		{"c = 'aes-256-gcm'; c.key = process.env.APP_ENCRYPTION_KEY", "", map[string]string{"APP_ENCRYPTION_KEY": "alnum32"}},
 		{"AES.new(bytes.fromhex(os.environ['APP_ENCRYPTION_KEY']), x=os.environ['BACKUP_ENCRYPTION_KEY']) # aes-256", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64", "BACKUP_ENCRYPTION_KEY": "alnum32"}},
 	} {
 		draw(t, "alnum48", "")
@@ -94,7 +107,7 @@ func TestManyKeysAreReadOnce(t *testing.T) {
 	for i := range 20_000 {
 		fmt.Fprintf(&b, "f(env.K%d_ENCRYPTION_KEY, 'hex')\n", i)
 	}
-	in, at := &inspection{cipherForms: map[string]string{}}, time.Now()
+	in, at := &inspection{cipherForms: map[string]string{}, cipherSure: map[string]bool{}}, time.Now()
 	in.ciphers(b.String())
 	if took := time.Since(at); in.cipherForms["K19999_ENCRYPTION_KEY"] != "hex64" || took > 30*time.Second {
 		t.Errorf("%d keys in %v", len(in.cipherForms), took)

@@ -616,3 +616,17 @@ func TestAThinEnvIsSaid(t *testing.T) {
 		t.Errorf("an app with its own config file is called thin: %q", got)
 	}
 }
+
+// A note beside a section's name, and a secret written as a block or a list,
+// are the sample's own, also where its project is public.
+func TestASectionsNoteAndASecretsBlockAreNotServed(t *testing.T) {
+	for _, public := range []bool{true, false} {
+		got := sampled(t, "app.example.ini", "[database] ; db.acme.internal\nHOST = localhost\nPASSWD = x\n", public)
+		if lacks(t, got, "acme"); !strings.Contains(got, "[database]\n") {
+			t.Errorf("public %v:\n%s", public, got)
+		}
+		for _, secret := range []string{"apiToken: |\n  SyntheticCredential123456789\n", "apiToken:\n  - SyntheticCredential123456789\n"} {
+			lacks(t, sampled(t, "config.example.yml", dbYAML+secret+"port: 80\n", public), "Synthetic")
+		}
+	}
+}

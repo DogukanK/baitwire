@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"cmp"
 	"maps"
 	"regexp"
 	"slices"
@@ -188,8 +189,8 @@ var (
 	reDecodedAs   = regexp.MustCompile(`,\s*['"](hex|base64)['"]`)
 	reDecodes     = regexp.MustCompile(`(?:(fromhex|unhexlify|hex2bin|hex\.DecodeString)|b64decode|base64_decode|base64\.\w+Encoding\.DecodeString)\(`)
 	reDerived     = regexp.MustCompile(`(?i)scrypt|pbkdf2|hkdf|createHash|hashlib|sha256\.|argon2`)
-	reHexKey      = regexp.MustCompile(`(?i)key\w*['"]?\]?(?:\(\))?!?(?:\s+as\s+\w+)?\)?\s*,\s*['"]hex['"]|fromhex\(|unhexlify\(|hex2bin\(|hex\.DecodeString\(`)
-	reBase64Key   = regexp.MustCompile(`(?i)key\w*['"]?\]?(?:\(\))?!?(?:\s+as\s+\w+)?\)?\s*,\s*['"]base64['"]|b64decode\(|base64_decode\(|base64\.\w+Encoding\.DecodeString\(`)
+	reEndsAsKey   = regexp.MustCompile(`(?i)key\w*['"]?\]?(?:\(\))?!?(?:\s+as\s+\w+)?\)?\s*$`)
+	reCipherCall  = regexp.MustCompile(`(?i:create(?:de)?cipher(?:iv)?|openssl_(?:en|de)crypt|aes\.new|aesgcm|aes\.newcipher|algorithms\.aes)\(`)
 )
 
 // ciphers notes how the code takes its key where it encrypts with AES-256: 32
@@ -200,56 +201,59 @@ func (in *inspection) ciphers(text string) {
 	if !has(text, "256") || !reAES256.MatchString(text) || reDerived.MatchString(text) {
 		return
 	}
-	form := "alnum32"
-	switch {
-	case reHexKey.MatchString(text):
-		form = "hex64"
-	case reBase64Key.MatchString(text):
-		form = "base64"
-	}
 	names := map[string]bool{}
 	for _, m := range reNamedInCode.FindAllStringSubmatch(text, -1) {
 		if reCipherKey.MatchString(m[1]) {
 			names[m[1]] = true
 		}
 	}
-	direct := map[string]string{} // what a call with the setting itself in it says
-	says := func(call, form string) {
+	direct, helper := map[string]string{}, "" // what a call with the setting itself in it says, and one with a key by another name
+	says := func(call, form string, isKey bool) {
 		if form == "hex" {
 			form = "hex64"
 		}
+		named := false
 		for _, n := range reUpperName.FindAllString(call, -1) {
-			if names[n] && direct[n] == "" {
-				direct[n] = form
+			if names[n] {
+				if named = true; direct[n] == "" {
+					direct[n] = form
+				}
 			}
 		}
+		if !named && isKey && helper == "" {
+			helper = form
+		}
+	}
+	upTo := func(s, ends string) string {
+		s = s[:min(len(s), 120)]
+		if i := strings.IndexAny(s, ends); i >= 0 {
+			s = s[:i]
+		}
+		return s
 	}
 	for _, m := range reDecodedAs.FindAllStringSubmatchIndex(text, -1) { // Buffer.from(process.env.X, 'hex')
 		before := text[max(m[0]-120, 0):m[0]]
-		says(before[strings.LastIndexAny(before, ",;\n")+1:], text[m[2]:m[3]])
+		before = before[strings.LastIndexAny(before, ",;\n")+1:]
+		says(before, text[m[2]:m[3]], reEndsAsKey.MatchString(before))
 	}
 	for _, m := range reDecodes.FindAllStringSubmatchIndex(text, -1) { // bytes.fromhex(os.environ["X"])
-		after, form := text[m[1]:min(m[1]+120, len(text))], "base64"
+		form := "base64"
 		if m[2] >= 0 {
 			form = "hex"
 		}
-		if i := strings.IndexAny(after, ";\n)"); i >= 0 {
-			after = after[:i]
-		}
-		says(after, form)
+		says(upTo(text[m[1]:], ";\n)"), form, true)
+	}
+	for _, at := range reCipherCall.FindAllStringIndex(text, -1) { // createCipheriv('aes-256-gcm', process.env.X, iv)
+		says(upTo(text[at[1]:], ";\n"), "alnum32", false)
 	}
 	for n := range names {
-		switch {
-		case in.cipherForms[n] != "":
-		case direct[n] != "":
-			in.cipherForms[n] = direct[n]
-		case len(direct) > 0:
-			in.cipherForms[n] = "alnum32"
-		default:
-			in.cipherForms[n] = form
+		sure := direct[n] != "" || helper != ""
+		if form := cmp.Or(direct[n], helper, "alnum32"); in.cipherForms[n] == "" || sure && !in.cipherSure[n] {
+			in.cipherForms[n], in.cipherSure[n] = form, sure
 		}
 	}
-	if len(names) == 0 {
+	in.cipherSaid = true
+	if form := cmp.Or(helper, "alnum32"); len(names) == 0 && (helper != "" || reCipherCall.MatchString(text)) {
 		if in.cipherKey == "" {
 			in.cipherKey = form
 		} else if in.cipherKey != form { // two helpers: which has whose key is not known
@@ -258,15 +262,18 @@ func (in *inspection) ciphers(text string) {
 	}
 }
 
-// cipherForm is the kind of fake secret in the form the code takes a key in.
+// cipherForm is the kind of fake secret in the form the code takes a key in. A
+// file that names AES-256 beside the setting and does no more says less of it
+// than a helper that is given a key.
 func (in *inspection) cipherForm(name string) string {
-	if f := in.cipherForms[name]; f != "" {
-		return f
-	}
-	if in.cipherKey == "mixed" || !reCipherKey.MatchString(upperSnake(name)) {
+	form := in.cipherForms[name]
+	switch {
+	case in.cipherSure[name] || !in.cipherSaid || !reCipherKey.MatchString(upperSnake(name)):
+		return form
+	case in.cipherKey == "mixed":
 		return ""
 	}
-	return in.cipherKey
+	return cmp.Or(in.cipherKey, "alnum32")
 }
 
 // lay writes above each setting what the example has there: a blank line

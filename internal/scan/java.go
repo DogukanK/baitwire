@@ -261,16 +261,22 @@ func (w *proposal) placeProfiles() {
 	if w.p.Stack != "java-spring" {
 		return
 	}
-	active := w.p.activeProfiles()
+	active, set := w.p.activeProfiles(), w.prof.given["SPRING_PROFILES_ACTIVE"]
+	if set, err := w.render(set); set != "" && err == nil { // the operator's
+		active = strings.FieldsFunc(set, func(r rune) bool { return r == ',' || r == ' ' })
+	}
 	if len(active) == 0 {
 		return
 	}
 	w.d.Profiles = active
-	if w.prof.EnvDefaults["SPRING_PROFILES_ACTIVE"] == "prod" { // the stack's, not the operator's
+	if set == "" {
 		w.prof.EnvDefaults["SPRING_PROFILES_ACTIVE"] = strings.Join(active, ",")
 	}
 	w.prof.ExtraEnv = slices.Insert(w.prof.ExtraEnv, 0, "SPRING_PROFILES_ACTIVE")
-	files := []string{"application-" + active[len(active)-1] + ".properties", "application.properties"}
+	files := []string{"application.properties"}
+	if last := active[len(active)-1]; reProfile.MatchString(last) && !guard.HasTell(last) { // its name is in a trap's path
+		files = slices.Insert(files, 0, "application-"+last+".properties")
+	}
 	w.d.BackupFile = files[w.d.File%len(files)]
 }
 
@@ -301,13 +307,32 @@ func (w *proposal) springProperties() string {
 		written[key] = true
 		b.WriteString(key + "=" + value + "\n")
 	}
+	// Of a property that more than one file sets, Spring takes the last active
+	// profile's, then the plain file's. One of another profile is better than none.
+	rank := func(x springProp) int {
+		if x.profile == "" {
+			return 0
+		}
+		return cmp.Or(slices.Index(w.d.Profiles, x.profile)+1, -1)
+	}
+	wins := map[string]springProp{}
+	for _, x := range w.p.props {
+		if _, ok := env[x.name]; !ok || w.filled(x, env) == "" {
+			continue
+		}
+		if best, ok := wins[x.key]; !ok || rank(x) > rank(best) {
+			wins[x.key] = x
+		}
+	}
 	for _, s := range w.d.Env {
 		read := false
-		for _, inUse := range []bool{true, false} { // the profiles that are active have the last word
+		for _, inUse := range []bool{true, false} {
 			for _, x := range w.p.props {
-				if x.name == s.Name && (x.profile == "" || slices.Contains(w.d.Profiles, x.profile)) == inUse {
+				if x.name == s.Name && rank(x) >= 0 == inUse {
 					read = true
-					write(x.key, w.filled(x, env))
+					if best := wins[x.key]; best.profile == x.profile && best.value == x.value {
+						write(x.key, w.filled(x, env))
+					}
 				}
 			}
 		}

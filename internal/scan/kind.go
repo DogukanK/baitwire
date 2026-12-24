@@ -80,7 +80,7 @@ var (
 		`(^|_)(UID|ID|NAME|FIRST_NAME|LAST_NAME|NICKNAME|EMAIL|PHONE|IMAGE|LOCATION|FIELD|ATTRIBUTE|FOREIGN|PARTITION|SORT|ROUTING|CACHE|GROUP|INDEX)_KEY$`)
 	// What no secret is: a period with its unit, a class, a dotted name.
 	rePeriod   = regexp.MustCompile(`(?i)^\d+\s*(ms|s|m|h|d|w|secs?|seconds?|mins?|minutes?|hours?|days?|weeks?|months?)$`)
-	reClassRef = regexp.MustCompile(`\\\w|::\w`)
+	reClassRef = regexp.MustCompile(`\\\w|::[A-Za-z_]`) // not ::1
 	reDotted   = regexp.MustCompile(`^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$`)
 	reOneWord  = regexp.MustCompile(`^[a-z]+([_-][a-z]+)*$`)
 	reFiller   = regexp.MustCompile(`(?i)change|secret|your|xxx|todo|replace|insert|my[_-]|example|dummy|test|default`) // changeme, your-key: a stand-in for a secret

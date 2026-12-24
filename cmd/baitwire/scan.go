@@ -312,7 +312,7 @@ func compare(stdout io.Writer, p *scan.Project, file string, added [][]byte) err
 // notes are what a person should know of a proposed plan that no check
 // against the running app tells.
 func notes(p *scan.Project) (out []string) {
-	if p.Names != "" {
+	if p.Dotted {
 		out = append(out, fmt.Sprintf("the app answers %s, so the fake backup is in a folder whose name starts with a dot, which users can seldom pick", p.Names))
 	}
 	if len(p.Shadows) > 0 { // check sees only the names taken by then

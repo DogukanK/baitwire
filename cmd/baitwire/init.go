@@ -353,9 +353,6 @@ func (s *setup) traps() error {
 			return err
 		}
 	}
-	for _, n := range notes(s.p) {
-		t.note("%s.", n)
-	}
 	for _, l := range missing(s.p) {
 		t.note("%s.", l)
 	}
@@ -396,6 +393,16 @@ func (s *setup) traps() error {
 			}
 			t.say("  The old plan is now %s.", old)
 		}
+	}
+	if reuse {
+		plan, err := guard.ParsePlan(raw)
+		if err != nil {
+			return err
+		}
+		s.p.Beside(plan)
+	}
+	for _, n := range notes(s.p) { // of the plan taken, new or not
+		t.note("%s.", n)
 	}
 	for {
 		s.secretFile = t.ask("Write the deployment secret to", "baitwire-secret")

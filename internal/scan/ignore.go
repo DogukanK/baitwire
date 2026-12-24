@@ -137,8 +137,8 @@ func globbed(p string) string {
 			b.WriteString(`[^/]*`)
 		case p[i] == '?':
 			b.WriteString(`[^/]`)
-		case p[i] == '[' && strings.IndexByte(rest, ']') > 1:
-			end := strings.IndexByte(rest, ']')
+		case p[i] == '[' && bracketEnd(rest) > 1:
+			end := bracketEnd(rest)
 			class := strings.ReplaceAll(rest[1:end], `\`, `\\`)
 			if class[0] == '!' {
 				class = "^" + class[1:]
@@ -153,6 +153,30 @@ func globbed(p string) string {
 		}
 	}
 	return b.String()
+}
+
+// mostBracket is the longest bracket expression that is read as one.
+const mostBracket = 256
+
+// bracketEnd is where the ] stands that closes the bracket expression p
+// starts with, past those of the classes in it, as [:lower:], or -1.
+func bracketEnd(p string) int {
+	p = p[:min(len(p), mostBracket)]
+	for i := 1; i < len(p); i++ {
+		if p[i] == ']' {
+			return i
+		}
+		if strings.HasPrefix(p[i:], "[:") {
+			name := i + 2
+			for name < len(p) && 'a' <= p[name] && p[name] <= 'z' {
+				name++
+			}
+			if strings.HasPrefix(p[name:], ":]") {
+				i = name + 1
+			}
+		}
+	}
+	return -1
 }
 
 // ignored tells whether the last rule that names a path leaves it out.

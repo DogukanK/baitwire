@@ -1,10 +1,13 @@
 package scan
 
 import (
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/DogukanK/baitwire/internal/guard"
 )
 
 // An app with a page for each user at /{username} answers every path of one
@@ -17,8 +20,8 @@ var (
 	// A parameter no user picks the word of, and one that takes every path, as a single-page app's does.
 	reNotPicked = regexp.MustCompile(`(?i)^(\w*_)?(id|uuid|guid|pk|number|num|index|hash|sha|token|code|key|any|all|path|rest|catch_?all|wildcard|page|locale|lang|language)$|[a-z](Id|ID|Uuid|UUID)$`)
 	// The same routes as their call has them, with what they are called on.
-	reRootCall   = regexp.MustCompile("(@)?\\b(\\w+)(?:\\.|::)(?:route|api_route|get|post|put|patch|delete|all|any|GET|POST|Any|Get|Post|Put|Delete|All|Handle|HandleFunc|Map\\w*|match)\\(\\s*(?:\"[A-Z]+\"\\s*,\\s*)?['\"`](?:[A-Z]+ +)?/?(?::(\\w+)|<(?:\\w+:)?(\\w+)>|\\{(\\w+)\\??(?::((?:[^{}'\"`]|\\{[^{}]*\\})*))?\\})/?['\"`]")
-	reDjangoName = regexp.MustCompile(`\bpath\(\s*r?['"]<(?:\w+:)?(\w+)>/?['"]`)
+	reRootCall   = regexp.MustCompile("(@)?\\b(\\w+)(?:\\.|::)(?:route|api_route|get|post|put|patch|delete|all|any|GET|POST|Any|Get|Post|Put|Delete|All|Handle|HandleFunc|Map\\w*|match)\\(\\s*(?:\"[A-Z]+\"\\s*,\\s*)?['\"`](?:[A-Z]+ +)?/?(?::(\\w+)|<(?:(\\w+):)?(\\w+)>|\\{(\\w+)\\??(?::((?:[^{}'\"`]|\\{[^{}]*\\})*))?\\})/?['\"`]")
+	reDjangoName = regexp.MustCompile(`\bpath\(\s*r?['"]<(?:(\w+):)?(\w+)>/?['"]`)
 	reAppName    = regexp.MustCompile(`(?i)^(app|application|server|fastify|web)$|app$`)
 	reGoFunc     = regexp.MustCompile(`(?m)^func (?:\([^)]*\) ?)?(\w+)\(`)
 	reGoMounted  = regexp.MustCompile(`\.(?:Group|Route|Mount)\(\s*"/[^"]+"\s*,\s*(?:\w+\.)*(\w+)`)
@@ -46,7 +49,7 @@ func (in *inspection) rootNames(file, text string) {
 	if ext == ".rb" {
 		if filepath.Base(file) == "routes.rb" {
 			for _, r := range railsRoutes(text) {
-				if m := reRootName.FindStringSubmatch(normalize(r)); m != nil && takesAName(railsConstraint(text, m[1])) {
+				if m := reRootName.FindStringSubmatch(normalize(r)); m != nil && takesAName(railsConstraint(text, m[1]), ext) {
 					add(rootName{name: m[1], onApp: true})
 				}
 			}
@@ -63,10 +66,12 @@ func (in *inspection) rootNames(file, text string) {
 	}
 	if filepath.Base(file) == "urls.py" {
 		for _, m := range reDjangoName.FindAllStringSubmatch(text, -1) {
-			add(rootName{name: m[1]})
+			if convertsAName(m[1]) {
+				add(rootName{name: m[2]})
+			}
 		}
 	}
-	if !opensPath(text) && ext != ".php" { // Laravel writes a path without its first slash
+	if !opensPath(text) && ext != ".php" && !(ext == ".go" && has(text, " /{")) { // Laravel writes a path without its first slash, and net/http may have "GET /{name}"
 		return
 	}
 	for _, at := range reRootCall.FindAllStringSubmatchIndex(text, -1) {
@@ -77,10 +82,10 @@ func (in *inspection) rootNames(file, text string) {
 			return text[at[2*n]:at[2*n+1]]
 		}
 		recv := group(2)
-		if (ext == ".py") != (group(1) != "") || underPrefix(text, at[0]) || !takesAName(group(6)) {
+		if (ext == ".py") != (group(1) != "") || underPrefix(text, at[0]) || !convertsAName(group(4)) || !takesAName(group(7), ext) {
 			continue
 		}
-		x := rootName{name: group(3) + group(4) + group(5)}
+		x := rootName{name: group(3) + group(5) + group(6)}
 		switch ext {
 		case ".php":
 			x.onApp = recv == "Route" && filepath.Base(file) == "web.php"
@@ -113,13 +118,30 @@ func railsConstraint(text, name string) string {
 	return m[1] + m[2]
 }
 
+// convertsAName tells whether a parameter of Flask's or Django's with this
+// converter may be such a word. path takes every path.
+func convertsAName(converter string) bool {
+	return !slices.Contains([]string{"int", "float", "uuid", "path"}, converter)
+}
+
+var reAspPattern = regexp.MustCompile(`^regex\((.*)\)$`)
+
 // takesAName tells whether a parameter held to a constraint may be a word
-// such as the backup folder's. One that Go cannot read is taken to.
-func takesAName(constraint string) bool {
-	switch constraint {
-	case "int", "long", "guid", "bool", "datetime", "decimal", "double", "float":
-		return false
-	case "", "path":
+// such as the backup folder's. One that Go cannot read is taken to. ext is
+// the file's extension: ASP.NET names its constraints.
+func takesAName(constraint, ext string) bool {
+	constraint = strings.ReplaceAll(constraint, `\\`, `\`) // as a string in quotes has them
+	if ext == ".cs" {
+		m := reAspPattern.FindStringSubmatch(constraint)
+		if m == nil {
+			return !slices.ContainsFunc(strings.Split(constraint, ":"), func(c string) bool {
+				c, _, _ = strings.Cut(c, "(")
+				return slices.Contains([]string{"int", "long", "guid", "bool", "datetime", "decimal", "double", "float", "min", "max", "range"}, c)
+			})
+		}
+		constraint = strings.NewReplacer("[[", "[", "]]", "]").Replace(m[1])
+	}
+	if constraint == "" || constraint == "path" {
 		return constraint == ""
 	}
 	re, err := regexp.Compile(`^(?:` + constraint + `)$`)
@@ -175,27 +197,28 @@ func (in *inspection) resolveNames() {
 	exact := in.Nest || slices.Contains([]string{"node-nextjs", "java-spring"}, in.Stack) // their routes are read as they are served
 	apart := slices.ContainsFunc(in.Mounts, func(m string) bool { return m != "/" }) && !slices.Contains(in.Mounts, "/")
 	var found []string
+	narrow := in.narrow()
 	if exact {
 		for _, r := range in.Routes {
-			if m := reRootName.FindStringSubmatch(r); m != nil && !reNotPicked.MatchString(m[1]) {
+			if m := reRootName.FindStringSubmatch(r); m != nil && !reNotPicked.MatchString(m[1]) && !narrow[r] {
 				found = append(found, r)
 			}
 		}
 	}
-	atRoot := slices.ContainsFunc(in.django.mounts, func(m struct{ file, prefix string }) bool { return m.prefix == "/" })
+	served := in.django.atRoot(!apart)
 	for _, x := range in.names {
-		onApp := x.onApp && !in.mounted[x.fn]
+		onApp, unsure := x.onApp && !in.mounted[x.fn], !apart && !x.onApp // unsure: on a router no mount says the place of
 		if strings.HasSuffix(x.file, "urls.py") {
-			onApp = atRoot || in.django.rootConf != "" && strings.HasSuffix(x.file, in.django.rootConf)
+			onApp, unsure = served(x.file), false
 		}
-		if onApp || !apart && !x.onApp { // on a router no mount says the place of
+		if onApp || unsure {
 			found = append(found, "/{"+x.name+"}")
 		}
 	}
 	// A controller's in ASP.NET is read as it is served, a group's is not.
 	if in.Stack == "dotnet-aspnet" && !apart {
 		for _, r := range in.annotated {
-			if m := reRootName.FindStringSubmatch(normalize(r)); m != nil && m[1] != "action" && !reNotPicked.MatchString(m[1]) {
+			if m := reRootName.FindStringSubmatch(normalize(r)); m != nil && m[1] != "action" && !reNotPicked.MatchString(m[1]) && !narrow[normalize(r)] {
 				found = append(found, normalize(r))
 			}
 		}
@@ -203,6 +226,26 @@ func (in *inspection) resolveNames() {
 	if len(found) > 0 {
 		in.Names = slices.Min(found)
 	}
+}
+
+// narrow are the routes a controller's annotation holds to words that are no
+// name, as /{username:[0-9]+}, and no other annotation answers for any.
+func (in *inspection) narrow() map[string]bool {
+	ext := map[string]string{"java-spring": ".java", "dotnet-aspnet": ".cs"}[in.Stack]
+	out := map[string]bool{}
+	for _, r := range in.annotated {
+		if in.Stack == "java-spring" { // as resolveSpring has them
+			r = path.Clean("/" + in.spring.contextPath + "/" + r)
+		}
+		held := ""
+		if m := reConstraint.FindStringSubmatch(r); m != nil {
+			held = m[2]
+		}
+		at := normalize(r)
+		was, seen := out[at]
+		out[at] = (was || !seen) && !takesAName(held, ext)
+	}
+	return out
 }
 
 // keepOffNames gives the backup's folder a name no user has where the app
@@ -215,12 +258,19 @@ func (w *proposal) keepOffNames() {
 
 var reWord = regexp.MustCompile(`^/[A-Za-z0-9_-]+$`)
 
-// pickable are the traps left where a user who picks a name may have a page.
-func (w *proposal) pickable(paths []string) (out []string) {
-	for _, at := range paths {
-		if w.p.Names != "" && reWord.MatchString(at) && !slices.Contains(out, at) {
-			out = append(out, at)
+// Beside notes how a plan, a new one or one made earlier, stands to the
+// route that answers any name: whether its backup keeps off it, and which
+// traps are left where a user who picks a name may have a page.
+func (p *Project) Beside(plan *guard.Plan) {
+	p.Dotted, p.Shadows = false, nil
+	if p.Names == "" {
+		return
+	}
+	for _, d := range plan.Decoys {
+		p.Dotted = p.Dotted || strings.HasPrefix(d.ID, "backup") && strings.HasPrefix(d.Path, "/.")
+		word, _, _ := strings.Cut(d.Path, "?")
+		if reWord.MatchString(strings.TrimSuffix(word, "/")) && !slices.Contains(p.Shadows, d.Path) {
+			p.Shadows = append(p.Shadows, d.Path)
 		}
 	}
-	return out
 }

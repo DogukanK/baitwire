@@ -31,8 +31,9 @@ type profile struct {
 	Robots      []string          `json:"robots_disallow"`
 	Omit        []string          `json:"omit"` // paths the app serves where scan cannot see, as check finds them: no trap goes there
 	Decoys      []trap            `json:"decoys"`
-	operators   map[string]bool   // the defaults the operator's own profiles give: these stand as they are
 	stackRobots int               // how many of Robots, the first, are the stack's own
+	asked       map[string]bool   // names in the operator's own ExtraEnv
+	given       map[string]string // the operator's own EnvDefaults: these stand as they are
 }
 
 type trap struct {
@@ -78,11 +79,7 @@ func Propose(p *Project, added ...[]byte) ([]byte, error) {
 		return nil, err
 	}
 	p.Clash, p.Unaddressed, p.Unfilled = w.clash, w.unaddressed, w.unfilled
-	var at []string
-	for _, d := range plan.Decoys {
-		at = append(at, d.Path)
-	}
-	p.Shadows = w.pickable(at)
+	p.Beside(plan)
 	if err := w.thin(plan); err != nil {
 		return nil, err
 	}
@@ -144,7 +141,7 @@ func loadProfile(stack string, added [][]byte) (prof profile, err error) {
 		return prof, fmt.Errorf("profile %s: %w", stack, err)
 	}
 	prof.EnvDefaults = maps.Clone(prof.EnvDefaults)
-	prof.stackRobots = len(prof.Robots)
+	prof.stackRobots, prof.asked, prof.given = len(prof.Robots), map[string]bool{}, map[string]string{}
 	for i, raw := range added {
 		var own profile
 		if err := decode(raw, &own); err != nil {
@@ -158,6 +155,9 @@ func loadProfile(stack string, added [][]byte) (prof profile, err error) {
 			prof.Decoys = append(prof.Decoys, x)
 		}
 		prof.ExtraEnv = append(prof.ExtraEnv, own.ExtraEnv...)
+		for _, n := range own.ExtraEnv {
+			prof.asked[n] = true
+		}
 		prof.UsualEnv = append(prof.UsualEnv, own.UsualEnv...)
 		prof.Robots = append(prof.Robots, own.Robots...)
 		for _, o := range own.Omit {
@@ -170,12 +170,7 @@ func loadProfile(stack string, added [][]byte) (prof profile, err error) {
 			prof.EnvDefaults = map[string]string{}
 		}
 		maps.Copy(prof.EnvDefaults, own.EnvDefaults)
-		if prof.operators == nil {
-			prof.operators = map[string]bool{}
-		}
-		for n := range own.EnvDefaults {
-			prof.operators[n] = true
-		}
+		maps.Copy(prof.given, own.EnvDefaults)
 	}
 	return prof, nil
 }

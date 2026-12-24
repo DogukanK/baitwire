@@ -162,11 +162,17 @@ func (w *proposal) whole(held map[string]kind, must func(name string) bool) {
 	}
 }
 
+// given tells a setting whose value the operator chose.
+func (w *proposal) given(name string) bool {
+	_, ok := w.prof.given[name]
+	return ok
+}
+
 // set gives a setting a value that fits those it stands with, but where the
 // operator chose its value or its type does not take this one.
 func (w *proposal) set(i int, value string) {
 	name := w.d.Env[i].Name
-	if takes := w.p.allowed[name]; !w.prof.operators[name] && (len(takes) == 0 || slices.Contains(takes, value)) {
+	if takes := w.p.allowed[name]; !w.given(name) && (len(takes) == 0 || slices.Contains(takes, value)) {
 		w.d.Env[i].Value = value
 	}
 }

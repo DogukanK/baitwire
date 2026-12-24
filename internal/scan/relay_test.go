@@ -3,6 +3,7 @@ package scan
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // Mail goes through the service whose key is in the file, signed in to as its
@@ -149,5 +150,92 @@ func TestAnUnpickedServiceHasNoCredentials(t *testing.T) {
 		bare: map[string]bool{"MEMCACHED_PASSWORD": true}, required: map[string]bool{"MEMCACHED_PASSWORD": true}}
 	if got := lines(decoy(must(t, p), "/.env").Body); got["MEMCACHED_PASSWORD"] == "" {
 		t.Error("a required password is left out")
+	}
+}
+
+// Each case is an example file, what only the code names, the operator's own
+// file, and lines of the .env; "" stands for a setting left out.
+func TestMailSettingsAgree(t *testing.T) {
+	const ses, own = "email-smtp.us-east-1.amazonaws.com", "MAIL_HOST=localhost\nMAIL_USERNAME=\nMAIL_PASSWORD=\n"
+	for name, c := range map[string]struct {
+		example, code, add string
+		want               map[string]string
+	}{
+		"a port beside the host": {"SMTP_HOST=localhost:1025\nSMTP_PASSWORD=\n", "", "", map[string]string{"SMTP_HOST": ses + ":587"}},
+		"where a mail's links lead": {"DB_HOST=127.0.0.1\nMAILER_HOST=http://localhost:3000\nSMTP_SERVER=localhost\nSMTP_PASSWORD=\n", "", "",
+			map[string]string{"MAILER_HOST": "http://127.0.0.1:3000", "SMTP_SERVER": ses}},
+		"a URL that says TLS": {"DB_HOST=127.0.0.1\nEMAIL_URL=smtp+tls://user:pw@localhost:587\nEMAIL_HOST=\nEMAIL_HOST_USER=\nEMAIL_HOST_PASSWORD=\n", "", "",
+			map[string]string{"EMAIL_URL": "smtp+tls://{{aws EMAIL_HOST_PASSWORD}}:{{ses_smtp EMAIL_HOST_PASSWORD}}@" + ses + ":587", "EMAIL_HOST": ses, "EMAIL_HOST_PASSWORD": "{{ses_smtp EMAIL_HOST_PASSWORD}}"}},
+		"a key only the code names": {"MAIL_HOST=smtp.sendgrid.net\nMAIL_USERNAME=apikey\nMAIL_PASSWORD=\n", "process.env.POSTMARK_API_KEY", "",
+			map[string]string{"MAIL_HOST": "smtp.sendgrid.net", "MAIL_USERNAME": "apikey", "MAIL_PASSWORD": "{{sendgrid MAIL_PASSWORD}}"}},
+		"SES in the example": {"MAIL_HOST=email-smtp.eu-west-1.amazonaws.com\nMAIL_USERNAME=\nMAIL_PASSWORD=\n", "process.env.RESEND_API_KEY", "",
+			map[string]string{"MAIL_HOST": "email-smtp.eu-west-1.amazonaws.com", "MAIL_PASSWORD": "{{ses_smtp MAIL_PASSWORD}}"}},
+		"a region that is none": {"MAIL_HOST=email-smtp.eu-globex-1.amazonaws.com\nMAIL_PASSWORD=\n", "", "", map[string]string{"MAIL_HOST": ses}},
+		"a second account's URL": {"SMTP_HOST=\nSMTP_USER=\nSMTP_PASSWORD=\nBULK_SMTP_URL=smtp://localhost:1025\n", "", "",
+			map[string]string{"SMTP_PASSWORD": "{{ses_smtp SMTP_PASSWORD}}", "BULK_SMTP_URL": "smtp://{{aws BULK_SMTP_URL}}:{{ses_smtp BULK_SMTP_URL}}@" + ses + ":587"}},
+		"beside a provider's API": {"DB_HOST=127.0.0.1\nMAIL_DRIVER=ses\nMAIL_HOST=\nMAIL_PASSWORD=\nBULK_SMTP_HOST=\nBULK_SMTP_PASSWORD=\nEMAIL_URL=smtp://localhost:1025\n", "", "",
+			map[string]string{"MAIL_DRIVER": "ses", "MAIL_PASSWORD": "", "BULK_SMTP_HOST": ses, "BULK_SMTP_PASSWORD": "{{ses_smtp BULK_SMTP_PASSWORD}}", "EMAIL_URL": ""}},
+		"a password a trap shows": {own + "EMAIL_URL=smtp://localhost:1025\n", "", `{"decoys":[{"id":"own","path":"/mail.txt","content_type":"text/plain","body":"{{hex MAIL_PASSWORD}}"}]}`,
+			map[string]string{"MAIL_HOST": "smtp.shop.internal", "MAIL_USERNAME": "noreply@shop.internal", "MAIL_PASSWORD": "{{hex MAIL_PASSWORD}}", "EMAIL_URL": "smtp://noreply%40shop.internal:{{hex MAIL_PASSWORD}}@smtp.shop.internal:587"}},
+		"the operator's server": {own + "EMAIL_URL=smtp://localhost:1025\n", "", `{"env_defaults":{"MAIL_HOST":"relay.shop.internal"}}`,
+			map[string]string{"MAIL_HOST": "relay.shop.internal", "MAIL_USERNAME": "noreply@shop.internal", "MAIL_PASSWORD": "{{hex MAIL_PASSWORD}}", "EMAIL_URL": "smtp://noreply%40shop.internal:{{hex MAIL_PASSWORD}}@relay.shop.internal:587"}},
+		"the operator's user": {own, "", `{"env_defaults":{"MAIL_USERNAME":"mailer"}}`,
+			map[string]string{"MAIL_HOST": "smtp.shop.internal", "MAIL_USERNAME": "mailer", "MAIL_PASSWORD": "{{hex MAIL_PASSWORD}}"}},
+		"TLS turned off":       {"EMAIL_HOST=\nEMAIL_PORT=587\nEMAIL_USE_TLS=False\nEMAIL_HOST_PASSWORD=\nMAIL_ENCRYPTION=null\n", "", "", map[string]string{"EMAIL_USE_TLS": "True", "MAIL_ENCRYPTION": "tls"}},
+		"TLS from the start":   {"EMAIL_HOST=\nEMAIL_PORT=465\nEMAIL_USE_TLS=False\nEMAIL_HOST_PASSWORD=\n", "", "", map[string]string{"EMAIL_USE_TLS": "False"}},
+		"TLS, and no password": {"EMAIL_HOST=localhost\nEMAIL_USE_TLS=False\n", "", "", map[string]string{"EMAIL_USE_TLS": "False", "EMAIL_HOST": "localhost"}},
+	} {
+		p, err := Inspect(tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": c.example, "a.js": c.code}), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var added [][]byte
+		if c.add != "" {
+			added = append(added, []byte(c.add))
+		}
+		body := decoy(must(t, p, added...), "/.env").Body
+		got := lines(body)
+		for n, want := range c.want {
+			if got[n] != want {
+				t.Errorf("%s: %s=%s, want %q in\n%s", name, n, got[n], want, body)
+			}
+		}
+	}
+}
+
+// Credentials stay where scan cannot tell that nothing picks their service.
+func TestAServiceThatMayBeInUseKeepsItsCredentials(t *testing.T) {
+	const aws = "process.env.AWS_ACCESS_KEY_ID; process.env.AWS_SECRET_ACCESS_KEY"
+	for example, c := range map[string]struct {
+		code string
+		have map[string]bool
+	}{
+		"CACHE_DRIVER=ioredis\nSESSION_DRIVER=file\nREDIS_HOST=localhost\nREDIS_PASSWORD=\n":                        {"", map[string]bool{"REDIS_PASSWORD": true}},
+		"CACHE_BACKEND=django_redis.cache.RedisCache\nSESSION_DRIVER=file\nREDIS_HOST=localhost\nREDIS_PASSWORD=\n": {"", map[string]bool{"REDIS_PASSWORD": true}},
+		"SESSION_DRIVER=file\nREDIS_HOST=localhost\nREDIS_PASSWORD=\n":                                              {"process.env.CACHE_DRIVER || 'redis'", map[string]bool{"REDIS_PASSWORD": true}},
+		"CACHE_DRIVER=array\nSESSION_DRIVER=file\nREDIS_HOST=localhost\nREDIS_PASSWORD=\n":                          {"", map[string]bool{"REDIS_PASSWORD": false}},
+		"FILESYSTEM_DISK=sftp\nFILESYSTEM_CLOUD=s3\nSFTP_HOST=\nSFTP_USERNAME=\nSFTP_PASSWORD=\n":                   {"", map[string]bool{"SFTP_PASSWORD": true}},
+		"FILESYSTEM_DISK=local\nMAIL_MAILER=ses\nPORT=1\n":                                                          {aws, map[string]bool{"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true}},
+		"FILESYSTEM_DISK=local\nPORT=1\n":                                                                           {aws, map[string]bool{"AWS_ACCESS_KEY_ID": false, "AWS_SECRET_ACCESS_KEY": false}},
+		"BROADCAST_DRIVER=log\nPUSHER_APP_ID=\nPUSHER_APP_KEY=\nPUSHER_APP_SECRET=\n":                               {"", map[string]bool{"PUSHER_APP_ID": false, "PUSHER_APP_SECRET": false}},
+		"BROADCAST_DRIVER=pusher\nPUSHER_APP_ID=\nPUSHER_APP_KEY=\nPUSHER_APP_SECRET=\n":                            {"", map[string]bool{"PUSHER_APP_ID": true, "PUSHER_APP_SECRET": true}},
+	} {
+		_, body := envOf(t, tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": example, "a.js": c.code}), "")
+		got := lines(body)
+		for n, want := range c.have {
+			if (got[n] != "") != want {
+				t.Errorf("%q: %s=%q, want one: %v", example, n, got[n], want)
+			}
+		}
+	}
+}
+
+// A name of many parts is not read again from each.
+func TestALongMailNameIsReadOnce(t *testing.T) {
+	at := time.Now()
+	envOf(t, tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`,
+		".env.example": "MAIL_HOST=localhost\nMAIL_PASSWORD=\n" + strings.Repeat("SMTP_", 20_000) + "PASSWORX=true\n"}), "")
+	if took := time.Since(at); took > 30*time.Second {
+		t.Error(took)
 	}
 }
