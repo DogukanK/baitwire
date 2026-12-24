@@ -319,7 +319,21 @@ for (const [query, mark] of JSON.parse(process.env.QUERIES)) {
   await run("query", "ok", "/.env" + (as && "?" + as), {}, { "X-Loop-Check": mark });
   if (out.query.got === "NEXT") (out.queries ??= { got: "", calls: [] }).got += "another path " + query + " ";
 }
+// What goes to serve stays as it is, however often Next.js takes its own off.
+const pass = (search) => {
+  const params = new URLSearchParams(search.replace(/\.rsc$/, "")), next = new URLSearchParams();
+  for (const [name, value] of params) if (name !== "_rsc") next.append(name.replace(/^nxt[PI](?=.)/, ""), value);
+  return String(next);
+};
+const sentOn = [];
+for (const query of ["?nxtPnxtPa=1", "?" + "nxtP".repeat(400) + "a=1", "?nxtIa=1&b=2&nxtInxtPc=3", "?x=a.rsc.rsc", "?x=a%2ersc.rsc", "?a.rsc", "?nxtPa.rsc", "?a=1&nxtPb.rsc=.rsc", "?nxtP=1", "?_rsc=1.rsc", "?a=b&_rsc=x.rsc",
+  "?nxtPa=1&x.rsc", "?%6extPa=1", "?nxtP%0aa=1", "?a=.rsc.rsc"]) {
+  await run("query", "ok", "/.env" + query);
+  const sent = out.query.calls[0].url.split("?")[1] ?? "";
+  sentOn.push([query.slice(0, 60), sent, pass("?" + sent)]);
+}
 delete out.query;
+out.sentOn = { got: JSON.stringify(sentOn), calls: [] };
 out.queries ??= { got: "", calls: [] };
 const [mine, both, other, elsewhere, posted, old, ahead] = MARKS.split(";");
 await run("trap", "ok", "/.env?a=b");
@@ -520,6 +534,15 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	if err := json.Unmarshal([]byte(out["holds"].Got), &holds); err != nil || len(holds) != 17 {
 		t.Fatalf("%v: %s", err, out["holds"].Got)
 	}
+	var sentOn [][3]string
+	if err := json.Unmarshal([]byte(out["sentOn"].Got), &sentOn); err != nil || len(sentOn) != 15 {
+		t.Fatalf("%v: %s", err, out["sentOn"].Got)
+	}
+	for _, q := range sentOn {
+		if q[1] != q[2] || plainQuery(q[1]) != q[1] || strings.Contains(q[1], "nxtPa") || strings.HasSuffix(q[1], ".rsc") {
+			t.Errorf("%s goes to serve as %s, and comes to the app as %s", q[0], q[1], q[2])
+		}
+	}
 	shorter := 0
 	for _, h := range holds {
 		asked, sent := h[0].(string), h[3].(string)
@@ -531,7 +554,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		if h[1].(float64) != float64(sec+10)*1000 || sec > nextHold || h[2] != "504  null" {
 			t.Errorf("%s: waited %v ms, sent %s, which serve holds for %d s, answered %v", asked, h[1], sent, sec, h[2])
 		}
-		if sent != asked {
+		if sent != plainQuery(asked) {
 			shorter++
 			if q.Get("seconds") != "285" || len(q["seconds"]) != 1 || strings.Contains(asked, "a=b") && q.Get("a") != "b c" {
 				t.Errorf("%s was sent as %s", asked, sent)

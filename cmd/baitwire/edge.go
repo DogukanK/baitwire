@@ -1104,8 +1104,9 @@ export async function proxy(request: NextRequest) {
 
 // baitwire's answer to a request for a trap, or null: the app's to answer.
 async function baitwire(request: NextRequest): Promise<Response | null> {
-  const { basePath, pathname, search } = request.nextUrl;
+  const { basePath, pathname } = request.nextUrl;
   const path = basePath + pathname;
+  const search = settled(request.nextUrl.search);
   const secret = process.env.BAITWIRE_EDGE_SECRET?.trim();
   if (!secret || !ROUTED) {
     return null;
@@ -1174,6 +1175,21 @@ LATE    const code = (error as { cause?: { code?: unknown } } | null)?.cause?.co
   }
 }
 
+// The query as Next.js leaves it. On every pass it takes one nxtP or nxtI off
+// each name and one .rsc off the end, so that a query serve signed would come
+// to the app as another. Those are its own and mean nothing here.
+function settled(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete("_rsc");
+  for (const name of [...params.keys()]) {
+    if (/^nxt[PI]./s.test(name)) {
+      params.delete(name);
+    }
+  }
+  const query = String(params).replace(/(?:\.rsc)+$/, "");
+  return query && "?" + query;
+}
+
 // The client's address, from where nobody but the platform or your own proxy
 // can write it, or null.
 function clientAddress(request: NextRequest): string | null {
@@ -1197,9 +1213,7 @@ async function asksTheApp(request: NextRequest, path: string, search: string, se
   }
   const text = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const params = new URLSearchParams(search);
-  params.delete("_rsc");
-  const query = String(params).replace(/(?:%EF%BF%BD)+/g, "%EF%BF%BD"); // as serve writes it
+  const query = search.slice(1).replace(/(?:%EF%BF%BD)+/g, "%EF%BF%BD"); // as serve writes it
   for (const mark of marks.split(",")) {
     const [at, hex] = mark.split(".");
     if (Math.abs(Date.now() / 1000 - Number(at)) > ` + strconv.Itoa(markLasts) + `) {
