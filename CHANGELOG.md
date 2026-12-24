@@ -4,6 +4,16 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ## Unreleased
 
+## 0.3.0 (2026-12-24)
+
+A full screen that shows who took the bait, copies of requests that go straight
+to the app, and Homebrew.
+
+### Installing
+
+- With Homebrew, on macOS and Linux:
+  `brew install dogukank/tap/baitwire` ([how](docs/deploy.md#getting-it)).
+
 ### The live screen
 
 - `baitwire watch --live` shows who took the bait on a full screen: the clients,

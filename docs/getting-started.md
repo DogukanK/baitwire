@@ -9,8 +9,14 @@ without an app of your own, run `baitwire demo`: it is the
 
 ## Before you start
 
-**Install it.** baitwire is one program, for Linux and macOS. With Go 1.27.5
-or later:
+**Install it.** baitwire is one program, for Linux and macOS. With Homebrew:
+
+```sh
+brew trust --formula dogukank/tap/baitwire   # Homebrew 7 asks you to trust a tap first
+brew install dogukank/tap/baitwire
+```
+
+With Go 1.27.5 or later:
 
 ```sh
 go install github.com/DogukanK/baitwire/cmd/baitwire@latest

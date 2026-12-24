@@ -18,6 +18,14 @@ is for every other layout.
 
 baitwire runs on Linux and macOS, on amd64 and arm64.
 
+- **With Homebrew:**
+
+  ```sh
+  brew trust --formula dogukank/tap/baitwire   # Homebrew 7 asks you to trust a tap first
+  brew install dogukank/tap/baitwire
+  ```
+
+  It installs the release's own binary. `brew upgrade baitwire` takes the next.
 - **With Go 1.27.5 or later:**
   `go install github.com/DogukanK/baitwire/cmd/baitwire@latest`
 - **As a binary:** take the one for your system and `SHA256SUMS` from the
@@ -26,15 +34,15 @@ baitwire runs on Linux and macOS, on amd64 and arm64.
 
   ```sh
   sha256sum -c --ignore-missing SHA256SUMS # on macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
-  sudo install -m 755 baitwire_v0.2.1_linux_amd64 /usr/local/bin/baitwire
+  sudo install -m 755 baitwire_v0.3.0_linux_amd64 /usr/local/bin/baitwire
   ```
 
-- **As an image:** `ghcr.io/dogukank/baitwire:v0.2.1`, for Linux. See
+- **As an image:** `ghcr.io/dogukank/baitwire:v0.3.0`, for Linux. See
   [With Docker](#with-docker).
 
 A release binary or image can be checked to come from the release
 workflow and its tag: `gh attestation verify FILE --repo DogukanK/baitwire`,
-or `gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.2.1 --repo DogukanK/baitwire`.
+or `gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.3.0 --repo DogukanK/baitwire`.
 You can also build the same bytes yourself: see
 [Verifying a release](reference/verify.md).
 
@@ -102,7 +110,7 @@ docker run -d --name baitwire --network myapp -p 8080:8080 \
   --group-add "$(stat -c %g baitwire-secret)" --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v "$PWD/baitwire-plan.json:/etc/baitwire/plan.json:ro" \
   -v "$PWD/baitwire-secret:/etc/baitwire/secret:ro" \
-  ghcr.io/dogukank/baitwire:v0.2.1 serve --listen :8080 --upstream http://app:3000 \
+  ghcr.io/dogukank/baitwire:v0.3.0 serve --listen :8080 --upstream http://app:3000 \
   --plan /etc/baitwire/plan.json --secret-file /etc/baitwire/secret \
   --alert-log - --admin 127.0.0.1:9091 --public-url https://shop.example
 ```
@@ -155,7 +163,7 @@ services:
   app:
     image: your-app # listens on 3000, published nowhere
   baitwire:
-    image: ghcr.io/dogukank/baitwire:v0.2.1
+    image: ghcr.io/dogukank/baitwire:v0.3.0
     command: [serve, --listen, ":8080", --upstream, "http://app:3000",
               --plan, /etc/baitwire/plan.json, --secret-file, /etc/baitwire/secret,
               --alert-log, "-", --admin, "127.0.0.1:9091",

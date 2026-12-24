@@ -23,12 +23,27 @@ type tty struct {
 // openTTY takes the terminal's keys one by one and unseen. Ctrl-C stays a
 // signal, so it ends a whole pipe. Ctrl-Z and Ctrl-\ are off: they would
 // leave the shell on the drawn screen.
-func openTTY() (*tty, error) {
+//
+// What feeds a pipe may ask for a password first, as sudo does, with the echo
+// off. Those keys are not for the screen, so with piped it waits until the
+// terminal has shown what is typed for half a second.
+func openTTY(ctx context.Context, piped bool) (*tty, error) {
 	fd, err := syscall.Open("/dev/tty", syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOCTTY, 0)
 	if err != nil {
 		return nil, fmt.Errorf("/dev/tty: %w", err)
 	}
 	t := &tty{fd: fd}
+	for calm := 0; piped && calm < 10; calm++ {
+		if err := ioctl(fd, getTermios, unsafe.Pointer(&t.was)); err == nil && t.was.Lflag&syscall.ECHO == 0 {
+			calm = -1
+		}
+		select {
+		case <-ctx.Done():
+			syscall.Close(fd)
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 	if err := ioctl(fd, getTermios, unsafe.Pointer(&t.was)); err != nil {
 		syscall.Close(fd)
 		return nil, fmt.Errorf("/dev/tty: %w", err)
