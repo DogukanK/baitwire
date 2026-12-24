@@ -185,7 +185,9 @@ var (
 	reCipherKey = regexp.MustCompile(`(ENCRYPTION|ENCRYPT|CIPHER|CRYPTO|AES(_?256)?)_?KEY$`)
 	// A setting as code reads it: process.env.X, os.environ["X"], ENV['X'].
 	reNamedInCode = regexp.MustCompile(`(?:\benv\.|['"])([A-Z][A-Z0-9_]*)\b`)
-	reUpperName   = regexp.MustCompile(`\b[A-Z][A-Z0-9_]*\b`)
+	reVariable    = regexp.MustCompile(`\w+`)
+	rePutIn       = regexp.MustCompile(`(\w+)(?:\s*,\s*\w+)?\s*(?::\s*[\w.]+\s*)?:?=[^=]*$`) // what stands before a value put in a variable
+	reToAKey      = regexp.MustCompile(`(?i)key\w*(?:\s*,\s*\w+)?\s*(?::\s*[\w.]+\s*)?:?=[^=]*$`)
 	reDecodedAs   = regexp.MustCompile(`,\s*['"](hex|base64)['"]`)
 	reDecodes     = regexp.MustCompile(`(?:(fromhex|unhexlify|hex2bin|hex\.DecodeString)|b64decode|base64_decode|base64\.\w+Encoding\.DecodeString)\(`)
 	reDerived     = regexp.MustCompile(`(?i)scrypt|pbkdf2|hkdf|createHash|hashlib|sha256\.|argon2`)
@@ -193,6 +195,12 @@ var (
 	reEndsAsKey   = regexp.MustCompile(`(?i)key\w*['"]?\]?(?:\(\))?!?(?:\s+as\s+\w+)?\)?\s*$`)
 	reCipherCall  = regexp.MustCompile(`(?i:create(?:de)?cipher(?:iv)?|openssl_(?:en|de)crypt|aes\.new|aesgcm|aes\.newcipher|algorithms\.aes)\(`)
 )
+
+// before is what stands before a place in the text on its line, up to a length.
+func before(text string, at int) string {
+	s := text[max(at-120, 0):at]
+	return s[strings.LastIndexAny(s, ";\n")+1:]
+}
 
 // ciphers notes how the code takes its key where it encrypts with AES-256: 32
 // characters as they are, 64 of hex, or 32 bytes in base64. A key it derives
@@ -208,14 +216,22 @@ func (in *inspection) ciphers(text string) {
 			names[m[1]] = true
 		}
 	}
+	held := map[string]string{} // the settings by the variables they are put in
+	for _, m := range reNamedInCode.FindAllStringSubmatchIndex(text, -1) {
+		if n := text[m[2]:m[3]]; names[n] {
+			if x := rePutIn.FindStringSubmatch(before(text, m[0])); x != nil && held[x[1]] == "" {
+				held[x[1]] = n
+			}
+		}
+	}
 	direct, helper := map[string]string{}, "" // what a call with the setting itself in it says, and one with a key by another name
 	says := func(call, form string, isKey bool) {
 		if form == "hex" {
 			form = "hex64"
 		}
 		named := false
-		for _, n := range reUpperName.FindAllString(call, -1) {
-			if names[n] {
+		for _, n := range reVariable.FindAllString(call, -1) {
+			if n = cmp.Or(held[n], n); names[n] {
 				if named = true; direct[n] == "" {
 					direct[n] = form
 				}
@@ -233,9 +249,9 @@ func (in *inspection) ciphers(text string) {
 		return s
 	}
 	for _, m := range reDecodedAs.FindAllStringSubmatchIndex(text, -1) { // Buffer.from(process.env.X, 'hex')
-		before := text[max(m[0]-120, 0):m[0]]
-		before = before[strings.LastIndexAny(before, ",;\n")+1:]
-		says(before, text[m[2]:m[3]], reEndsAsKey.MatchString(before))
+		arg := before(text, m[0])
+		arg = arg[strings.LastIndexByte(arg, ',')+1:]
+		says(arg, text[m[2]:m[3]], reEndsAsKey.MatchString(arg))
 	}
 	for _, m := range reDecodes.FindAllStringSubmatchIndex(text, -1) { // bytes.fromhex(os.environ["X"])
 		form := "base64"
@@ -243,8 +259,8 @@ func (in *inspection) ciphers(text string) {
 			form = "hex"
 		}
 		arg := upTo(text[m[1]:], ";\n)")
-		says(arg, form, reOfAKey.MatchString(arg)) // and not a payload
-
+		line := before(text, m[0])
+		says(arg, form, reOfAKey.MatchString(arg) || reToAKey.MatchString(line) || reCipherCall.MatchString(line)) // and not a payload
 	}
 	for _, at := range reCipherCall.FindAllStringIndex(text, -1) { // createCipheriv('aes-256-gcm', process.env.X, iv)
 		says(upTo(text[at[1]:], ";\n"), "alnum32", false)

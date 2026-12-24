@@ -230,7 +230,7 @@ func (w *proposal) relay(domain string) {
 			}
 			at.host = s.Value
 			if m := reMailTo.FindStringSubmatch(at.host); m != nil {
-				at.user, at.host = cmp.Or(at.user, m[1]), m[2]
+				at.user, at.host = cmp.Or(at.user, strings.ReplaceAll(m[1], "%40", "@")), m[2]
 			}
 			if m := rePort.FindStringSubmatch(at.host); m != nil {
 				at.host = m[1]
