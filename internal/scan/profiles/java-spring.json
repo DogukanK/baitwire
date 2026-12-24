@@ -1,6 +1,7 @@
 {
   "env_defaults": {"SPRING_PROFILES_ACTIVE": "prod", "SPRING_DATASOURCE_URL": "jdbc:postgresql://db:5432/[[.Repo]]", "SPRING_DATASOURCE_USERNAME": "[[.Repo]]", "SERVER_PORT": "8080", "JAVA_OPTS": "-XX:MaxRAMPercentage=75.0"},
-  "extra_env": ["SPRING_DATASOURCE_URL", "SPRING_DATASOURCE_USERNAME", "SPRING_DATASOURCE_PASSWORD", "JWT_SECRET", "[[.Token]]", "[[.Export]]"],
+  "usual_env": ["JWT_SECRET"],
+  "extra_env": ["SPRING_DATASOURCE_URL", "SPRING_DATASOURCE_USERNAME", "SPRING_DATASOURCE_PASSWORD", "[[.Token]]", "[[.Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
     {"id": "env", "path": "/.env", "content_type": "application/octet-stream", "body": "[[range .Env]][[.Name]]=[[dotenv .Value]]\n[[end]]"},

@@ -57,7 +57,19 @@ type Project struct {
 	profiles    []string        // the profiles those files are for
 	placeholder map[string]bool // whether a setting only the code reads is read as ${NAME}, which a properties file can hold, or from the environment alone
 	Partial     bool            // the walk stopped at MaxFiles: routes and settings past it were not read
+	Config      string          // the app's own settings file the traps hold a fake of, custom/conf/app.ini, "" for none
+	Sample      string          // and the sample of it that scan read
+	Thin        string          // what is missing where the fake .env holds next to nothing of the app's own, set by Propose; "" where nothing is
+	own         *ownConfig      // Config as the sample shows it
+	envPrefix   string          // what the app's settings start with in the environment: GITEA__, JELLYFIN_
+	noSettings  bool            // an ASP.NET app that reads no appsettings.json
 	Unread      []string        // folders the walk could not open, relative to the project: their routes and settings were not read
+	Unaddressed []string        // settings of the app that hold the site's own address, left out of the traps by Propose as PublicURL gives none
+	Unfilled    []string        // settings the app's code requires, or gives the values of, that Propose has no safe and believable value for
+
+	allowed  map[string][]string // the values a setting's type takes, as Python's Literal names them
+	required map[string]bool     // settings the app's code does not start or work without
+	madeKey  string              // the private key of the traps, made once
 }
 
 const maxSize = 1 << 20
@@ -101,8 +113,16 @@ type inspection struct {
 	*Project
 	dir       string
 	files     int             // read so far
+	samples   []sampleFile    // of the app's own config file
+	templates []sampleFile    // and what a container's start-up fills in
+	named     map[string]bool // the config files the source names
 	progress  func(files int) // told of each file read, if anyone asked
 	exampleIn map[string]bool // directories an example env file was read in
+
+	above       []string        // the folders over dir in its repository, nearest first
+	part        string          // dir's place in that repository, where the project has the repository's name
+	listedAbove map[string]bool // settings an example env file there names
+	needed      []string        // names the code may require: each is one only if it is a setting
 
 	seen       map[string]int // each setting's place in Env
 	settings   []Var          // names and defaults the source gives, as an example file does
@@ -158,16 +178,18 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		return nil, err
 	}
 	in := &inspection{
-		Project: &Project{Stack: stack, bare: map[string]bool{}}, dir: dir,
-		exampleIn: map[string]bool{}, seen: map[string]int{},
+		Project: &Project{Stack: stack, bare: map[string]bool{}, allowed: map[string][]string{}, required: map[string]bool{}}, dir: dir,
+		above: foldersAbove(dir), listedAbove: map[string]bool{},
+		exampleIn: map[string]bool{}, named: map[string]bool{}, seen: map[string]int{},
 		routes: map[string]bool{}, mounts: map[string]bool{},
 		laravel: laravelApp{api: "api"},
-		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}},
+		asp:     aspApp{controllers: map[string][]controller{}, prefixers: map[string]bool{}, keys: map[string]string{}, defaults: map[string]string{}, named: map[string]bool{}},
 	}
 	if len(progress) > 0 {
 		in.progress = progress[0]
 	}
 	in.name(filepath.Base(abs))
+	in.nameAbove()
 	if stack == "node-nextjs" {
 		in.nextApp()
 	}
@@ -247,6 +269,10 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 		read = in.exampleEnv
 	case reSpec.MatchString(name):
 		read = in.spec
+	case ownsConfig(in.Stack) && sampleOf(name) != "":
+		read = in.configSample
+	case ownsConfig(in.Stack) && ext == ".ini":
+		read = in.configTemplate
 	case spring && reSpringConfig.MatchString(name):
 		read = in.springConfig
 	case spring && (name == "pom.xml" || strings.HasPrefix(name, "build.gradle") || strings.HasSuffix(name, ".versions.toml")): // a module's build, or a version catalog
@@ -274,7 +300,7 @@ func (in *inspection) visit(path string, d fs.DirEntry, err error) error {
 	if b, err := os.ReadFile(path); err == nil {
 		read(path, string(b))
 		if sourceExt[ext] {
-			in.rootNames(path, string(b))
+			in.rootNames(path, codeOnly(string(b), ext))
 		}
 	}
 	if in.progress != nil {
@@ -328,6 +354,10 @@ func HasSource(dir string) bool {
 
 // resolve puts together what the files gave one by one.
 func (in *inspection) resolve() {
+	in.resolveConfig()
+	in.aspKeys()
+	in.librarySettings()
+	in.examplesAbove()
 	for _, v := range in.settings {
 		in.addVar(v.Name, v.Example)
 	}
@@ -348,6 +378,15 @@ func (in *inspection) resolve() {
 		if _, ok := in.seen[n]; !ok {
 			in.addVar(n, "")
 			in.bare[n] = true
+		}
+	}
+	defaulted := map[string]bool{}
+	for _, v := range in.settings {
+		defaulted[v.Name] = defaulted[v.Name] || v.Example != ""
+	}
+	for _, n := range in.needed {
+		if _, ok := in.seen[n]; ok && !defaulted[n] {
+			in.required[n] = true
 		}
 	}
 	for r := range in.routes {
@@ -389,6 +428,14 @@ func (in *inspection) exampleEnv(path, text string) {
 	// values would mix a MongoDB URL with a Postgres host, so it gives names.
 	other := in.exampleIn[filepath.Dir(path)]
 	in.exampleIn[filepath.Dir(path)] = true
+	for _, v := range exampleVars(text, other) {
+		in.addVar(v.Name, v.Example)
+	}
+}
+
+// exampleVars are the settings an example env file lists, with other for
+// their names alone.
+func exampleVars(text string, other bool) (vars []Var) {
 	for _, m := range reEnvLine.FindAllStringSubmatch(envLines(text), -1) {
 		// A commented-out setting is one the app reads when it is set
 		// (Laravel's DB_HOST and the rest); prose has no NAME= in capitals.
@@ -396,9 +443,10 @@ func (in *inspection) exampleEnv(path, text string) {
 			if other {
 				example = ""
 			}
-			in.addVar(m[2], example)
+			vars = append(vars, Var{m[2], example})
 		}
 	}
+	return vars
 }
 
 // envLines is an env file without the lines inside a quoted value that

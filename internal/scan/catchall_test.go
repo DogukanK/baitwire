@@ -21,6 +21,7 @@ func TestTheRouteThatAnswersAnyName(t *testing.T) {
 		"FastAPI, an id":                      {map[string]string{"requirements.txt": fastapi, "main.py": "app = FastAPI()\n@app.get(\"/{id}\")\ndef read(): ...\n"}, ""},
 		"FastAPI, the app's own":              {map[string]string{"requirements.txt": fastapi, "main.py": "api = FastAPI()\napi.include_router(x, prefix=\"/api\")\n@api.get(\"/{username}\")\ndef read(): ...\n"}, "/{username}"},
 		"Express, on the app":                 {map[string]string{"package.json": express, "app.js": "app.use('/api', api)\napp.get('/:username', show)\n"}, "/{username}"},
+		"Express, commented out":              {map[string]string{"package.json": express, "app.js": "// app.get('/:username', show)\napp.get('/x', show)\n"}, ""},
 		"Express, on a mounted router":        {map[string]string{"package.json": express, "app.js": "app.use('/users', users)\n", "users.js": "router.get('/:username', show)\n"}, ""},
 		"Express, on a router with no mount":  {map[string]string{"package.json": express, "users.js": "router.get('/:username', show)\n"}, "/{username}"},
 		"Express, on a router at the root":    {map[string]string{"package.json": express, "app.js": "app.use('/', users)\napp.use('/api', api)\n", "users.js": "router.get('/:username', show)\n"}, "/{username}"},

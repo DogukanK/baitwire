@@ -75,7 +75,10 @@ func TestProposeFitsAFastAPIProject(t *testing.T) {
 		t.Fatal("FastAPI serves its own /openapi.json; a trap there would hide it")
 	}
 	env := decoy(p, "/.env")
-	for _, want := range []string{"ENVIRONMENT=production\n", "SECRET_KEY={{hex SECRET_KEY}}\n",
+	if env != nil && strings.Contains(env.Body, "ENVIRONMENT=") {
+		t.Errorf("a setting the app never reads:\n%s", env.Body)
+	}
+	for _, want := range []string{"SECRET_KEY={{hex SECRET_KEY}}\n",
 		"DATABASE_URL=postgresql://fastapi-app:{{hex DATABASE_URL}}@db:5432/fastapi-app\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n"} {
 		if env == nil || !strings.Contains(env.Body, want) {
 			t.Fatalf("/.env lacks %q:\n%s", want, raw)

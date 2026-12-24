@@ -1,6 +1,7 @@
 {
   "env_defaults": {"APP_ENV": "production", "ENV": "production", "ENVIRONMENT": "production", "LOG_LEVEL": "info"},
-  "extra_env": ["DATABASE_URL", "SECRET_KEY", "JWT_SECRET", "[[.Token]]", "[[.Export]]"],
+  "usual_env": ["DATABASE_URL", "SECRET_KEY", "JWT_SECRET"],
+  "extra_env": ["[[.Token]]", "[[.Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
     {"id": "env", "path": "/.env", "content_type": "application/octet-stream", "body": "[[range .Env]][[.Name]]=[[dotenv .Value]]\n[[end]]"},

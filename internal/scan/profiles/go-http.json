@@ -1,6 +1,7 @@
 {
   "env_defaults": {"APP_ENV": "production", "ENV": "production", "ENVIRONMENT": "production", "GIN_MODE": "release", "LOG_LEVEL": "info", "REDIS_URL": "redis://redis:6379/0"},
-  "extra_env": ["DATABASE_URL", "JWT_SECRET", "[[.Token]]", "[[.Export]]"],
+  "usual_env": ["DATABASE_URL", "JWT_SECRET"],
+  "extra_env": ["[[.Token]]", "[[.Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
     {"id": "env", "path": "/.env", "content_type": "text/plain; charset=utf-8", "body": "[[range .Env]][[.Name]]=[[dotenv .Value]]\n[[end]]"},

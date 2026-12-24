@@ -80,6 +80,11 @@ func (in *inspection) goSource(path, text string) {
 			}
 		}
 	}
+	if in.envPrefix == "" && has(text, "os.Environ()") {
+		if p := first(reGoEnvPrefix, text); p != "" {
+			in.envPrefix = p + "__"
+		}
+	}
 	for _, m := range reGoRoute.FindAllStringSubmatch(text, -1) {
 		r := normalize(m[2])
 		if len(m[2]) > 1 && strings.HasSuffix(m[2], "/") && strings.HasPrefix(m[1], "Handle") { // net/http's ServeMux serves all under a pattern that ends in a slash; gin's and chi's PUT("/x/") is /x/ alone
@@ -104,7 +109,7 @@ func (in *inspection) resolveGo() {
 	in.onlyInCode() // resolve's last step: every file has been read
 	if in.goMain.file != "" {
 		v := goMajor(first(reGoModule, in.read("go.mod")))
-		in.GoMain = strings.TrimPrefix(v+"/"+in.goMain.file, "/") // github.com/acme/orders/v2 keeps its v2
+		in.GoMain = path.Join(in.part, v, in.goMain.file) // github.com/acme/orders/v2 keeps its v2, and shop/server its folder
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log"
@@ -313,5 +314,36 @@ func TestTrustedProxiesNoneStandsAlone(t *testing.T) {
 	err := run([]string{"serve", "--upstream", "http://127.0.0.1:1", "--trusted-proxies", "none,10.0.0.1"}, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "--trusted-proxies") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// Without the site's address scan says which settings the fake .env goes
+// without, and with it writes them.
+func TestScanNamesTheSettingsItLeavesOut(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"requirements.txt": "fastapi\n", ".env.example": "APP_URL=http://localhost:8000\n",
+		"config.py": "class Settings(BaseSettings):\n    app_url: str\n    region_code: str\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		url  []string
+		said bool
+	}{{nil, true}, {[]string{"--public-url", "https://shop.example"}, false}} {
+		plan := filepath.Join(t.TempDir(), "plan.json")
+		var out bytes.Buffer
+		if err := scanCmd(append([]string{"--dir", dir, "--plan-out", plan, "--secret-out", plan + ".secret"}, c.url...), &out); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "leaves out APP_URL,"); got != c.said || !strings.Contains(out.String(), "value for REGION_CODE,") {
+			t.Errorf("%v: %s", c.url, out.String())
+		}
+		b, err := os.ReadFile(plan)
+		if err != nil || bytes.Contains(b, []byte("APP_URL=https://shop.example")) == c.said || bytes.Contains(b, []byte("APP_URL=http://localhost")) {
+			t.Errorf("%v: %v\n%s", c.url, err, b)
+		}
 	}
 }

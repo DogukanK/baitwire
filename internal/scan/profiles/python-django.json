@@ -1,6 +1,7 @@
 {
   "env_defaults": {"DEBUG": "False", "DJANGO_DEBUG": "False", "REDIS_URL": "redis://redis:6379/0"},
-  "extra_env": ["DEBUG", "SECRET_KEY", "[[.Token]]", "[[.Export]]"],
+  "usual_env": ["DEBUG", "SECRET_KEY"],
+  "extra_env": ["[[.Token]]", "[[.Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
     {

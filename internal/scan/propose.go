@@ -26,7 +26,8 @@ var profiles embed.FS
 // [[ ]] delimiters, so the plan's own {{hex NAME}} placeholders pass through.
 type profile struct {
 	EnvDefaults map[string]string `json:"env_defaults"` // production values that win over an example's and over a fake hex secret; templates too
-	ExtraEnv    []string          `json:"extra_env"`
+	ExtraEnv    []string          `json:"extra_env"`    // settings the traps name whatever the app reads: the locks' own, and those the framework reads by itself
+	UsualEnv    []string          `json:"usual_env"`    // settings many an app of the stack reads: named only for one whose settings scan found none of
 	Robots      []string          `json:"robots_disallow"`
 	Omit        []string          `json:"omit"` // paths the app serves where scan cannot see, as check finds them: no trap goes there
 	Decoys      []trap            `json:"decoys"`
@@ -35,28 +36,30 @@ type profile struct {
 
 type trap struct {
 	guard.Decoy
-	Unless string `json:"unless"` // spec, pprof or actuator: the app likely serves this path itself when it has one; hidden-env, hidden-mappings: its own /actuator lists no env, or no mappings
+	Unless string `json:"unless"` // spec, pprof or actuator: the app likely serves this path itself when it has one; hidden-env, hidden-mappings: its own /actuator lists no env, or no mappings; no-appsettings: an ASP.NET app that reads none
 	added  bool   // the operator's, from --add: it replaces the stack's at the path both render to
 }
 
 // proposal is a Propose under way.
 type proposal struct {
-	p        *Project
-	prof     profile // the stack's, with the operator's own traps in it
-	d        data    // what the profile's templates are filled from
-	defaults map[string]string
-	examples map[string]string // each setting's example, "" where it has none
-	clash    string            // what of the app may answer at the locked endpoint all the same
-	prefix   string            // where the app's API is, as the locked endpoint is put under it
-	mount    string            // and as the admin routes are: /identity/api/v2 for /identity/api/v2/user/login
-	routes   []string          // the app's, also as written under each mount, and what the profile omits
-	mounts   []string          // the app's, also as written under each other mount
-	loose    map[string]bool   // those of routes and mounts that a part starting with a parameter makes: /{base}/* on its own, or under a mount
-	omitted  []string          // as routes: the path of an omit with a query, and a folder with everything in it
-	openAI   bool              // the app talks to an LLM in OpenAI's form
-	claude   bool              // and in Anthropic's
-	bodies   map[string]string // the traps' bodies after a first pass, for size
-	gone     map[string]bool   // traps left out where the app answers, and those that lead to them
+	p                     *Project
+	prof                  profile // the stack's, with the operator's own traps in it
+	d                     data    // what the profile's templates are filled from
+	defaults              map[string]string
+	examples              map[string]string // each setting's example, "" where it has none
+	clash                 string            // what of the app may answer at the locked endpoint all the same
+	prefix                string            // where the app's API is, as the locked endpoint is put under it
+	mount                 string            // and as the admin routes are: /identity/api/v2 for /identity/api/v2/user/login
+	routes                []string          // the app's, also as written under each mount, and what the profile omits
+	mounts                []string          // the app's, also as written under each other mount
+	loose                 map[string]bool   // those of routes and mounts that a part starting with a parameter makes: /{base}/* on its own, or under a mount
+	omitted               []string          // as routes: the path of an omit with a query, and a folder with everything in it
+	openAI                bool              // the app talks to an LLM in OpenAI's form
+	claude                bool              // and in Anthropic's
+	bodies                map[string]string // the traps' bodies after a first pass, for size
+	unaddressed, unfilled []string          // settings left out: the app's own address, and required ones with no value
+	own                   *ownSettings      // the app's own config file, nil where it has none
+	gone                  map[string]bool   // traps left out where the app answers, and those that lead to them
 }
 
 // Propose writes a plan for the project, in a stable order, and checks it
@@ -70,7 +73,7 @@ func Propose(p *Project, added ...[]byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Clash = w.clash
+	p.Clash, p.Unaddressed, p.Unfilled = w.clash, w.unaddressed, w.unfilled
 	var at []string
 	for _, d := range plan.Decoys {
 		at = append(at, d.Path)
@@ -98,6 +101,11 @@ func draft(p *Project, added [][]byte) (*proposal, *guard.Plan, error) {
 	w := &proposal{p: p, prof: prof, d: newData(p), defaults: map[string]string{}, examples: map[string]string{}, gone: map[string]bool{}}
 	w.keepOffNames()
 	w.placeProfiles()
+	if p.Stack == "dotnet-aspnet" {
+		if w.d.BackupFile = "appsettings.Production.json"; p.noSettings {
+			w.d.BackupFile = "production.env"
+		}
+	}
 	if err := w.placeEndpoint(); err != nil {
 		return nil, nil, err
 	}
@@ -146,6 +154,7 @@ func loadProfile(stack string, added [][]byte) (prof profile, err error) {
 			prof.Decoys = append(prof.Decoys, x)
 		}
 		prof.ExtraEnv = append(prof.ExtraEnv, own.ExtraEnv...)
+		prof.UsualEnv = append(prof.UsualEnv, own.UsualEnv...)
 		prof.Robots = append(prof.Robots, own.Robots...)
 		for _, o := range own.Omit {
 			if !strings.HasPrefix(o, "/") {
@@ -396,14 +405,14 @@ func within(pattern, folder string) bool {
 func (w *proposal) traps() (*guard.Plan, error) {
 	plan := &guard.Plan{}
 	var err error
-	serves := map[string]bool{"": false, "spec": w.p.HasSpec, "pprof": w.p.HasPprof, "actuator": w.p.HasActuator, "hidden-env": w.p.HasActuator && w.p.HidesEnv, "hidden-mappings": w.p.HasActuator && w.p.HidesMaps}
+	serves := map[string]bool{"": false, "spec": w.p.HasSpec, "pprof": w.p.HasPprof, "actuator": w.p.HasActuator, "hidden-env": w.p.HasActuator && w.p.HidesEnv, "hidden-mappings": w.p.HasActuator && w.p.HidesMaps, "no-appsettings": w.p.noSettings}
 	for pass := range 2 { // the second knows every body, so a listing can give a file's size
 		plan.Decoys = nil
 		added := map[string]bool{}
 		for _, x := range w.prof.Decoys {
 			skip, ok := serves[x.Unless]
 			if !ok {
-				return nil, fmt.Errorf("profile %s, trap %s: unless %q is not spec, pprof, actuator, hidden-env or hidden-mappings", w.p.Stack, x.ID, x.Unless)
+				return nil, fmt.Errorf("profile %s, trap %s: unless %q is not spec, pprof, actuator, hidden-env, hidden-mappings or no-appsettings", w.p.Stack, x.ID, x.Unless)
 			}
 			if skip {
 				continue

@@ -38,28 +38,29 @@ func (w *proposal) funcs() template.FuncMap {
 			}
 			return guard.Size(b), nil
 		},
-		"gitindex":    w.gitIndex,
-		"mappings":    w.mappings,
-		"actuator":    w.actuator, // its index
-		"property":    w.property, // one of its env's, with where it is from
-		"environ":     func(name, value string) string { return w.property(value, `System Environment Property "`+name+`"`) },
-		"lower":       strings.ToLower,
-		"upper":       strings.ToUpper,
-		"flag":        func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }, // DATABASE_URL as -database-url
-		"prop":        func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", ".") }, // DB_PASSWORD as db.password, Spring's binding read backwards
-		"appsettings": appsettings,
-		"dotenv":      dotenv,
-		"properties":  w.springProperties, // the settings as Spring's own files name them
-		"profiles":    w.springProfiles,
-		"py":          py,
-		"yaml":        yaml,
-		"snake":       func(s string) string { return strings.ReplaceAll(s, "-", "_") },       // orders-api as orders_api, as Rails names its databases
-		"heap":        func(off uint64) string { return fmt.Sprintf("%#x", w.d.Go.Heap+off) }, // an object this far into the process's heap
-		"poll":        func(off uint64) string { return fmt.Sprintf("%#x", w.d.Go.Poll+off) }, // and a poll descriptor
-		"code":        func(pc uint64) string { return fmt.Sprintf("%#x", pc+w.d.Go.Code) },   // the standard library's code past the runtime, where this app's binary has it
-		"mainpc":      func(pc uint64) string { return fmt.Sprintf("%#x", pc+w.d.Go.Main) },   // its main package's
-		"static":      func(a uint64) string { return fmt.Sprintf("%#x", a+w.d.Go.Data) },     // and its static data's
-		"plus":        func(a, b int) int { return a + b },
+		"gitindex":       w.gitIndex,
+		"mappings":       w.mappings,
+		"actuator":       w.actuator, // its index
+		"property":       w.property, // one of its env's, with where it is from
+		"environ":        func(name, value string) string { return w.property(value, `System Environment Property "`+name+`"`) },
+		"lower":          strings.ToLower,
+		"upper":          strings.ToUpper,
+		"flag":           func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }, // DATABASE_URL as -database-url
+		"prop":           func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", ".") }, // DB_PASSWORD as db.password, Spring's binding read backwards
+		"appsettings":    appsettings,
+		"hasAppsettings": func() bool { return !w.p.noSettings },
+		"dotenv":         dotenv,
+		"properties":     w.springProperties, // the settings as Spring's own files name them
+		"profiles":       w.springProfiles,
+		"py":             py,
+		"yaml":           yaml,
+		"snake":          func(s string) string { return strings.ReplaceAll(s, "-", "_") },       // orders-api as orders_api, as Rails names its databases
+		"heap":           func(off uint64) string { return fmt.Sprintf("%#x", w.d.Go.Heap+off) }, // an object this far into the process's heap
+		"poll":           func(off uint64) string { return fmt.Sprintf("%#x", w.d.Go.Poll+off) }, // and a poll descriptor
+		"code":           func(pc uint64) string { return fmt.Sprintf("%#x", pc+w.d.Go.Code) },   // the standard library's code past the runtime, where this app's binary has it
+		"mainpc":         func(pc uint64) string { return fmt.Sprintf("%#x", pc+w.d.Go.Main) },   // its main package's
+		"static":         func(a uint64) string { return fmt.Sprintf("%#x", a+w.d.Go.Data) },     // and its static data's
+		"plus":           func(a, b int) int { return a + b },
 		// A setting's name as a config file nests it: ADMIN_API_TOKEN under admin as apiToken, or .NET's Admin__ApiToken.
 		"section": func(s string) string { return strings.ToLower(strings.SplitN(s, "_", 2)[0]) },
 		"rest":    func(s string) string { _, r, _ := strings.Cut(s, "_"); return r },
@@ -125,9 +126,11 @@ func keyIn(m map[string]any, k string) string {
 // bool, a whole number as an int, ALLOWED_HOSTS as a list, the rest quoted.
 // DEBUG = 'False' would be a tell: Django reads that string as true.
 func py(name, value string) string {
-	quote := func(s string) string { return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'" }
+	quote := func(s string) string {
+		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`).Replace(s) + "'"
+	}
 	switch {
-	case strings.HasSuffix(strings.ToUpper(name), "ALLOWED_HOSTS"):
+	case reAllHosts.MatchString(name):
 		hosts := []string{}
 		for h := range strings.SplitSeq(value, ",") {
 			if h = strings.TrimSpace(h); h != "" {

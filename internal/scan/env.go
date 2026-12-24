@@ -2,6 +2,10 @@ package scan
 
 import (
 	"cmp"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"hash/fnv"
 	"net"
@@ -30,10 +34,10 @@ var (
 	reVersion   = regexp.MustCompile(`^v\d+$`)
 	reRoute     = regexp.MustCompile(`(?i)(^|_)(API|DOCS|REDOC|OPENAPI|SWAGGER|ROUTE|PREFIX)(_|$|V\d)`)
 	// a route that starts as routes do; any other path may be a directory
-	reRoutePath = regexp.MustCompile(`^/(api|v\d{1,3}|docs|redoc|openapi|swagger|graphql|rest|rpc)(/(?:[A-Za-z][A-Za-z_-]{0,31}|v\d{1,3})){0,2}(\.(json|ya?ml))?$`) // no digits past a version: /api/hooks/a8f3e9 holds a token; /openapi.json
-	reListen    = regexp.MustCompile(`^(?:0\.0\.0\.0|127\.0\.0\.1|localhost|\[::\])?:\d{1,5}$`)                                                                     // ADDR=:3000, a port and nothing of the host's
-	reRatio     = regexp.MustCompile(`^0\.\d{1,4}$`)                                                                                                                // a number in Python and YAML, as 0.2
-	reSpan      = regexp.MustCompile(`^\d{1,10}$`)                                                                                                                  // a size or a span in a count's name, 10485760 bytes or 1209600 seconds, names no account
+	reRoutePath = regexp.MustCompile(`^/(_?api|v\d{1,3}|docs|redoc|openapi|swagger|graphql|rest|rpc)(/(?:[A-Za-z][A-Za-z_-]{0,31}|v\d{1,3})){0,2}(\.(json|ya?ml))?$`) // no digits past a version: /api/hooks/a8f3e9 holds a token; /openapi.json; /_api, as Wiki.js has it
+	reListen    = regexp.MustCompile(`^(?:0\.0\.0\.0|127\.0\.0\.1|localhost|\[::\])?:\d{1,5}$`)                                                                       // ADDR=:3000, a port and nothing of the host's
+	reRatio     = regexp.MustCompile(`^0\.\d{1,4}$`)                                                                                                                  // a number in Python and YAML, as 0.2
+	reSpan      = regexp.MustCompile(`^\d{1,10}$`)                                                                                                                    // a size or a span in a count's name, 10485760 bytes or 1209600 seconds, names no account
 	reProduct   = regexp.MustCompile(`^\d{1,6}(?:\s*\*\s*\d{1,6}){1,3}$`)
 	// A duration, size or count, even when its name says TOKEN or COOKIE: a fake secret there would be a tell.
 	reCount = regexp.MustCompile(`(?i)_(MINUTES|SECONDS|SECS|HOURS|DAYS|MS|TTL|AGE|EXPIRY|EXPIRES|EXPIRES_IN|EXPIRE|LIFETIME|LENGTH|SIZE|COUNT|LIMIT|RETRIES|TIMEOUT)$`)
@@ -56,12 +60,15 @@ var (
 	reNotID   = regexp.MustCompile(`[^a-z0-9-]+`)
 	reProject = regexp.MustCompile(`(?i)PROJECT(_ID)?$`)
 	// Settings that hold the app's own address, filled from --public-url.
-	reOwnURL    = regexp.MustCompile(`(?i)^((APP|SITE|PUBLIC|BASE|ROOT)_URL|NEXTAUTH_URL|.+_(BASE|SITE|PUBLIC|BACKEND)_URL)$`)
-	reMailName  = regexp.MustCompile(`(?i)((^|_)EMAIL|_FROM_ADDRESS|(^|_)(E?MAIL|SMTP)_(FROM|SENDER)|(^|_)SUPERUSER)$`)           // an address mail is sent from, or an admin signs in with; not EMAIL_HOST_USER
-	reMailFrom  = regexp.MustCompile(`(?i)(^|_)E?MAILS?_(FROM|DEFAULT|SENDER)_NAME$`)                                             // the name mail is sent under
-	reOwnDomain = regexp.MustCompile(`(?i)^((APP|SITE|BACKEND)_)?DOMAIN$|^(LOCAL|WEB)_DOMAIN$|(^|_)ALLOWED_HOSTS$|^SERVER_NAME$`) // SERVER_NAME: Flask's own host
-	reMadeDB    = regexp.MustCompile(`(?:[/@]|Host=|Server=)(db|mongo)[:,;]`)                                                     // a connection URL or string value() made, as postgresql://…@db:5432
-	reDBHost    = regexp.MustCompile(`(?i)^(DATABASE|DB|MYSQL|MARIADB|POSTGRES|POSTGRESQL|PG)_?(HOST|HOSTNAME|SERVER)$|^(DATABASE|DB|SQLITE)_?(PATH|FILE)$`)
+	reOwnURL     = regexp.MustCompile(`(?i)^((APP|SITE|PUBLIC|BASE|ROOT)_URL|NEXTAUTH_URL|.+_(BASE|SITE|PUBLIC|BACKEND)_URL)$`)
+	reMailName   = regexp.MustCompile(`(?i)((^|_)EMAIL|_FROM_ADDRESS|(^|_)(E?MAIL|SMTP)_(FROM|SENDER)|(^|_)SUPERUSER)$`)                     // an address mail is sent from, or an admin signs in with; not EMAIL_HOST_USER
+	reMailFrom   = regexp.MustCompile(`(?i)(^|_)E?MAILS?_(FROM|DEFAULT|SENDER)_NAME$`)                                                       // the name mail is sent under
+	reOwnDomain  = regexp.MustCompile(`(?i)^((APP|SITE|BACKEND)_)?DOMAIN$|^(LOCAL|WEB)_DOMAIN$|(^|_)ALLOWED_(CLIENT_)?HOSTS$|^SERVER_NAME$`) // SERVER_NAME: Flask's own host
+	reAllHosts   = regexp.MustCompile(`(?i)(^|_)ALLOWED_(CLIENT_)?HOSTS$`)
+	reMailSender = regexp.MustCompile(`_FROM(_EMAIL|_ADDRESS)?$|_SENDER$`) // of reMailName's: what mail is sent from
+	reLoopback   = regexp.MustCompile(`(?i)^(https?://)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(:\d+)?/?$`)
+	reMadeDB     = regexp.MustCompile(`(?:[/@]|Host=|Server=)(db|mongo)[:,;]`) // a connection URL or string value() made, as postgresql://…@db:5432
+	reDBHost     = regexp.MustCompile(`(?i)^(DATABASE|DB|MYSQL|MARIADB|POSTGRES|POSTGRESQL|PG)_?(HOST|HOSTNAME|SERVER)$|^(DATABASE|DB|SQLITE)_?(PATH|FILE)$`)
 	// A SQLite file in the app's folder, as ./data/app.db: no host or person's name in it.
 	reDBFile = regexp.MustCompile(`^\./(?:[\w-]+/)*[\w-]+\.(?:db|sqlite3?)$`)
 )
@@ -77,9 +84,10 @@ var kinds = []struct{ words, host, port string }{
 
 // What Inspect notes in Project.bare beside setting names, which hold no space.
 const (
-	notesJWT     = "uses jwt"           // a JWT library or the word is in the dependencies or the source
-	notesSession = "uses sessions"      // so is one that signs a session or a cookie
-	notesRailsDB = "database.yml's env" // config/database.yml reads the password from ENV
+	notesJWT      = "uses jwt"            // a JWT library or the word is in the dependencies or the source
+	notesSession  = "uses sessions"       // so is one that signs a session or a cookie
+	notesRailsDB  = "database.yml's env"  // config/database.yml reads the password from ENV
+	notesRailsKey = "credentials.yml.enc" // the app keeps credentials that the master key opens
 )
 
 var (
@@ -125,6 +133,9 @@ func (w *proposal) fillEnv() error {
 	if w.d.make.pinned, err = w.pinned(); err != nil {
 		return err
 	}
+	if err = w.ownConfig(); err != nil {
+		return err
+	}
 	vars, added, err := w.settings()
 	if err != nil {
 		return err
@@ -144,8 +155,12 @@ func (w *proposal) fillEnv() error {
 		return err
 	}
 	w.fillAccounts(held, domain)
+	if err := w.honour(held); err != nil {
+		return err
+	}
 	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" })
 	w.trim(held, added)
+	w.p.Thin = w.thinEnv(held, added)
 	w.railsDatabase(held)
 	// The export's token and path stand together, at a place of the
 	// deployment's own: always last, they would be a signature.
@@ -188,6 +203,9 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 			conn = v.Example // a database's, not a cache's
 		}
 	}
+	if w.own != nil { // what the app's own config file says, by the names it reads from the environment
+		vars = append(vars, w.own.vars...)
+	}
 	for _, v := range w.p.Env {
 		if strings.HasPrefix(v.Name, "ConnectionStrings__") && v.Example == "" {
 			v.Example = conn
@@ -202,8 +220,12 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 			if f := family(first); families["mysql"] && families["postgresql"] && (f == "mysql" || f == "postgresql") && f != family(w.d.make.engine) {
 				continue
 			}
-			if _, code := w.p.bare[v.Name]; code {
-				if k := w.d.make.classify(v.Name, v.Example); !k.holdsSecret() && k != endpoint && !connects(v.Name) && !account[key] {
+			if _, code := w.p.bare[v.Name]; code && !w.p.required[v.Name] {
+				if w.own != nil && w.own.db && service(key) == "db" { // the app's config file says where its database is
+					continue
+				}
+				if k := w.d.make.classify(v.Name, v.Example); !k.holdsSecret() && k != endpoint && !connects(v.Name) && !account[key] &&
+					!(byHost["smtp"] && reMailName.MatchString(key) && reMailSender.MatchString(key)) { // whom the mail is from: many an app sends none without it
 					continue
 				}
 				// A service is named once: by the example file's settings, or by its
@@ -217,8 +239,17 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 	}
 	added = map[string]bool{}
 	ownURL := slices.ContainsFunc(w.p.Env, func(v Var) bool { return reURLName.MatchString(v.Name) && service(upperSnake(v.Name)) == "db" })
-	ownDB := slices.ContainsFunc(w.p.Env, func(v Var) bool { return reDBHost.MatchString(v.Name) })
-	for _, n := range w.prof.ExtraEnv {
+	ownDB := w.own != nil && w.own.db || slices.ContainsFunc(w.p.Env, func(v Var) bool { return reDBHost.MatchString(v.Name) })
+	usual := map[string]bool{}
+	for _, n := range w.prof.UsualEnv {
+		usual[n] = true
+	}
+	for _, n := range slices.Concat(w.prof.UsualEnv, w.prof.ExtraEnv) {
+		own := slices.ContainsFunc(w.p.Env, func(v Var) bool { return v.Name == n })
+		// A setting the app never reads is a tell to whoever has its source.
+		if usual[n] && !own && len(w.p.Env) > 0 || n == "RAILS_MASTER_KEY" && !own && !w.p.bare[notesRailsKey] {
+			continue
+		}
 		if n, err = w.render(n); err != nil {
 			return nil, nil, fmt.Errorf("profile %s, setting %s: %w", w.p.Stack, n, err)
 		}
@@ -328,7 +359,7 @@ func (w *proposal) trim(held map[string]kind, added map[string]bool) {
 			reaches := connects(s.Name) || held[s.Name] == password && service(upperSnake(s.Name)) != ""
 			r := 2
 			switch {
-			case added[s.Name], reaches && !code:
+			case added[s.Name], w.p.required[s.Name], reaches && !code:
 				r = 0
 			case held[s.Name].holdsSecret() && !code:
 				r = 1
@@ -353,7 +384,19 @@ func (w *proposal) ownAddress() (domain string, err error) {
 	host := "" // the git remote's as a module's path has it, with no port
 	if u, err := siteOf(w.p); err != nil {
 		return "", err
-	} else if u != nil {
+	} else if u == nil {
+		// localhost in a live app's file is a tell, and so is a made-up domain
+		// to a client that has just asked the real one: the line is left out,
+		// and Unaddressed tells the operator.
+		for i, s := range w.d.Env {
+			if key := upperSnake(s.Name); OwnAddress(s.Name) && !reOpenAIBase.MatchString(key) && !reClaudeBase.MatchString(key) && !reStoreBase.MatchString(key) && (s.Value == "" || reLoopback.MatchString(s.Value)) {
+				w.d.Env[i].Value = ""
+				if _, code := w.p.bare[s.Name]; !code && (w.examples[s.Name] != "" || !strings.HasSuffix(key, "_BASE_URL")) { // one the example lists; not OIDC_BASE_URL= with no address, which may be another service's
+					w.unaddressed = append(w.unaddressed, s.Name)
+				}
+			}
+		}
+	} else {
 		if h := u.Hostname(); net.ParseIP(h) == nil && strings.Contains(h, ".") { // the operator's own domain, not an address
 			domain = strings.TrimPrefix(h, "www.")
 			prefix, _, _ := strings.Cut(w.d.GitHost, ".")
@@ -380,6 +423,87 @@ func (w *proposal) ownAddress() (domain string, err error) {
 	}
 	w.d.Main = cmp.Or(host, w.d.GitHost) + "/" + w.p.Org + "/" + w.p.Repo + "/" + main
 	return domain, nil
+}
+
+// honour has the settings hold what the app's code takes: one of a Literal's
+// values, and a private key where it does not run without one.
+func (w *proposal) honour(held map[string]kind) error {
+	for i, s := range w.d.Env {
+		key, needs := upperSnake(s.Name), w.p.required[s.Name]
+		if needs && held[s.Name] == keyFile && reRSAKey.MatchString(key) {
+			if w.p.madeKey == "" {
+				var err error
+				if w.p.madeKey, err = rsaKey(); err != nil {
+					return err
+				}
+			}
+			s.Value = w.p.madeKey
+		}
+		refused := false
+		if takes := w.p.allowed[s.Name]; len(takes) > 0 && (needs || s.Value != "") && !held[s.Name].holdsSecret() {
+			v := oneOf(takes, s.Value, w.examples[s.Name], reEnvName.MatchString(key), needs)
+			// The source's own word may be a host, a tenant or a key: it is
+			// served only where any other example would be.
+			if refused = v != "" && v != s.Value && (!reSafe.MatchString(v) && !reLive.MatchString(v) && family(v) == "" || opens(key, v)); refused {
+				v = ""
+			}
+			s.Value = v
+		}
+		if w.d.Env[i].Value = s.Value; (needs || refused) && s.Value == "" && !slices.Contains(w.unaddressed, s.Name) {
+			w.unfilled = append(w.unfilled, s.Name)
+		}
+	}
+	return nil
+}
+
+// oneOf is the one of the values a setting takes that says what value does,
+// else the source's own default, or "" where the setting may be left out. An
+// environment is a live one, or not named.
+func oneOf(takes []string, value, example string, environment, needs bool) string {
+	like := func(v string) string {
+		for _, t := range takes {
+			if v != "" && (strings.EqualFold(t, v) || family(v) != "" && family(t) == family(v)) {
+				return t
+			}
+		}
+		return ""
+	}
+	switch {
+	case slices.Contains(takes, value):
+		return value
+	case like(value) != "":
+		return like(value)
+	case environment:
+		for _, live := range []string{"prod", "production", "live", "staging", "stage"} {
+			if t := like(live); t != "" {
+				return t
+			}
+		}
+	case like(example) != "":
+		return like(example)
+	}
+	if needs {
+		return takes[0]
+	}
+	return ""
+}
+
+// reRSAKey is the name of an RSA key written out, not of its file.
+var reRSAKey = regexp.MustCompile(`(^|_)RSA_(PRIVATE_)?KEY(_PEM)?$`)
+
+// rsaKey is a new private key as openssl genrsa writes it. It is the plan's,
+// the same for every client: a fake secret of a client's own has no room in
+// it, so it tells nobody apart.
+func rsaKey() (string, error) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return "", err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))), nil
 }
 
 // OwnAddress reports whether a setting holds the app's own address: scan

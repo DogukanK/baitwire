@@ -103,6 +103,9 @@ func (w *proposal) agree(held map[string]kind) {
 	}
 	for i, s := range env {
 		key := upperSnake(s.Name)
+		if rails := strings.ReplaceAll(w.p.Repo, "-", "_") + "_production"; user == "" && held[s.Name] == plainValue && s.Value == w.p.Repo && w.examples[s.Name] == rails {
+			env[i].Value = rails // Rails' own name for it, which the example gives
+		}
 		if user == "" || service(key) != "db" || held[s.Name] != plainValue || s.Value != w.p.Repo {
 			continue
 		}

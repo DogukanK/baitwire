@@ -105,7 +105,9 @@ own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).
   `go.acme.io/billing` is `billing`), `settings.gradle` or `pom.xml` (the organisation
   from the group id), `config/application.rb`'s module, or the web
   project's `.csproj`. Where it names none, or only a placeholder such as
-  an Nx workspace's `@name/source`, the folder's name.
+  an Nx workspace's `@name/source`, the folder's name. A part of a
+  repository named for its role alone (`backend`, `apps/web`, `api-v2`)
+  takes the repository's name.
 - **Setting names:** from example env files (`.env.example`, `.env.sample`,
   `.env.template`, `.env.dist`, `example.env`, `env.example`, and with a
   word between or after, as `.env.local.example` or
@@ -114,8 +116,20 @@ own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).
   files in one folder, the first gives values and the other names only:
   they are two ways to deploy the app, and their values would mix a
   MongoDB URL with a Postgres host. The lines inside a quoted value that
-  runs over lines, as a PEM key's, are no setting names.
+  runs over lines, as a PEM key's, are no setting names. Where `--dir` is a
+  part of a git repository, the example files of the folders over it, up to
+  the repository's top, are read too, for the names the part's code reads.
+  For an app with no example of its own, the code of the workspace packages
+  its `package.json` depends on counts as well.
+- **A settings file of the app's own format:** a sample such as
+  `app.example.ini` or `config.sample.yml`, where the source names the file
+  it is a sample of: see [below](#an-apps-own-settings-file).
 - **Routes:** from the code, per stack below, and from any OpenAPI file.
+
+Commented-out code gives no setting and no route. In Go, JavaScript,
+TypeScript, Java, Kotlin and C# a comment is found by the language's syntax;
+in Python, Ruby, PHP and JSX, where it starts its line. The
+commented-out lines of an example env file still give names.
 
 It never opens `.env` itself, nor follows a symlink in the project, so a
 file linked to one is not read either; `--dir` itself may be a link to the
@@ -131,6 +145,42 @@ a .NET `*.Tests` project, and files such as
 folder it may not open, such as a database's data owned by its container,
 is passed over and listed in what scan learned (`Project.Unread`); the
 rest is read.
+
+### An app's own settings file
+
+Some apps read an INI or a YAML file and no `.env`. For every profile but
+Laravel, Spring Boot and Rails, whose formats their profiles write, scan
+takes the sample in the repository and serves a fake of the file:
+
+- **Which sample:** `NAME.example.ini`, `NAME.ini.example` and the like, with
+  `sample`, `template` or `dist` for `example`, and `.yml` or `.yaml` for
+  `.ini`. The source must name the file (`"conf/app.ini"`), and the sample
+  must have a setting that holds a secret. With `--dir` at a folder of a git
+  repository, samples right in the folders above it are read too, up to the
+  repository's top.
+- **Where it is served:** at its own path (`/custom/conf/app.ini`), at the
+  root (`/app.ini`), as `/custom/conf/app.ini.bak`, and in the backup folder
+  in place of the stack's file.
+- **What it holds:** the sample's keys, sections and order. Secrets are made
+  up per client, services are on the hosts the `.env` uses (`db`, `redis`),
+  and the site's address comes from `--public-url`.
+- **Comments and other values** are kept where the project has an open-source
+  licence, as they are public then; hosts and addresses of a private network
+  and mail addresses are left out even so. Without one no comment is served,
+  nor a value that may name something real.
+- **A long sample** (over 400 lines, or over three quarters commented out) is a
+  reference nobody deploys whole. The trap then has the settings the sample
+  sets, and those of an INI file of the same name in the tree whose values are
+  shell variables, as a container's start-up fills in (`HOST = $DB_HOST`).
+- **The `.env` beside it** has the same secrets where the app reads the
+  file's settings from the environment too, as Gitea's
+  `GITEA__database__PASSWD`, and no `DATABASE_URL` of its own.
+
+scan never reads the settings file itself, only the sample. YAML with
+anchors, tags or tabs is not read, nor is JSON or TOML.
+
+Where the fake `.env` has next to nothing of the app's own and there is no
+such file, `scan` and `init` say what they found.
 
 ## Per stack
 
@@ -252,6 +302,8 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   `default:` tag, `cmp.Or(os.Getenv("PORT"), "8080")`, or an
   `if port == "" { port = "8080" }` (`if !ok { ... }` after
   `os.LookupEnv`) after the read gives.
+  A prefix such as `"GITEA__"` in a file that reads `os.Environ()` is taken
+  for [the app's own settings file](#an-apps-own-settings-file).
   `_test.go` files are skipped, and so is any
   setting whose name starts with `TEST_`, in every stack.
 - **Routes:** `net/http` patterns (Go 1.22 method patterns included), chi,
@@ -352,6 +404,7 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
 - **Secrets:** `SECRET_KEY_BASE` is 128 hex characters, four fake secrets
   end to end, each recognised when it comes back. A cookie encrypted with
   the key Rails derives from it confirms the client that sends it.
+  `RAILS_MASTER_KEY` is there where `config/credentials.yml.enc` is.
 - **Traps:** `/config/database.yml` says where the production database is, with
   its password, or as `ENV["DB_PASS"]` where the app's own file reads it so, for
   PostgreSQL or, when the `Gemfile` lists `mysql2` or `trilogy`, for MySQL
@@ -378,6 +431,10 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   own and gives its settings. Connection strings take the form of the app's
   example:
   Npgsql's, MySQL's, a cache's host and port, or by default SQL Server's.
+  A key held in a constant is read too (`const string UrlKey =
+  "PublishedServerUrl"`, `config[UrlKey]`), with the default a dictionary
+  gives it. Where the app reads its environment under a prefix alone
+  (`AddEnvironmentVariables("JELLYFIN_")`), the names carry it.
 - **Routes:** `[Route]`, `[HttpGet]` and the other verb attributes under
   the controller's own `[Route]` or its base controller's (`[controller]`
   filled in), under the prefix a route convention puts before every
@@ -393,7 +450,9 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   is left out of it and of the `.env`: .NET reads `""` as set, so
   `Database:Provider` empty would win over the
   `?? configuration["Conduit_DatabaseProvider"]` after it. The locked
-  endpoint answers as JwtBearer does.
+  endpoint answers as JwtBearer does. An app that reads its environment under
+  a prefix alone and has no `appsettings.json` gets none: its backup is a
+  `production.env`.
 
 ## The API document
 
@@ -461,7 +520,8 @@ The document names the locked traps and no route of the app's own.
   the app's own address settings (`APP_URL`, `NEXTAUTH_URL`,
   `*_BASE_URL`, `ALLOWED_HOSTS`, `APP_DOMAIN`, `BACKEND_DOMAIN`, Flask's
   `SERVER_NAME`) name it
-  instead, as a URL or a host name as the app's example has it.
+  instead, as a URL or a host name as the app's example has it. Without it
+  they are left out, but for `ALLOWED_HOSTS`, and `scan` names them.
 - **Quoting:** a value with a space, a quote or a `#` is quoted in an env
   file as dotenv files quote it (`APP_NAME="Acme Billing"`), so the app's
   own loader would read it whole.
@@ -624,6 +684,10 @@ and general source files such as `src/index.js` or `app/utils.py`. A folder or
 file named after the project itself counts too (`cmd/shop/main.go`). Every other
 file is left out, whatever folder it is in, so the index tells no route, no
 secret's file and no file that nothing links to.
+
+For a part of a repository that takes the repository's name (`backend`,
+`apps/web`), it lists the whole repository's files in this way. Of an app's own
+settings file it lists the sample alone (`app.example.ini`), never the file.
 
 It also leaves out what a `.gitignore` in or above the folder given to scan, or
 `.git/info/exclude`, names. Where one of them cannot be read, it lists a few

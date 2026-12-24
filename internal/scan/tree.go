@@ -15,7 +15,7 @@ import (
 // treeFile is a file the project's repository likely tracks, as the fake
 // .git/index lists it.
 type treeFile struct {
-	path string // from the project's folder, with slashes
+	path string // from the project's folder or its repository's top, with slashes
 	mode uint32 // git's: 0100644 or 0100755
 	size uint32
 }
@@ -54,6 +54,9 @@ var generalPaths = []string{
 	`package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|composer\.lock|poetry\.lock|uv\.lock|pdm\.lock|artisan|phpunit\.xml(?:\.dist)?|phpstan\.neon(?:\.dist)?|codecov\.yml|netlify\.toml|fly\.toml|render\.yaml|mkdocs\.yml|crowdin\.yml`,
 	`(?:next|nuxt|vite|vitest|jest|babel|webpack|rollup|tailwind|postcss|eslint|prettier|stylelint|playwright|cypress|astro|svelte|remix|drizzle|tsup|commitlint|lint-staged|next-i18next|sentry\.(?:client|server|edge))\.config\.(?:[cm]?[jt]s|json)|vitest\.workspace\.[jt]s|next-env\.d\.ts|(?:proxy|instrumentation|ecosystem\.config|knexfile)\.[cm]?[jt]s`,
 	`(?:manage|setup|conftest|gunicorn\.conf|gunicorn)\.py|(?:setup|tox|alembic|pytest|mypy)\.(?:cfg|ini)|pyproject\.toml|MANIFEST\.in|(?:requirements(?:[-_.](?:dev|test|prod))?|runtime|constraints)\.txt|requirements/(?:base|dev|test|prod|production|local)\.txt|(?:app/)?alembic/(?:env\.py|script\.py\.mako)`,
+	// The sample of an app's own settings file, never the file: that one is the
+	// trap, and a repository leaves it out.
+	`(?:(?:custom/)?conf/|config/)?(?:app|config|settings)(?:[._-](?:example|sample|template|dist)\.(?:ini|ya?ml)|\.(?:ini|ya?ml)[._-](?:example|sample|template|dist))`,
 	`go\.(?:mod|sum|work|work\.sum)|cmd/(?:NAME|server|worker|migrate)/main\.go|(?:internal|pkg)/(?:middleware/middleware|handlers?/handlers?|models?/models?|store/store)\.go`,
 	`\.github/(?:workflows/(?:ci|cd|test|tests|build|lint|release|deploy|publish|docker|codeql|stale|pr|checks|issues|pull-requests|labeler|gradle-build|maven-build)\.ya?ml|(?:dependabot|FUNDING|labeler|release)\.ya?ml|CODEOWNERS|(?:PULL_REQUEST_TEMPLATE|pull_request_template)\.md|ISSUE_TEMPLATE/(?:config\.yml|(?:bug_report|feature_request)\.(?:md|yml)))`,
 	`\.devcontainer/(?:Dockerfile|devcontainer\.json|(?:docker-)?compose\.ya?ml)|\.husky/(?:pre-commit|commit-msg|pre-push)|\.vscode/(?:settings|extensions|launch)\.json`,
@@ -106,14 +109,21 @@ func (p *Project) generalNames() *regexp.Regexp {
 // readTree finds the files of the project that its repository likely tracks
 // and whose paths are general. It opens the ignore files alone. Where one
 // cannot be read it finds none, and the index is the stack's list.
+//
+// A part of a repository that goes by the repository's name, as its remote in
+// the fake .git/config does, has the whole repository's files.
 func (in *inspection) readTree() {
-	rules, top, ok := outerRules(in.dir)
+	dir, above := in.dir, in.above
+	if in.part != "" {
+		dir, above = above[len(above)-1], nil
+	}
+	rules, top, ok := outerRules(dir, above)
 	if !ok {
 		return
 	}
 	general := in.generalNames()
 	seen := 0
-	filepath.WalkDir(in.dir, func(p string, d fs.DirEntry, err error) error {
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if seen++; seen > maxWalked || len(in.tree) >= maxIndexed {
 			return fs.SkipAll
 		}
@@ -123,7 +133,11 @@ func (in *inspection) readTree() {
 			}
 			return nil
 		}
-		rel, name := in.rel(p), d.Name()
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return nil
+		}
+		rel, name := filepath.ToSlash(rel), d.Name()
 		if d.IsDir() {
 			base := top
 			if rel != "." {

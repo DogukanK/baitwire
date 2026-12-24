@@ -20,6 +20,10 @@ var (
 	reAspGroup        = regexp.MustCompile(`\.MapGroup\(\s*"(/?[^"]*)"`)
 	reAspConfig       = regexp.MustCompile(`\b_?[Cc]onfig(?:uration)?\[\s*"([\w:]+)"\s*\]|\bGetValue(?:<[^>]+>)?\(\s*"([\w:]+)"|\bGetConnectionString\(\s*"(\w+)"|\bGetEnvironmentVariable\(\s*"(\w+)"`)
 	reAspDefault      = regexp.MustCompile(`(?:\b_?[Cc]onfig(?:uration)?\[\s*"([\w:]+)"\s*\]\s*\?\?|\bGetValue(?:<[^>]+>)?\(\s*"([\w:]+)"\s*,)\s*(?:"([^"]*)"|(true|false|\d[\d.]*)\b)`) // Configuration["X"] ?? "y", GetValue("X", true)
+	reAspKey          = regexp.MustCompile(`\bconst\s+string\s+(\w+)\s*=\s*"([\w:]+)"`)                                                                                                  // const string UrlKey = "PublishedServerUrl"
+	reAspKeyRead      = regexp.MustCompile(`\b\w*[cC]onfig(?:uration)?\[\s*(?:\w+\.)*(\w+)\s*\]|\bGetValue(?:<[^>]+>)?\(\s*(?:\w+\.)*([A-Z]\w*)\s*[,)]`)                                 // config[UrlKey], GetValue<bool>(UrlKey)
+	reAspKeyDefault   = regexp.MustCompile(`\{\s*(?:\w+\.)*([A-Z]\w*)\s*,\s*(?:"([^"]*)"|bool\.(True|False)String)\s*\}`)                                                                // { UrlKey, "web/" } in a dictionary of defaults
+	reAspPrefix       = regexp.MustCompile(`\bAddEnvironmentVariables\(\s*(?:prefix:\s*)?(?:"(\w+)")?`)
 	reAppSettings     = regexp.MustCompile(`^appsettings(\.[\w-]+)?\.json$`)
 	reCsTests         = regexp.MustCompile(`(?i)\.(?:unit|integration|functional|acceptance|component|e2e|api)?tests?$`)
 	reCsParent        = regexp.MustCompile(`^[^{]*?\bclass\s+\w+(?:<[^>]*>)?\s*(?:\([^)]*\))?\s*:\s*(?:[\w]+\.)*(\w+)`)                                                // class OrdersController(IMediator m) : Acme.ApiControllerBase
@@ -31,11 +35,16 @@ var (
 // aspApp is what ASP.NET's classes say of its routes. A controller may take
 // its route from a base class or a convention in another file.
 type aspApp struct {
-	controllers  map[string][]controller // by class name
-	listed       map[string]bool         // settings an appsettings file names
-	conventional bool                    // MapControllerRoute: a controller without [Route] answers under its name
-	prefixers    map[string]bool         // conventions that put a route before every controller's
-	prefixedBy   [][]string              // and the conventions added, by class and route
+	controllers    map[string][]controller // by class name
+	listed         map[string]bool         // settings an appsettings file names
+	keys, defaults map[string]string       // the settings' names the source has as constants, and what a dictionary gives them
+	reads          []string                // the constants a configuration is asked for
+	named          map[string]bool         // the settings read from a configuration, not from the environment itself
+	prefix         string                  // what a configuration's variables start with, JELLYFIN_
+	plain          bool                    // one is read without a prefix too
+	conventional   bool                    // MapControllerRoute: a controller without [Route] answers under its name
+	prefixers      map[string]bool         // conventions that put a route before every controller's
+	prefixedBy     [][]string              // and the conventions added, by class and route
 }
 
 // controller is an ASP.NET class: its own [Route], if it has one, and the
@@ -86,7 +95,11 @@ func (in *inspection) csSource(text string) {
 			n = "ConnectionStrings__" + m[3]
 		}
 		in.fromSource = append(in.fromSource, n)
+		if m[4] == "" {
+			in.asp.named[n] = true
+		}
 	}
+	in.aspConstants(text)
 	for _, m := range reAspDefault.FindAllStringSubmatch(text, -1) {
 		in.settings = append(in.settings, Var{strings.ReplaceAll(m[1]+m[2], ":", "__"), m[3] + m[4]})
 	}
@@ -107,6 +120,76 @@ func (in *inspection) csSource(text string) {
 	}
 	for _, m := range reAspGroup.FindAllStringSubmatch(text, -1) {
 		in.mount("/" + strings.TrimPrefix(m[1], "/"))
+	}
+}
+
+// aspConstants keeps the settings an app names by constants, and the prefix
+// of their environment variables.
+func (in *inspection) aspConstants(text string) {
+	if has(text, "const string") {
+		for _, m := range reAspKey.FindAllStringSubmatch(text, -1) {
+			in.asp.keys[m[1]] = m[2]
+		}
+	}
+	if has(text, "onfig") {
+		for _, m := range reAspKeyRead.FindAllStringSubmatch(text, -1) {
+			in.asp.reads = append(in.asp.reads, m[1]+m[2])
+		}
+	}
+	if has(text, "Dictionary<string") {
+		for _, m := range reAspKeyDefault.FindAllStringSubmatch(text, -1) {
+			in.asp.defaults[m[1]] = m[2] + m[3]
+		}
+	}
+	for _, m := range reAspPrefix.FindAllStringSubmatch(text, -1) {
+		switch m[1] {
+		case "DOTNET_", "ASPNETCORE_": // the host's own
+		case "":
+			in.asp.plain = true
+		default:
+			in.asp.prefix = m[1]
+		}
+	}
+	in.asp.plain = in.asp.plain || has(text, "WebApplication.CreateBuilder(", "WebApplication.CreateSlimBuilder(")
+}
+
+// aspKeys gives the settings read by a constant their names, and all those
+// of an app that reads its environment under a prefix alone that prefix.
+// Such an app, where it has no appsettings.json, reads none.
+func (in *inspection) aspKeys() {
+	if in.Stack != "dotnet-aspnet" {
+		return
+	}
+	if in.asp.prefix != "" && !in.asp.plain && in.asp.listed == nil {
+		in.envPrefix, in.noSettings = in.asp.prefix, true
+	}
+	for i, v := range in.settings {
+		if in.asp.named[v.Name] {
+			in.settings[i].Name = in.envPrefix + v.Name
+		}
+	}
+	for i, n := range in.fromSource {
+		if in.asp.named[n] {
+			in.fromSource[i] = in.envPrefix + n
+		}
+	}
+	for _, r := range in.asp.reads {
+		key, ok := in.asp.keys[r]
+		if !ok {
+			continue
+		}
+		name := in.envPrefix + strings.ReplaceAll(key, ":", "__")
+		if v := in.asp.defaults[r]; v != "" {
+			in.settings = append(in.settings, Var{name, v})
+		} else {
+			in.fromSource = append(in.fromSource, name)
+		}
+		if in.envPrefix != "" { // documented settings of the app's, as an example file's are
+			if in.asp.listed == nil {
+				in.asp.listed = map[string]bool{}
+			}
+			in.asp.listed[name] = true
+		}
 	}
 }
 

@@ -356,8 +356,6 @@ func (w *proposal) filled(x springProp, env map[string]string) string {
 	return url
 }
 
-var reNotName = regexp.MustCompile(`[^A-Za-z0-9]+`)
-
 // activeProfiles are the profiles an app deployed with the settings scan found
 // runs with, by the project's own files; none where these name none.
 func (p *Project) activeProfiles() []string {

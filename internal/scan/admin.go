@@ -11,7 +11,7 @@ var (
 	// reAPIMount is the part of a route the app's API is mounted at: up to
 	// api, rest or rpc with the version after it, with the service's name
 	// before it where a gateway puts one, as in /identity/api/v2/user/login.
-	reAPIMount = regexp.MustCompile(`^((?:/[a-z][a-z-]{1,31})?/(?:api|rest|rpc)(?:/v\d{1,3})?|/v\d{1,3})(?:/|$)`)
+	reAPIMount = regexp.MustCompile(`^((?:/[a-z][a-z-]{1,31})?/(?:_?api|rest|rpc)(?:/v\d{1,3})?|/v\d{1,3})(?:/|$)`)
 	// reUnlisted is a part of a path that an app may keep to itself. No trap
 	// names it.
 	reUnlisted = regexp.MustCompile(`(?i)admin|internal|private|secret|hidden|staff|backoffice|(?:^|[/-])ops|debug|manage|/[_.]`)
@@ -46,7 +46,7 @@ func (w *proposal) placeAdmin(ctx string, routes []string) {
 func apiMount(routes []string) string {
 	count := map[string]int{}
 	for _, r := range routes {
-		if m := first(reAPIMount, r); m != "" && !reUnlisted.MatchString(m) && !guard.HasTell(m) {
+		if m := first(reAPIMount, r); m != "" && !reUnlisted.MatchString(strings.TrimPrefix(m, "/_api")) && !guard.HasTell(m) {
 			count[m]++
 		}
 	}

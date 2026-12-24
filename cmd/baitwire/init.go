@@ -342,6 +342,12 @@ func (s *setup) traps() error {
 	if err != nil {
 		return err
 	}
+	if s.p.Config != "" {
+		t.note("the app keeps its settings in %s, so the traps hold a fake one with made-up secrets, after %s.", s.p.Config, s.p.Sample)
+	}
+	if s.p.Thin != "" && s.dir != "" {
+		t.warn("%s.", thin(s.p))
+	}
 	if s.p.Clash != "" {
 		if raw, err = s.moveEndpoint(raw); err != nil {
 			return err
@@ -349,6 +355,9 @@ func (s *setup) traps() error {
 	}
 	for _, n := range notes(s.p) {
 		t.note("%s.", n)
+	}
+	for _, l := range missing(s.p) {
+		t.note("%s.", l)
 	}
 	reuse := false
 	s.planFile = t.ask("Write the trap plan to", "baitwire-plan.json")

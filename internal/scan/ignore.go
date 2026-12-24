@@ -26,30 +26,22 @@ func ignoreFile(name string) (text string, ok bool) {
 	return string(b), err == nil
 }
 
-// outerRules are what the work tree that dir is in ignores from above it:
-// .git/info/exclude and the .gitignore of each folder on the way down. top is
-// dir's path in the work tree with a slash after it, "" for the tree's own
-// top or where there is none. ok is false where a file of them cannot be
-// read, or the project is ignored itself.
-func outerRules(dir string) (rules []ignoreRule, top string, ok bool) {
-	abs, err := filepath.Abs(dir)
+// outerRules are what the repository dir is in ignores from above it:
+// .git/info/exclude and the .gitignore of each folder on the way down. above
+// are the folders over dir there, as foldersAbove gives them. top is dir's
+// path in the repository with a slash after it, "" for its own top or where
+// there is none. ok is false where a file of them cannot be read, or the
+// project is ignored itself.
+func outerRules(dir string, above []string) (rules []ignoreRule, top string, ok bool) {
+	root, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, "", false
 	}
-	root := abs
-	for {
-		_, err := os.Lstat(filepath.Join(root, ".git"))
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, "", false
-		}
-		up := filepath.Dir(root)
-		if up == root {
-			return nil, "", true // in no work tree
-		}
-		root = up
+	abs := root
+	if len(above) > 0 {
+		root = above[len(above)-1]
+	} else if _, err := os.Lstat(filepath.Join(root, ".git")); errors.Is(err, fs.ErrNotExist) {
+		return nil, "", true
 	}
 	git := filepath.Join(root, ".git")
 	if fi, err := os.Stat(git); err != nil {

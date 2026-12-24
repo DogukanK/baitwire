@@ -30,6 +30,18 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - The Worker no longer sends a request that is not a `GET` or `HEAD` to the
   origin a second time after `serve` may have had it.
 
+### Shipping logs
+
+- The Vector configuration adds the Elastic Common Schema's `source.ip`,
+  `url.path`, `user_agent.original` and `event.kind`, and the index template
+  maps them. `vector.test.yaml` tests the transform with `vector test`.
+
+### check
+
+- `check --served` no longer reports F2 for the `Vary: Accept-Encoding` that
+  `next start` puts on traps that come through the app's `proxy.ts`. Other apps
+  are held to it as before.
+
 ### scan
 
 - Spring Boot: the fake backup holds each setting under the property that reads
@@ -48,18 +60,33 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   to other words by a constraint, and names the traps it is about.
 - A route's constraint is read as one: chi's `{action:(pin|unpin)}` is
   `{action}`, and `{rest:.*}` takes every path below.
-
-### Shipping logs
-
-- The Vector configuration adds the Elastic Common Schema's `source.ip`,
-  `url.path`, `user_agent.original` and `event.kind`, and the index template
-  maps them. `vector.test.yaml` tests the transform with `vector test`.
-
-### check
-
-- `check --served` no longer reports F2 for the `Vary: Accept-Encoding` that
-  `next start` puts on traps that come through the app's `proxy.ts`. Other apps
-  are held to it as before.
+- An app that keeps its settings in an INI or a YAML file of its own gets a fake
+  of that file, after the sample in its repository: Gitea's
+  `/custom/conf/app.ini`, Wiki.js's `/config.yml`. The backup folder has it too,
+  and the `.env` names the same secrets as the app reads them from the
+  environment, `GITEA__database__PASSWD`
+  ([how](docs/stacks.md#an-apps-own-settings-file)).
+- ASP.NET: settings named by constants are read, and carry the prefix the app
+  reads its environment under, as `JELLYFIN_`. Such an app with no
+  `appsettings.json` gets no fake one.
+- Settings and routes in commented-out code are left out.
+- An API under `/_api` is taken for the app's API, and the locked traps go there.
+- `scan` and `init` say so where the fake `.env` has next to nothing of the app's
+  own in it.
+- For a part of a repository (`--dir backend`, `--dir apps/web`), `scan` also
+  reads the example env files of the folders over it, up to the repository's
+  top, for the names the part's code reads. A part named for its role alone
+  takes the repository's name.
+- A Python setting typed `Literal[...]` holds one of its values or is left out.
+  A setting the code requires is in the fake `.env`, with a private key made
+  for the plan where `RSA_PRIVATE_KEY` is required. `scan` names the ones it
+  has no value for.
+- Settings of the profile that the app never reads are left out: `ENVIRONMENT`
+  for FastAPI, `DATABASE_URL` for Go, `RAILS_MASTER_KEY` with no credentials
+  file. So is a private key's passphrase.
+- Without `--public-url`, the fake `.env` no longer says
+  `APP_URL=http://localhost`. `APP_URL`, `LOCAL_DOMAIN`, `NEXTAUTH_URL` and the
+  like are left out, and a note names them.
 
 ## 0.3.0 (2026-12-24)
 

@@ -23,6 +23,11 @@ next, and how to write your own.
 | Two admin routes, such as `/api/v1/admin` and `/api/v1/admin/users` | Where an attacker who has seen your API guesses its admin side | The same 401, and with the client's own fake token a user list with more fake keys |
 | `robots.txt` | Your app's own file, plus `Disallow: /backup/`, the endpoint's folder, or both | A map to the traps. Compliant crawlers stay away |
 
+An app that keeps its settings in an INI or a YAML file of its own, as
+Gitea's `app.ini` or Wiki.js's `config.yml`, gets a fake of that file as well,
+after the sample in its repository, and has it in the backup folder too
+([how](stacks.md#an-apps-own-settings-file)).
+
 Some stacks have more: Go's `/debug/pprof/`, Spring Boot's `/actuator/env`,
 Rails' `/config/database.yml`, ASP.NET Core's
 `/appsettings.Production.json`, and an API document that lists the export
@@ -160,7 +165,23 @@ fake secret. The rest hold what a live app would have:
   is a switch, in JavaScript, Ruby, Python and PHP.
 - **What scan cannot give safely is left out:** a class, a table, a
   directory, a bucket, a private key (a PEM block has no room for a fake
-  secret).
+  secret) and its passphrase. One private key is written: `RSA_PRIVATE_KEY`
+  where a Python app says it does not run without it, a new key made for the
+  plan. Every client gets the same one, so its use tells nobody apart, and a
+  secret scanner reports it in a plan you commit.
+- **What the code requires is there:** a Python setting typed `Literal[...]`
+  holds one of its values, or is left out where none is a live app's or a
+  common word: one may name a host or a customer. A field
+  with no default, `os.environ["X"]` in a settings module, and a name an
+  error says must be set stay in the file. `scan` names those it has no value
+  for, so you can give one with `--add`.
+- **What nobody reads is not:** a setting many an app of the stack has, such
+  as FastAPI's `ENVIRONMENT`, goes in only where yours reads it, or where
+  scan found none of your settings.
+- **The site's address comes from `--public-url`.** Without it `APP_URL`,
+  `LOCAL_DOMAIN`, `NEXTAUTH_URL` and the like are left out and `scan` names
+  them. `localhost` is no live app's, and a client compares a made-up domain
+  with the one it has just asked.
 - **Public settings are left out:** `NEXT_PUBLIC_*`, `VITE_*`,
   `REACT_APP_*`, `PUBLIC_*` and publishable keys. The app's JavaScript holds
   the real value, so anyone could compare the two.
@@ -228,6 +249,7 @@ gets its own value.
 
 ### A plan by hand
 
+| `usual_env` | Setting names of the stack's profile that go in only where the app reads them, or where scan found none of its settings |
 The plan is the only thing `serve` reads, so you can also write one
 yourself, or edit the one scan wrote. Placeholders work there, but the
 `[[ ]]` templates below do not: those are filled in by scan. The next
@@ -245,7 +267,7 @@ A profile is a JSON object:
 | `extra_env` | Setting names added to those scan found |
 | `env_defaults` | Values for setting names, which win over the example's |
 | `omit` | Paths the app serves itself: traps there or in a folder there, listings that lead to them and `robots.txt` lines for them are left out |
-| `decoys[].unless` | `spec`, `pprof`, `actuator` or `hidden-env`: leave the trap out when the app has an OpenAPI file, serves pprof, has the Spring actuator, or has it with settings that expose it without `env` |
+| `decoys[].unless` | `spec`, `pprof`, `actuator`, `hidden-env` or `no-appsettings`: leave the trap out when the app has an OpenAPI file, serves pprof, has the Spring actuator, or has it with settings that expose it without `env`, or is an ASP.NET app that reads no `appsettings.json` |
 
 A trap's `path`, `content_type`, `body`, `locked_body`, `requires` and
 header values, and the `robots_disallow`, `extra_env` and `env_defaults`

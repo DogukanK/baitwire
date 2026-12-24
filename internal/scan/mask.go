@@ -1,12 +1,15 @@
 package scan
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // maskCode gives a source file twice, byte for byte as long: as code, with
 // spaces for its comments and for what its strings and regular expressions
 // hold, and bare, with spaces for its comments alone. Line ends stay. What
 // opens and never closes is taken for neither. ext is the file's extension:
-// ".java", ".kt", ".cs", or JavaScript's and TypeScript's.
+// ".java", ".kt", ".cs", ".go", or JavaScript's and TypeScript's.
 func maskCode(text, ext string) (code, bare string) {
 	c, b := []byte(text), []byte(text)
 	blank := func(s []byte, from, to int) {
@@ -110,7 +113,9 @@ func (m *masker) token(i, last, depth int) (end int, comment bool) {
 }
 
 // script tells whether the file is JavaScript or TypeScript.
-func (m *masker) script() bool { return m.ext != ".java" && m.ext != ".kt" && m.ext != ".cs" }
+func (m *masker) script() bool {
+	return !slices.Contains([]string{".java", ".kt", ".cs", ".go"}, m.ext)
+}
 
 // commentEnd is the end of a block comment whose text starts at i. Kotlin's
 // nest; one that then never closes is read as the other languages' are.
@@ -168,6 +173,8 @@ func (m *masker) quoteAt(i int) (quote, int) {
 		switch {
 		case m.script():
 			q.lines, q.dollar, q.holes = true, true, 1
+		case m.ext == ".go": // a raw string, as a struct's tags are
+			q.lines, q.escapes = true, false
 		case m.ext == ".kt": // a name, as fun `gives no orders`()
 			q.escapes = false
 		default:

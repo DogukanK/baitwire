@@ -182,3 +182,24 @@ func TestTheIndexKeepsToTheIgnoreFilesAbove(t *testing.T) {
 		t.Errorf("a project ignored: %q", got)
 	}
 }
+
+// A part that goes by its repository's name has the repository's index, as its
+// remote is the repository's too.
+func TestTheIndexOfAPartIsItsRepositorys(t *testing.T) {
+	files := map[string]string{"shop/.git/HEAD": "", "shop/.gitignore": "utils.js\n", "shop/README.md": "", "shop/package.json": `{"name":"shop"}`, "shop/ops-panel.js": "",
+		"shop/apps/web/package.json": `{"name":"web","dependencies":{"express":"^5"}}`, "shop/apps/web/server.js": "", "shop/apps/web/utils.js": "", "shop/apps/ledger/server.js": ""}
+	dir := app(t, files)
+	p := inspectDir(t, filepath.Join(dir, "shop/apps/web"))
+	if got, want := dumped(t, must(t, p), "ls-files"), []string{".gitignore", "README.md", "apps/web/package.json", "apps/web/server.js", "package.json"}; p.Repo != "shop" || !slices.Equal(got, want) {
+		t.Errorf("%s: %q, want %q", p.Repo, got, want)
+	}
+}
+
+// Of an app's own settings file the index names the sample, not the file: the
+// repository has no such file, and the trap at its path is one left there.
+func TestTheIndexNamesNoSettingsFile(t *testing.T) {
+	got := lists(t, app(t, map[string]string{"package.json": expressPkg, "custom/conf/app.ini": "", "custom/conf/app.example.ini": "", "app.ini": "", "config.yml": "", "config/config.yaml": "", "config.sample.yml": "", "conf/app.ini.sample": ""}))
+	if want := []string{"conf/app.ini.sample", "config.sample.yml", "custom/conf/app.example.ini", "package.json"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
