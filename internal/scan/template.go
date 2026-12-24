@@ -50,6 +50,8 @@ func (w *proposal) funcs() template.FuncMap {
 		"appsettings":    appsettings,
 		"hasAppsettings": func() bool { return !w.p.noSettings },
 		"dotenv":         dotenv,
+		"properties":     w.springProperties, // the settings as Spring's own files name them
+		"profiles":       w.springProfiles,
 		"py":             py,
 		"yaml":           yaml,
 		"snake":          func(s string) string { return strings.ReplaceAll(s, "-", "_") },       // orders-api as orders_api, as Rails names its databases

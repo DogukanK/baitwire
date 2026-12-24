@@ -74,6 +74,11 @@ func Propose(p *Project, added ...[]byte) ([]byte, error) {
 		return nil, err
 	}
 	p.Clash, p.Unaddressed, p.Unfilled = w.clash, w.unaddressed, w.unfilled
+	var at []string
+	for _, d := range plan.Decoys {
+		at = append(at, d.Path)
+	}
+	p.Shadows = w.pickable(at)
 	if err := w.thin(plan); err != nil {
 		return nil, err
 	}
@@ -94,6 +99,8 @@ func draft(p *Project, added [][]byte) (*proposal, *guard.Plan, error) {
 		return nil, nil, err
 	}
 	w := &proposal{p: p, prof: prof, d: newData(p), defaults: map[string]string{}, examples: map[string]string{}, gone: map[string]bool{}}
+	w.keepOffNames()
+	w.placeProfiles()
 	if p.Stack == "dotnet-aspnet" {
 		if w.d.BackupFile = "appsettings.Production.json"; p.noSettings {
 			w.d.BackupFile = "production.env"

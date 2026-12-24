@@ -339,6 +339,10 @@ and an internal folder are in many a real robots.txt. What it gives away:
   the first the app leaves free;
 - with `--stack generic`, the backup's redirect and listing are nginx's own
   pages, whatever server the app's `Server` header names;
+- `/.git/index` lists only files with common paths, some tens of them, where a
+  real index has them all;
+- where a Spring Boot app exposes its own `/actuator/env`, a client can hold
+  the fake settings against the names and profiles there. scan says so;
 - on Spring Boot, `/v3/api-docs` lists the export alone and not the app's
   controllers;
 - where a Spring Boot app has the actuator and the project sets no exposure,

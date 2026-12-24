@@ -44,6 +44,22 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ### scan
 
+- Spring Boot: the fake backup holds each setting under the property that reads
+  it in the app's own files, `spring.datasource.url` and not `mysql.url`.
+- Spring Boot: settings read in a profile's file alone come with that profile,
+  in `SPRING_PROFILES_ACTIVE`, the backup and the fake `/actuator/env`.
+- scan says when a Spring Boot app exposes its own `/actuator/env`, which a
+  client can compare the fake settings with.
+- The fake `/.git/index` lists files the project has, with their folders, and no
+  longer a fixed list. It names only paths common to projects of the stack, so
+  it tells no route and no file of a name unusual there
+  ([what it lists](docs/stacks.md#the-git-index)).
+- Where the app answers any name at its root, as `/{username}`, the fake backup
+  folder starts with a dot, so it stands on no user's page.
+- The note about such a route no longer names one that is under a prefix or held
+  to other words by a constraint, and names the traps it is about.
+- A route's constraint is read as one: chi's `{action:(pin|unpin)}` is
+  `{action}`, and `{rest:.*}` takes every path below.
 - An app that keeps its settings in an INI or a YAML file of its own gets a fake
   of that file, after the sample in its repository: Gitea's
   `/custom/conf/app.ini`, Wiki.js's `/config.yml`. The backup folder has it too,

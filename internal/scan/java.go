@@ -5,7 +5,10 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/DogukanK/baitwire/internal/guard"
 )
 
 var (
@@ -80,6 +83,7 @@ func (in *inspection) springConfig(path, text string) {
 	if v := springSetting(text, "server.servlet.context-path"); strings.HasPrefix(v, "/") && rank > 0 && rank >= in.spring.rank {
 		in.spring.contextPath, in.spring.rank = v, rank
 	}
+	in.springProps(strings.TrimPrefix(suffix, "-"), text)
 	in.springExposure(path, text)
 }
 
@@ -108,6 +112,10 @@ func (in *inspection) javaSource(ext, text string) {
 	if has(text, "System.getenv(", "${") {
 		for _, m := range reJavaEnv.FindAllStringSubmatch(text, -1) {
 			in.fromSource = append(in.fromSource, m[1]+m[2])
+			if in.placeholder == nil {
+				in.placeholder = map[string]bool{}
+			}
+			in.placeholder[m[1]+m[2]] = in.placeholder[m[1]+m[2]] || m[2] != ""
 		}
 	}
 	for _, c := range classesWith(text, ext, "Mapping") {
@@ -130,6 +138,7 @@ func (in *inspection) resolveSpring() {
 	if in.spring.mapped {
 		in.annotated = append(in.annotated, "/actuator/mappings")
 	}
+	in.ShowsEnv = in.HasActuator && in.spring.exposed
 	in.HidesEnv = in.spring.hidden && !in.spring.exposed
 	in.HidesMaps = in.spring.noMaps && !in.spring.mapped
 	in.SpringBoot = in.spring.bootMajor()
@@ -159,6 +168,17 @@ func springPaths(args string) []string {
 // springSetting reads one setting from application.properties or
 // application.yml, written flat (server.servlet.context-path) or nested.
 func springSetting(text, name string) string {
+	for _, x := range springSettings(text) {
+		if x[0] == name {
+			return x[1]
+		}
+	}
+	return ""
+}
+
+// springSettings are the settings of such a file that have a value, each by
+// its full name.
+func springSettings(text string) (out [][2]string) {
 	type key struct {
 		indent int
 		name   string
@@ -185,12 +205,177 @@ func springSetting(text, name string) string {
 			full = stack[i].name + "." + full
 		}
 		v = strings.Trim(strings.TrimSpace(strings.SplitN(v, " #", 2)[0]), `"'`)
-		if full == name && v != "" {
-			return v
-		}
-		if v == "" {
+		if v != "" {
+			out = append(out, [2]string{full, v})
+		} else {
 			stack = append(stack, key{indent, strings.TrimSpace(k)})
 		}
 	}
-	return ""
+	return out
+}
+
+// springProp is a property of Spring's own files whose value holds a
+// setting: spring.datasource.url of ${MYSQL_URL:jdbc:mysql://localhost/shop}.
+type springProp struct {
+	name    string // the setting
+	key     string // the property
+	value   string // what the file gives it
+	profile string // whose file it is, or ""
+}
+
+var (
+	reSpringSplit = regexp.MustCompile(`(?m)^(?:---|#---|!---)[ \t]*\r?$`) // between the documents of one file
+	reGlue        = regexp.MustCompile(`^(?:[^A-Za-z0-9{}$]|:\d{1,5}\b)*$`)
+	reLiveProfile = regexp.MustCompile(`(?i)^(prod|production|prd|live)$`)
+	// The profile of another place the app runs in, or of a run on a developer's machine: not live.
+	reOtherPlace = regexp.MustCompile(`(?i)^(default|dev|develop|development|local|localhost|test|tests|testing|it|ci|e2e|int|integration|qa|uat|sit|stage|staging|stg|pre-?prod|sandbox|demo|example|sample|h2|hsqldb|derby)$`)
+	reProfile    = regexp.MustCompile(`^[\w.-]+$`)
+)
+
+// springProps notes which properties the settings go into, and for which
+// profile.
+func (in *inspection) springProps(profile, text string) {
+	for _, doc := range reSpringSplit.Split(text, -1) {
+		of, set := profile, springSettings(doc)
+		for _, x := range set {
+			if (x[0] == "spring.config.activate.on-profile" || x[0] == "spring.profiles") && reProfile.MatchString(x[1]) {
+				of = x[1]
+			}
+		}
+		if of != "" && !guard.HasTell(of) && !slices.Contains(in.profiles, of) {
+			in.profiles = append(in.profiles, of)
+		}
+		for _, x := range set {
+			for _, m := range reSpringEnv.FindAllStringSubmatch(x[1], -1) {
+				in.props = append(in.props, springProp{m[1], x[0], x[1], of})
+			}
+		}
+	}
+}
+
+// placeProfiles names the profiles the settings come from: MYSQL_URL is read
+// by application-mysql.properties alone, so an app deployed with it runs with
+// the profile mysql. The live one of a project's own comes first.
+func (w *proposal) placeProfiles() {
+	w.d.Profiles = []string{"prod"}
+	if w.p.Stack != "java-spring" {
+		return
+	}
+	active := w.p.activeProfiles()
+	if len(active) == 0 {
+		return
+	}
+	w.d.Profiles = active
+	if w.prof.EnvDefaults["SPRING_PROFILES_ACTIVE"] == "prod" { // the stack's, not the operator's
+		w.prof.EnvDefaults["SPRING_PROFILES_ACTIVE"] = strings.Join(active, ",")
+	}
+	w.prof.ExtraEnv = slices.Insert(w.prof.ExtraEnv, 0, "SPRING_PROFILES_ACTIVE")
+	files := []string{"application-" + active[len(active)-1] + ".properties", "application.properties"}
+	w.d.BackupFile = files[w.d.File%len(files)]
+}
+
+// springProfiles are the active ones as the actuator's env lists them.
+func (w *proposal) springProfiles() string {
+	var out []string
+	for _, x := range w.d.Profiles {
+		out = append(out, quoted(x))
+	}
+	return "[" + strings.Join(out, ",") + "]"
+}
+
+// springProperties writes the settings as a properties file of the app holds
+// them. A setting the app's own files read goes into the property that reads
+// it, as mysql.url in a file would be read by nothing. One the code reads as
+// ${NAME} keeps its name, and one it takes from the environment alone is not
+// in the file.
+func (w *proposal) springProperties() string {
+	env, written := map[string]string{}, map[string]bool{"spring.application.name": true}
+	for _, s := range w.d.Env {
+		env[s.Name] = s.Value
+	}
+	var b strings.Builder
+	write := func(key, value string) {
+		if value == "" || written[key] || key == "spring.profiles.active" && w.d.BackupFile != "application.properties" { // Spring refuses it in a profile's own file
+			return
+		}
+		written[key] = true
+		b.WriteString(key + "=" + value + "\n")
+	}
+	for _, s := range w.d.Env {
+		read := false
+		for _, inUse := range []bool{true, false} { // the profiles that are active have the last word
+			for _, x := range w.p.props {
+				if x.name == s.Name && (x.profile == "" || slices.Contains(w.d.Profiles, x.profile)) == inUse {
+					read = true
+					write(x.key, w.filled(x, env))
+				}
+			}
+		}
+		asIs, code := w.p.placeholder[s.Name]
+		switch {
+		case read, code && !asIs:
+		case code:
+			write(s.Name, s.Value)
+		default:
+			write(strings.ReplaceAll(strings.ToLower(s.Name), "_", "."), s.Value) // Spring's binding read backwards
+		}
+	}
+	return b.String()
+}
+
+// filled is a property's value with the settings in it. Of what else the
+// app's file says there it takes a URL's scheme alone, and a port: a host or
+// a name may be real.
+func (w *proposal) filled(x springProp, env map[string]string) string {
+	if m := reSpringEnv.FindString(x.value); m == x.value {
+		return env[x.name]
+	}
+	fake, all := "", true
+	out := reSpringEnv.ReplaceAllStringFunc(x.value, func(p string) string {
+		v := env[reSpringEnv.FindStringSubmatch(p)[1]]
+		all = all && v != ""
+		if reFakeOnly.MatchString(v) {
+			fake = v
+		}
+		return v
+	})
+	if reGlue.MatchString(reSpringEnv.ReplaceAllString(x.value, "")) {
+		if all {
+			return out
+		}
+		return ""
+	}
+	name := strings.ToUpper(reNotName.ReplaceAllString(x.key, "_"))
+	url := w.d.make.url(name, name, x.value)
+	if reFakeIn.MatchString(url) {
+		if fake == "" {
+			return ""
+		}
+		url = reFakeIn.ReplaceAllLiteralString(url, fake)
+	}
+	return url
+}
+
+// activeProfiles are the profiles an app deployed with the settings scan found
+// runs with, by the project's own files; none where these name none.
+func (p *Project) activeProfiles() []string {
+	if p.Stack != "java-spring" {
+		return nil
+	}
+	var active []string
+	for _, x := range p.profiles {
+		if reLiveProfile.MatchString(x) && len(active) == 0 {
+			active = append(active, x)
+		}
+	}
+	engine := family((&proposal{p: p}).engine())
+	for _, x := range p.props {
+		read := slices.ContainsFunc(p.props, func(y springProp) bool {
+			return y.name == x.name && (y.profile == "" || slices.Contains(active, y.profile))
+		})
+		if f := family(x.profile); !read && slices.Contains(p.profiles, x.profile) && !reLiveProfile.MatchString(x.profile) && !reOtherPlace.MatchString(x.profile) && (f == "" || f == engine) {
+			active = append(active, x.profile)
+		}
+	}
+	return active
 }

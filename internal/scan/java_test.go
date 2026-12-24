@@ -60,7 +60,7 @@ func TestProposeFitsASpringProject(t *testing.T) {
 	if err := json.Unmarshal([]byte(env.Body), &shape); err != nil || len(shape.PropertySources) != 7 {
 		t.Fatalf("/actuator/env is not the actuator's JSON: %v\n%s", err, env.Body)
 	}
-	if b := decoy(p, "/backup/application-prod.properties"); b == nil || !strings.Contains(b.Body, "\ndb.password={{hex DB_PASSWORD}}\n") {
+	if b := decoy(p, "/backup/application-prod.properties"); b == nil || !strings.Contains(b.Body, "\nspring.datasource.password={{hex DB_PASSWORD}}\n") {
 		t.Fatalf("the backup holds the settings as Spring properties:\n%s", raw)
 	}
 	if ep := decoy(p, "/api/v1/internal/export"); ep == nil || ep.LockedHeaders["Www-Authenticate"] != "Bearer" {
@@ -348,6 +348,119 @@ func TestAQuoteInAValueLeavesTheEnvJSON(t *testing.T) {
 			if pw, _ := vars["DB_PASSWORD"].Value.(string); len(pw) < 20 || strings.Contains(w.Body.String(), "{{") || strings.Contains(w.Body.String(), `\u00`) {
 				t.Errorf("%s, version %d: a placeholder left, or an escape Jackson does not write: %s", c.name, major, w.Body)
 			}
+		}
+	}
+}
+
+// petclinic is an app as spring-projects/spring-petclinic is: each database
+// has a profile, whose file alone reads its settings.
+var petclinic = map[string]string{
+	"pom.xml": strings.Replace(springPom, "</dependencies>", "<dependency><artifactId>spring-boot-starter-actuator</artifactId></dependency></dependencies>", 1),
+	"src/main/resources/application.properties":          "database=h2\n",
+	"src/main/resources/application-mysql.properties":    "database=mysql\nspring.datasource.url=${MYSQL_URL:jdbc:mysql://localhost/petclinic}\nspring.datasource.username=${MYSQL_USER:petclinic}\nspring.datasource.password=${MYSQL_PASS:petclinic}\n",
+	"src/main/resources/application-postgres.properties": "database=postgres\nspring.datasource.url=${POSTGRES_URL:jdbc:postgresql://localhost/petclinic}\nspring.datasource.password=${POSTGRES_PASS:petclinic}\n",
+}
+
+// A setting is in the backup as the property that reads it, and the profile
+// whose file does so is active wherever the traps say which is.
+func TestSpringNamesThePropertyAndTheProfile(t *testing.T) {
+	t.Cleanup(func() { drawNames = fixedNames })
+	for file, name := range []string{"application-mysql.properties", "application.properties"} {
+		drawNames = func(org, repo string) names {
+			n := fixedNames(org, repo)
+			n.File = file
+			return n
+		}
+		plan := must(t, inspectDir(t, app(t, petclinic)))
+		b := decoy(plan, "/backup/"+name)
+		if b == nil {
+			t.Fatalf("no %s", name)
+		}
+		for _, want := range []string{"\nspring.datasource.url=jdbc:mysql://db:3306/garage\n", "\nspring.datasource.username=garage\n", "\nspring.datasource.password={{hex MYSQL_PASS}}\n"} {
+			if strings.Count(b.Body, want) != 1 {
+				t.Errorf("%s: want%sin:\n%s", name, want, b.Body)
+			}
+		}
+		// Spring Boot stops at spring.profiles.active in a profile's own file.
+		if strings.Contains(b.Body, "mysql.") || strings.Contains(b.Body, "\nspring.profiles.active=mysql\n") != (name == "application.properties") {
+			t.Errorf("%s:\n%s", name, b.Body)
+		}
+		if env := decoy(plan, "/.env").Body; !strings.Contains(env, "\nSPRING_PROFILES_ACTIVE=mysql\n") || strings.Contains(env, "POSTGRES") {
+			t.Errorf("the .env:\n%s", env)
+		}
+		if env := decoy(plan, "/actuator/env").Body; !strings.Contains(env, `"activeProfiles":["mysql"]`) || !json.Valid([]byte(env)) {
+			t.Errorf("the actuator's env:\n%s", env)
+		}
+	}
+	plan := must(t, inspectDir(t, app(t, petclinic)), []byte(`{"env_defaults":{"SPRING_PROFILES_ACTIVE":"mysql,cloud"}}`))
+	if env := decoy(plan, "/.env").Body; !strings.Contains(env, "\nSPRING_PROFILES_ACTIVE=mysql,cloud\n") {
+		t.Errorf("not the operator's profiles:\n%s", env)
+	}
+}
+
+func TestSpringsActiveProfiles(t *testing.T) {
+	const url = "spring.datasource.url=${DB_URL:jdbc:postgresql://localhost/x}\n"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"the plain file alone":         {map[string]string{"application.properties": url}, "prod"},
+		"a developer's":                {map[string]string{"application-dev.properties": url, "application-test.yml": "a: ${B}\n"}, "prod"},
+		"production's, not staging's":  {map[string]string{"application-staging.properties": url, "application-production.properties": url}, "production"},
+		"production's and a feature's": {map[string]string{"application-prod.properties": url, "application-s3.properties": "files.bucket=${FILES_BUCKET}\n"}, "prod,s3"},
+		"documents of one file":        {map[string]string{"application.yml": "a: b\n---\nspring:\n  config:\n    activate:\n      on-profile: cloud\n  datasource:\n    url: ${DB_URL}\n---\nspring:\n  config:\n    activate:\n      on-profile: dev\nx: ${OTHER_KEY}\n"}, "cloud"},
+	} {
+		files := map[string]string{"pom.xml": springPom}
+		for n, b := range c.files {
+			files["src/main/resources/"+n] = b
+		}
+		w, _, err := draft(inspectDir(t, app(t, files)), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(w.d.Profiles, ","); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+// What stands around a setting in the app's file is not repeated, but for a
+// URL's scheme and a port. A setting the code takes from the environment is in
+// no properties file, and one it reads as ${NAME} has that name there.
+func TestSpringPropertiesAroundASetting(t *testing.T) {
+	plan := must(t, inspectDir(t, app(t, map[string]string{"pom.xml": springPom,
+		"src/main/resources/application.yml": "spring:\n  datasource:\n    url: jdbc:mysql://${DB_HOST:localhost}:3306/acme_ledger\n    password: ${DB_PASSWORD}\n" +
+			"  data:\n    redis:\n      url: redis://:${REDIS_PASSWORD}@cache.acme.example:6379\nledger:\n  addr: ${DB_HOST}:9092\n  note: ledger.acme.example/${DB_HOST}\n",
+		"src/main/java/A.java": "class A { @Value(\"${STRIPE_SECRET_KEY}\") String k; String s = System.getenv(\"HOOK_SECRET\"); }\n"})))
+	body := decoy(plan, "/backup/application-prod.properties").Body
+	for _, want := range []string{"\nspring.datasource.url=jdbc:mysql://db:3306/garage\n", "\nspring.datasource.password={{hex DB_PASSWORD}}\n", "\nspring.data.redis.url=redis://:{{hex REDIS_PASSWORD}}@redis:6379/0\n",
+		"\nledger.addr=db:9092\n", "\nSTRIPE_SECRET_KEY=sk_live_{{alnum24 STRIPE_SECRET_KEY}}\n"} {
+		if strings.Count(body, want) != 1 {
+			t.Errorf("want%sin:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "acme") || strings.Contains(strings.ToLower(body), "hook") || !strings.Contains(decoy(plan, "/.env").Body, "HOOK_SECRET=") {
+		t.Errorf("the app's own words, or a setting no file holds:\n%s", body)
+	}
+}
+
+// The app's own actuator tells what the fake settings contradict.
+func TestTheAppShowsItsOwnEnv(t *testing.T) {
+	for include, want := range map[string]bool{"*": true, "health,env": true, "health": false} {
+		p := inspectDir(t, app(t, map[string]string{"pom.xml": petclinic["pom.xml"], "src/main/resources/application.properties": "management.endpoints.web.exposure.include=" + include + "\n"}))
+		if p.ShowsEnv != want {
+			t.Errorf("%s: %v", include, p.ShowsEnv)
+		}
+	}
+}
+
+// springdoc's document is the app's own where the build lists springdoc, and
+// a trap where it does not.
+func TestTheAPIDocumentStandsWhereSpringdocIsNot(t *testing.T) {
+	for dep, trap := range map[string]bool{"": true, "<dependency><artifactId>springdoc-openapi-starter-webmvc-ui</artifactId></dependency>": false} {
+		p := inspectDir(t, app(t, map[string]string{"pom.xml": strings.Replace(springPom, "</dependencies>", dep+"</dependencies>", 1)}))
+		if got := decoy(must(t, p), "/v3/api-docs") != nil; got != trap {
+			t.Errorf("%q: a trap %v", dep, got)
 		}
 	}
 }
