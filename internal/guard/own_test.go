@@ -141,7 +141,7 @@ func TestWithoutACopyALoginIsNone(t *testing.T) {
 	var login atomic.Bool
 	g, ask := behindItsOwnEdge(t, func(w http.ResponseWriter, r *http.Request) {
 		if login.Load() {
-			http.Redirect(w, r, "/login", 302)
+			http.Redirect(w, r, "/login", http.StatusFound)
 			return
 		}
 		http.NotFound(w, r)
