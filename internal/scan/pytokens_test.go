@@ -2,6 +2,7 @@ package scan
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -86,10 +87,26 @@ func TestADriverOfTheProjectsOwnIsNotServed(t *testing.T) {
 // that is a word is a column's or a converter's name.
 func TestRoutesOfAnyNameByOtherWords(t *testing.T) {
 	at := time.Now()
-	in := &inspection{}
-	in.rootNames("main.go", "package main\nfunc main() {\n"+strings.Repeat("r.Get(\"/{username}\", h)\n", 40_000))
-	if took := time.Since(at); len(in.names) == 0 || took > 30*time.Second {
-		t.Error(len(in.names), took)
+	for file, line := range map[string]string{
+		"main.go": "r.Get(\"/{item}\", h)\n", "a.go": "func a() { r.Route(\"/x\", func() { r.Get(\"/{item}\", h) }) }\n", "b.go": "r.Route(\"/x\", r.Get(\"/{item}\", h)\n",
+		"app.js": "items.get('/:item', h)\n", "web.php": "Route::prefix('r')->group(function () { Route::get('/{item}', 'x'); });\n", "app.py": "@items.get('/{item}')\n",
+	} {
+		last := map[string]string{".go": "\nfunc last() { r.Get(\"/{username}\", h) }", ".js": "app.get('/:username', h)", ".php": "Route::get('/{username}', 'y');", ".py": "@app.get('/{username}')"}[filepath.Ext(file)]
+		in := &inspection{}
+		in.rootNames(file, strings.Repeat(line, 20_000)+last)
+		n := len(in.names)
+		if file == "b.go" { // in a call that never ends
+			if n != 0 {
+				t.Errorf("%s: %d", file, n)
+			}
+			continue
+		}
+		if n == 0 || in.names[n-1].name != "username" || !in.names[n-1].onApp || file != "main.go" && file != "app.js" && file != "app.py" && n != 1 || filepath.Ext(file) == ".go" && in.names[n-1].fn != "last" {
+			t.Errorf("%s: %d", file, n)
+		}
+	}
+	if took := time.Since(at); took > 30*time.Second {
+		t.Error(took)
 	}
 	for _, c := range []struct {
 		constraint, ext string

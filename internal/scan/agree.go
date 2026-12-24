@@ -34,7 +34,7 @@ func family(engine string) string {
 }
 
 // reDriver is what an engine's name or a URL's scheme may have after a +.
-var reDriver = regexp.MustCompile(`(?i)^(?:psycopg(?:2|2cffi|_async)?|asyncpg|pg8000|py-?postgresql|pymysql|mysqldb|mysqlconnector|aiomysql|asyncmy|cymysql|mariadbconnector|pyodbc|aioodbc|pymssql|srv|ssl|tls|starttls|unix|socket|cluster|sentinel)$`)
+var reDriver = regexp.MustCompile(`(?i)^(?:psycopg(?:2|2cffi|_async)?|asyncpg|pg8000|py-?postgresql|pymysql|mysqldb|mysqlconnector|aiomysql|asyncmy|cymysql|mariadbconnector|pyodbc|aioodbc|pymssql|pytds|native|asynch|http|https|srv|ssl|tls|starttls|unix|socket|cluster|sentinel)$`)
 
 // plainEngine is an engine's name without a driver that is not a known one:
 // it may be the project's own.

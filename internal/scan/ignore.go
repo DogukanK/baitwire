@@ -205,8 +205,12 @@ func bracketEnd(p string, alone bool) int {
 		}
 		return len(p) - len(name) + 1
 	}
+	first := 1 // a ] there is one of the characters
+	if len(p) > 1 && (p[1] == '!' || p[1] == '^') {
+		first = 2
+	}
 	for i := 1; i < len(p); i++ {
-		if p[i] == ']' {
+		if p[i] == ']' && i > first {
 			return i
 		}
 		if strings.HasPrefix(p[i:], "[:") {
