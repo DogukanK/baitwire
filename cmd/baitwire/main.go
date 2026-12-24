@@ -718,6 +718,9 @@ func serve(args []string) error {
 			}
 		}()
 	}
+	if g != nil && len(edgeSecrets) > 0 {
+		go g.KeepRobots(ctx)
+	}
 	if *tlsCert != "" {
 		err = srv.ServeTLS(l, *tlsCert, *tlsKey)
 	} else {

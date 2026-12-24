@@ -793,6 +793,75 @@ func TestServeGivesBackWithoutSensorToo(t *testing.T) {
 	}
 }
 
+// serve's own questions come from one address, which may meet a limit that no
+// client has: that must not take the plan's lines or the traps away.
+func TestALimitOnServeShowsNoTrap(t *testing.T) {
+	for name, refuse := range map[string]func(w http.ResponseWriter){
+		"429": func(w http.ResponseWriter) { w.WriteHeader(429) }, "403": func(w http.ResponseWriter) { w.WriteHeader(403) }, "503": func(w http.ResponseWriter) { w.WriteHeader(503) },
+		"cut": func(w http.ResponseWriter) { panic(http.ErrAbortHandler) },
+	} {
+		for _, late := range []bool{true, false} { // once there is a copy, or before
+			t.Run(fmt.Sprint(name, " ", late), func(t *testing.T) {
+				var limited, no atomic.Bool
+				var robots atomic.Int32
+				app := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if limited.Load() || no.Load() && r.URL.Path == "/robots.txt" {
+						w.Header().Set("X-Limited", "1")
+						refuse(w)
+						return
+					}
+					if r.URL.Path == "/robots.txt" {
+						w.Header().Set("Content-Type", "text/plain")
+						io.WriteString(w, "User-agent: *\nDisallow: /admin/\n")
+						robots.Add(1)
+						return
+					}
+					http.NotFound(w, r)
+				}))
+				app.Config.ErrorLog = log.New(io.Discard, "", 0)
+				app.Start()
+				defer app.Close()
+				no.Store(!late)
+				started := make(chan struct{})
+				upstreamAsked = func() { close(started) }
+				defer func() { upstreamAsked = func() {} }()
+				addr, said := serving(t, "--upstream", app.URL, "--sensor", "--plan", write(t, "plan.json", edgePlan), "--secret-file", write(t, "secret", testSecret),
+					"--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"), "--edge-secret", write(t, "edge", edgeKey))
+				<-started
+				ask := func(path string) (*http.Response, string) {
+					req, _ := http.NewRequest("GET", "http://"+addr+path, nil)
+					req.Header.Set("X-Baitwire-Edge", edgeKey)
+					req.Header.Set("X-Baitwire-Defer", "1")
+					req.Header.Set("X-Forwarded-For", "203.0.113.24")
+					res, err := http.DefaultClient.Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer res.Body.Close()
+					b, _ := io.ReadAll(res.Body)
+					return res, string(b)
+				}
+				_, was := ask("/robots.txt")
+				limited.Store(true)
+				for range 3 {
+					if res, body := ask("/robots.txt"); late && (body != was || !strings.Contains(body, "/admin/") || !strings.Contains(body, "/backup/")) || !late && res.Header.Get(proxy.DeferHeader) == "" {
+						t.Errorf("robots.txt: %d %v %q, and before %q", res.StatusCode, res.Header, body, was)
+					}
+					if res, body := ask("/.env"); res.StatusCode != 200 || !strings.HasPrefix(body, "KEY=") || res.Header.Get("X-Limited") != "" {
+						t.Errorf("a trap: %d %v %q", res.StatusCode, res.Header, body)
+					}
+					if res, _ := ask("/api/internal/export"); res.StatusCode != 401 || res.Header.Get("X-Limited") != "" {
+						t.Errorf("the lock: %d %v", res.StatusCode, res.Header)
+					}
+				}
+				if n := strings.Count(said.String(), "there is no copy from before"); n != map[bool]int{true: 0, false: 1}[late] {
+					t.Errorf("%d lines about it:\n%s", n, said)
+				}
+			})
+		}
+	}
+}
+
 func TestEdgeRefusesATrapThatNextjsCannotCarry(t *testing.T) {
 	for trap, want := range map[string]string{
 		`"status":503,"content_type":"text/plain","body":"x"`:  "the trap odd answers 503, which proxy.ts takes",

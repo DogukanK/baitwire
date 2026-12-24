@@ -257,8 +257,10 @@ type Guard struct {
 	lat   [256]time.Duration // the app's recent answer times
 	latN  int
 
-	tunnelMu sync.Mutex
-	tunnels  map[string]map[*heldConn]bool // each client's open WebSockets, which its block ends
+	tunnelMu   sync.Mutex
+	tunnels    map[string]map[*heldConn]bool // each client's open WebSockets, which its block ends
+	robotsKept atomic.Pointer[buffered]      // the app's last good robots.txt: see ownRobots
+	robotsSaid atomic.Int64                  // when the lack of one was last logged, in seconds
 }
 
 // New wraps next, which serves everything that is not a trap.

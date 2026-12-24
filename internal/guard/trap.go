@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"maps"
 	"math/rand/v2"
 	"net/http"
@@ -188,10 +189,51 @@ func (g *Guard) asked(r *http.Request) (res *buffered) {
 	return res
 }
 
+// askWait is how long the app may take over a question of serve's own, which a
+// client waits for.
+const askWait = 3 * time.Second
+
+// KeepRobots asks the app for its robots.txt once, so that there is a copy
+// before the first client asks: see ownRobots.
+func (g *Guard) KeepRobots(ctx context.Context) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/robots.txt", nil)
+	if err == nil && len(g.Plan.RobotsDisallow) > 0 {
+		g.ownRobots(r, g.parity.Load())
+	}
+}
+
+// ownRobots is the app's robots.txt, asked for in serve's own name. All such
+// questions come from one address, which may meet a limit of the app's that no
+// client has: then the last good copy is used. Without one it is nil: serve
+// gives the request back, and says so in its log.
+func (g *Guard) ownRobots(r *http.Request, par *Parity) *buffered {
+	rec := g.ask(r, "/robots.txt")
+	if !par.refuses(rec.status, nil) {
+		g.robotsKept.Store(rec)
+		return rec
+	}
+	if kept := g.robotsKept.Load(); kept != nil {
+		return kept
+	}
+	if r.Context().Err() == nil {
+		if now := time.Now().Unix(); now-g.robotsSaid.Swap(now) >= 60 {
+			log.Printf("the app answers serve's own request for robots.txt with %d, and there is no copy from before: clients get the app's without the plan's lines. Let serve's address past the app's limits", rec.status)
+		}
+	}
+	return nil
+}
+
+// strange says whether the app's answer to a question of serve's own beside a
+// trap is one it does not give there: a limit for serve's address, a refusal
+// of it, or a failure. It is no word on the client: the trap answers as learned.
+func (p *Parity) strange(status int, d *Decoy) bool {
+	return p.refuses(status, nil) && (p == nil || status != p.besideStatus[d.Path])
+}
+
 // ask is asked for a question of serve's own: see proxy.Ask. It ends with the
 // client's request.
 func (g *Guard) ask(r *http.Request, path string) *buffered {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), askWait)
 	defer cancel()
 	defer context.AfterFunc(r.Context(), cancel)()
 	q, err := proxy.Ask(ctx, g.As, path)
@@ -287,15 +329,10 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 	} else {
 		var whole bool
 		live, whole = g.beside(r, d)
-		if proxy.Defers(r) && par.refuses(live.status, d) {
-			// The question was serve's own. A limit it met is no word on this
-			// client, and a closed trap answers for itself; else the app is not
-			// well, and its own answer to the client says how.
-			if live.status != http.StatusTooManyRequests && !d.Closed {
-				g.toApp(w, r)
-				return
+		if proxy.Defers(r) {
+			if par.strange(live.status, d) {
+				live = nil
 			}
-			live = nil
 		} else if par.refuses(live.status, d) { // and would a file of its own, too
 			if whole {
 				g.n.app.Add(1)
@@ -642,7 +679,10 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, par *Parity, bloc
 	}
 	var rec *buffered
 	if proxy.Defers(r) {
-		rec = g.ask(r, "/robots.txt")
+		if rec = g.ownRobots(r, par); rec == nil {
+			g.next.ServeHTTP(w, pass)
+			return
+		}
 	} else {
 		rec = g.asked(up)
 	}
@@ -651,10 +691,6 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, par *Parity, bloc
 		return
 	}
 	if par.refuses(rec.status, nil) { // a rate limit or a failure: no time for a robots.txt of our own
-		if proxy.Defers(r) {
-			g.next.ServeHTTP(w, pass)
-			return
-		}
 		rec.send(w)
 		return
 	}

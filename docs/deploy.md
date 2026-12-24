@@ -1272,7 +1272,10 @@ if (trap) return trap;
   then the app answers the client's own request, once. A `POST` or `PUT` to a
   trap's path so is searched for fake secrets and still the app's.
 - **For `robots.txt`** `serve` asks the app for its own, with a `GET` that has
-  nothing of the client's in it, and adds the plan's lines.
+  nothing of the client's in it, and adds the plan's lines. It asks beside a
+  trap too. All of these come from `serve`'s address: where the app or what is
+  in front limits it, `serve` uses its last copy of the file, and traps answer
+  as learned at start. Let its address past such limits all the same.
 - **While `serve` is away,** the path is the app's: when no connection is made,
   when the answer has not begun after 10 seconds, or when what takes TLS off in
   front of `serve` answers 413, 431, 502, 503 or 504 in its place.
