@@ -647,7 +647,7 @@ const circleHeader = "X-Loop-Check"
 type circle struct {
 	keys [][]byte
 	edge bool         // the edge has a secret, and so is known
-	only atomic.Bool  // what did not come through it is not passed on
+	only bool         // what did not come through it is not passed on
 	base string       // the path of the upstream's URL, without a slash at its end
 	seen atomic.Bool  // a request came back
 	live atomic.Bool  // serve has started: one that comes back now is logged
@@ -739,12 +739,9 @@ func (c *circle) out(next, unknown http.Handler) http.Handler {
 		switch {
 		case proxy.IsAsked(r):
 		case proxy.Defers(r):
-			if !c.only.Swap(true) {
-				log.Print("the edge takes requests back, so it is the app itself: from now on only what comes through it is passed on. Run serve with --sensor, which says so from the start")
-			}
 			proxy.Defer(w, r)
 			return
-		case c.only.Load() && !proxy.FromTrusted(r):
+		case c.only && !proxy.FromTrusted(r):
 			unknown.ServeHTTP(w, r)
 			return
 		}
@@ -777,29 +774,26 @@ func (c *circle) wrap(next http.Handler, upstream *url.URL, logged func(http.Han
 	})
 }
 
-// edgeWord stands in a mark in place of a method: proxy.ts answers it itself, and so
-// tells that the upstream is its own edge.
-const edgeWord = "EDGE"
-
-// isApp asks the upstream whether it is an app that is its own edge, for one of
-// these paths.
-func (c *circle) isApp(cl *http.Client, upstream *url.URL, paths []string) bool {
-	for _, p := range paths {
-		req, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(upstream.String(), "/")+p, nil)
-		if err != nil {
-			continue
+// refuseNext answers for a serve without --sensor each request of an edge that is
+// the app itself, with a status on which proxy.ts lets the app answer. Behind
+// such an edge serve sees its own clients' requests a second time, under its own
+// address, and could take them for that client's.
+func refuseNext(next http.Handler) http.Handler {
+	var n, said atomic.Int64
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !proxy.Defers(r) {
+			next.ServeHTTP(w, r)
+			return
 		}
-		req.Header.Set(circleHeader, c.mark(edgeWord, req.URL.EscapedPath(), time.Now()))
-		res, err := cl.Do(req)
-		if err != nil {
-			continue
+		count := n.Add(1)
+		if now := time.Now().Unix(); now-said.Swap(now) >= 60 {
+			log.Printf("WARNING: requests arrive from a Next.js edge that takes them back (%d so far), and serve runs without --sensor: they get no trap, and the app answers them. Run serve with --sensor", count)
 		}
-		res.Body.Close()
-		if res.Header.Get(proxy.DeferHeader) != "" {
-			return true
+		if r.Body != nil {
+			io.Copy(io.Discard, r.Body)
 		}
-	}
-	return false
+		http.Error(w, "508 Loop Detected", http.StatusLoopDetected)
+	})
 }
 
 // ask sends a marked request for each path, to where proxy.Forward would
@@ -1053,7 +1047,8 @@ func nextEdge(w io.Writer, made, to, client string, held map[string]int, paths [
 
 // nextAway are the statuses that proxy.ts takes for no answer of serve's, but of
 // what is in front of it: it is not there, or it refused the request's length.
-var nextAway = []int{http.StatusRequestEntityTooLarge, http.StatusRequestHeaderFieldsTooLarge, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
+// 508 is a serve's without --sensor: see refuseNext.
+var nextAway = []int{http.StatusRequestEntityTooLarge, http.StatusRequestHeaderFieldsTooLarge, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusLoopDetected}
 
 // nextHold is how long a trap may be held behind a proxy.ts, in seconds, so
 // that its answer comes before Node's fetch gives up, after 300.
@@ -1096,6 +1091,7 @@ const NOT_SENT = new Set([
 // How long baitwire may take to begin its answer, in milliseconds.
 const NO_ANSWER = 10_000;
 // Of what is in front of baitwire, which is away or takes no request so long.
+// 508 is baitwire's own where it runs without --sensor.
 const AWAY = new Set([AWAYS]);
 
 export async function proxy(request: NextRequest) {
@@ -1110,11 +1106,8 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
   if (!secret || !ROUTED) {
     return null;
   }
-  if (await signed(request, path, search, secret, request.method)) {
+  if (await asksTheApp(request, path, search, secret)) {
     return null;
-  }
-  if (await signed(request, path, search, secret, "` + edgeWord + `")) { // baitwire asks whether this is here
-    return new Response(null, { status: 204, headers: { "x-baitwire-defer": "1" } });
   }
   // The same request, to baitwire, but for who sent it: the client may have
   // written the headers for that itself. baitwire answers it, or gives it back:
@@ -1188,7 +1181,7 @@ function oneAddress(found: string | null | undefined): string | null {
 // no query and a mark, the time and an HMAC under the secret of the time, the method and
 // the path. That is the app's to answer. During a rotation there are two marks.
 // Anything else is not looked at.
-async function signed(request: NextRequest, path: string, search: string, secret: string, word: string): Promise<boolean> {
+async function asksTheApp(request: NextRequest, path: string, search: string, secret: string): Promise<boolean> {
   const marks = request.headers.get("x-loop-check") ?? "";
   const method = request.method;
   if (method !== "GET" && method !== "HEAD" || search !== "" || !/^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$/.test(marks)) {
@@ -1202,7 +1195,7 @@ async function signed(request: NextRequest, path: string, search: string, secret
       continue;
     }
     const mac = Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${word}|${path}`" + `))) {
+    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${method}|${path}`" + `))) {
       return true;
     }
   }

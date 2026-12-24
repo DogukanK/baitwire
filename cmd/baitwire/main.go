@@ -416,17 +416,10 @@ func serve(args []string) error {
 	var g *guard.Guard
 	var round *circle                    // finds an upstream that is the edge itself
 	var routed []string                  // the paths an edge sends here: it asks the upstream for each
-	if *sensor || len(edgeSecrets) > 0 { // which may be an edge that takes its requests back, sensor or not
+	if *sensor || len(edgeSecrets) > 0 { // an app that is its own edge knows serve's questions by their mark, sensor or not
 		round = newCircle(u, edgeSecrets...)
-		round.only.Store(*sensor && len(edgeSecrets) > 0)
-		round.live.Store(!*sensor) // a sensor asks its upstream first
-		h = round.out(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if g == nil { // without a plan there is no copy of the app's
-				http.NotFound(w, r)
-				return
-			}
-			g.NotFound(w, r)
-		}))
+		round.only = *sensor && len(edgeSecrets) > 0
+		h = round.out(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.NotFound(w, r) }))
 	}
 	serving := "no plan, so no traps"
 	var learnOn func(context.Context) // where the app could not be learned yet: goes on asking it
@@ -532,9 +525,6 @@ func serve(args []string) error {
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: parity, SearchBudget: budget,
 			Block: *policy == "block", BlockSuspects: *blockSuspects, BlockTrail: *blockFrom == "trail", SpareUnlisted: noKnownEdge, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, ObserveFile: *observeOnly, Instance: *instance, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, As: as, Version: version()})
-		if !*sensor && len(edgeSecrets) > 0 && round.isApp(client(as), u, samplePaths(plan)) {
-			return fmt.Errorf("the upstream %s is a Next.js app with baitwire's proxy.ts, and so its own edge: add --sensor. Without it serve would pass on a request that comes past that edge, the app would send it back, and the alert would name serve's address", u)
-		}
 		if unlearned != nil {
 			g.NotLearned(unlearned)
 			learnOn = func(ctx context.Context) { learnLater(signed(ctx), g, u, as, plan) }
@@ -637,6 +627,8 @@ func serve(args []string) error {
 	}
 	if *sensor {
 		h = proxy.Sensor(h)
+	} else {
+		h = refuseNext(h)
 	}
 	logged := func(h http.Handler) http.Handler {
 		return proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted, edgeSecrets...)
@@ -645,13 +637,8 @@ func serve(args []string) error {
 	if len(edgeSecrets) > 0 && len(trusted) > 0 {
 		log.Printf("--trusted-proxies %s is believed without the secret of --edge-secret: whoever can send from there, as through a tunnel or a web server on that address, names any client. Leave it out unless that edge has no secret: %s", *trustedProxies, docsPage("deploy")+"#an-edge-with-no-address-of-its-own-the-edge-secret")
 	}
-	if round != nil {
-		handler = round.wrap(handler, u, func(h http.Handler) http.Handler {
-			if *sensor {
-				h = proxy.Sensor(h)
-			}
-			return logged(h)
-		})
+	if *sensor {
+		handler = round.wrap(handler, u, func(h http.Handler) http.Handler { return logged(proxy.Sensor(h)) })
 	}
 	handler = proxy.Paced(handler, *bodyTimeout, *sendTimeout)
 	srv := &http.Server{
@@ -737,7 +724,7 @@ func serve(args []string) error {
 			}
 		}()
 	}
-	if g != nil && len(edgeSecrets) > 0 {
+	if *sensor && len(edgeSecrets) > 0 {
 		go g.KeepRobots()
 	}
 	if *tlsCert != "" {

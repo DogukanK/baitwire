@@ -1244,8 +1244,10 @@ default, since `serve` believes the address it gives.
    every other path, but one with a part that begins with an encoded slash or
    backslash, which gets the app's not-found answer.
 4. Run `serve` with `--sensor` and `--edge-secret`, on a machine of yours the
-   app can reach over HTTPS. Its `--upstream` is the app's public address, and
-   without `--sensor` it does not start there.
+   app can reach over HTTPS. Its `--upstream` is the app's public address.
+   Without `--sensor` the traps are off here: `serve` answers 508 to what comes
+   from this edge, the app answers the client, nobody is alerted on, and the log
+   warns once a minute.
    `serve` passes no client's request on to it, and asks it only a few questions
    of its own, with a mark by which `proxy.ts` leaves them to the app. The mark
    counts for ten seconds, so the clocks of both machines must agree to that.
@@ -1280,7 +1282,8 @@ if (trap) return trap;
   the app sets on these answers is `serve`'s, and no client gets it.
 - **While `serve` is away,** the path is the app's: when no connection is made,
   when the answer has not begun after 10 seconds, or when what takes TLS off in
-  front of `serve` answers 413, 431, 502, 503 or 504 in its place.
+  front of `serve` answers 413, 431, 502, 503 or 504 in its place, or `serve`
+  itself 508, where it runs without `--sensor`.
 - **A trap with [`seconds`](traps.md)** has that much longer to answer, and gets
   a 504 when that is over: the app's answer would tell the trap. A web server in
   front of `serve` must wait as long, as with nginx's `proxy_read_timeout 300s`.
