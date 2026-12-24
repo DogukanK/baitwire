@@ -115,6 +115,8 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   at the end, as `/console/`.
 - `init` gives that note, and the one on the backup folder, for the plan you
   keep, not for a new one you turned down.
+- `init` moves the old plan aside only when it writes the new one, after the last
+  question about it.
 - Python: a settings field with an `alias`, a `validation_alias` or pydantic 1's
   `env` goes by that name, a `Literal[...]` over several lines is read, and a `#` line in an
   f-string over lines is no comment.

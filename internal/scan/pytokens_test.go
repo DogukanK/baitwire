@@ -126,7 +126,7 @@ func TestRoutesOfAnyNameByOtherWords(t *testing.T) {
 		constraint, ext string
 		want            bool
 	}{
-		{"username", ".php", true}, {"[0-9]+", ".php", false}, {"str", ".py", true}, {"int", ".py", false}, {"uuid", ".py", false}, {"path", ".py", false}, {`\w+`, ".java", true},
+		{"username", ".php", true}, {"[0-9]+", ".php", false}, {"str", ".py", true}, {"int", ".py", false}, {"uuid", ".py", false}, {"path", ".py", false}, {`\w+`, ".java", true}, {"admin", ".go", false}, {"path", ".js", false},
 	} {
 		if got := takesAName(c.constraint, c.ext); got != c.want {
 			t.Errorf("%s in %s: %v", c.constraint, c.ext, got)

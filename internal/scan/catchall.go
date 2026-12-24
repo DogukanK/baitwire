@@ -196,8 +196,10 @@ func takesAName(constraint, ext string) bool {
 	case !reWordAlone.MatchString(constraint):
 	case ext == ".php": // Laravel's {user:username} is a user by that column
 		return true
-	default: // Starlette's {username:str}
+	case ext == ".py": // Starlette's {username:str}
 		return convertsAName(constraint)
+	case constraint == "path":
+		return false
 	}
 	re, err := regexp.Compile(`^(?:` + constraint + `)$`)
 	return err != nil || slices.ContainsFunc(backupFolders, re.MatchString)

@@ -97,6 +97,9 @@ func TestInitAsksWhatToDoWithAPlanThatIsThere(t *testing.T) {
 		if !strings.Contains(out, "plan.json is already there") || strings.Contains(out, "--plan-out") {
 			t.Errorf("%v: the plan that is there is not met in init's own words:\n%s", c.choice, out)
 		}
+		if at := strings.Index(out, "The old plan is now"); at >= 0 && at < strings.Index(out, "Write the deployment secret to") {
+			t.Errorf("%v: the old plan is moved before the last question about it:\n%s", c.choice, out)
+		}
 		if now, err := os.ReadFile(filepath.Join(dir, c.old)); err != nil || !bytes.Equal(now, was) {
 			t.Errorf("%v: the old plan is not whole at %s: %v", c.choice, c.old, err)
 		}

@@ -356,9 +356,9 @@ func (s *setup) traps() error {
 	for _, l := range missing(s.p) {
 		t.note("%s.", l)
 	}
-	reuse := false
+	reuse, replace := false, false
 	s.planFile = t.ask("Write the trap plan to", "baitwire-plan.json")
-	for !reuse {
+	for !reuse && !replace {
 		if _, err := os.Stat(s.planFile); errors.Is(err, os.ErrNotExist) {
 			break
 		} else if err != nil {
@@ -387,11 +387,7 @@ func (s *setup) traps() error {
 		case "name":
 			s.planFile = t.ask("Its name", unused(s.planFile))
 		case "replace":
-			old := unused(s.planFile + ".old")
-			if err := os.Rename(s.planFile, old); err != nil {
-				return err
-			}
-			t.say("  The old plan is now %s.", old)
+			replace = true
 		}
 	}
 	if reuse {
@@ -422,6 +418,13 @@ func (s *setup) traps() error {
 	if reuse {
 		kept, err = secretAt(s.secretFile)
 	} else {
+		if replace { // not before: whoever stops at a question still has the plan where it was
+			old := unused(s.planFile + ".old")
+			if err := os.Rename(s.planFile, old); err != nil {
+				return err
+			}
+			t.say("  The old plan is now %s.", old)
+		}
 		kept, err = scan.Write(s.planFile, s.secretFile, raw)
 	}
 	if err != nil {
