@@ -1266,8 +1266,9 @@ if (trap) return trap;
   the trap. A web server in front of `serve` must wait as long, as with nginx's
   `proxy_read_timeout 300s`.
 - **No request that changes something runs twice.** One other than `GET` and
-  `HEAD` goes to the app only where no connection was made. Else it gets the
-  error that came, or a 502.
+  `HEAD` goes to the app only where no connection was made, or where the app's
+  server refused it unread for the length of its headers (431), to which
+  `serve` adds a few. Else it gets the error that came, or a 502.
 - **Every other path** does not run it, but for the forms Next.js adds to each
   entry of a `matcher`: `/.env.json` is left to the app, and `/.env.rsc` and
   `/_next/data/BUILD/.env.json` get the trap.

@@ -1209,7 +1209,9 @@ HOLD  let timer: ReturnType<typeof setTimeout> | undefined;
     // baitwire's word that it did not reach the app, or that of whatever takes
     // TLS off in front that it did not reach baitwire. It may be the app's own
     // answer too, which it then gives to this read again.
-    if (read && answer.status >= 502 && answer.status <= 504) {
+    // And 431 is the app's server, which refused serve's request unread: its
+    // headers are longer than the client's own, which may be short enough.
+    if (read && answer.status >= 502 && answer.status <= 504 || answer.status === 431) {
       await answer.body?.cancel();
       return null;
     }

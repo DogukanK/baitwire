@@ -348,6 +348,8 @@ await run("away", "refused", "/.env");
 await run("away, a POST", "refused", "/api/internal/export", { method: "POST", body: "key=abc" });
 await run("cut", "throw", "/.env");
 await run("cut, a POST", "throw", "/api/internal/export", { method: "POST", body: "key=abc" });
+await run("headers too long", 431, "/.env");
+await run("headers too long, a POST", 431, "/api/internal/export", { method: "POST", body: "key=abc" });
 await run("an app's 502, a POST", 502, "/api/internal/export", { method: "POST", body: "key=abc" });
 const later = globalThis.setTimeout, waited = [];
 globalThis.setTimeout = (f, ms) => (waited.push(ms), later(f, 1));
@@ -507,8 +509,8 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		"redirect":    {"301 MOVED https://shop.example/.git/", 1}, // Next.js takes a whole URL alone, and sends it as a path
 		"odd headers": {"200 TRAP W/1", 1},
 		"away":        {"NEXT", 1}, "away, a POST": {"NEXT", 1}, "cut": {"NEXT", 1}, "cut, a POST": {"502  null", 1},
-		"an app's 502, a POST": {"502 TRAP W/1", 1},
-		"silent":               {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "short": {"10000,10000", 0},
+		"headers too long": {"NEXT", 1}, "headers too long, a POST": {"NEXT", 1}, "an app's 502, a POST": {"502 TRAP W/1", 1},
+		"silent": {"NEXT", 1}, "silent, a POST": {"502  null", 1}, "short": {"10000,10000", 0},
 		"silent, other": {"NEXT", 1}, "silent, held": {"504  null", 1}, "silent, held, a POST": {"504  null", 1}, "held, away": {"NEXT", 1}, "waited": {"10000,40000,40000,40000,40000", 0},
 		"its mark for another path": {"200 TRAP W/1", 1}, "its mark for another method": {"200 TRAP W/1", 1}, "an old mark": {"200 TRAP W/1", 1}, "a mark from ahead": {"200 TRAP W/1", 1},
 		"serve asks for a trap": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0}, "queries": {"", 0},
