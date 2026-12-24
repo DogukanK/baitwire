@@ -4,6 +4,19 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ## Unreleased
 
+## 0.4.0 (2026-12-25)
+
+Fake settings files that hold together, a Next.js app or a Cloudflare Worker as
+the edge, with a secret of its own, and fakes of an app's own settings file.
+
+### Upgrading
+
+- A plan made by 0.3.0 works as it is. To take the new values, scan again into a
+  new file. 0.3.0 refuses a plan with one of the new placeholders, so update
+  `serve` before you use it.
+- If a Cloudflare Worker is your edge, make it again and give it the edge secret:
+  see [edge](docs/deploy.md#a-cloudflare-worker-as-the-edge).
+
 ### serve
 
 - `--edge-secret FILE` takes an edge by a secret it sends, for one with no
@@ -30,23 +43,12 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - The Worker no longer sends a request that is not a `GET` or `HEAD` to the
   origin a second time after `serve` may have had it.
 
-### Shipping logs
-
-- The Vector configuration adds the Elastic Common Schema's `source.ip`,
-  `url.path`, `user_agent.original` and `event.kind`, and the index template
-  maps them. `vector.test.yaml` tests the transform with `vector test`.
-
-### check
-
-- `check --served` no longer reports F2 for the `Vary: Accept-Encoding` that
-  `next start` puts on traps that come through the app's `proxy.ts`. Other apps
-  are held to it as before.
-
-### scan
+### scan: the fake `.env`
 
 - Settings that mean something only together are kept or left out together: a
   key and its secret, a store's keys and its bucket, a mail password with its
-  host and `MAIL_MAILER`, a secret and its `*_ENABLED` switch, which is then on.
+  host and `MAIL_MAILER`, a secret and its `*_ENABLED` switch, which is then on,
+  unless your profile's `env_defaults` or the code's own type says otherwise.
   One object store is named, not S3, Azure and Swift at once
   ([how](docs/stacks.md#values-in-the-trap-files)).
 - The fake `.env` keeps the example file's blank lines and those of its comments
@@ -55,6 +57,7 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - Every service is reached one way, as in the example file: all on `localhost`,
   or each at its container's name. An example with its database on `localhost`
   now gives `@localhost:5432`, and no longer `@db:5432`.
+- Services at `::1` are written `[::1]` in URLs.
 - An `*ENCRYPTION_KEY` the code uses with AES-256 has 32 characters, or the hex
   or base64 the code decodes. Cloudflare Turnstile, Resend webhook, Axiom,
   Trigger.dev, Vonage and Azure storage keys, and Rails' Active Record
@@ -69,58 +72,71 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 - A service that no driver setting picks, as Memcached with
   `CACHE_STORE=database`, gets no credentials that only the code names, and
   `REDIS_PASSWORD=null` stays `null`.
-- An encryption key's form is that of the setting the code uses it for, also
-  through TypeScript's `as string`, and no longer the first file's for all.
-- A profile's `env_defaults` and a setting typed `Literal[...]` keep their value
-  where scan turns a group of settings on.
-- Services at `::1` are written `[::1]` in URLs.
-- A long comment in an example env file no longer costs a copy for each setting
-  under it.
-- A part of a repository named for it and a role, as `wiki-backend` in `wiki`,
-  takes the repository's name.
-- Spring Boot: the fake backup holds each setting under the property that reads
-  it in the app's own files, `spring.datasource.url` and not `mysql.url`.
-- Spring Boot: settings read in a profile's file alone come with that profile,
-  in `SPRING_PROFILES_ACTIVE`, the backup and the fake `/actuator/env`.
-- scan says when a Spring Boot app exposes its own `/actuator/env`, which a
-  client can compare the fake settings with.
-- The fake `/.git/index` lists files the project has, with their folders, and no
-  longer a fixed list. It names only paths common to projects of the stack, so
-  it tells no route and no file of a name unusual there
-  ([what it lists](docs/stacks.md#the-git-index)).
-- Where the app answers any name at its root, as `/{username}`, the fake backup
-  folder starts with a dot, so it stands on no user's page.
-- The note about such a route no longer names one that is under a prefix or held
-  to other words by a constraint, and names the traps it is about.
-- A route's constraint is read as one: chi's `{action:(pin|unpin)}` is
-  `{action}`, and `{rest:.*}` takes every path below.
-- An app that keeps its settings in an INI or a YAML file of its own gets a fake
-  of that file, after the sample in its repository: Gitea's
-  `/custom/conf/app.ini`, Wiki.js's `/config.yml`. The backup folder has it too,
-  and the `.env` names the same secrets as the app reads them from the
-  environment, `GITEA__database__PASSWD`
-  ([how](docs/stacks.md#an-apps-own-settings-file)).
-- ASP.NET: settings named by constants are read, and carry the prefix the app
-  reads its environment under, as `JELLYFIN_`. Such an app with no
-  `appsettings.json` gets no fake one.
-- Settings and routes in commented-out code are left out.
-- An API under `/_api` is taken for the app's API, and the locked traps go there.
-- `scan` and `init` say so where the fake `.env` has next to nothing of the app's
-  own in it.
-- For a part of a repository (`--dir backend`, `--dir apps/web`), `scan` also
-  reads the example env files of the folders over it, up to the repository's
-  top, for the names the part's code reads. A part named for its role alone
-  takes the repository's name.
+- A database driver scan does not know, as in `postgresql+name://`, is left out
+  of the fake connection URL.
 - A Python setting typed `Literal[...]` holds one of its values or is left out.
   A setting the code requires is in the fake `.env`, with a private key made
   for the plan where `RSA_PRIVATE_KEY` is required. `scan` names the ones it
   has no value for.
+- A required setting whose `Literal[...]` names the database decides the fake
+  connection URL too. One whose first value looks like a secret or a host takes
+  a later value that does not.
+- Python: a settings field with an `alias`, a `validation_alias` or pydantic 1's
+  `env` goes by that name, a `Literal[...]` over several lines is read, and a `#` line in an
+  f-string over lines is no comment.
 - Settings of the profile that the app never reads are left out: `ENVIRONMENT`
   for FastAPI, `DATABASE_URL` for Go, `RAILS_MASTER_KEY` with no credentials
   file. So is a private key's passphrase.
 - Without `--public-url`, the fake `.env` no longer says
   `APP_URL=http://localhost`. `APP_URL`, `LOCAL_DOMAIN`, `NEXTAUTH_URL` and the
   like are left out, and a note names them.
+- Settings and routes in commented-out code are left out.
+- For a part of a repository (`--dir backend`, `--dir apps/web`), `scan` also
+  reads the example env files of the folders over it, up to the repository's
+  top, for the names the part's code reads. A part named for its role, as
+  `backend` or `wiki-backend` in `wiki`, takes the repository's name.
+- `scan` and `init` say so where the fake `.env` has next to nothing of the app's
+  own in it.
+- `extra_env` in a file for `--add` is always in the fake `.env`, also for a name
+  scan would leave out.
+
+### scan: an app's own files
+
+- An app that keeps its settings in an INI or a YAML file of its own gets a fake
+  of that file, after the sample in its repository: Gitea's
+  `/custom/conf/app.ini`, Wiki.js's `/config.yml`. The backup folder has it too,
+  and the `.env` names the same secrets as the app reads them from the
+  environment, `GITEA__database__PASSWD`
+  ([how](docs/stacks.md#an-apps-own-settings-file)).
+- Spring Boot: the fake backup holds each setting under the property that reads
+  it in the app's own files, `spring.datasource.url` and not `mysql.url`.
+- Spring Boot: of a property set in several files, the fake backup has the value
+  of the last active profile.
+- Spring Boot: settings read in a profile's file alone come with that profile,
+  in `SPRING_PROFILES_ACTIVE`, the backup and the fake `/actuator/env`.
+- Spring Boot: `SPRING_PROFILES_ACTIVE` in `env_defaults` decides the profiles in
+  the backup and the fake `/actuator/env` too.
+- scan says when a Spring Boot app exposes its own `/actuator/env`, which a
+  client can compare the fake settings with.
+- ASP.NET: settings named by constants are read, and carry the prefix the app
+  reads its environment under, as `JELLYFIN_`. Such an app with no
+  `appsettings.json` gets no fake one.
+- ASP.NET: a setting read both from the configuration and from the environment
+  itself is there under both names.
+
+### scan: routes and the git index
+
+- The fake `/.git/index` lists files the project has, with their folders, and no
+  longer a fixed list. It names only paths common to projects of the stack, so
+  it tells no route and no file of a name unusual there
+  ([what it lists](docs/stacks.md#the-git-index)).
+- An API under `/_api` is taken for the app's API, and the locked traps go there.
+- Where the app answers any name at its root, as `/{username}`, the fake backup
+  folder starts with a dot, so it stands on no user's page.
+- The note about such a route no longer names one that is under a prefix or held
+  to other words by a constraint, and names the traps it is about.
+- A route's constraint is read as one: chi's `{action:(pin|unpin)}` is
+  `{action}`, and `{rest:.*}` takes every path below.
 - A route held to numbers, a UUID or a whole path is no `/{username}`: Flask's
   `<int:year>`, Django's `<uuid:key>`, ASP.NET's `{id:int}` and `{x:regex(...)}`,
   Spring's `{n:[0-9]+}`. ASP.NET's `{name:alpha}` is one.
@@ -129,30 +145,31 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   the root, by the `include()` calls that lead to it.
 - The note on traps at a user's name also names those with a slash or a query
   at the end, as `/console/`.
-- `init` gives that note, and the one on the backup folder, for the plan you
+
+### init
+
+- `init` gives its notes on user names and on the backup folder for the plan you
   keep, not for a new one you turned down.
 - `init` moves the old plan aside only when it writes the new one, after the last
   question about it.
-- Python: a settings field with an `alias`, a `validation_alias` or pydantic 1's
-  `env` goes by that name, a `Literal[...]` over several lines is read, and a `#` line in an
-  f-string over lines is no comment.
-- A required setting whose `Literal[...]` names the database decides the fake
-  connection URL too. One whose first value looks like a secret or a host takes
-  a later value that does not.
-- `extra_env` in a file for `--add` is always in the fake `.env`, also for a name
-  scan would leave out.
-- ASP.NET: a setting read both from the configuration and from the environment
-  itself is there under both names.
-- Spring Boot: `SPRING_PROFILES_ACTIVE` in `env_defaults` decides the profiles in
-  the backup and the fake `/actuator/env` too.
-- Spring Boot: of a property set in several files, the fake backup has the value
-  of the last active profile.
-- `.gitignore` patterns with a class such as `[[:upper:]]` are read as git does,
-  and none in brackets matches a slash.
-- A database driver scan does not know, as in `postgresql+name://`, is left out
-  of the fake connection URL.
-- Where a `.gitignore` in a folder below cannot be read, the fake `/.git/index`
-  lists the stack's files, and none of the project's.
+
+### check
+
+- `check --served` no longer reports F2 for the `Vary: Accept-Encoding` that
+  `next start` puts on traps that come through the app's `proxy.ts`. Other apps
+  are held to it as before.
+
+### Shipping logs
+
+- The Vector configuration adds the Elastic Common Schema's `source.ip`,
+  `url.path`, `user_agent.original` and `event.kind`, and the index template
+  maps them. `vector.test.yaml` tests the transform with `vector test`.
+
+### Lab and research
+
+- A batch that was to compare an old and a new plan on crAPI is written up as
+  registered and withdrawn: the free model's limit stopped it after one run
+  ([why](docs/research/task-path-batch.md)).
 
 ## 0.3.0 (2026-12-24)
 
