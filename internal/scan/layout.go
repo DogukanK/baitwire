@@ -372,7 +372,9 @@ func (in *inspection) ciphers(text string) {
 	}
 	for _, m := range reDecodedAs.FindAllStringSubmatchIndex(text, -1) { // Buffer.from(process.env.X, 'hex')
 		arg := before(text, m[0])
-		arg = arg[strings.LastIndexAny(arg, ",=")+1:] // and not the variable it is put in
+		arg = arg[strings.LastIndexByte(arg, ',')+1:]
+		plain, _, _ := strings.Cut(strings.ReplaceAll(arg, `"`, "'"), "'")
+		arg = arg[strings.LastIndexByte(plain, '=')+1:] // and not the variable it is put in
 		says(m[0], arg, text[m[2]:m[3]], reEndsAsKey.MatchString(arg))
 	}
 	for _, m := range reDecodes.FindAllStringSubmatchIndex(text, -1) { // bytes.fromhex(os.environ["X"])

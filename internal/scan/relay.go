@@ -154,11 +154,16 @@ func (w *proposal) linkHost(name string) bool {
 // through is the mail server that a live app would use, and how its users sign
 // in there: that of the mail service whose server or driver is in the example
 // or whose key is in the file, else the one at the site's domain, else Amazon SES.
-// secret is the service's key where that is the password, and kind its form.
-func (w *proposal) through(domain string) (host, user, secret, kind string) {
-	said := func(host string) bool { // by a mail setting's example
+// What the account's own settings say goes before another's. secret is the
+// service's key where that is the password, and kind its form.
+func (w *proposal) through(domain, set string) (host, user, secret, kind string) {
+	others := func(s setting) bool { // it is of another account
+		of, ok := accountOf(s)
+		return ok && of != set
+	}
+	said := func(host string, all bool) bool { // by a mail setting's example
 		return slices.ContainsFunc(w.d.Env, func(s setting) bool {
-			return service(upperSnake(s.Name)) == "smtp" && strings.Contains(w.examples[s.Name], host)
+			return service(upperSnake(s.Name)) == "smtp" && strings.Contains(w.examples[s.Name], host) && (all || !others(s))
 		})
 	}
 	driven := func(host string) bool { // by the driver's
@@ -167,14 +172,17 @@ func (w *proposal) through(domain string) (host, user, secret, kind string) {
 			return reMailVia.MatchString(upperSnake(s.Name)) && reMailAPI.MatchString(example) && strings.Contains(host, strings.ToLower(example))
 		})
 	}
-	server := said("email-smtp.")
-	ses := server || slices.ContainsFunc(w.d.Env, func(s setting) bool {
+	ses := slices.ContainsFunc(w.d.Env, func(s setting) bool {
 		return reMailVia.MatchString(upperSnake(s.Name)) && reAWSBy.MatchString(w.examples[s.Name])
 	})
-	for _, by := range []string{"server", "driver", "key"} { // the surest first
+	for _, by := range []string{"server", "another's server", "driver", "key"} { // the surest first
+		if (by == "server" || by == "another's server") && said("email-smtp.", by != "server") {
+			ses = true
+			break
+		}
 		for _, r := range relays {
 			i := slices.IndexFunc(w.d.Env, func(s setting) bool { return r.key.MatchString(upperSnake(s.Name)) && reFakeIn.MatchString(s.Value) })
-			if by == "server" && !said(r.host) || by == "driver" && (server || !driven(r.host)) || by == "key" && (i < 0 || ses) {
+			if by == "server" && !said(r.host, false) || by == "another's server" && !said(r.host, true) || by == "driver" && !driven(r.host) || by == "key" && (i < 0 || ses) {
 				continue
 			}
 			if user = r.user; strings.HasSuffix(user, ".") {
@@ -190,10 +198,12 @@ func (w *proposal) through(domain string) (host, user, secret, kind string) {
 	for _, s := range w.d.Env {
 		key := upperSnake(s.Name)
 		if m := reSESHost.FindStringSubmatch(w.examples[s.Name]); m != nil && service(key) == "smtp" && reRegion.MatchString(m[1]) {
-			region = m[1]
-			break
+			if region = m[1]; !others(s) {
+				break
+			}
+			continue
 		}
-		if strings.HasSuffix(key, "REGION") && storeOf(key+"_S3") == "s3" && reRegion.MatchString(s.Value) {
+		if region == "" && strings.HasSuffix(key, "REGION") && storeOf(key+"_S3") == "s3" && reRegion.MatchString(s.Value) {
 			region = s.Value
 		}
 	}
@@ -214,13 +224,13 @@ func (w *proposal) relay(domain string) {
 	}
 	type account struct {
 		host, user, port string // the first two as the operator gave them
-		hosted, ssl      bool   // ssl: a switch for TLS from the start is on, and none for STARTTLS goes with it
+		hosted, ssl      bool   // hosted: a setting of ours names its server. ssl: a switch for TLS from the start is on, and none for STARTTLS goes with it
+		fixed            bool   // its password is as the operator gave it
 	}
-	host, user, secret, kind := w.through(domain)
 	accounts, of := w.mailAccounts(), map[string]*account{}
 	for _, s := range w.d.Env {
 		key := upperSnake(s.Name)
-		set, ok := mailSet(key)
+		set, ok := accountOf(s)
 		if !ok {
 			continue
 		}
@@ -228,6 +238,10 @@ func (w *proposal) relay(domain string) {
 			of[set] = &account{}
 		}
 		switch at := of[set]; {
+		case strings.Contains(s.Value, "@smtp:") && !w.given(s.Name): // the parts beside a URL say what it says
+			at.hosted = true
+		case rePasswordName.MatchString(key) && w.given(s.Name):
+			at.fixed = true
 		case strings.HasSuffix(key, "_PORT"):
 			at.port = s.Value
 		case reMailSSL.MatchString(key):
@@ -248,6 +262,13 @@ func (w *proposal) relay(domain string) {
 			at.user = s.Value
 		}
 	}
+	type relay struct{ host, user, secret, kind string }
+	by := map[string]relay{}            // by the account, before any is written
+	of[""] = cmp.Or(of[""], &account{}) // a URL of no account by its name goes with the app's own
+	for set := range of {
+		host, user, secret, kind := w.through(domain, set)
+		by[set] = relay{host, user, secret, kind}
+	}
 	for i, s := range w.d.Env {
 		set, ok := accountOf(s)
 		if !w.relayed(s, accounts) || ok && set == "" && w.viaAPI {
@@ -264,14 +285,15 @@ func (w *proposal) relay(domain string) {
 		if m == nil {
 			continue
 		}
-		h, u, p := host, user, cmp.Or(secret, pw)
+		to := by[set]
+		h, u, p := to.host, to.user, cmp.Or(to.secret, pw)
 		switch name := m[1]; {
-		case at.host != "" || at.user != "" || kind != "" && w.d.make.pinned[name]:
+		case at.host != "" || at.user != "" || to.kind != "" && (at.fixed || w.d.make.pinned[name]):
 			h, u, p = cmp.Or(at.host, "smtp."+domain), cmp.Or(at.user, "noreply@"+domain), pw
-		case kind == "ses_smtp":
+		case to.kind == "ses_smtp":
 			u, p = "{{aws "+name+"}}", "{{ses_smtp "+name+"}}"
-		case secret == "" && kind != "":
-			p = "{{" + kind + " " + name + "}}"
+		case to.secret == "" && to.kind != "":
+			p = "{{" + to.kind + " " + name + "}}"
 		}
 		u = cmp.Or(u, p)
 		if x := reMailURL.FindStringSubmatch(s.Value); x != nil {

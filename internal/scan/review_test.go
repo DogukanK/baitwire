@@ -98,6 +98,8 @@ func TestAKeysFormIsOfTheSettingTheCodeNames(t *testing.T) {
 		{"function a() {\n  const key = process.env.APP_ENCRYPTION_KEY\n  return createCipheriv('aes-256-gcm', key, iv)\n}\nfunction b() {\n  const key = process.env.OLD_ENCRYPTION_KEY\n  return createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)\n}", "", map[string]string{"APP_ENCRYPTION_KEY": "alnum32", "OLD_ENCRYPTION_KEY": "hex64"}},
 		{"const key = process.env.APP_ENCRYPTION_KEY\nfunction b() {\n  const key = process.env.OLD_ENCRYPTION_KEY\n  return createCipheriv('aes-256-gcm', key, iv)\n}\nfunction c() {\n  return createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)\n}", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64", "OLD_ENCRYPTION_KEY": "alnum32"}},
 		{"class C {\n  constructor() {\n    this.key = process.env.APP_ENCRYPTION_KEY\n  }\n  seal() {\n    return createCipheriv('aes-256-gcm', Buffer.from(this.key, 'hex'), iv)\n  }\n}", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
+		// A padded default is no assignment.
+		{"const key = Buffer.from(process.env.APP_ENCRYPTION_KEY || 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'base64')\ncreateCipheriv('aes-256-gcm', key, iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "base64"}},
 		// One with a fallback may hold either.
 		{"const key = process.env.DATA_ENCRYPTION_KEY || process.env.ENCRYPTION_KEY\ncreateDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", "", map[string]string{"DATA_ENCRYPTION_KEY": "hex64", "ENCRYPTION_KEY": "hex64"}},
 		{"let key = process.env.DATA_ENCRYPTION_KEY\nif (!key) key = process.env.ENCRYPTION_KEY\ncreateDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", "", map[string]string{"DATA_ENCRYPTION_KEY": "hex64", "ENCRYPTION_KEY": "hex64"}},
