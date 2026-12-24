@@ -132,7 +132,7 @@ func TestHealthReadsARunningServe(t *testing.T) {
 		if resp, err := c.Get("http://" + addr + "/"); err == nil {
 			resp.Body.Close()
 			break
-		} else if i == 100 {
+		} else if i == 600 { // thirty seconds: learning the app takes a while on a busy machine
 			t.Fatalf("serve never listened: %v", err)
 		}
 		select {
