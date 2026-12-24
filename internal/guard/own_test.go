@@ -27,7 +27,7 @@ func behindItsOwnEdge(t *testing.T, app http.HandlerFunc) (g *Guard, ask func(pa
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.Start()
 	t.Cleanup(srv.Close)
-	p, err := ParsePlan([]byte(`{"robots_disallow":["/backup/"],"decoys":[{"id":"env","path":"/.env","content_type":"text/plain","body":"KEY={{hex KEY}}\n"}]}`))
+	p, err := ParsePlan([]byte(`{"robots_disallow":["/backup/"],"decoys":[{"id":"env","path":"/.env","content_type":"text/plain","body":"KEY={{hex KEY}}\n"},{"id":"export","path":"/api/internal/export","content_type":"application/json","body":"{}","requires":"KEY","locked_body":"{}"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +132,36 @@ func TestAnAnswerForServeAloneIsNotTheApps(t *testing.T) {
 	set("ok")
 	if b := ask("/robots.txt").Body.String(); b != was.Body.String() {
 		t.Errorf("and is there again: %q", b)
+	}
+}
+
+// What the app answers beside a trap may be another kind of answer than at its
+// root, as JSON under /api: it is the app's all the same, and its headers of this
+// moment go on the trap.
+func TestATrapIsFreshWhereTheAppAnswersInItsOwnWay(t *testing.T) {
+	hush(t)
+	var n atomic.Int32
+	_, ask := behindItsOwnEdge(t, func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(404)
+			io.WriteString(w, "<h1>not found</h1>")
+			return
+		}
+		i := n.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-Id", fmt.Sprintf("%08x", 0x10000000+i*7919))
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(999-i))
+		w.WriteHeader(404)
+		io.WriteString(w, `{"error":"not found"}`)
+	})
+	ids, left := map[string]bool{}, map[string]bool{}
+	for range 3 {
+		h := ask("/api/internal/export").Header()
+		ids[h.Get("X-Request-Id")], left[h.Get("X-Ratelimit-Remaining")] = true, true
+	}
+	if len(ids) != 3 || len(left) != 3 || ids[""] || left[""] {
+		t.Errorf("three requests got the ids %v and %v left", ids, left)
 	}
 }
 

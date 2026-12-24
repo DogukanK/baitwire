@@ -321,10 +321,9 @@ func (p *Parity) strange(b *buffered, d *Decoy) bool {
 	if p == nil {
 		return b.status != http.StatusNotFound
 	}
-	if b.status == p.NotFoundStatus {
-		return mediaTypeOf(b.header.Get("Content-Type")) != mediaTypeOf(p.NotFoundType)
-	}
-	return b.status != p.besideStatus[d.Path]
+	kind := mediaTypeOf(b.header.Get("Content-Type"))
+	return b.status == http.StatusTooManyRequests || // which it may have met when it learned, too
+		!(b.status == p.besideStatus[d.Path] && kind == p.besideType[d.Path]) && !(b.status == p.NotFoundStatus && kind == mediaTypeOf(p.NotFoundType))
 }
 
 // ask is asked for a question of serve's own: see proxy.Ask. It ends with
