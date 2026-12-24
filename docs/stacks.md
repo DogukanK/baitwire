@@ -161,16 +161,17 @@ takes the sample in the repository and serves a fake of the file:
 - **Where it is served:** at its own path (`/custom/conf/app.ini`), at the
   root (`/app.ini`), as `/custom/conf/app.ini.bak`, and in the backup folder
   in place of the stack's file.
-- **What it holds:** the sample's keys, sections and order. Secrets are made
-  up per client, services are on the hosts the `.env` uses (`db`, `redis`),
-  and the site's address comes from `--public-url`.
-- **Comments, lists and other values** are kept where the project has an
-  open-source licence, as they are public then. Without one no comment and no
-  list is served, nor a value that may name something real.
-- **Left out whatever the licence:** hosts and addresses of a private network,
-  mail addresses, logins, and what looks like a key. A section named for such
-  a host goes with all in it, and so does a list or a block of text that is
-  named for secrets or has one in it.
+- **What it holds:** the sample's sections, keys and order, written anew and
+  not copied. Secrets are made up per client, services are on the hosts the
+  `.env` uses (`db`, `redis`), and the site's address comes from
+  `--public-url`.
+- **What of the sample's own is served:** a plain name of a section or a key; a
+  value that is a switch, a number, a duration, a common word, a database's
+  name or a relative path; a list of such values. Anything else is left out,
+  commented-out settings too.
+- **Comments** are served only where the project has an open-source licence,
+  and only those of plain words, with no digit, address or word such as
+  `password`.
 - **A long sample** (over 400 lines, or over three quarters commented out) is a
   reference nobody deploys whole. The trap then has the settings the sample
   sets, and those of an INI file of the same name in the tree whose values are
