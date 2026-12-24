@@ -189,6 +189,7 @@ var (
 	reDecodedAs   = regexp.MustCompile(`,\s*['"](hex|base64)['"]`)
 	reDecodes     = regexp.MustCompile(`(?:(fromhex|unhexlify|hex2bin|hex\.DecodeString)|b64decode|base64_decode|base64\.\w+Encoding\.DecodeString)\(`)
 	reDerived     = regexp.MustCompile(`(?i)scrypt|pbkdf2|hkdf|createHash|hashlib|sha256\.|argon2`)
+	reOfAKey      = regexp.MustCompile(`(?i)key`)
 	reEndsAsKey   = regexp.MustCompile(`(?i)key\w*['"]?\]?(?:\(\))?!?(?:\s+as\s+\w+)?\)?\s*$`)
 	reCipherCall  = regexp.MustCompile(`(?i:create(?:de)?cipher(?:iv)?|openssl_(?:en|de)crypt|aes\.new|aesgcm|aes\.newcipher|algorithms\.aes)\(`)
 )
@@ -241,7 +242,9 @@ func (in *inspection) ciphers(text string) {
 		if m[2] >= 0 {
 			form = "hex"
 		}
-		says(upTo(text[m[1]:], ";\n)"), form, true)
+		arg := upTo(text[m[1]:], ";\n)")
+		says(arg, form, reOfAKey.MatchString(arg)) // and not a payload
+
 	}
 	for _, at := range reCipherCall.FindAllStringIndex(text, -1) { // createCipheriv('aes-256-gcm', process.env.X, iv)
 		says(upTo(text[at[1]:], ";\n"), "alnum32", false)

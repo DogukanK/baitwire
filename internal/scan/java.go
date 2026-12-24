@@ -83,7 +83,7 @@ func (in *inspection) springConfig(path, text string) {
 	if v := springSetting(text, "server.servlet.context-path"); strings.HasPrefix(v, "/") && rank > 0 && rank >= in.spring.rank {
 		in.spring.contextPath, in.spring.rank = v, rank
 	}
-	in.springProps(strings.TrimPrefix(suffix, "-"), text)
+	in.springProps(path, strings.TrimPrefix(suffix, "-"), text)
 	in.springExposure(path, text)
 }
 
@@ -221,6 +221,7 @@ type springProp struct {
 	key     string // the property
 	value   string // what the file gives it
 	profile string // whose file it is, or ""
+	file    string
 }
 
 var (
@@ -232,9 +233,9 @@ var (
 	reProfile    = regexp.MustCompile(`^[\w.-]+$`)
 )
 
-// springProps notes which properties the settings go into, and for which
-// profile.
-func (in *inspection) springProps(profile, text string) {
+// springProps notes which properties of the file at path the settings go
+// into, and for which profile.
+func (in *inspection) springProps(path, profile, text string) {
 	for _, doc := range reSpringSplit.Split(text, -1) {
 		of, set := profile, springSettings(doc)
 		for _, x := range set {
@@ -247,7 +248,7 @@ func (in *inspection) springProps(profile, text string) {
 		}
 		for _, x := range set {
 			for _, m := range reSpringEnv.FindAllStringSubmatch(x[1], -1) {
-				in.props = append(in.props, springProp{m[1], x[0], x[1], of})
+				in.props = append(in.props, springProp{m[1], x[0], x[1], of, path})
 			}
 		}
 	}
@@ -308,7 +309,8 @@ func (w *proposal) springProperties() string {
 		b.WriteString(key + "=" + value + "\n")
 	}
 	// Of a property that more than one file sets, Spring takes the last active
-	// profile's, then the plain file's. One of another profile is better than none.
+	// profile's, then the plain file's, and of one file's documents the last.
+	// One of another profile is better than none.
 	rank := func(x springProp) int {
 		if x.profile == "" {
 			return 0
@@ -320,7 +322,7 @@ func (w *proposal) springProperties() string {
 		if _, ok := env[x.name]; !ok || w.filled(x, env) == "" {
 			continue
 		}
-		if best, ok := wins[x.key]; !ok || rank(x) > rank(best) {
+		if best, ok := wins[x.key]; !ok || rank(x) > rank(best) || rank(x) == rank(best) && x.file == best.file && x.profile == best.profile {
 			wins[x.key] = x
 		}
 	}

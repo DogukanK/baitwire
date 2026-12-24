@@ -154,11 +154,17 @@ func (w *proposal) fillEnv() error {
 			w.layout[v.Name] = at
 		}
 	}
-	held := map[string]kind{}
+	held, line := map[string]kind{}, map[string]int{}
 	for _, v := range vars {
 		if held[v.Name] == unknown {
 			held[v.Name] = w.d.make.classify(v.Name, v.Example)
-			w.d.Env = append(w.d.Env, setting{Name: v.Name, Value: w.d.make.render(held[v.Name], v.Name, v.Example)})
+			value := w.d.make.render(held[v.Name], v.Name, v.Example)
+			if i, again := line[v.Name]; !again {
+				line[v.Name] = len(w.d.Env)
+				w.d.Env = append(w.d.Env, setting{Name: v.Name, Value: value})
+			} else if w.d.Env[i].Value == "" { // named again, by the operator
+				w.d.Env[i].Value = value
+			}
 		}
 		w.examples[v.Name] = cmp.Or(w.examples[v.Name], v.Example)
 	}
@@ -438,7 +444,7 @@ func (w *proposal) honour(held map[string]kind) error {
 			// The source's own word may be a host, a tenant or a key: it is
 			// served only where any other example would be.
 			serves := func(v string) bool {
-				return (reSafe.MatchString(v) || reLive.MatchString(v) || family(v) != "") && !opens(key, v)
+				return (reSafe.MatchString(v) || reLive.MatchString(v) || family(v) != "" && plainEngine(v) == v) && !opens(key, v)
 			}
 			if refused = v != "" && v != s.Value && !serves(v); refused {
 				v = ""

@@ -131,8 +131,8 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   at the end, as `/console/`.
 - `init` gives that note, and the one on the backup folder, for the plan you
   keep, not for a new one you turned down.
-- Python: a settings field with an `alias` or `validation_alias` goes by that
-  name, a `Literal[...]` over several lines is read, and a `#` line in an
+- Python: a settings field with an `alias`, a `validation_alias` or pydantic 1's
+  `env` goes by that name, a `Literal[...]` over several lines is read, and a `#` line in an
   f-string over lines is no comment.
 - A required setting whose `Literal[...]` names the database decides the fake
   connection URL too. One whose first value looks like a secret or a host takes
@@ -145,7 +145,10 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   the backup and the fake `/actuator/env` too.
 - Spring Boot: of a property set in several files, the fake backup has the value
   of the last active profile.
-- `.gitignore` patterns with a class such as `[[:upper:]]` are read as git does.
+- `.gitignore` patterns with a class such as `[[:upper:]]` are read as git does,
+  and none in brackets matches a slash.
+- A database driver scan does not know, as in `postgresql+name://`, is left out
+  of the fake connection URL.
 - Where a `.gitignore` in a folder below cannot be read, the fake `/.git/index`
   lists the stack's files, and none of the project's.
 

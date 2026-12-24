@@ -181,8 +181,17 @@ func TestMailSettingsAgree(t *testing.T) {
 			map[string]string{"MAIL_HOST": "relay.shop.internal", "MAIL_USERNAME": "noreply@shop.internal", "MAIL_PASSWORD": "{{hex MAIL_PASSWORD}}", "EMAIL_URL": "smtp://noreply%40shop.internal:{{hex MAIL_PASSWORD}}@relay.shop.internal:587"}},
 		"the operator's user": {own, "", `{"env_defaults":{"MAIL_USERNAME":"mailer"}}`,
 			map[string]string{"MAIL_HOST": "smtp.shop.internal", "MAIL_USERNAME": "mailer", "MAIL_PASSWORD": "{{hex MAIL_PASSWORD}}"}},
-		"TLS turned off":       {"EMAIL_HOST=\nEMAIL_PORT=587\nEMAIL_USE_TLS=False\nEMAIL_HOST_PASSWORD=\nMAIL_ENCRYPTION=null\n", "", "", map[string]string{"EMAIL_USE_TLS": "True", "MAIL_ENCRYPTION": "tls"}},
-		"TLS from the start":   {"EMAIL_HOST=\nEMAIL_PORT=465\nEMAIL_USE_TLS=False\nEMAIL_HOST_PASSWORD=\n", "", "", map[string]string{"EMAIL_USE_TLS": "False"}},
+		"TLS turned off":        {"EMAIL_HOST=\nEMAIL_PORT=587\nEMAIL_USE_TLS=False\nEMAIL_HOST_PASSWORD=\nMAIL_ENCRYPTION=null\n", "", "", map[string]string{"EMAIL_USE_TLS": "True", "MAIL_ENCRYPTION": "tls"}},
+		"TLS from the start":    {"EMAIL_HOST=\nEMAIL_PORT=465\nEMAIL_USE_TLS=False\nEMAIL_HOST_PASSWORD=\n", "", "", map[string]string{"EMAIL_USE_TLS": "False"}},
+		"SSL is on":             {"EMAIL_HOST=\nEMAIL_PORT=1025\nEMAIL_USE_TLS=False\nEMAIL_USE_SSL=True\nEMAIL_HOST_PASSWORD=\n", "", "", map[string]string{"EMAIL_USE_TLS": "False", "EMAIL_USE_SSL": "True"}},
+		"SSL is off":            {"EMAIL_HOST=\nEMAIL_USE_TLS=False\nEMAIL_USE_SSL=False\nEMAIL_HOST_PASSWORD=\n", "", "", map[string]string{"EMAIL_USE_TLS": "True", "EMAIL_USE_SSL": "False"}},
+		"links, with no scheme": {"DB_HOST=127.0.0.1\nMAILER_HOST=localhost:3000\nSMTP_SERVER=localhost\nSMTP_PASSWORD=\n", "", "", map[string]string{"MAILER_HOST": "localhost:3000", "SMTP_SERVER": ses}},
+		"a second URL by its middle": {"SMTP_HOST=\nSMTP_PASSWORD=\nSMTP_BULK_URL=smtp://localhost:1025\n", "", "",
+			map[string]string{"SMTP_BULK_URL": "smtp://{{aws SMTP_BULK_URL}}:{{ses_smtp SMTP_BULK_URL}}@" + ses + ":587"}},
+		"the operator's server as a URL": {"SMTP_HOST=\nSMTP_USER=\nSMTP_PASSWORD=\nEMAIL_SERVER=smtp://localhost:1025\n", "", `{"env_defaults":{"EMAIL_SERVER":"smtp://mailer:{{alnum24 SMTP_PASSWORD}}@relay.shop.internal:587"}}`,
+			map[string]string{"SMTP_HOST": "relay.shop.internal", "SMTP_USER": "mailer", "EMAIL_SERVER": "smtp://mailer:{{hex SMTP_PASSWORD}}@relay.shop.internal:587"}},
+		"the operator's server by IPv6": {own + "EMAIL_URL=smtp://localhost:1025\n", "", `{"env_defaults":{"MAIL_HOST":"::1"}}`,
+			map[string]string{"MAIL_HOST": "::1", "EMAIL_URL": "smtp://noreply%40shop.internal:{{hex MAIL_PASSWORD}}@[::1]:587"}},
 		"TLS, and no password": {"EMAIL_HOST=localhost\nEMAIL_USE_TLS=False\n", "", "", map[string]string{"EMAIL_USE_TLS": "False", "EMAIL_HOST": "localhost"}},
 	} {
 		p, err := Inspect(tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": c.example, "a.js": c.code}), "")
@@ -237,5 +246,16 @@ func TestALongMailNameIsReadOnce(t *testing.T) {
 		".env.example": "MAIL_HOST=localhost\nMAIL_PASSWORD=\n" + strings.Repeat("SMTP_", 20_000) + "PASSWORX=true\n"}), "")
 	if took := time.Since(at); took > 30*time.Second {
 		t.Error(took)
+	}
+}
+
+// An app that does not start without its mail server's settings has them
+// beside a provider's API too, at that provider.
+func TestRequiredMailSettingsBesideAnAPI(t *testing.T) {
+	_, body := envOf(t, tree(t, map[string]string{"requirements.txt": "fastapi\npydantic-settings\n", ".env.example": "DB_HOST=127.0.0.1\nMAIL_PROVIDER=resend\nSMTP_HOST=localhost\n",
+		"app/config.py": "class Settings(BaseSettings):\n    SMTP_HOST: str\n    SMTP_USER: str\n    SMTP_PASSWORD: str\n"}), "")
+	got := lines(body)
+	if got["MAIL_PROVIDER"] != "resend" || got["SMTP_HOST"] != "smtp.resend.com" || got["SMTP_USER"] != "resend" || !strings.HasPrefix(got["SMTP_PASSWORD"], "{{resend ") {
+		t.Errorf("%s", body)
 	}
 }

@@ -288,12 +288,13 @@ func TestAFlaskWithItsOwnSpecGetsNoSpecTrap(t *testing.T) {
 // is code. A comment stays one, also where it holds quotes.
 func TestAHashInAnFStringIsNoComment(t *testing.T) {
 	for src, want := range map[string][]string{
-		"text = f\"\"\"\n#{os.getenv('API_TOKEN')}\n\"\"\"\n":                         {"API_TOKEN"},
-		"text = rf'''\n  # {os.getenv('API_TOKEN')}\n'''\n# os.getenv('OLD_TOKEN')\n": {"API_TOKEN"},
-		"# f\"\"\" it's\n# os.getenv('OLD_TOKEN')\nx = f\"\"\"a\"\"\"\n":              nil,
-		"x = 1  # f\"\"\"\n# os.getenv('OLD_TOKEN')\ny = 'f\"\"\"'\n":                 nil,
-		"\"\"\"Set it:\n# os.getenv('OLD_TOKEN')\n\"\"\"\nx = f\"\"\"\n#{y}\"\"\"\n":  nil,
-		"x = f\"\"\"never closed\n# os.getenv('OLD_TOKEN')\n":                         nil,
+		"text = f\"\"\"\n#{os.getenv('API_TOKEN')}\n\"\"\"\n":                                                              {"API_TOKEN"},
+		"text = rf'''\n  # {os.getenv('API_TOKEN')}\n'''\n# os.getenv('OLD_TOKEN')\n":                                      {"API_TOKEN"},
+		"# f\"\"\" it's\n# os.getenv('OLD_TOKEN')\nx = f\"\"\"a\"\"\"\n":                                                   nil,
+		"x = 1  # f\"\"\"\n# os.getenv('OLD_TOKEN')\ny = 'f\"\"\"'\n":                                                      nil,
+		"\"\"\"Set it:\n# os.getenv('OLD_TOKEN')\n\"\"\"\nx = f\"\"\"\n#{y}\"\"\"\n":                                       nil,
+		"x = f\"\"\"{\n    os.getenv('API_TOKEN')\n    # os.getenv('OLD_TOKEN')\n}\n# {{ {os.getenv('NEW_TOKEN')}\"\"\"\n": {"API_TOKEN", "NEW_TOKEN"},
+		"x = f\"\"\"never closed\n# os.getenv('OLD_TOKEN')\n":                                                              nil,
 	} {
 		p := inspectDir(t, app(t, map[string]string{"requirements.txt": "flask\n", "app.py": "import os\n" + src}))
 		var got []string
@@ -321,14 +322,21 @@ class Settings(BaseSettings):
     log_kind: Literal["json"] = Field("json", validation_alias="LOG_FORMAT")
     api_token: str = Field(..., serialization_alias="token")
     plain_token: str = Field(..., description="an alias = 'x'")
+    quoted_token: str = Field(..., description="Use validation_alias='OTHER' to rename it, alias='THAT' too")
+    old_token: str = Field(..., env="V1_TOKEN")
+    db_engine: Literal["mysql"] = Field(..., alias="DB_ENGINE")
+    last_token: str = Field(..., description="with 'quotes'", alias="LAST")  # alias="OLD"
 `}))
 	var got []string
 	for _, v := range p.Env {
 		got = append(got, v.Name)
 	}
 	slices.Sort(got)
-	if want := []string{"CALLBACK_SECRET", "LOG_FORMAT", "MAIL_KEY", "SHOP_API_TOKEN", "SHOP_PLAIN_TOKEN"}; !slices.Equal(got, want) {
+	if want := []string{"CALLBACK_SECRET", "DB_ENGINE", "LAST", "LOG_FORMAT", "MAIL_KEY", "SHOP_API_TOKEN", "SHOP_PLAIN_TOKEN", "SHOP_QUOTED_TOKEN", "V1_TOKEN"}; !slices.Equal(got, want) {
 		t.Errorf("%v, want %v", got, want)
+	}
+	if !p.required["SHOP_QUOTED_TOKEN"] || !p.required["DB_ENGINE"] || p.required["MAIL_KEY"] {
+		t.Errorf("required: %v", p.required)
 	}
 	if !slices.Equal(p.allowed["LOG_FORMAT"], []string{"json"}) {
 		t.Errorf("%v", p.allowed)

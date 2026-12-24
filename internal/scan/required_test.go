@@ -177,7 +177,7 @@ class Settings(BaseSettings):
 `)
 	holdsLines(t, body, map[string]string{"PROJECT_NAME": "shop", "STAGE_ENV": "prod", "RUN_ENVIRONMENT": "development", "SECRET_KEY": "{{hex SECRET_KEY}}",
 		"SMTP_HOST": "email-smtp.us-east-1.amazonaws.com", "SMTP_PASSWORD": "{{ses_smtp SMTP_PASSWORD}}", "EMAILS_FROM_EMAIL": "noreply@shop.internal"}, "APP_ENV", "ENVIRONMENT", "NOTE", "NESTED", "REGION_CODE", "SCHEME_NAME", "PLAN_KIND")
-	if !slices.Equal(p.Unfilled, []string{"REGION_CODE"}) {
+	if !slices.Equal(p.Unfilled, []string{"REGION_CODE", "AREA"}) { // AREA_NAME by its alias
 		t.Errorf("required, and left out: %v", p.Unfilled)
 	}
 }
@@ -369,6 +369,18 @@ func TestTheOperatorsExtraSettingsStay(t *testing.T) {
 			if got := lines(decoy(must(t, p, added...), "/.env").Body)[c.name] != ""; got != want {
 				t.Errorf("%s, %s: %v, want %v", c.stack, c.name, got, want)
 			}
+		}
+	}
+}
+
+// A setting that the app and the operator both name has one line.
+func TestASettingNamedTwiceHasOneLine(t *testing.T) {
+	p := inspectDir(t, app(t, map[string]string{"requirements.txt": "fastapi\npydantic-settings\n",
+		"app/config.py": "class Settings(BaseSettings):\n    log_kind: Literal[\"json\", \"text\"]\n    api_token: str\n"}))
+	body := decoy(must(t, p, []byte(`{"extra_env":["LOG_KIND","API_TOKEN"]}`)), "/.env").Body
+	for _, n := range []string{"\nLOG_KIND=", "\nAPI_TOKEN="} {
+		if strings.Count(body, n) != 1 {
+			t.Errorf("%s in\n%s", n, body)
 		}
 	}
 }

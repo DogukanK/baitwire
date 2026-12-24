@@ -16,9 +16,14 @@ var (
 	reMailURL   = regexp.MustCompile(`^([\w+.-]+)://[^@]*@smtp:(\d+)`)                                                                    // one url made
 	reRegion    = regexp.MustCompile(`^[a-z]{2}(?:-gov)?-(?:north|south|east|west|central)(?:east|west)?-\d$`)
 	reMailTLS   = regexp.MustCompile(`_(?:TLS|USE_TLS|STARTTLS)$`)
+	reMailSSL   = regexp.MustCompile(`_(?:SSL|USE_SSL)$`)
 	reMailCrypt = regexp.MustCompile(`_ENCRYPTION$`)
-	reMailAddr  = regexp.MustCompile(`^((?:\w+_)*?)(?:SMTP|E?MAIL|MAILER)(?:_\w+)?$`) // a URL's name, with what is before the mail in it
-	rePort      = regexp.MustCompile(`:(\d{1,5})$`)
+	reMailAddr  = regexp.MustCompile(`^((?:\w+_)*?)(?:SMTP|E?MAIL|MAILER)(?:_\w+)?$`)  // a URL's name, with what is before the mail in it
+	reMailMid   = regexp.MustCompile(`_(?:SMTP|E?MAIL|MAILER)_(\w+)_(?:URL|URI|DSN)$`) // SMTP_BULK_URL, an account of its own
+	reMailEnd   = regexp.MustCompile(`^(?:SERVER|SERVICE|HOST|TRANSPORT|CONNECTION|CONNECTION_STRING|BACKEND|RELAY|SMTP)$`)
+	reMailTo    = regexp.MustCompile(`^smtps?(?:\+\w+)?://(?:([^:/@]*)(?::.*)?@)?([^/?@]+)`) // a server's URL, as the operator gives it
+	reMailPorts = regexp.MustCompile(`^(?:25|465|587|1025|1587|2465|2525|2587|8025)$`)
+	rePort      = regexp.MustCompile(`^([^:]*|\[.*\]):(\d{1,5})$`) // of a host, and none in ::1
 
 	// The services an app's mail may go through, by their key in the file or
 	// their server in the example. Each has the server and the user its SMTP
@@ -61,7 +66,12 @@ func mailSet(key string) (set string, ok bool) {
 // accountOf is mailSet, also for a setting that holds the account's URL.
 func accountOf(s setting) (set string, ok bool) {
 	key := upperSnake(s.Name)
-	if set, ok = mailSet(key); !ok && len(key) <= longestName && strings.Contains(s.Value, "@smtp:") {
+	if set, ok = mailSet(key); len(key) <= longestName && strings.Contains(s.Value, "@smtp:") {
+		if m := reMailMid.FindStringSubmatch("_" + key); m != nil && !reMailEnd.MatchString(m[1]) {
+			return key, true
+		} else if ok {
+			return set, ok
+		}
 		if m := reMailAddr.FindStringSubmatch(key); m != nil {
 			return m[1], true
 		}
@@ -71,7 +81,7 @@ func accountOf(s setting) (set string, ok bool) {
 
 // mailAPI keeps the driver of an app whose example sends mail through a
 // provider's own API. No mail server is used then, so its settings stay as the
-// example has them.
+// example has them, but in an app that does not start without them.
 func (w *proposal) mailAPI(held map[string]kind, must func(name string) bool) {
 	at := slices.IndexFunc(w.d.Env, func(s setting) bool {
 		return reMailVia.MatchString(upperSnake(s.Name)) && !w.given(s.Name) && reMailAPI.MatchString(w.examples[s.Name])
@@ -79,13 +89,19 @@ func (w *proposal) mailAPI(held map[string]kind, must func(name string) bool) {
 	if at < 0 {
 		return
 	}
-	w.viaAPI = true
 	w.set(at, w.examples[w.d.Env[at].Name])
+	var own []int
 	for i, s := range w.d.Env {
-		set, ok := accountOf(s)
-		if i != at && ok && set == "" && !reMailStays.MatchString(upperSnake(s.Name)) && !must(s.Name) {
-			w.asExample(i, held)
+		if set, ok := accountOf(s); i != at && ok && set == "" && !reMailStays.MatchString(upperSnake(s.Name)) {
+			if must(s.Name) {
+				return
+			}
+			own = append(own, i)
 		}
+	}
+	w.viaAPI = true
+	for _, i := range own {
+		w.asExample(i, held)
 	}
 }
 
@@ -118,24 +134,34 @@ func (w *proposal) mailAccounts() map[string]string {
 	return out
 }
 
-// relayed tells a setting of a mail server that the app signs in to. Rails'
-// MAILER_HOST=http://localhost:3000 is where a mail's links lead.
+// relayed tells a setting of a mail server that the app signs in to.
 func (w *proposal) relayed(s setting, accounts map[string]string) bool {
 	set, ok := mailSet(upperSnake(s.Name))
-	return ok && accounts[set] != "" && !strings.HasPrefix(w.examples[s.Name], "http") || strings.Contains(s.Value, "@smtp:")
+	return ok && accounts[set] != "" && !w.linkHost(s.Name) || strings.Contains(s.Value, "@smtp:")
+}
+
+// linkHost tells a setting whose example is the app's own address, where the
+// links in a mail lead, as Rails' MAILER_HOST=localhost:3000.
+func (w *proposal) linkHost(name string) bool {
+	m := rePort.FindStringSubmatch(w.examples[name])
+	return strings.HasPrefix(w.examples[name], "http") || m != nil && !reMailPorts.MatchString(m[2])
 }
 
 // through is the mail server that a live app would use, and how its users sign
-// in there: that of the mail service whose server is in the example or whose
-// key is in the file, else the one at the site's domain, else Amazon SES.
+// in there: that of the mail service whose server or driver is in the example
+// or whose key is in the file, else the one at the site's domain, else Amazon SES.
 // secret is the service's key where that is the password, and kind its form.
 func (w *proposal) through(domain string) (host, user, secret, kind string) {
 	said := func(host string) bool { // by a mail setting's example
 		return slices.ContainsFunc(w.d.Env, func(s setting) bool {
-			return service(upperSnake(s.Name)) == "smtp" && strings.Contains(w.examples[s.Name], host)
+			key, example := upperSnake(s.Name), w.examples[s.Name]
+			return service(key) == "smtp" && strings.Contains(example, host) ||
+				reMailVia.MatchString(key) && reMailAPI.MatchString(example) && strings.Contains(host, strings.ToLower(example))
 		})
 	}
-	ses := said("email-smtp.")
+	ses := said("email-smtp.") || slices.ContainsFunc(w.d.Env, func(s setting) bool {
+		return reMailVia.MatchString(upperSnake(s.Name)) && reAWSBy.MatchString(w.examples[s.Name])
+	})
 	for _, byKey := range []bool{false, true} {
 		for _, r := range relays {
 			i := slices.IndexFunc(w.d.Env, func(s setting) bool { return r.key.MatchString(upperSnake(s.Name)) && reFakeIn.MatchString(s.Value) })
@@ -179,7 +205,7 @@ func (w *proposal) relay(domain string) {
 	}
 	type account struct {
 		host, user, port string // the first two as the operator gave them
-		hosted           bool
+		hosted, ssl      bool   // ssl: a switch for TLS from the start is on, and none for STARTTLS goes with it
 	}
 	host, user, secret, kind := w.through(domain)
 	accounts, of := w.mailAccounts(), map[string]*account{}
@@ -195,10 +221,19 @@ func (w *proposal) relay(domain string) {
 		switch at := of[set]; {
 		case strings.HasSuffix(key, "_PORT"):
 			at.port = s.Value
-		case reHostName.MatchString(key) && !strings.HasPrefix(w.examples[s.Name], "http"):
+		case reMailSSL.MatchString(key):
+			at.ssl = at.ssl || s.Value != "" && !reNoValue.MatchString(s.Value) && on(s.Value) == s.Value
+		case reHostName.MatchString(key) && !w.linkHost(s.Name):
 			at.hosted = true
-			if w.given(s.Name) {
-				at.host = rePort.ReplaceAllString(s.Value, "")
+			if !w.given(s.Name) {
+				break
+			}
+			at.host = s.Value
+			if m := reMailTo.FindStringSubmatch(at.host); m != nil {
+				at.user, at.host = cmp.Or(at.user, m[1]), m[2]
+			}
+			if m := rePort.FindStringSubmatch(at.host); m != nil {
+				at.host = m[1]
 			}
 		case reMailUser.MatchString(key) && w.given(s.Name):
 			at.user = s.Value
@@ -231,23 +266,26 @@ func (w *proposal) relay(domain string) {
 		}
 		u = cmp.Or(u, p)
 		if x := reMailURL.FindStringSubmatch(s.Value); x != nil {
+			if strings.Count(h, ":") > 1 && h[0] != '[' {
+				h = "[" + h + "]"
+			}
 			w.set(i, x[1]+"://"+strings.ReplaceAll(u, "@", "%40")+":"+p+"@"+h+":"+x[2]+s.Value[len(x[0]):])
 			continue
 		}
 		switch {
 		case !at.hosted:
 		case reHostName.MatchString(key):
-			if x := rePort.FindStringSubmatch(s.Value); x != nil && reDevPort.MatchString(x[1]) {
+			if x := rePort.FindStringSubmatch(s.Value); x != nil && reDevPort.MatchString(x[2]) {
 				h += ":587"
 			} else if x != nil {
-				h += x[0]
+				h += ":" + x[2]
 			}
 			w.set(i, h)
 		case reMailUser.MatchString(key):
 			w.set(i, u)
 		case rePasswordName.MatchString(key) && reFakeOnly.MatchString(s.Value):
 			w.set(i, p)
-		case at.port == "465": // TLS from the start, by a setting of its own
+		case at.port == "465" || at.ssl: // TLS from the start, by a setting of its own
 		case reMailTLS.MatchString(key) && reSwitch.MatchString(s.Value): // a server on another machine takes no password without it
 			w.set(i, on(s.Value))
 		case reMailCrypt.MatchString(key) && reNoValue.MatchString(s.Value):

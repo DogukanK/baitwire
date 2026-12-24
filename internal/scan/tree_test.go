@@ -235,6 +235,9 @@ func TestAnIgnoreRulesBrackets(t *testing.T) {
 		{"[[:lower:]]*", "ecosystem.config.js", true}, {"[[:lower:]]*", "Makefile", false}, {"[![:lower:]]*", "Makefile", true}, {"[![:lower:]]*", "app.js", false},
 		{"v[_[:digit:]x]", "v7", true}, {"v[_[:digit:]x]", "vx", true}, {"v[_[:digit:]x]", "vy", false}, {"[[:upper:][:digit:]]*", "Makefile", true},
 		{"[a-c]pp.js", "app.js", true}, {"[!a-c]pp.js", "app.js", false}, {"[[]x", "[x", true}, {"[[:x]y", ":y", true},
+		{"src[[:punct:]]index.js", "src/index.js", false}, {"src[[:punct:]]index.js", "src-index.js", true}, {"src[!a]index.js", "src/index.js", false},
+		{"src[+-9]index.js", "src/index.js", false}, {"src[+-9]index.js", "src.index.js", true}, {"src[/]index.js", "src/index.js", false}, {"src[^a]index.js", "src\u00e9index.js", true},
+		{"[" + strings.Repeat("i", 255) + "]ndex.js", "index.js", true}, {"[" + strings.Repeat("ij", 5000) + "]ndex.js", "index.js", true}, {"[[:a:][:b:", "[a[b", false},
 	} {
 		if got := ignored(ignoreRules("", c.rule), c.name, false); got != c.want {
 			t.Errorf("%s, %s: %v", c.rule, c.name, got)
@@ -245,7 +248,7 @@ func TestAnIgnoreRulesBrackets(t *testing.T) {
 // Brackets that nothing closes cost no reading of the rest for each.
 func TestManyBracketsAreReadOnce(t *testing.T) {
 	at := time.Now()
-	for _, s := range []string{"[", "[:", "[:a:]", "[[:a:]"} {
+	for _, s := range []string{"[", "[:", "[:a:]", "[[:a:]", "[:a", "[a]", "[:a:]["} {
 		globbed(strings.Repeat(s, 100_000))
 	}
 	if took := time.Since(at); took > 30*time.Second {

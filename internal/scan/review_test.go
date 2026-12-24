@@ -87,6 +87,7 @@ func TestAKeysFormIsOfTheSettingTheCodeNames(t *testing.T) {
 		{"createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", "module.exports = { algorithm: 'aes-256-gcm', key: process.env.APP_ENCRYPTION_KEY }", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
 		{"module.exports = { algorithm: 'aes-256-gcm', key: process.env.APP_ENCRYPTION_KEY }", "createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)", map[string]string{"APP_ENCRYPTION_KEY": "hex64"}},
 		{"const KEY = process.env.APP_ENCRYPTION_KEY; Buffer.from(process.env.OLD_ENCRYPTION_KEY,'hex'); createCipheriv('aes-256-gcm', Buffer.from(KEY,'hex'), iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64", "OLD_ENCRYPTION_KEY": "hex64"}},
+		{"const k = process.env.APP_ENCRYPTION_KEY; const sent = b64decode(body); createCipheriv('aes-256-gcm', k, iv)", "", map[string]string{"APP_ENCRYPTION_KEY": "alnum32"}},
 		{"c = 'aes-256-gcm'; c.key = process.env.APP_ENCRYPTION_KEY", "", map[string]string{"APP_ENCRYPTION_KEY": "alnum32"}},
 		{"AES.new(bytes.fromhex(os.environ['APP_ENCRYPTION_KEY']), x=os.environ['BACKUP_ENCRYPTION_KEY']) # aes-256", "", map[string]string{"APP_ENCRYPTION_KEY": "hex64", "BACKUP_ENCRYPTION_KEY": "alnum32"}},
 	} {
