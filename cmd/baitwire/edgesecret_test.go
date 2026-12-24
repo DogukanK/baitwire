@@ -754,6 +754,45 @@ func TestServeGivesARequestBackToTheApp(t *testing.T) {
 	}
 }
 
+// And so in every mode that takes the secret, a sensor or not, with traps or
+// none: an app that is its own edge would send the request round again.
+func TestServeGivesBackWithoutSensorToo(t *testing.T) {
+	var clients atomic.Int32
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Any") != "" || r.Method != "GET" && r.Method != "HEAD" {
+			clients.Add(1)
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(app.Close)
+	planned := []string{"--plan", write(t, "plan.json", edgePlan), "--secret-file", write(t, "secret", testSecret), "--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl")}
+	for name, more := range map[string][]string{"no plan": nil, "in front": planned, "blocking": append(slices.Clone(planned), "--policy", "block", "--block-from", "suspect"), "a sensor": append(slices.Clone(planned), "--sensor")} {
+		t.Run(name, func(t *testing.T) {
+			addr, _ := serving(t, append([]string{"--upstream", app.URL, "--edge-secret", write(t, "edge", edgeKey)}, more...)...)
+			for _, method := range []string{"GET", "PUT", "POST", "OPTIONS"} {
+				for _, path := range []string{"/hit", "/.env", "/robots.txt?constructor=1", "/?nxtI1&2"} {
+					req, _ := http.NewRequest(method, "http://"+addr+path, strings.NewReader("x"))
+					req.Header.Set("X-Any", "a client's")
+					req.Header.Set("X-Baitwire-Edge", edgeKey)
+					req.Header.Set("X-Baitwire-Defer", "1")
+					req.Header.Set("X-Forwarded-For", "203.0.113.24")
+					res, err := http.DefaultClient.Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					res.Body.Close()
+					if back := res.Header.Get(proxy.DeferHeader) == "1"; name == "no plan" && !back {
+						t.Errorf("%s %s: %d", method, path, res.StatusCode)
+					}
+				}
+			}
+			if n := clients.Swap(0); n != 0 {
+				t.Errorf("%d requests of a client reached the app", n)
+			}
+		})
+	}
+}
+
 func TestEdgeRefusesATrapThatNextjsCannotCarry(t *testing.T) {
 	for trap, want := range map[string]string{
 		`"status":503,"content_type":"text/plain","body":"x"`:  "the trap odd answers 503, which proxy.ts takes",

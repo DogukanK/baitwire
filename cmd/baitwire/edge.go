@@ -647,6 +647,7 @@ const circleHeader = "X-Loop-Check"
 type circle struct {
 	keys [][]byte
 	edge bool         // the edge has a secret, and so is known
+	only bool         // what did not come through it is not passed on
 	base string       // the path of the upstream's URL, without a slash at its end
 	seen atomic.Bool  // a request came back
 	live atomic.Bool  // serve has started: one that comes back now is logged
@@ -724,7 +725,7 @@ func sentPath(r *http.Request) string {
 // app, and would send it here again, changed by rules of its own. So an app
 // behind such an edge is asked serve's own questions alone.
 //
-// Where the edge has a secret, whoever comes past it gets unknown, the app's
+// Of a sensor whose edge has a secret, whoever comes past it gets unknown, the app's
 // not-found answer as serve learned it: such an app reads some paths in ways
 // serve does not, as /.env.rsc for /.env, and would send that request here
 // under another client's address.
@@ -735,7 +736,7 @@ func (c *circle) out(next, unknown http.Handler) http.Handler {
 		case proxy.Defers(r):
 			proxy.Defer(w, r)
 			return
-		case c.edge && !proxy.FromTrusted(r):
+		case c.only && !proxy.FromTrusted(r):
 			unknown.ServeHTTP(w, r)
 			return
 		}

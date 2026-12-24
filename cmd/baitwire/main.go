@@ -413,10 +413,12 @@ func serve(args []string) error {
 
 	h := proxy.Forward(u)
 	var g *guard.Guard
-	var round *circle   // sensor mode: finds an upstream that is the edge itself
-	var routed []string // the paths an edge sends here: it asks the upstream for each
-	if *sensor {
+	var round *circle                    // finds an upstream that is the edge itself
+	var routed []string                  // the paths an edge sends here: it asks the upstream for each
+	if *sensor || len(edgeSecrets) > 0 { // which may be an edge that takes its requests back, sensor or not
 		round = newCircle(u, edgeSecrets...)
+		round.only = *sensor && len(edgeSecrets) > 0
+		round.live.Store(!*sensor) // a sensor asks its upstream first
 		h = round.out(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.NotFound(w, r) }))
 	}
 	serving := "no plan, so no traps"
@@ -625,7 +627,12 @@ func serve(args []string) error {
 	}
 	handler := logged(h)
 	if round != nil {
-		handler = round.wrap(handler, u, func(h http.Handler) http.Handler { return logged(proxy.Sensor(h)) })
+		handler = round.wrap(handler, u, func(h http.Handler) http.Handler {
+			if *sensor {
+				h = proxy.Sensor(h)
+			}
+			return logged(h)
+		})
 	}
 	handler = proxy.Paced(handler, *bodyTimeout, *sendTimeout)
 	srv := &http.Server{
@@ -694,7 +701,7 @@ func serve(args []string) error {
 	if *policy == "block" && noKnownEdge {
 		log.Print(blockSpares)
 	}
-	if round != nil {
+	if *sensor {
 		go func() {
 			back, err := round.ask(client(as), u, routed)
 			if back {

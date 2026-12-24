@@ -426,8 +426,8 @@ const EdgeHeader = "X-Baitwire-Edge"
 // it beside the secret to say that it can take a request back, and then serve
 // passes none on: what it does not answer itself it answers with this header,
 // and the app gets the client's own request, once. The word is the edge's and
-// not a flag of serve's, so that the two cannot be set up to differ. It counts
-// only with the secret; an edge that cannot take a request back drops a
+// not a flag of serve's: whatever flags serve runs with, a request that carries
+// it beside the secret is never passed on. An edge that cannot take a request back drops a
 // client's, as the pieces that baitwire edge writes do.
 const DeferHeader = "X-Baitwire-Defer"
 
