@@ -84,9 +84,9 @@ the edge, with a secret of its own, and fakes of an app's own settings file.
 - Python: a settings field with an `alias`, a `validation_alias` or pydantic 1's
   `env` goes by that name, a `Literal[...]` over several lines is read, and a `#` line in an
   f-string over lines is no comment.
-- Settings of the profile that the app never reads are left out: `ENVIRONMENT`
-  for FastAPI, `DATABASE_URL` for Go, `RAILS_MASTER_KEY` with no credentials
-  file. So is a private key's passphrase.
+- Settings of the profile that the app never reads are left out where scan found
+  the app's own: `ENVIRONMENT` for FastAPI, `DATABASE_URL` for Go,
+  `RAILS_MASTER_KEY` with no credentials file. So is a private key's passphrase.
 - Without `--public-url`, the fake `.env` no longer says
   `APP_URL=http://localhost`. `APP_URL`, `LOCAL_DOMAIN`, `NEXTAUTH_URL` and the
   like are left out, and a note names them.
