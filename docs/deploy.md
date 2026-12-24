@@ -1136,7 +1136,19 @@ out. `SIGHUP` does not read either again.
 replaces both, so give them back:
 
 ```nginx
-location / { proxy_pass http://127.0.0.1:8080; proxy_set_header Host $host; }
+server {
+    listen 443 ssl;
+    server_name traps.shop.example;
+    # ssl_certificate and ssl_certificate_key, as you have them
+    # What the app takes, this must take: only the trap paths come through here.
+    client_max_body_size 0;
+    large_client_header_buffers 4 32k;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_read_timeout 300s; # as long as a trap may be held
+    }
+}
 ```
 
 ```caddyfile
@@ -1307,7 +1319,9 @@ sent, never the header as it came, and none where the source gives none:
 
 **What can still tell a trap from a file of the app's:** `next start` sends the
 answers of `proxy.ts` without a `Content-Length` and with their header names in
-lower case over HTTP/1.1. A redirect's body is Next.js's own.
+lower case over HTTP/1.1. A redirect's body is Next.js's own. A `POST` to a
+trap's path with `.rsc` after it, or with the header `rsc: 1`, gets the app's
+not-found page as HTML, where any other path gets it in the RSC format.
 
 A request with the method `TRACE` gets a 500 on a trap's path and a 404 on any
 other, since Next.js fails before `proxy.ts` runs. Refuse `TRACE` in front of
