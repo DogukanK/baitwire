@@ -21,6 +21,9 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
   ([how](docs/deploy.md#an-edge-with-no-address-of-its-own-the-edge-secret)).
 - `serve` takes the header `X-Baitwire-Edge` off every request, with the flag or
   without it.
+- With `--edge-secret`, a request `serve` passed on that comes back through the
+  edge is cut: `"loop":true` in the access log. An alert on a client that sends
+  `serve`'s own mark back has `"replayed":true`.
 
 ### edge
 
