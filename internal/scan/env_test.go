@@ -633,3 +633,12 @@ func TestOnlyWhatADeploymentSetsIsInTheFile(t *testing.T) {
 		}
 	}
 }
+
+// A Rails app's example may name production's database as Rails does. With no
+// URL beside it that is still the name.
+func TestTheExamplesRailsDatabaseNameStays(t *testing.T) {
+	env := body(t, tree(t, map[string]string{"Gemfile": "gem 'rails'\n", "config/application.rb": "module Shop\nend\n", ".env.example": "DB_HOST=/var/run/postgresql\nDB_NAME=shop_production\nDB_USER=shop\n"}), "/.env")
+	if !strings.Contains(env, "DB_NAME=shop_production\n") || !strings.Contains(env, "DB_USER=shop\n") {
+		t.Errorf("got:\n%s", env)
+	}
+}

@@ -101,11 +101,11 @@ func (w *proposal) agree(held map[string]kind) {
 			user, name = m[1], m[2]
 		}
 	}
-	if user == "" && w.p.Stack == "ruby-rails" { // no URL names it: DB_NAME is what Rails' own database.yml calls it
-		user, name = w.p.Repo, strings.ReplaceAll(w.p.Repo, "-", "_")+"_production"
-	}
 	for i, s := range env {
 		key := upperSnake(s.Name)
+		if rails := strings.ReplaceAll(w.p.Repo, "-", "_") + "_production"; user == "" && held[s.Name] == plainValue && s.Value == w.p.Repo && w.examples[s.Name] == rails {
+			env[i].Value = rails // Rails' own name for it, which the example gives
+		}
 		if user == "" || service(key) != "db" || held[s.Name] != plainValue || s.Value != w.p.Repo {
 			continue
 		}
