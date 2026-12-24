@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -649,16 +650,18 @@ type circle struct {
 	base string       // the path of the upstream's URL, without a slash at its end
 	seen atomic.Bool  // a request came back
 	cuts atomic.Int64 // when a loop was last logged as cut, in seconds
-	live atomic.Bool  // serve has started: one that comes back now is logged
-	said atomic.Int64 // when one was last logged, in seconds
+	mu   sync.Mutex
+	away map[string]bool // the nonces of the requests that are with the app now
+	live atomic.Bool     // serve has started: one that comes back now is logged
+	said atomic.Int64    // when one was last logged, in seconds
 }
 
-// The mark is the time, an HMAC of the time, the method, the path and the
-// query, and one of the time alone. An app that shows a client the headers it
-// got gives away the first for that very request, and the second for any, for a
-// minute: see cut. With edge secrets the HMACs are under them: an edge that is
-// part of the app itself, as a Next.js proxy.ts, can then tell serve's own
-// requests and leave them to the app.
+// The mark is the time, a nonce of the request's own, and an HMAC of both with
+// the method, the path and the query. An app that shows a client the headers it
+// got gives away that very request, for a minute, and a nonce that counts while
+// the request lasts: see cut. With edge secrets the HMAC is under them: an edge
+// that is part of the app itself, as a Next.js proxy.ts, can then tell serve's
+// own requests and leave them to the app.
 func newCircle(upstream *url.URL, secrets ...[]byte) *circle {
 	edge := len(secrets) > 0
 	if !edge {
@@ -666,7 +669,7 @@ func newCircle(upstream *url.URL, secrets ...[]byte) *circle {
 		rand.Read(b)
 		secrets = [][]byte{b}
 	}
-	return &circle{keys: secrets, edge: edge, base: strings.TrimSuffix(upstream.EscapedPath(), "/")}
+	return &circle{keys: secrets, edge: edge, away: map[string]bool{}, base: strings.TrimSuffix(upstream.EscapedPath(), "/")}
 }
 
 // markLasts is how many seconds a mark counts, before and after its time: the
@@ -676,28 +679,30 @@ const markLasts = 60
 // mark is what a request passed on at now carries: one mark for each secret,
 // since an edge may still have the old one.
 func (c *circle) mark(method, path, query string, now time.Time) string {
+	return c.markWith(newNonce(), method, path, query, now)
+}
+
+func (c *circle) markWith(nonce, method, path, query string, now time.Time) string {
 	marks := make([]string, len(c.keys))
 	for i, key := range c.keys {
-		marks[i] = markOf(key, strconv.FormatInt(now.Unix(), 10), method, path, query)
+		marks[i] = markOf(key, strconv.FormatInt(now.Unix(), 10), nonce, method, path, query)
 	}
 	return strings.Join(marks, ",")
 }
 
-func markOf(key []byte, at, method, path, query string) string {
-	m := hmac.New(sha256.New, key)
-	m.Write([]byte(at + "|" + method + "|" + resolved(path) + "?" + plainQuery(query)))
-	return at + "." + hex.EncodeToString(m.Sum(nil)) + "." + loopOf(key, at)
+func newNonce() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
-// loopOf is the last part of a mark: it says that the request is serve's own,
-// whatever became of it on the way. See cut.
-func loopOf(key []byte, at string) string {
+func markOf(key []byte, at, nonce, method, path, query string) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte(at + "|loop"))
-	return hex.EncodeToString(m.Sum(nil))
+	m.Write([]byte(at + "|" + nonce + "|" + method + "|" + resolved(path) + "?" + plainQuery(query)))
+	return at + "." + nonce + "." + hex.EncodeToString(m.Sum(nil))
 }
 
-const oneMark = `[0-9]{10}(?:\.[0-9a-f]{64}){2}`
+const oneMark = `[0-9]{10}\.[0-9a-f]{32}\.[0-9a-f]{64}`
 
 var reMarks = regexp.MustCompile("^" + oneMark + "(?:," + oneMark + ")?$")
 
@@ -720,10 +725,11 @@ func lately(marks string, now time.Time) (out []string) {
 // lately. The edge may have taken the upstream's own path off it.
 func (c *circle) own(marks, method, path, query string, now time.Time) bool {
 	for _, mark := range lately(marks, now) {
-		at, _, _ := strings.Cut(mark, ".")
+		at, rest, _ := strings.Cut(mark, ".")
+		nonce, _, _ := strings.Cut(rest, ".")
 		for _, key := range c.keys {
 			for _, p := range []string{path, c.base + path} {
-				if hmac.Equal([]byte(mark), []byte(markOf(key, at, method, p, query))) {
+				if hmac.Equal([]byte(mark), []byte(markOf(key, at, nonce, method, p, query))) {
 					return true
 				}
 			}
@@ -732,14 +738,18 @@ func (c *circle) own(marks, method, path, query string, now time.Time) bool {
 	return false
 }
 
-// looped says whether marks are of any request that serve passed on lately.
-func (c *circle) looped(marks string, now time.Time) bool {
+// back says whether marks are of a request that is with the app at this moment,
+// and takes note that it came back: once. The nonce needs no HMAC looked at,
+// which would not fit what the request was made into: nobody can guess one.
+func (c *circle) back(marks string, now time.Time) bool {
 	for _, mark := range lately(marks, now) {
-		at, _, _ := strings.Cut(mark, ".")
-		for _, key := range c.keys {
-			if hmac.Equal([]byte(mark[len(mark)-64:]), []byte(loopOf(key, at))) {
-				return true
-			}
+		nonce := mark[11:43]
+		c.mu.Lock()
+		is := c.away[nonce]
+		delete(c.away, nonce)
+		c.mu.Unlock()
+		if is {
+			return true
 		}
 	}
 	return false
@@ -748,20 +758,18 @@ func (c *circle) looped(marks string, now time.Time) bool {
 // cut ends a loop through an edge that has the secret, whatever changed the
 // request on its way: Next.js rewrites paths and queries by rules of its own,
 // and one that it made another of is no client's. It gets unknown, the app's
-// not-found answer, with no alert and no line in the access log.
-//
-// An app that shows a client the headers it got gives this part of the mark
-// away too: with it that client gets no trap, for a minute.
+// not-found answer, with no alert, and its line in the access log says so.
 func (c *circle) cut(next, unknown http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
-		if !c.edge || !proxy.FromTrusted(r) || !c.looped(r.Header.Get(circleHeader), now) {
+		if !c.edge || !proxy.FromTrusted(r) || !c.back(r.Header.Get(circleHeader), now) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if at := now.Unix(); at-c.cuts.Swap(at) >= 60 {
 			log.Printf("cut a loop: a request serve passed on to the app came back through the edge as %s %.200q. It was answered as not found, and so is each that comes back", r.Method, r.URL.Path)
 		}
+		proxy.MarkLoop(r)
 		unknown.ServeHTTP(w, r)
 	})
 }
@@ -844,7 +852,17 @@ func (c *circle) out(next, unknown http.Handler) http.Handler {
 			return
 		}
 		r = r.Clone(r.Context()) // the mark is for the upstream: the request serve logs and searches has none
-		r.Header.Set(circleHeader, c.mark(r.Method, c.base+sentPath(r), r.URL.RawQuery, time.Now()))
+		nonce := newNonce()
+		c.mu.Lock()
+		c.away[nonce] = true
+		c.mu.Unlock()
+		defer func() { // also where the proxy gives the answer up, which it does by panicking
+			c.mu.Lock()
+			delete(c.away, nonce)
+			c.mu.Unlock()
+		}()
+		r.Header.Set(circleHeader, c.markWith(nonce, r.Method, c.base+sentPath(r), r.URL.RawQuery, time.Now()))
+		r = proxy.Withhold(r, nonce)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -1261,9 +1279,9 @@ function oneAddress(found: string | null | undefined): string | null {
 }
 
 // serve asks the app too, as for its robots.txt, and marks each request with
-// the time and an HMAC under the secret of the time, the method, the path and
-// the query. That request is the app's: sent back to serve, it would go round. During a
-// rotation there are two marks. Anything else is not looked at.
+// the time, a nonce and an HMAC under the secret of both with the method, the
+// path and the query. That request is the app's: sent back to serve, it would go
+// round. During a rotation there are two marks. Anything else is not looked at.
 async function asksTheApp(request: NextRequest, path: string, search: string, secret: string): Promise<boolean> {
   const marks = request.headers.get("x-loop-check") ?? "";
   if (!/^` + oneMark + "(?:," + oneMark + `)?$/.test(marks)) {
@@ -1273,12 +1291,12 @@ async function asksTheApp(request: NextRequest, path: string, search: string, se
   const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
   const query = search.slice(1).replace(/(?:%EF%BF%BD)+/g, "%EF%BF%BD"); // as serve writes it
   for (const mark of marks.split(",")) {
-    const [at, hex] = mark.split(".");
+    const [at, nonce, hex] = mark.split(".");
     if (Math.abs(Date.now() / 1000 - Number(at)) > ` + strconv.Itoa(markLasts) + `) {
       continue;
     }
     const mac = Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${request.method}|${path}?${query}`" + `))) {
+    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${nonce}|${request.method}|${path}?${query}`" + `))) {
       return true;
     }
   }

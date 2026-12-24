@@ -618,13 +618,9 @@ func serve(args []string) error {
 		log.Printf("tap: taking copies of the requests for the app on %s, from %s alone", tap.Addr(), *trustedProxies)
 	}
 	if *sensor {
-		h = proxy.Sensor(h)
+		h = proxy.Sensor(round.cut(h, http.HandlerFunc(g.NotFound)))
 	}
-	h = proxy.Logged(h, access, *logQueryValues)
-	if round != nil {
-		h = round.cut(h, http.HandlerFunc(g.NotFound))
-	}
-	handler := proxy.RealIP(h, trusted, edgeSecrets...)
+	handler := proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted, edgeSecrets...)
 	if round != nil {
 		handler = round.wrap(handler, u)
 	}

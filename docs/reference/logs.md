@@ -134,6 +134,8 @@ Every line of a `serve` that runs with `--sensor` has `"sensor":true`: such a lo
 
 With [`--tap`](../deploy.md#a-tap-copies-of-the-other-requests) it also has a line for each copy of a request that went straight to the app, with `"tap":true`. `serve` did not answer that request and does not know what the app did, so its `status` and `bytes` are 0, and `dur_ms` is the time the copy took. A count of answers must leave these lines out.
 
+With [`--edge-secret`](commands.md#serve) a line may have `"loop":true`: `serve` had passed that request on to the app itself, and it came back through the edge. It was cut with the app's not-found answer and raised no alert. `client` is the address the edge gave, as a rule the app's or `serve`'s own, and `report` leaves the line out.
+
 A request for the app from a client above normal has two more fields: `"level"`, the client's level when `serve` passed the request on or refused it, `suspect` or `confirmed`; and `"blocked":true` where it was refused, and the answer is `serve`'s copy of the app's not-found answer. One from a client [on the trail](signals.md#the-trail) has `"trail":true` too. So what [blocking](signals.md#blocking) refused, and what it would have refused had it been on, is in the log itself, whatever status the not-found answer has. A request a trap answered has neither field, nor has `robots.txt`: blocking does not touch those.
 
 ## When a log cannot be written

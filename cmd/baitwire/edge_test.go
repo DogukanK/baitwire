@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 const edgePlan = `{"robots_disallow":["/backup/"],"decoys":[
@@ -793,10 +794,8 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 		"without the upstream's path": c.own(mark, "GET", "/x", "", now),
 		"half a minute on":            c.own(mark, "GET", "/x", "", now.Add(30*time.Second)),
 		"spelled with dots":           c.own(c.mark("GET", `/shop/y/%2E./.\x`, "", now), "GET", "/shop/x", "", now),
-		"any request, as a loop":      c.looped(mark, now) && newCircle(up, []byte(oldEdgeKey)).looped(mark, now),
-		"no loop of another secret":   !newCircle(up).looped(mark, now),
-		"no loop later":               !c.looped(mark, after) && !c.looped(strconv.FormatInt(after.Unix(), 10)+mark[10:140], after),
-		"no loop made of the mark":    !c.looped(mark[:75]+mark[10:75], now),
+		"no loop, not being away":     !c.back(mark, now),
+		"not with another nonce":      !c.own(mark[:11]+newNonce()+mark[43:108], "GET", "/x", "", now),
 		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", "", now),
 		"with its query":              c.own(c.mark("GET", "/shop/x", "a&b=%7e", now), "GET", "/x", "a=&b=~", now),
 		"not another query":           !c.own(mark, "GET", "/x", "service=git-upload-pack", now),
@@ -804,10 +803,10 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 		"not another path":            !c.own(mark, "GET", "/.env", "", now),
 		"not another method":          !c.own(mark, "POST", "/x", "", now),
 		"not later":                   !c.own(mark, "GET", "/x", "", after),
-		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:140], "GET", "/x", "", after),
-		"not three":                   !c.own(mark+","+mark[:140], "GET", "/x", "", now),
+		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:108], "GET", "/x", "", after),
+		"not three":                   !c.own(mark+","+mark[:108], "GET", "/x", "", now),
 		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", "", now),
-		"not cut":                     !c.own(mark[:139], "GET", "/x", "", now),
+		"not cut":                     !c.own(mark[:107], "GET", "/x", "", now),
 	} {
 		if !ok {
 			t.Error(name)
@@ -817,6 +816,42 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 		if got := resolved(path); got != want {
 			t.Errorf("%s is %s, want %s", path, got, want)
 		}
+	}
+}
+
+// A nonce counts while its request is with the app, once, and is forgotten
+// however that ends.
+func TestANonceLastsAsLongAsItsRequest(t *testing.T) {
+	up, _ := url.Parse("http://app.internal:3000")
+	c := newCircle(up, []byte(edgeKey), []byte(oldEdgeKey))
+	var marks []string
+	through := func(h http.HandlerFunc) {
+		defer func() { recover() }()
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.Header.Set(proxy.EdgeHeader, edgeKey)
+		proxy.RealIP(c.out(h, nil), nil, []byte(edgeKey)).ServeHTTP(httptest.NewRecorder(), r)
+	}
+	for name, h := range map[string]http.HandlerFunc{
+		"answered": func(w http.ResponseWriter, r *http.Request) {},
+		"given up": func(w http.ResponseWriter, r *http.Request) { panic(http.ErrAbortHandler) },
+		"came back": func(w http.ResponseWriter, r *http.Request) {
+			mark := r.Header.Get(circleHeader)
+			now := time.Now()
+			if len(c.away) != 1 || !c.back(mark, now) || c.back(mark, now) {
+				t.Error("a request on its way did not come back once")
+			}
+		},
+	} {
+		through(func(w http.ResponseWriter, r *http.Request) {
+			marks = append(marks, r.Header.Get(circleHeader))
+			h(w, r)
+		})
+		if len(c.away) != 0 || c.back(marks[len(marks)-1], time.Now()) {
+			t.Errorf("%s: its nonce is still held", name)
+		}
+	}
+	if len(marks) != 3 || marks[0] == marks[1] {
+		t.Errorf("marks %q", marks)
 	}
 }
 

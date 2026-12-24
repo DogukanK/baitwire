@@ -682,6 +682,9 @@ func (r *report) request(line []byte) {
 		return
 	}
 	r.sensor, r.tap = r.sensor || e.Sensor, r.tap || e.Tap
+	if e.Loop {
+		return // serve's own request, back from the app: no client asked
+	}
 	r.seen(e.TS)
 	r.requests++
 	in := r.of(e.Client)

@@ -1243,9 +1243,8 @@ default, since `serve` believes the address it gives.
    leaves them to the app. The HMAC is of the time, the method, the path and
    the query, and counts for a minute: the clocks of both machines must agree to that.
    A request of its own that comes back all the same, `serve` answers as not
-   found, and its log says that it cut a loop. An app that shows a client the
-   headers it got gives that client a mark: with it, it gets no trap for a
-   minute.
+   found: its log says that it cut a loop, and the
+   [access log](reference/logs.md#access-log) has `"loop":true`.
 5. Check it. `--upstream` must be the app without the traps, as a build of it
    on your machine with `BAITWIRE_EDGE_SECRET` not set:
 

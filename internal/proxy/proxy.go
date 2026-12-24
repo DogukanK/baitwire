@@ -65,6 +65,10 @@ type Entry struct {
 	// sensor's tap. The request itself went straight to the app: Status is
 	// 0, since what the app answered is not known here.
 	Tap bool `json:"tap,omitempty"`
+	// Loop marks a request that serve had passed on itself and that came back
+	// through the edge: it was cut, with the app's not-found answer. The client
+	// is the address the edge gave, as a rule the app's or serve's own.
+	Loop bool `json:"loop,omitempty"`
 }
 
 type recorder struct {
@@ -78,6 +82,7 @@ type recorder struct {
 	trail    bool
 	sensor   bool
 	tap      bool
+	loop     bool
 	path     string // what the log shows for the request's path, if not the path
 }
 
@@ -97,6 +102,39 @@ func Sensor(h http.Handler) http.Handler {
 func MarkCopy(r *http.Request) {
 	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
 		rec.tap = true
+	}
+}
+
+// MarkLoop marks a request's access-log line as a cut loop's: see Entry.Loop.
+func MarkLoop(r *http.Request) {
+	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+		rec.loop = true
+	}
+}
+
+type withheldKey struct{}
+
+// Withhold keeps a word out of the headers of the app's answer to a request,
+// where the app may repeat what the request's own said: a value that holds it
+// is dropped.
+func Withhold(r *http.Request, word string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), withheldKey{}, word))
+}
+
+func withhold(res *http.Response) {
+	word, ok := res.Request.Context().Value(withheldKey{}).(string)
+	if !ok {
+		return
+	}
+	for k, vs := range res.Header {
+		if !slices.ContainsFunc(vs, func(v string) bool { return strings.Contains(v, word) }) {
+			continue
+		}
+		if vs = slices.DeleteFunc(slices.Clone(vs), func(v string) bool { return strings.Contains(v, word) }); len(vs) > 0 {
+			res.Header[k] = vs
+		} else {
+			delete(res.Header, k)
+		}
 	}
 }
 
@@ -272,6 +310,7 @@ func Forward(upstream *url.URL) http.Handler {
 			if rec, ok := res.Request.Context().Value(recorderKey{}).(*recorder); ok {
 				rec.status = res.StatusCode
 			}
+			withhold(res)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -379,6 +418,7 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 				Trail:   rec.trail,
 				Sensor:  rec.sensor,
 				Tap:     rec.tap,
+				Loop:    rec.loop,
 			}
 			if e.Tap { // the 204 is for the edge, and no answer to the request
 				e.Status, e.Bytes = 0, 0
