@@ -1123,6 +1123,11 @@ baitwire serve --sensor --edge-secret baitwire-edge-secret --upstream https://sh
 - **The secret goes no further than `serve`.** It takes the header off before
   anything is searched, logged or sent to the app. It must not be the
   deployment secret, and `serve` refuses to start if it is.
+- **An app that shows a client the headers it got** shows it the mark that
+  `serve` puts on what it passes on, `X-Loop-Check`. Out of headers `serve`
+  takes it, and not out of a body. The mark counts for that one request, while
+  it is open: a client can have its own request taken for a loop, never another
+  client's. An alert on such a replay has `"replayed":true`.
 - **Send it over HTTPS only.** Whoever reads it can name any client.
 
 To rotate it, start `serve` with the new file as `--edge-secret` and the old

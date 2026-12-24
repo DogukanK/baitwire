@@ -651,10 +651,14 @@ type circle struct {
 	seen atomic.Bool  // a request came back
 	cuts atomic.Int64 // when a loop was last logged as cut, in seconds
 	mu   sync.Mutex
-	away map[string]bool // the nonces of the requests that are with the app now
-	live atomic.Bool     // serve has started: one that comes back now is logged
-	said atomic.Int64    // when one was last logged, in seconds
+	away map[string]passed // by its nonce, each request that is with the app now
+	live atomic.Bool       // serve has started: one that comes back now is logged
+	said atomic.Int64      // when one was last logged, in seconds
 }
+
+// passed is a request that serve passed on: the mark it got, whole, and the
+// address of the client it was passed on for.
+type passed struct{ marks, client string }
 
 // The mark is the time, a nonce of the request's own, and an HMAC of both with
 // the method, the path and the query. An app that shows a client the headers it
@@ -669,7 +673,7 @@ func newCircle(upstream *url.URL, secrets ...[]byte) *circle {
 		rand.Read(b)
 		secrets = [][]byte{b}
 	}
-	return &circle{keys: secrets, edge: edge, away: map[string]bool{}, base: strings.TrimSuffix(upstream.EscapedPath(), "/")}
+	return &circle{keys: secrets, edge: edge, away: map[string]passed{}, base: strings.TrimSuffix(upstream.EscapedPath(), "/")}
 }
 
 // markLasts is how many seconds a mark counts, before and after its time: the
@@ -738,35 +742,62 @@ func (c *circle) own(marks, method, path, query string, now time.Time) bool {
 	return false
 }
 
-// back says whether marks are of a request that is with the app at this moment,
-// and takes note that it came back: once. The nonce needs no HMAC looked at,
-// which would not fit what the request was made into: nobody can guess one.
-func (c *circle) back(marks string, now time.Time) bool {
-	for _, mark := range lately(marks, now) {
-		nonce := mark[11:43]
-		c.mu.Lock()
-		is := c.away[nonce]
-		delete(c.away, nonce)
-		c.mu.Unlock()
-		if is {
-			return true
-		}
+// back finds the request that serve passed on and that is still with the app,
+// by the mark on one that came through the edge. The mark must be the very one
+// serve made for it, HMAC and all: it is compared with what was sent, since the
+// request may be changed. One named by the same client is that client's replay
+// of what the app showed it, and not a loop: a loop is named by the app's
+// address or serve's. A loop is taken note of once.
+func (c *circle) back(r *http.Request) (loop, replay bool) {
+	marks := r.Header.Get(circleHeader)
+	if !reMarks.MatchString(marks) {
+		return false, false
 	}
-	return false
+	nonce := marks[11:43]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.away[nonce]
+	if !ok || !hmac.Equal([]byte(marks), []byte(p.marks)) {
+		return false, false
+	}
+	if clientOf(r) == p.client {
+		return false, true
+	}
+	delete(c.away, nonce)
+	return true, false
+}
+
+// clientOf is the address of a request's client, under proxy.RealIP.
+func clientOf(r *http.Request) string {
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		return ap.Addr().Unmap().String()
+	}
+	return r.RemoteAddr
 }
 
 // cut ends a loop through an edge that has the secret, whatever changed the
 // request on its way: Next.js rewrites paths and queries by rules of its own,
 // and one that it made another of is no client's. It gets unknown, the app's
 // not-found answer, with no alert, and its line in the access log says so.
+//
+// A replay is served as any request, and its alerts say what it is. But out
+// does not pass it on: with an edge that names a loop by the client's own
+// address, as --client-ip last-xff with nothing between serve and the app, it
+// may be a loop after all, and ends there.
 func (c *circle) cut(next, unknown http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		now := time.Now()
-		if !c.edge || !proxy.FromTrusted(r) || !c.back(r.Header.Get(circleHeader), now) {
+		loop, replay := false, false
+		if c.edge && proxy.FromTrusted(r) {
+			loop, replay = c.back(r)
+		}
+		if replay {
+			r = guard.Replay(r)
+		}
+		if !loop {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if at := now.Unix(); at-c.cuts.Swap(at) >= 60 {
+		if at := time.Now().Unix(); at-c.cuts.Swap(at) >= 60 {
 			log.Printf("cut a loop: a request serve passed on to the app came back through the edge as %s %.200q. It was answered as not found, and so is each that comes back", r.Method, r.URL.Path)
 		}
 		proxy.MarkLoop(r)
@@ -847,21 +878,22 @@ func sentPath(r *http.Request) string {
 // unknown, the app's not-found answer as serve learned it.
 func (c *circle) out(next, unknown http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c.edge && !proxy.FromTrusted(r) {
+		if c.edge && (!proxy.FromTrusted(r) || guard.Replayed(r)) {
 			unknown.ServeHTTP(w, r)
 			return
 		}
 		r = r.Clone(r.Context()) // the mark is for the upstream: the request serve logs and searches has none
 		nonce := newNonce()
+		marks := c.markWith(nonce, r.Method, c.base+sentPath(r), r.URL.RawQuery, time.Now())
 		c.mu.Lock()
-		c.away[nonce] = true
+		c.away[nonce] = passed{marks, clientOf(r)}
 		c.mu.Unlock()
 		defer func() { // also where the proxy gives the answer up, which it does by panicking
 			c.mu.Lock()
 			delete(c.away, nonce)
 			c.mu.Unlock()
 		}()
-		r.Header.Set(circleHeader, c.markWith(nonce, r.Method, c.base+sentPath(r), r.URL.RawQuery, time.Now()))
+		r.Header.Set(circleHeader, marks)
 		r = proxy.Withhold(r, nonce)
 		next.ServeHTTP(w, r)
 	})

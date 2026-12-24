@@ -14,8 +14,10 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
@@ -114,26 +116,26 @@ func MarkLoop(r *http.Request) {
 
 type withheldKey struct{}
 
-// Withhold keeps a word out of the headers of the app's answer to a request,
+// Withhold keeps a word out of the headers of the app's answers to a request,
 // where the app may repeat what the request's own said: a value that holds it
 // is dropped.
 func Withhold(r *http.Request, word string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), withheldKey{}, word))
 }
 
-func withhold(res *http.Response) {
-	word, ok := res.Request.Context().Value(withheldKey{}).(string)
+func withhold(r *http.Request, h http.Header) {
+	word, ok := r.Context().Value(withheldKey{}).(string)
 	if !ok {
 		return
 	}
-	for k, vs := range res.Header {
+	for k, vs := range h {
 		if !slices.ContainsFunc(vs, func(v string) bool { return strings.Contains(v, word) }) {
 			continue
 		}
 		if vs = slices.DeleteFunc(slices.Clone(vs), func(v string) bool { return strings.Contains(v, word) }); len(vs) > 0 {
-			res.Header[k] = vs
+			h[k] = vs
 		} else {
-			delete(res.Header, k)
+			delete(h, k)
 		}
 	}
 }
@@ -216,6 +218,13 @@ var Transport = func() *http.Transport {
 type again struct{ next http.RoundTripper }
 
 func (a again) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Context().Value(withheldKey{}) != nil {
+		// An answer of the 100s, as 103, goes to the client by a hook of
+		// ReverseProxy's. One set after it is called before it, with the same map.
+		r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+			Got1xxResponse: func(_ int, h textproto.MIMEHeader) error { withhold(r, http.Header(h)); return nil },
+		}))
+	}
 	read := (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions) && (r.Body == nil || r.Body == http.NoBody)
 	for tries := 1; ; tries++ {
 		res, err := a.next.RoundTrip(r)
@@ -310,7 +319,7 @@ func Forward(upstream *url.URL) http.Handler {
 			if rec, ok := res.Request.Context().Value(recorderKey{}).(*recorder); ok {
 				rec.status = res.StatusCode
 			}
-			withhold(res)
+			withhold(res.Request, res.Header)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {

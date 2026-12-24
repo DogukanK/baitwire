@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
 	"net/url"
 	"os"
 	"os/exec"
@@ -663,6 +667,14 @@ func TestServeCutsALoopItDoesNotKnow(t *testing.T) {
 	var passes atomic.Int32
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m := r.Header.Get(circleHeader)
+		if serve.Load() != nil && r.URL.Path == "/slow" { // shows it while the request goes on
+			w.Header().Set("Link", "</"+m+">; rel=preload")
+			w.WriteHeader(http.StatusEarlyHints)
+			io.WriteString(w, m+"\n")
+			http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
+		}
 		if serve.Load() != nil && r.URL.Path == "/echo" { // shows a client what it got, in headers and in the body
 			w.Header().Set(circleHeader, m)
 			w.Header().Add("X-Echo", "kept")
@@ -768,6 +780,38 @@ func TestServeCutsALoopItDoesNotKnow(t *testing.T) {
 			t.Errorf("a client with an old mark: %q", body)
 		}
 	}
+	// While the request goes on the mark is live: the client it was made for
+	// gets the trap for it all the same, and an alert that says so, and what it
+	// asks of the app ends at serve.
+	ctx, cancel := context.WithCancel(httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{Got1xxResponse: func(code int, h textproto.MIMEHeader) error {
+		if len(h) != 0 {
+			t.Errorf("the client got a %d with %v", code, h)
+		}
+		return nil
+	}}))
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+addr+"/slow", nil)
+	req.Header.Set("X-Baitwire-Edge", edgeKey)
+	req.Header.Set("X-Forwarded-For", "203.0.113.27")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	live, _ := bufio.NewReader(res.Body).ReadString('\n')
+	live = strings.TrimSpace(live)
+	before := passes.Load()
+	as := []string{"X-Baitwire-Edge", edgeKey, "X-Forwarded-For", "203.0.113.27", circleHeader, live}
+	if _, body := ask("/.env", as...); !strings.Contains(body, "KEY=") {
+		t.Errorf("a client's replay of its own live mark: %q", body)
+	}
+	if code, body := ask("/page", as...); code != 404 || body != notFound || passes.Load() != before {
+		t.Errorf("its replay on a page: %d %q, and %d requests at the app", code, body, passes.Load()-before)
+	}
+	if b, _ := os.ReadFile(alerts); strings.Count(string(b), `"replayed":true`) != 1 || !regexp.MustCompile(`"client":"203.0.113.27"[^\n]*"replayed":true`).Match(b) {
+		t.Errorf("no alert says that a mark was replayed:\n%s", b)
+	}
+	cancel()
 	if b, _ := os.ReadFile(alerts); !strings.Contains(string(b), `"client":"203.0.113.26"`) {
 		t.Errorf("the client with the old mark raised no alert of its own:\n%s", b)
 	}

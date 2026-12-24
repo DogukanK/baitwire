@@ -22,7 +22,7 @@ func TestTheAlertLogsFieldsAreThoseOfItsVersion(t *testing.T) {
 	for name, c := range map[string]struct{ got, want string }{
 		"an alert": {wiretest.Shape(Event{}), "addr string?, body_unsearched bool?, client string, client_key_type string, copied number?, decoy string?, evidence string?, from string, host string?, id string, ids [string]?, instance string?, level string, " +
 			"made_for [{client string, decoy string, path string, ts time}]?, mask_forms [string]?, method string?, " +
-			"more_ids number?, no_renew bool?, not_blocked string?, path string?, redirected number?, sensor bool?, served number?, signal string, since time?, skipped number?, steps [string]?, tap bool?, trail bool?, ts time, ua string?, unlisted_proxy string?, v number, writes number?"},
+			"more_ids number?, no_renew bool?, not_blocked string?, path string?, redirected number?, replayed bool?, sensor bool?, served number?, signal string, since time?, skipped number?, steps [string]?, tap bool?, trail bool?, ts time, ua string?, unlisted_proxy string?, v number, writes number?"},
 		"a message not delivered": {wiretest.Shape(Undelivered{}), "alert string?, reason string, signal string, skipped number?, ts time, v number"},
 		"a digest": {wiretest.Shape(Digest{}), "alerts number, confirmed number, confirmed_clients [string]?, not_delivered number?, period_seconds number, requests number, " +
 			"signal string, suspect number, traps [{path string, reads number}]?, ts time, v number"},
