@@ -280,7 +280,7 @@ func (r *report) spared() (notes []string) {
 // write the app took: a check, or a scanner that only looks, sends none.
 func (r *report) paced(in *incident) (pace, bool) {
 	for _, ph := range in.phases {
-		if ph.writes+ph.redirected+ph.sent > 0 {
+		if ph.writes+ph.redirected+ph.sent+ph.backWrites > 0 {
 			return pace{}, false
 		}
 	}
@@ -314,6 +314,8 @@ func (r *report) scheduled(suspects []*incident, let []guard.Allowed, file strin
 		}
 		if other := in.requests - in.traps; logged && in.copies > 0 {
 			what += "; sent " + count(other, "other request") + ", no write among the copies the tap saw"
+		} else if logged && in.back > 0 {
+			what += "; sent " + count(other, "other request") + ", no write among those given back to the app, answer unknown"
 		} else if logged && other > 0 {
 			what += "; sent " + count(other, "other request") + ", no write the app took"
 		} else if logged && in.sensor {
@@ -509,6 +511,7 @@ type incident struct {
 	requests  int
 	sensor    bool // a line of its is a sensor's: the log holds its requests for the trap paths alone
 	copies    int  // requests seen as copies: see proxy.Entry.Tap
+	back      int  // requests given back to the app: see proxy.Entry.Deferred
 	traps     int  // requests for a trap's path
 	first     proxy.Entry
 	last      time.Time
@@ -535,6 +538,8 @@ type phase struct {
 	redirected  int // write requests it answered with a redirect: see guard.Wrote
 	copies      int // requests seen as copies: what the app answered them is not known
 	sent        int // write requests among those
+	back        int // requests given back to the app: what it answered is not known either
+	backWrites  int // write requests among those
 	first, last time.Time
 	rows        map[row]int // what the app answered, by kind of request
 	kinds       [2]int      // how many of those kinds are reads, and how many writes
@@ -555,7 +560,7 @@ const maxRows = 2000
 // the rows a visit is read for first. guard.Wrote is the rule, the same one
 // serve counts by on the line that confirms a client.
 func wrote(method string, status int) bool {
-	if status == notSeen { // the app may have accepted it
+	if status == notSeen || status == givenBack { // the app may have accepted it
 		status = http.StatusOK
 	}
 	return guard.Wrote(method, status) != guard.TookNothing
@@ -569,10 +574,17 @@ type row struct {
 // notSeen is the status of a request that was seen as a copy alone.
 const notSeen = -1
 
+// givenBack is the status of one that serve gave back to an edge that is the
+// app itself, for the app to answer: see proxy.Entry.Deferred.
+const givenBack = -2
+
 // answer is a row's status for reading.
 func (k row) answer() string {
 	if k.status == notSeen {
 		return "answer not seen"
+	}
+	if k.status == givenBack {
+		return "given back to the app, answer unknown"
 	}
 	return strconv.Itoa(k.status)
 }
@@ -703,7 +715,7 @@ func (r *report) request(line []byte) {
 	if e.UA != "" && !slices.Contains(in.agents, e.UA) && len(in.agents) < 4 {
 		in.agents = append(in.agents, e.UA)
 	}
-	if !e.Tap && r.trapAt(e.Path) { // a copy whose path reads as a trap's is of a request the app got
+	if !e.Tap && !e.Deferred && r.trapAt(e.Path) { // a copy whose path reads as a trap's is of a request the app got
 		in.traps++
 		return
 	}
@@ -761,7 +773,14 @@ func (r *report) request(line []byte) {
 		return
 	}
 	if e.Deferred {
-		p.keep(e, notSeen, map[bool]int{false: 0, true: 1}[wrote(e.Method, notSeen)])
+		in.back++
+		p.back++
+		if wrote(e.Method, givenBack) {
+			p.backWrites++
+			p.keep(e, givenBack, 1)
+		} else {
+			p.keep(e, givenBack, 0)
+		}
 		return
 	}
 	if e.Status >= 400 {
@@ -1171,7 +1190,7 @@ func (r *report) answered(in *incident, day time.Time) {
 	}
 	t.say("")
 	told := "What the app answered it"
-	if in.copies > 0 {
+	if in.copies+in.back > 0 {
 		told = "What it asked of the app"
 	}
 	t.say("  %s, traps left out (%s in all, %d of them for traps, %s):", told,
@@ -1199,7 +1218,7 @@ func (r *report) answered(in *incident, day time.Time) {
 		top, more, below := p.answers()
 		refused := refusals(p.refused)
 		answeredIt := " that it answered"
-		if p.copies > 0 { // not known of those
+		if p.copies+p.back > 0 { // not known of those
 			answeredIt = ""
 		}
 		for _, k := range top {
@@ -1214,7 +1233,7 @@ func (r *report) answered(in *incident, day time.Time) {
 		if len(refused) > 0 {
 			t.say("             and refused %s", strings.Join(refused, ", "))
 		}
-		if p.writes+p.redirected+p.sent > 0 {
+		if p.writes+p.redirected+p.sent+p.backWrites > 0 {
 			// What the app answered, not what it did: a 2xx to a POST says
 			// it accepted the request, and only its own records say what
 			// changed. A redirect is what a saved form gets and what a
@@ -1230,6 +1249,10 @@ func (r *report) answered(in *incident, day time.Time) {
 			if p.sent > 0 {
 				t.say("             %s %s seen as %s: a POST, PUT, PATCH, DELETE or the like.", t.paint(yellow, "!"), ofThese(p.sent), plural(p.sent, "a copy", "copies"))
 				t.say("               Read those first, in the edge's log and the app's own audit log: the answer is not known here.")
+			}
+			if p.backWrites > 0 {
+				t.say("             %s %s given back to the app, answer unknown: a POST, PUT, PATCH, DELETE or the like.", t.paint(yellow, "!"), ofThese(p.backWrites))
+				t.say("               Read those first, in the app's own log.")
 			}
 			// Every one of them, also those the rows above had no room for.
 			for _, k := range below {

@@ -749,7 +749,7 @@ func TestServeGivesARequestBackToTheApp(t *testing.T) {
 		t.Errorf("%d lines for 6 requests given back:\n%s", n, b)
 	}
 	var out strings.Builder
-	if err := run([]string{"report", "--alert-log", alerts, "--access-log", access, "--plan", write(t, "plan.json", edgePlan), "--client", "203.0.113.24"}, &out); err != nil || !strings.Contains(out.String(), "answer not seen") {
+	if err := run([]string{"report", "--alert-log", alerts, "--access-log", access, "--plan", write(t, "plan.json", edgePlan), "--client", "203.0.113.24"}, &out); err != nil || !strings.Contains(out.String(), "given back to the app, answer unknown") {
 		t.Errorf("report: %v\n%s", err, &out)
 	}
 }
