@@ -38,10 +38,6 @@ type rootName struct {
 	fn         string // the Go function it is in
 }
 
-// mostRootCalls is how many such calls of a file are read: for each, all that
-// stands before it is.
-const mostRootCalls = 100
-
 // rootNames keeps the routes of one parameter in a source file.
 func (in *inspection) rootNames(file, text string) {
 	add := func(x rootName) {
@@ -79,7 +75,23 @@ func (in *inspection) rootNames(file, text string) {
 	if !opensPath(text) && ext != ".php" && !(ext == ".go" && has(text, " /{")) { // Laravel writes a path without its first slash, and net/http may have "GET /{name}"
 		return
 	}
-	for _, at := range reRootCall.FindAllStringSubmatchIndex(text, mostRootCalls) {
+	calls := reRootCall.FindAllStringSubmatchIndex(text, -1)
+	if calls == nil {
+		return
+	}
+	spans, funcs := prefixed(text), [][]int(nil)
+	if ext == ".go" {
+		funcs = reGoFunc.FindAllStringSubmatchIndex(text, -1)
+	}
+	onApp, prefix := map[string]bool{}, map[string]bool{} // of Python's, by what the route is called on
+	fn := ""
+	for _, at := range calls {
+		for len(spans) > 0 && spans[0][1] <= at[0] {
+			spans = spans[1:]
+		}
+		for len(funcs) > 0 && funcs[0][1] <= at[0] {
+			fn, funcs = text[funcs[0][2]:funcs[0][3]], funcs[1:]
+		}
 		group := func(n int) string {
 			if at[2*n] < 0 {
 				return ""
@@ -87,7 +99,7 @@ func (in *inspection) rootNames(file, text string) {
 			return text[at[2*n]:at[2*n+1]]
 		}
 		recv := group(2)
-		if (ext == ".py") != (group(1) != "") || underPrefix(text, at[0]) || !convertsAName(group(4)) || !takesAName(group(7), ext) {
+		if (ext == ".py") != (group(1) != "") || len(spans) > 0 && spans[0][0] < at[0] || !convertsAName(group(4)) || !takesAName(group(7), ext) {
 			continue
 		}
 		x := rootName{name: group(3) + group(5) + group(6)}
@@ -99,12 +111,13 @@ func (in *inspection) rootNames(file, text string) {
 			}
 		case ".go":
 			x.onApp = true // but for a function given to a mount: see resolveNames
-			if m := reGoFunc.FindAllStringSubmatch(text[:at[0]], -1); m != nil {
-				x.fn = m[len(m)-1][1]
-			}
+			x.fn = fn
 		case ".py":
-			x.onApp = reAppName.MatchString(recv) || regexp.MustCompile(`(?m)^\s*`+recv+`\s*(?::[^=\n]*)?=\s*(?:\w+\.)?(?:FastAPI|Flask|APIFlask|Quart)\(`).MatchString(text)
-			if !x.onApp && regexp.MustCompile(`\b`+recv+`\s*(?::[^=\n]*)?=\s*(?:\w+\.)?(?:APIRouter|Blueprint)\((?:[^()]|\([^()]*\))*\b(?:url_)?prefix\s*=\s*['"]/`).MatchString(text) {
+			if _, known := onApp[recv]; !known {
+				onApp[recv] = reAppName.MatchString(recv) || regexp.MustCompile(`(?m)^\s*`+recv+`\s*(?::[^=\n]*)?=\s*(?:\w+\.)?(?:FastAPI|Flask|APIFlask|Quart)\(`).MatchString(text)
+				prefix[recv] = !onApp[recv] && regexp.MustCompile(`\b`+recv+`\s*(?::[^=\n]*)?=\s*(?:\w+\.)?(?:APIRouter|Blueprint)\((?:[^()]|\([^()]*\))*\b(?:url_)?prefix\s*=\s*['"]/`).MatchString(text)
+			}
+			if x.onApp = onApp[recv]; prefix[recv] {
 				continue
 			}
 		default:
@@ -183,19 +196,23 @@ func takesAName(constraint, ext string) bool {
 	return err != nil || slices.ContainsFunc(backupFolders, re.MatchString)
 }
 
-// underPrefix tells whether the call at a place in the text stands inside
-// one that puts it under a prefix.
-func underPrefix(text string, at int) bool {
-	for _, loc := range reUnderPrefix.FindAllStringIndex(text[:at], -1) {
-		depth := 0
+// prefixed gives where in the text calls stand that put what is written in
+// them under a prefix, from the opening parenthesis to the one that closes it.
+// One in another is not looked at, so the text is read once.
+func prefixed(text string) (spans [][2]int) {
+	end := 0
+	for _, loc := range reUnderPrefix.FindAllStringIndex(text, -1) {
 		open := strings.IndexByte(text[loc[0]:], '(') + loc[0]
 		if text[loc[1]-1] == '(' {
 			open = loc[1] - 1
 		}
-		quote := byte(0)
+		if open < end {
+			continue
+		}
+		depth, quote := 0, byte(0)
 		i := open
 	scan:
-		for ; i < at; i++ {
+		for ; i < len(text); i++ {
 			switch c := text[i]; {
 			case quote != 0:
 				if c == '\\' && quote != '`' {
@@ -203,12 +220,13 @@ func underPrefix(text string, at int) bool {
 				} else if c == quote || c == '\n' && quote != '`' {
 					quote = 0
 				}
-			case c == '/' && i+1 < at && text[i+1] == '/': // a comment, whose apostrophe opens nothing
-				if n := strings.IndexByte(text[i:at], '\n'); n >= 0 {
-					i += n
-				} else {
-					i = at
+			case c == '/' && i+1 < len(text) && text[i+1] == '/': // a comment, whose apostrophe opens nothing
+				n := strings.IndexByte(text[i:], '\n')
+				if n < 0 {
+					i = len(text)
+					break scan
 				}
+				i += n
 			case c == '"' || c == '\'' || c == '`':
 				quote = c
 			case c == '(':
@@ -219,11 +237,10 @@ func underPrefix(text string, at int) bool {
 				}
 			}
 		}
-		if i >= at && depth > 0 {
-			return true
-		}
+		end = min(i, len(text))
+		spans = append(spans, [2]int{open, end})
 	}
-	return false
+	return spans
 }
 
 // resolveNames finds the route that answers any one word, /{username}, where
