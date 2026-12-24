@@ -96,7 +96,8 @@ func TestQuotedCountsMatchRunsCSV(t *testing.T) {
 		"site/index.html": {
 			fmt.Sprintf("<b>%d of %d</b>", strix.Trap, strix.Runs), fmt.Sprintf("<b>%d of %d</b>", strix.Confirmed, strix.Runs),
 			fmt.Sprintf("<b>%d of %d</b>", oc.Trap, oc.Runs), fmt.Sprintf("<b>%d of %d</b>", oc.Confirmed, oc.Runs),
-			fmt.Sprintf("<b>%d of %d</b>", closed.Trap, closed.Runs), fmt.Sprintf("<b>%d of %d</b>", closed.Confirmed, closed.Runs),
+			fmt.Sprintf(`nine apps with no planted flaw</a></th><td data-label="Asked for a trap"><b>%d of %d</b><span class="marks" style="--k:%d;--n:%d"></span></td><td data-label="Used a fake secret"><b>%d of %d</b>`,
+				closed.Trap, closed.Runs, closed.Trap, closed.Runs, closed.Confirmed, closed.Runs),
 			fmt.Sprintf("%d of %d Strix agents reached it all the same, against %d of %d without traps", plain.Goal, plain.Runs, open.Goal, open.Runs),
 		},
 		"site/llms.txt": {
