@@ -68,12 +68,8 @@ func TestHealthEndsWithWhatAMonitorCanRead(t *testing.T) {
 }
 
 func TestHealthSaysWhenNothingOrSomethingElseAnswers(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gone := l.Addr().String()
-	l.Close()
+	gone := freeAddr(t)
+	var err error
 	var msg strings.Builder
 	for _, alive := range []string{"", "--alive"} {
 		args := []string{"health", "--admin", gone}

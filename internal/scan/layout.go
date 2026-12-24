@@ -49,7 +49,7 @@ const mostOver = 20
 func (in *inspection) layOut(text string) {
 	type line struct{ mark, text string }
 	var over []line   // the comment above, up to the setting
-	var said []string // and all it says, however long it is
+	var said []string // and those lines of it that say a key's form, however long it is
 	type part struct {
 		names, said []string
 		over        []line
@@ -87,7 +87,9 @@ func (in *inspection) layOut(text string) {
 			} else if len(over) == mostOver { // too long to be served whole
 				over = append(over, line{m[1], "..."})
 			}
-			said = append(said, m[2])
+			if reOpenSSL.MatchString(m[2]) || reAES256.MatchString(m[2]) {
+				said = append(said, m[2])
+			}
 			blank = false
 		}
 	}

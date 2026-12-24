@@ -3,7 +3,6 @@ package main
 import (
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,12 +42,7 @@ func TestServeStopsWithItsLogsWrittenAndItsConfirmationSent(t *testing.T) {
 		got <- string(body)
 	}))
 	defer hook.Close()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := freeAddr(t)
 	file := filepath.Join(t.TempDir(), "both.jsonl")
 	done := make(chan error, 1)
 	go func() {
