@@ -4,6 +4,16 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ## Unreleased
 
+### The live screen
+
+- `baitwire watch --live` shows who took the bait on a full screen: the clients,
+  confirmed ones first, the story of the one you choose, and a wire with the
+  traps on it where a client that sends a fake secret back is hooked and the
+  bell rings. `baitwire demo --live` plays the demo's attack on it
+  ([how](docs/reference/commands.md#the-live-screen)).
+- `deploy/compose/logs.sh watch` gives `watch` your terminal, so `--live` works
+  there.
+
 ### serve
 
 - `--tap ADDR`, with `--sensor`, takes copies of the requests the edge sends

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -25,8 +29,16 @@ import (
 func demoCmd(args []string, stdout io.Writer) error {
 	fs := flags("demo")
 	policy := fs.String("policy", "observe", "what the client gets once it is confirmed, as serve's --policy: observe or block")
+	onScreen := fs.Bool("live", false, "an attack on the full screen of watch --live, a request every two seconds; q ends it")
+	still := fs.Bool("still", false, "with --live, nothing moves")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if *still && !*onScreen {
+		return errors.New("--still goes with --live")
+	}
+	if *onScreen && !liveable(stdout) {
+		return errLive("demo")
 	}
 	if *policy != "observe" && *policy != "block" {
 		return fmt.Errorf("--policy is observe or block, got %q", *policy)
@@ -42,22 +54,29 @@ func demoCmd(args []string, stdout io.Writer) error {
 	// terminal that closed, or by a reader that went away, as head does.
 	// Without the last, a line written to a closed pipe ends the process
 	// at once, and the folder stays.
-	stop, done := make(chan os.Signal, 1), make(chan struct{})
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
-	defer close(done)
-	defer signal.Stop(stop)
-	go func() {
-		select {
-		case sig := <-stop:
-			os.RemoveAll(dir)
-			status := 1
-			if n, ok := sig.(syscall.Signal); ok {
-				status = 128 + int(n)
+	// The live screen has a terminal to put back too, and ends by ctx.
+	ctx, end := context.Background(), func() {}
+	if *onScreen {
+		ctx, end = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	} else {
+		stop, done := make(chan os.Signal, 1), make(chan struct{})
+		signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+		defer close(done)
+		defer signal.Stop(stop)
+		go func() {
+			select {
+			case sig := <-stop:
+				os.RemoveAll(dir)
+				status := 1
+				if n, ok := sig.(syscall.Signal); ok {
+					status = 128 + int(n)
+				}
+				os.Exit(status)
+			case <-done:
 			}
-			os.Exit(status)
-		case <-done:
-		}
-	}()
+		}()
+	}
+	defer end()
 	// The plan is proposed as scan proposes one, from a source tree: the
 	// one page the sample app is made of.
 	src := filepath.Join(dir, "shop")
@@ -93,6 +112,14 @@ func demoCmd(args []string, stdout io.Writer) error {
 	defer app.Close()
 	s.upstream = &url.URL{Scheme: "http", Host: l.Addr().String()}
 
+	if *onScreen {
+		if err := s.playLive(ctx, stdout, *still); err != nil {
+			return err
+		}
+		s.farewell()
+		return nil
+	}
+
 	alertLog, accessLog := filepath.Join(dir, "alerts.jsonl"), filepath.Join(dir, "access.jsonl")
 	alerts, err := os.OpenFile(alertLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -123,10 +150,87 @@ func demoCmd(args []string, stdout io.Writer) error {
 	t.say("")
 	t.say("  baitwire report --html FILE writes the same as a page, to share with a team.")
 	t.say("")
+	s.farewell()
+	return nil
+}
+
+// farewell says what the demo leaves behind, and what comes next.
+func (s *setup) farewell() {
+	t := s.t
 	t.say("  The sample app, the proxy and their files are gone now. With your own app:")
 	t.say("  start it, and run %s in an empty folder.", t.paint(bold, "baitwire init"))
 	t.say("  It asks where your app's source is, and does without it if you have only the URL.")
-	return nil
+}
+
+// playLive plays the attack on the live screen, until a key ends it. The
+// attacker reads one trap more than play's, so that the trail is seen too.
+func (s *setup) playLive(ctx context.Context, stdout io.Writer, still bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	l, feed := newLive(stdout, "demo: I am the attacker"), make(chan news)
+	l.demo, l.scene.still = true, still
+	tell := teller(ctx, feed)
+	g, err := s.set(fed{tell})
+	if err != nil {
+		return err
+	}
+	defer g.close()
+	defer cancel() // before close: an alert that nobody takes would hold it up
+
+	bait, _ := s.bait()
+	first := ""
+	kinds := map[string]bool{}
+	for _, d := range s.plan.Decoys { // a trap of each kind that hands out a fake secret
+		kind := guard.TrapKind(d.Path)
+		if len(kinds) == hung || kinds[kind] || d.Closed || d.Status >= 300 || !rePlaced.MatchString(d.Body) {
+			continue
+		}
+		kinds[kind] = true
+		l.scene.hang(d.ID, d.Path)
+		if first == "" && d.Requires == "" && kind != guard.TrapKind(bait.Path) {
+			first = d.Path
+		}
+	}
+	go func() {
+		defer tell.fell()
+		value := ""
+		for _, step := range []struct{ path, say string }{
+			{"/", "I ask for the front page, as any visitor does. It passes straight through."},
+			{"/robots.txt", "I read robots.txt, which points at the traps. Reading it is no offence."},
+			{first, "I read a trap. That is a hint and no more: scanners do it all day."},
+			{bait.Path, "I go on to a trap of another kind, and it hands me a fake secret."},
+			{"", "I send that fake secret back to the app."},
+		} {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			tell.send(news{say: step.say})
+			path := cmp.Or(step.path, "/")
+			_, body, err := g.send(path, value)
+			if err != nil {
+				tell.send(news{trouble: "The demo stopped: " + err.Error()})
+				return
+			}
+			if path == bait.Path {
+				_, value = fakeSecret(bait, body)
+			}
+		}
+	}()
+	return l.onScreen(ctx, feed, "demo")
+}
+
+// fed is an alert log that goes to the live screen.
+type fed struct{ telling }
+
+func (f fed) Write(p []byte) (int, error) {
+	n := news{}
+	for line := range bytes.Lines(p) {
+		sift(bytes.TrimSpace(line), func(e logged) { n.alerts = append(n.alerts, e) }, func(float64) {})
+	}
+	f.send(n)
+	return len(p), nil
 }
 
 // samplePage is the sample app's front page, and all of its source.

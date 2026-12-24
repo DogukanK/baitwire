@@ -22,10 +22,10 @@ baitwire init [--dir PROJECT | --no-source] [--stack PROFILE] [--public-url URL]
 baitwire report [--alert-log PATH] [--access-log PATH] [--plan FILE] [--ipv6-prefix BITS] [--allow-file FILE]
                 [--client ADDR [--export md|json [--show-address]]]
                 [--html FILE [--redact [--show-address]]]
-baitwire watch [--alert-log PATH] [--last N]
+baitwire watch [--alert-log PATH] [--last N | --live [--still]]
 baitwire rehearse --upstream URL [--plan FILE] [--secret-file FILE] [--public-url URL]
                   [--policy observe|block]
-baitwire demo [--policy observe|block]
+baitwire demo [--policy observe|block] [--live [--still]]
 baitwire health [--admin 127.0.0.1:PORT|unix:PATH] [--alive] [--timeout DURATION]
 baitwire webhook [--admin 127.0.0.1:PORT|unix:PATH] [--test] [--resend] [--timeout DURATION]
 baitwire allow [--add ADDRESS --note TEXT] [--file FILE] [--admin 127.0.0.1:PORT|unix:PATH]
@@ -448,6 +448,8 @@ Follows the alert log and writes each alert as a line: the time, the client, its
 |---|---|---|
 | `--alert-log` | `alerts.jsonl` | The alert log that `serve` writes. One that is not there yet is waited for. `-` is standard input: the output of `serve`, piped in, of which every alert is shown as it comes and the access log's lines are passed over |
 | `--last` | `10` | How many of the alerts already in the file to show before following it. It does not apply to standard input: there, say how far back to start with `docker logs --tail` or `journalctl -n` |
+| `--live` | off | A full screen instead of lines: [below](#the-live-screen) |
+| `--still` | off | With `--live`, nothing on the screen moves |
 
 ```text
 alerts.jsonl: 3 alerts so far. Ctrl-C stops.
@@ -468,6 +470,30 @@ docker logs -f --tail 0 baitwire 2>/dev/null | baitwire watch --alert-log -
 journalctl -fu baitwire -n 0 -o cat | baitwire watch --alert-log -
 ```
  For a pager or a chat channel, use [`--webhook`](#serve): `watch` is for the terminal you have open.
+
+### The live screen
+
+`baitwire watch --live` shows who took the bait on one screen: the clients, confirmed ones first, and the story of the one you choose. Up and Down (or `k` and `j`) choose, `q` or Ctrl-C ends it. Until you choose, the top client's story is shown, so a new confirmation is on the screen by itself.
+
+```text
+   client        level           last alert   what it did
+ › 203.0.113.24  ● confirmed     23:29:29     sent back a fake secret made for it alone
+   198.51.100.9  ○ suspect       23:12:40     read the trap /.env
+
+ 203.0.113.24  User-Agent "python-httpx/0.29"
+ 23:29:16    ○ read the trap /.git/config                                                   suspect
+ 23:29:20    ◐ went on to a second trap, /backups/app.env                              on the trail
+ 23:29:29    ● sent back a fake secret made for it alone                                  confirmed
+               on GET /api/internal/export
+               Proof: that value was made for this client alone.
+```
+
+Above them the last four traps that were read hang from a wire into the water. A client that reads one is a fish that nibbles and swims on. One that sends back a fake secret of its own is hooked, and the bell rings. The bell is for proof alone: scanners ask for `/.env` all day.
+
+- It reads the alert log and nothing else, a file or standard input, as `watch` does. So a level is the one the client's last alert led to, and the screen shows when that was: the log does not say that a level ran out, or whether the client is blocked now. [`clients`](#clients) asks `serve` that. A client that is released leaves the list.
+- What was in the log before moves nothing. An alert that leaves its client at `normal` is not on this screen; `watch` without `--live` shows it.
+- It holds up to 1,000 alerts and lets go of trap reads first, of proof last. `baitwire report --client` tells a story whole.
+- It needs a terminal of at least 80 columns and 24 rows, on Linux or macOS, and says so where it cannot be drawn. In a container, give it a terminal: `docker run -it`, `docker exec -it`. `NO_COLOR` turns its colours off. For a screen reader, use `watch` without `--live`.
 
 ## rehearse
 
@@ -492,8 +518,10 @@ Shows baitwire at work to someone who has only installed it. It needs no app, no
 | Flag | Default | Meaning |
 |---|---|---|
 | `--policy` | `observe` | What the client gets once it is confirmed, as for `serve`: `observe` or `block` |
+| `--live` | off | An attack on [the live screen](#the-live-screen) of `watch`, a request every two seconds. It stays until `q` |
+| `--still` | off | With `--live`, nothing on the screen moves |
 
-It starts a small shop that is built in, proposes a plan for it as [`scan`](#scan) does with the `generic` profile, and puts a proxy in front of it. Then it plays the attacker as [`rehearse`](#rehearse) does, and prints what [`report`](#report) makes of the alert log and the access log that proxy wrote.
+It starts a small shop that is built in, proposes a plan for it as [`scan`](#scan) does with the `generic` profile, and puts a proxy in front of it. Then it plays the attacker as [`rehearse`](#rehearse) does, and prints what [`report`](#report) makes of the alert log and the access log that proxy wrote. With `--live` the attacker reads one trap more, so that [the trail](../alerts.md#a-suspect-that-follows-the-trail) is seen too, and there is no report. `--policy` makes no difference on that screen.
 
 Both listen on loopback ports of their own. The plan, the secret and the two logs are in a folder under the system's temporary directory, which is removed when the command ends, also when it is interrupted. Nothing in the folder it is run from is read or written.
 

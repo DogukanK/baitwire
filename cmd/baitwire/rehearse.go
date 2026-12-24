@@ -120,23 +120,27 @@ func (e *events) since(n int) []guard.Event {
 	return append([]guard.Event(nil), e.seen[min(n, len(e.seen)):]...)
 }
 
-// play serves the plan from a proxy that lives for this function, on a
-// loopback port of its own, and sends it what an attacker sends: a normal
-// request, robots.txt, a trap, and then a fake secret from that trap. After
-// each it shows the answer, the alert line and the client's level.
-func (s *setup) play() error {
-	t := s.t
+// stage is a proxy that serves the plan, on a loopback port of its own,
+// until close, and the client that plays the attacker against it.
+type stage struct {
+	addr  string
+	as    *url.URL // whom the attacker asks: see set
+	c     *http.Client
+	close func()
+}
+
+// set starts a stage whose alerts go to alertLog.
+func (s *setup) set(alertLog io.Writer) (*stage, error) {
 	secret, err := guard.LoadSecret(s.secretFile)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	minter, err := canary.New(secret)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	quiet := log.Writer() // the proxy's own log would land between the lines
 	log.SetOutput(io.Discard)
-	defer log.SetOutput(quiet)
 
 	as := &url.URL{Scheme: "http", Host: s.upstream.Host}
 	if s.public != nil {
@@ -151,23 +155,15 @@ func (s *setup) play() error {
 		}
 		cancel()
 	}
-	alerts := &events{}
-	var alertLog io.Writer = alerts
-	if s.alertsTo != nil {
-		alertLog = io.MultiWriter(alerts, s.alertsTo)
-	}
 	g := guard.New(proxy.Forward(s.upstream), guard.Config{Plan: s.plan, Minter: minter, Alerts: alertLog, Parity: parity, Block: s.block, SecretPeriod: guard.DefaultSecretPeriod})
 	var h http.Handler = g
 	if s.accessTo != nil {
 		h = proxy.Logged(g, s.accessTo, false)
 	}
-	app := "your app"
-	if s.sample != "" {
-		app = s.sample
-	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		log.SetOutput(quiet)
+		return nil, err
 	}
 	// The copy has no web server in front to name the site, so the attacker
 	// here plays that part too: it asks under the public URL's host and
@@ -177,36 +173,68 @@ func (s *setup) play() error {
 	srv := &http.Server{Handler: proxy.RealIP(h, []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}), ReadHeaderTimeout: 10 * time.Second}
 	srv.RegisterOnShutdown(g.Shutdown)
 	go srv.Serve(l)
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		srv.Shutdown(ctx)
-	}()
+	return &stage{addr: l.Addr().String(), as: as,
+		c: &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		close: func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			srv.Shutdown(ctx)
+			log.SetOutput(quiet)
+		}}, nil
+}
 
-	c := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+// send asks the proxy for path, with bearer as its token if there is one.
+func (g *stage) send(path, bearer string) (int, string, error) {
+	req, err := http.NewRequest("GET", "http://"+g.addr+path, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	req.Host = g.as.Host
+	req.Header.Set("X-Forwarded-Proto", g.as.Scheme)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := g.c.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, string(b), nil
+}
+
+// play sends a proxy that lives for this function what an attacker sends: a
+// normal request, robots.txt, a trap, and then a fake secret from that trap.
+// After each it shows the answer, the alert line and the client's level.
+func (s *setup) play() error {
+	t := s.t
+	alerts := &events{}
+	var alertLog io.Writer = alerts
+	if s.alertsTo != nil {
+		alertLog = io.MultiWriter(alerts, s.alertsTo)
+	}
+	g, err := s.set(alertLog)
+	if err != nil {
+		return err
+	}
+	defer g.close()
+	app := "your app"
+	if s.sample != "" {
+		app = s.sample
+	}
 	level, n := "normal", 0
 	// send makes one request and returns its answer, having shown the
 	// request line; told prints what it meant and what the proxy made of it.
 	send := func(path, bearer string) (int, string, error) {
 		n++
-		req, _ := http.NewRequest("GET", "http://"+l.Addr().String()+path, nil)
-		req.Host = as.Host
-		req.Header.Set("X-Forwarded-Proto", as.Scheme)
 		line := "GET " + path
 		if bearer != "" {
-			req.Header.Set("Authorization", "Bearer "+bearer)
 			line += "   Authorization: Bearer " + bearer[:min(len(bearer), 8)] + t.dots()
 		}
 		t.pause()
 		t.say("  %d. %s", n, t.paint(bold, line))
-		resp, err := c.Do(req)
-		if err != nil {
-			return 0, "", err
-		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return resp.StatusCode, string(b), nil
+		return g.send(path, bearer)
 	}
 	told := func(before int, format string, a ...any) {
 		t.say("     %s", fmt.Sprintf(format, a...))
@@ -227,9 +255,9 @@ func (s *setup) play() error {
 	}
 
 	if s.sample == "" {
-		t.say("  The copy listens on %s. I am the only client it has.", l.Addr())
+		t.say("  The copy listens on %s. I am the only client it has.", g.addr)
 	} else {
-		t.say("  baitwire listens on %s, in front of %s at %s.", l.Addr(), app, s.upstream.Host)
+		t.say("  baitwire listens on %s, in front of %s at %s.", g.addr, app, s.upstream.Host)
 		t.say("  I am the only client it has.")
 	}
 	t.say("")

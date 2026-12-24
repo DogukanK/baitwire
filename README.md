@@ -121,6 +121,10 @@ Both listen on this machine alone and end with the command, and the folder
 their files were in is removed. To play the attacker yourself, with `curl`
 against a file server, follow [the same by hand](docs/getting-started.md#the-same-by-hand).
 
+`baitwire demo --live` shows such an attack on a full screen instead: a fish that
+nibbles, then takes the bait, and the bell that rings. In Docker, run it with
+`-it`.
+
 ## With your own app
 
 Start your app, make a folder beside it for baitwire's files, and run:
@@ -165,7 +169,7 @@ Nobody reads a log file on a server. There are three ways to the alerts:
 
 | | What you get |
 |---|---|
-| `baitwire watch` | Alerts as they come, one line each, in a terminal beside `serve` |
+| `baitwire watch` | Alerts as they come, one line each, in a terminal beside `serve`. `--live` shows them as a full screen: who took the bait, and each client's story |
 | `baitwire report` | For each client: what it did, in order, and what your app answered it before the first alert, as a suspect and once confirmed. `--html incident.html` writes it as a page to share with your team |
 | `serve --webhook` | A message in Slack, Discord or Telegram, on your phone through ntfy, or by mail, with no terminal open |
 

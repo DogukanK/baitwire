@@ -1,0 +1,24 @@
+ baitwire   ● 1 confirmed   ○ 1 suspect                alerts.jsonl   10:01 UTC 
+ 203.0.113.24 used a fake secret at 12-13 10:00                                 
+⠒⠒⠒⠒⠒⠒⠒⠢⡤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⡤⠤⠤⠤⠤⠤⠤⠤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⡀               ⢀⣀⣀⣀⣀⡠⠤⠤⠤⠤⣤⡔⠒⠒⠒
+        ⡇                  ⡇                ⡇    ⠈⠉⠉⠉⠉⠉⠉⠉⠉⠉⡏⠉⠉⠉⠉⠉⠁        ⣶⣿⣷⡄  
+⠤⠤⠤⠤⢄⣀⣀⣀⠃⠤⠤⠤⠔⠒⠒⠒⠊⠉⠉⠉⠒⠒⠒⠒⠢⠤⠤⠃⠤⣀⣀⣀⠤⠤⠤⠤⠔⠒⠒⠒⠒⠉⠉⠉⠃⠒⠒⠒⠢⠤⠤⠤⠤⣀⣀⣀⡠⠤⠤⠃⠔⠒⠒⠒⠒⠉⠉⠉⠑⠒⠒⠒⠢⣼⣿⣿⣿⣷⡄⣀
+        ⡇  /.env           ⡇  /.git/config  ⡇  …/producti… ⡇  …/export     ⠐⠂   
+       ⣴⣶⡄                ⣠⣤⡀              ⣴⣶⡄  ⢰⣦⡀⢀⣤⣤⣤⣤⣤⣤⡄⠃                    
+       ⣿⣾⡇                ⣿⣽⡇              ⣿⣾⡇  ⢸⡿⠟⠻⢿⣿⣿⣿⣿⡾⠛                     
+       ⠈⠫⠂                ⠙⢟⠅              ⠈⠫⠂  ⠈    ⠉⠉⠉⠉                       
+   client        level           last alert   what it did                       
+ › 203.0.113.24  ● confirmed     12-13 10:00  sent back a fake secret made for… 
+   198.51.100.9  ○ suspect       12-13 10:00  read the trap /.env               
+                                                                                
+ 203.0.113.24  User-Agent "python-httpx/0.29"                                   
+ 12-13 10:00 ○ read the trap /.git/config                               suspect 
+ 12-13 10:00 ◐ went on to a second trap, /backups/production.env   on the trail 
+ 12-13 10:00 ● sent back a fake secret made for it alone              confirmed 
+               on GET /api/ops/export                                           
+               Proof: that value was made for this client alone.                
+               From its first alert until it was confirmed, the app answered 16 
+               of its requests.                                                 
+               whole story: baitwire report --client 203.0.113.24               
+                                                                                
+ ↑↓ choose   q quit                                                             

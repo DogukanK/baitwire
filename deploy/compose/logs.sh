@@ -1,7 +1,7 @@
 #!/bin/sh
 # Reads what baitwire wrote, with baitwire's own commands, in its container.
 #
-#   ./logs.sh watch                    alerts as they come
+#   ./logs.sh watch                    alerts as they come; --live shows them on a full screen
 #   ./logs.sh report                   what each alerted client did, and what the app answered it
 #   ./logs.sh report --client ADDR     one client, whatever its level
 #   ./logs.sh health                   how serve is: the proxy, the app behind it, the webhook
@@ -25,7 +25,10 @@ id=$(dc ps -q baitwire)
 case ${1:-} in
 watch)
 	shift
-	exec docker exec -i "$id" /baitwire watch --alert-log /var/log/baitwire/alerts.jsonl "$@"
+	tty=
+	if [ -t 0 ] && [ -t 1 ]; then tty="-t -e TERM"; fi # --live needs a terminal
+	# shellcheck disable=SC2086 # two words, or none
+	exec docker exec -i $tty "$id" /baitwire watch --alert-log /var/log/baitwire/alerts.jsonl "$@"
 	;;
 report)
 	shift
