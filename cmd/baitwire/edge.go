@@ -653,10 +653,11 @@ type circle struct {
 	said atomic.Int64 // when one was last logged, in seconds
 }
 
-// The mark is the time and an HMAC of the time, the method, the path and the query: an
-// app that shows a client the headers it got gives away no more than that very
-// request, for a minute. With edge secrets the HMAC is under them: an edge that
-// is part of the app itself, as a Next.js proxy.ts, can then tell serve's own
+// The mark is the time, an HMAC of the time, the method, the path and the
+// query, and one of the time alone. An app that shows a client the headers it
+// got gives away the first for that very request, and the second for any, for a
+// minute: see cut. With edge secrets the HMACs are under them: an edge that is
+// part of the app itself, as a Next.js proxy.ts, can then tell serve's own
 // requests and leave them to the app.
 func newCircle(upstream *url.URL, secrets ...[]byte) *circle {
 	edge := len(secrets) > 0
