@@ -177,7 +177,7 @@ class Settings(BaseSettings):
 `)
 	holdsLines(t, body, map[string]string{"PROJECT_NAME": "shop", "STAGE_ENV": "prod", "RUN_ENVIRONMENT": "development", "SECRET_KEY": "{{hex SECRET_KEY}}",
 		"SMTP_HOST": "smtp", "EMAILS_FROM_EMAIL": "noreply@shop.internal"}, "APP_ENV", "ENVIRONMENT", "NOTE", "NESTED", "REGION_CODE", "SCHEME_NAME", "PLAN_KIND")
-	if !slices.Equal(p.Unfilled, []string{"REGION_CODE"}) {
+	if !slices.Equal(p.Unfilled, []string{"REGION_CODE", "AREA"}) { // AREA_NAME by its alias
 		t.Errorf("required, and left out: %v", p.Unfilled)
 	}
 }

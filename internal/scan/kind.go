@@ -332,7 +332,7 @@ func (m maker) url(name, key, example string) string {
 	rest, jdbc := strings.CutPrefix(example, "jdbc:")
 	scheme := ""
 	if x := reScheme.FindStringSubmatch(rest); x != nil {
-		scheme = x[1]
+		scheme = plainEngine(x[1])
 	} else if example == "" {
 		scheme = m.schemeOf(key)
 	}

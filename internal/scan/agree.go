@@ -33,6 +33,18 @@ func family(engine string) string {
 	return ""
 }
 
+// reDriver is what an engine's name or a URL's scheme may have after a +.
+var reDriver = regexp.MustCompile(`(?i)^(?:psycopg(?:2|2cffi|_async)?|asyncpg|pg8000|py-?postgresql|pymysql|mysqldb|mysqlconnector|aiomysql|asyncmy|cymysql|mariadbconnector|pyodbc|aioodbc|pymssql|srv|ssl|tls|starttls|unix|socket|cluster|sentinel)$`)
+
+// plainEngine is an engine's name without a driver that is not a known one:
+// it may be the project's own.
+func plainEngine(name string) string {
+	if base, driver, ok := strings.Cut(name, "+"); ok && !reDriver.MatchString(driver) {
+		return base
+	}
+	return name
+}
+
 // engine is the scheme of the app's database: its connection URL's example
 // says it, else a setting that names the engine, a port, or the adapter.
 func (w *proposal) engine() string {
@@ -43,7 +55,7 @@ func (w *proposal) engine() string {
 		switch {
 		case m != nil && reDBURL.MatchString(key) && family(m[1]) != "":
 			w.useEngine(family(m[1]))
-			return m[1]
+			return plainEngine(m[1])
 		case reEngine.MatchString(key):
 			byName = cmp.Or(byName, family(v.Example))
 		case strings.HasPrefix(key, "MYSQL_"), strings.HasPrefix(key, "MARIADB_"):

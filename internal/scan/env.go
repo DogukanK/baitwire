@@ -440,7 +440,7 @@ func (w *proposal) honour(held map[string]kind) error {
 			// The source's own word may be a host, a tenant or a key: it is
 			// served only where any other example would be.
 			serves := func(v string) bool {
-				return (reSafe.MatchString(v) || reLive.MatchString(v) || family(v) != "") && !opens(key, v)
+				return (reSafe.MatchString(v) || reLive.MatchString(v) || family(v) != "" && plainEngine(v) == v) && !opens(key, v)
 			}
 			if refused = v != "" && v != s.Value && !serves(v); refused {
 				v = ""

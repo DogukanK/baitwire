@@ -33,18 +33,18 @@ var (
 	// A field given as Field(...): with ... or no default it is required.
 	reFieldCall    = regexp.MustCompile(`(?m)^([ \t]+)([A-Za-z]\w*)[ \t]*:[ \t]*([^=\n]+?)[ \t]*=[ \t]*(?:\w+\.)?Field\(((?:[^()]|\([^()]*\))*)\)`)
 	reFieldDefault = regexp.MustCompile(`^\s*(?:default\s*=\s*)?(?:['"]([^'"\n]*)['"]|(True|False|\d[\d.]*)\b)`)
-	reFieldSays    = regexp.MustCompile(`\bdefault(?:_factory)?\s*=\s*[^.\s]|\balias\w*\s*=|\b\w+_alias\s*=`) // a default, or another name in the environment
+	reFieldSays    = regexp.MustCompile(`\bdefault(?:_factory)?\s*=\s*[^.\s]`)
 	// The types whose value one setting holds. One of a class of the app's own is made of others.
 	reScalar  = regexp.MustCompile(`^(?:\w+\.)?(?:str|int|float|bool|bytes|Literal\[[^\]]*\]|\w*(?:Str|Url|Dsn|Path))(?:\s*\|\s*None)?$`)
 	reLiteral = regexp.MustCompile(`(?m)^[ \t]+([A-Za-z]\w*)[ \t]*:[^=\n]*?\bLiteral\[([^\]]*)\]`)
 	// One over several lines, and a line's end in it with the comment before it.
 	reLiteralOver = regexp.MustCompile(`\bLiteral\[[^\]]*\]`)
 	reLineEnd     = regexp.MustCompile(`(?:[ \t]+#[^\n]*)?\r?\n[ \t]*`)
-	// A string or a comment, which says nothing of a call's arguments.
-	rePyText = regexp.MustCompile(`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*`)
 	// The name a field has in the environment, in place of its own.
-	reValidAlias = regexp.MustCompile(rePyText.String() + `|\bvalidation_alias\s*=\s*(?:(?:\w+\.)?AliasChoices\(\s*)?['"](\w+)['"]`)
-	reAlias      = regexp.MustCompile(rePyText.String() + `|(?:^|[,\n])\s*alias\s*=\s*['"](\w+)['"]`)
+	// An opening quote ends each, as pyArguments leaves of a string its marks.
+	reValidAlias = regexp.MustCompile(`\bvalidation_alias\s*=\s*(?:(?:\w+\.)?AliasChoices\(\s*)?['"]`)
+	reAlias      = regexp.MustCompile(`(?:^|[,\n])\s*(?:alias|env)\s*=\s*(?:\[\s*)?['"]`) // env is pydantic 1's
+	reAliasName  = regexp.MustCompile(`^(\w+)['"]`)
 	reOneValue   = regexp.MustCompile(`"([^"\n]*)"|'([^'\n]*)'`)
 	// os.environ["X"], and env("X") and config("X") with no default, stop where X is unset.
 	rePyNeeds      = regexp.MustCompile(`\b(?:os\.environ\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]|(?:env(?:\.\w+)?|config)\(\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\))(\s*=[^=])?`)
@@ -66,8 +66,8 @@ type pyPrefix struct {
 
 // djangoApp is what Django's files say of where its URLs are.
 type djangoApp struct {
-	mounts   []djangoMount
-	rootConf string // ROOT_URLCONF as a file path, such as config/urls.py
+	mounts []djangoMount
+	roots  []string // each ROOT_URLCONF as a file path, such as config/urls.py: settings of more sites than one may name their own
 }
 
 // djangoMount is a urls.py, a prefix it includes other URLs under, and the
@@ -79,48 +79,71 @@ type djangoMount struct{ file, prefix, of string }
 // is. unsure is its answer where the project names no root and nothing
 // includes the file.
 func (d *djangoApp) atRoot(unsure bool) func(file string) bool {
-	by, top, open := map[string][]djangoMount{}, map[string]bool{}, false // by: what includes a file, by the name it has there
+	names := func(file string) (out []string) { // shop/blog/urls.py is blog.urls too
+		for more := true; more; _, file, more = strings.Cut(file, "/") {
+			out = append(out, file)
+		}
+		return out
+	}
+	roots, included, open := map[string]bool{}, map[string]bool{}, false
+	for _, r := range d.roots {
+		roots[r] = true
+	}
+	of, files := map[string][]string{}, map[string][]string{} // what each file includes at "", and the including files by name
 	for _, m := range d.mounts {
-		top[m.file] = true
-		if m.of != "" {
-			by[m.of] = append(by[m.of], m)
-		} else if m.prefix == "/" { // include(urls), which may be any
-			open = true
+		if _, known := of[m.file]; !known {
+			of[m.file] = nil
+			for _, n := range names(m.file) {
+				files[n] = append(files[n], m.file)
+			}
+		}
+		if m.of == "" {
+			open = open || m.prefix == "/" // include(urls), which may be any
+			continue
+		}
+		included[m.of] = true
+		if m.prefix == "/" {
+			of[m.file] = append(of[m.file], m.of)
 		}
 	}
-	known := map[string]bool{}
-	return func(file string) bool {
-		if is, ok := known[file]; ok {
-			return is
-		}
-		seen := map[string]bool{}
-		var walk func(file string, unsure bool) bool
-		walk = func(file string, unsure bool) bool {
-			if seen[file] {
-				return false
-			}
+	any := func(file string, set map[string]bool) bool {
+		return slices.ContainsFunc(names(file), func(n string) bool { return set[n] })
+	}
+	// From the files that are at the root by themselves to all they include there.
+	served, seen, next := map[string]bool{}, map[string]bool{}, []string{}
+	for file := range of {
+		if any(file, roots) || !any(file, included) && (open || len(roots) == 0) {
 			seen[file] = true
-			included, isRoot := false, false
-			for name, more := file, true; more; _, name, more = strings.Cut(name, "/") { // shop/blog/urls.py is blog.urls too
-				isRoot = isRoot || name == d.rootConf
-				for _, m := range by[name] {
-					if included = true; m.prefix == "/" && walk(m.file, true) {
-						return true
-					}
+			next = append(next, file)
+		}
+	}
+	for len(next) > 0 {
+		file := next[len(next)-1]
+		next = next[:len(next)-1]
+		for _, n := range of[file] {
+			if served[n] {
+				continue
+			}
+			served[n] = true
+			for _, f := range files[n] {
+				if !seen[f] {
+					seen[f] = true
+					next = append(next, f)
 				}
 			}
-			switch {
-			case isRoot: // whatever else includes it
-				return true
-			case included:
-				return false
-			case d.rootConf != "":
-				return open
-			}
-			return open || top[file] || unsure
 		}
-		known[file] = walk(file, unsure)
-		return known[file]
+	}
+	return func(file string) bool {
+		switch {
+		case any(file, roots) || any(file, served):
+			return true
+		case any(file, included):
+			return false
+		case len(roots) > 0:
+			return open
+		}
+		_, includes := of[file]
+		return open || includes || unsure
 	}
 }
 
@@ -161,22 +184,14 @@ func (in *inspection) pythonSource(path, text string) {
 	in.pythonNeeds(path, text)
 	if has(text, "ROOT_URLCONF") {
 		if m := reRootConf.FindStringSubmatch(text); m != nil {
-			in.django.rootConf = strings.ReplaceAll(m[1], ".", "/") + ".py"
+			if root := strings.ReplaceAll(m[1], ".", "/") + ".py"; !slices.Contains(in.django.roots, root) {
+				in.django.roots = append(in.django.roots, root)
+			}
 		}
 	}
 	if filepath.Base(path) == "urls.py" {
 		in.djangoURLs(path, text)
 	}
-}
-
-// argument is what the first match of re that has a group holds in it.
-func argument(re *regexp.Regexp, args string) string {
-	for _, m := range re.FindAllStringSubmatch(args, -1) {
-		if m[1] != "" {
-			return m[1]
-		}
-	}
-	return ""
 }
 
 // settingsClass reads the fields of a pydantic settings class: their names,
@@ -187,8 +202,11 @@ func (in *inspection) settingsClass(body string) {
 	prefix, alias := first(reEnvPrefix, body), map[string]string{}
 	calls := reFieldCall.FindAllStringSubmatch(body, -1)
 	for _, m := range calls {
-		if a := cmp.Or(argument(reValidAlias, m[4]), argument(reAlias, m[4])); a != "" {
-			alias[m[2]] = a
+		args := pyArguments(m[4])
+		for _, re := range []*regexp.Regexp{reValidAlias, reAlias} {
+			if at := re.FindStringIndex(args); at != nil && alias[m[2]] == "" {
+				alias[m[2]] = first(reAliasName, m[4][at[1]:])
+			}
 		}
 	}
 	name := func(field string) string { return strings.ToUpper(cmp.Or(alias[field], prefix+field)) }
@@ -219,7 +237,7 @@ func (in *inspection) settingsClass(body string) {
 		if d == nil {
 			d = make([]string, 3)
 		}
-		add(m[1], m[2], m[3], d[1]+d[2], (arg == "..." || arg == "" || strings.Contains(arg, "=")) && !reFieldSays.MatchString(rePyText.ReplaceAllString(m[4], `""`)))
+		add(m[1], m[2], m[3], d[1]+d[2], (arg == "..." || arg == "" || strings.Contains(arg, "=")) && !reFieldSays.MatchString(pyArguments(m[4])))
 	}
 	for _, m := range reLiteral.FindAllStringSubmatch(body, -1) {
 		for _, v := range reOneValue.FindAllStringSubmatch(m[2], -1) {
@@ -320,7 +338,7 @@ func (in *inspection) resolveDjango() {
 	for _, x := range in.django.mounts {
 		switch {
 		case x.prefix == "/": // include("app.urls") at the root adds no prefix
-		case in.django.rootConf != "" && strings.HasSuffix(x.file, in.django.rootConf):
+		case slices.ContainsFunc(in.django.roots, func(r string) bool { return strings.HasSuffix(x.file, r) }):
 			in.outer = append(in.outer, x.prefix)
 		default:
 			in.inner = append(in.inner, x.prefix)

@@ -323,6 +323,8 @@ class Settings(BaseSettings):
     api_token: str = Field(..., serialization_alias="token")
     plain_token: str = Field(..., description="an alias = 'x'")
     quoted_token: str = Field(..., description="Use validation_alias='OTHER' to rename it, alias='THAT' too")
+    old_token: str = Field(..., env="V1_TOKEN")
+    db_engine: Literal["mysql"] = Field(..., alias="DB_ENGINE")
     last_token: str = Field(..., description="with 'quotes'", alias="LAST")  # alias="OLD"
 `}))
 	var got []string
@@ -330,11 +332,11 @@ class Settings(BaseSettings):
 		got = append(got, v.Name)
 	}
 	slices.Sort(got)
-	if want := []string{"CALLBACK_SECRET", "LAST", "LOG_FORMAT", "MAIL_KEY", "SHOP_API_TOKEN", "SHOP_PLAIN_TOKEN", "SHOP_QUOTED_TOKEN"}; !slices.Equal(got, want) {
+	if want := []string{"CALLBACK_SECRET", "DB_ENGINE", "LAST", "LOG_FORMAT", "MAIL_KEY", "SHOP_API_TOKEN", "SHOP_PLAIN_TOKEN", "SHOP_QUOTED_TOKEN", "V1_TOKEN"}; !slices.Equal(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}
-	if !p.required["SHOP_QUOTED_TOKEN"] {
-		t.Error("a default read out of a description")
+	if !p.required["SHOP_QUOTED_TOKEN"] || !p.required["DB_ENGINE"] || p.required["MAIL_KEY"] {
+		t.Errorf("required: %v", p.required)
 	}
 	if !slices.Equal(p.allowed["LOG_FORMAT"], []string{"json"}) {
 		t.Errorf("%v", p.allowed)

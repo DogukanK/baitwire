@@ -23,6 +23,7 @@ var (
 	reRootCall   = regexp.MustCompile("(@)?\\b(\\w+)(?:\\.|::)(?:route|api_route|get|post|put|patch|delete|all|any|GET|POST|Any|Get|Post|Put|Delete|All|Handle|HandleFunc|Map\\w*|match)\\(\\s*(?:\"[A-Z]+\"\\s*,\\s*)?['\"`](?:[A-Z]+ +)?/?(?::(\\w+)|<(?:(\\w+):)?(\\w+)>|\\{(\\w+)\\??(?::((?:[^{}'\"`]|\\{[^{}]*\\})*))?\\})/?['\"`]")
 	reDjangoName = regexp.MustCompile(`\bpath\(\s*r?['"]<(?:(\w+):)?(\w+)>/?['"]`)
 	reAppName    = regexp.MustCompile(`(?i)^(app|application|server|fastify|web)$|app$`)
+	reWordAlone  = regexp.MustCompile(`^\w+$`)
 	reGoFunc     = regexp.MustCompile(`(?m)^func (?:\([^)]*\) ?)?(\w+)\(`)
 	reGoMounted  = regexp.MustCompile(`\.(?:Group|Route|Mount)\(\s*"/[^"]+"\s*,\s*(?:\w+\.)*(\w+)`)
 	// A call that puts what is written in it under a prefix: chi's Route and Laravel's group.
@@ -36,6 +37,10 @@ type rootName struct {
 	onApp      bool
 	fn         string // the Go function it is in
 }
+
+// mostRootCalls is how many such calls of a file are read: for each, all that
+// stands before it is.
+const mostRootCalls = 100
 
 // rootNames keeps the routes of one parameter in a source file.
 func (in *inspection) rootNames(file, text string) {
@@ -74,7 +79,7 @@ func (in *inspection) rootNames(file, text string) {
 	if !opensPath(text) && ext != ".php" && !(ext == ".go" && has(text, " /{")) { // Laravel writes a path without its first slash, and net/http may have "GET /{name}"
 		return
 	}
-	for _, at := range reRootCall.FindAllStringSubmatchIndex(text, -1) {
+	for _, at := range reRootCall.FindAllStringSubmatchIndex(text, mostRootCalls) {
 		group := func(n int) string {
 			if at[2*n] < 0 {
 				return ""
@@ -165,8 +170,14 @@ func takesAName(constraint, ext string) bool {
 		}
 		return len(words) > 0
 	}
-	if constraint == "" || constraint == "path" {
-		return constraint == ""
+	switch {
+	case constraint == "":
+		return true
+	case !reWordAlone.MatchString(constraint):
+	case ext == ".php": // Laravel's {user:username} is a user by that column
+		return true
+	default: // Starlette's {username:str}
+		return convertsAName(constraint)
 	}
 	re, err := regexp.Compile(`^(?:` + constraint + `)$`)
 	return err != nil || slices.ContainsFunc(backupFolders, re.MatchString)
