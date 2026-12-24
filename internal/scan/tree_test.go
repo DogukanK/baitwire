@@ -238,7 +238,7 @@ func TestAnIgnoreRulesBrackets(t *testing.T) {
 		{"src[[:punct:]]index.js", "src/index.js", false}, {"src[[:punct:]]index.js", "src-index.js", true}, {"src[!a]index.js", "src/index.js", false},
 		{"src[+-9]index.js", "src/index.js", false}, {"src[+-9]index.js", "src.index.js", true}, {"src[/]index.js", "src/index.js", false}, {"src[^a]index.js", "src\u00e9index.js", true},
 		{"[" + strings.Repeat("i", 255) + "]ndex.js", "index.js", true}, {"[" + strings.Repeat("ij", 5000) + "]ndex.js", "index.js", true}, {"[[:a:][:b:", "[a[b", false}, {"[!]", "[!]", false}, {"[[:word:]]*", "app.js", false}, {"[[:ascii:]]*", "app.js", false},
-		{`[\d]*`, "7", false}, {`[\d]*`, "d", true}, {`[a\]b]`, "]", true}, {`[a\]b]`, "b", true}, {`[a\-c]`, "b", false}, {`[a\-c]`, "-", true}, {"[z-a]x", "zx", false}, {`[a^]`, "^", true}, {"[^]", "[^]", false}, {"[]", "[]", false}, {"a[", "a[", false}, {`a\[`, "a[", true}, {"[!]]", "x", true}, {"[!]]", "]", false},
+		{`[\d]*`, "7", false}, {`[\d]*`, "d", true}, {`[a\]b]`, "]", true}, {`[a\]b]`, "b", true}, {`[a\-c]`, "b", false}, {`[a\-c]`, "-", true}, {"[z-a]x", "zx", true}, {"[z-a]x", "ax", false}, {"[a-c-e]", "d", false}, {"[a-c-e]", "-", true}, {"[a-]", "-", true}, {"[\u00e9-\u00eb]", "\u00ea", true}, {`[a^]`, "^", true}, {"[^]", "[^]", false}, {"[]", "[]", false}, {"a[", "a[", false}, {`a\[`, "a[", true}, {"[!]]", "x", true}, {"[!]]", "]", false},
 	} {
 		if got := ignored(ignoreRules("", c.rule), c.name, false); got != c.want {
 			t.Errorf("%s, %s: %v", c.rule, c.name, got)

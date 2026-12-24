@@ -420,6 +420,9 @@ func (s *setup) traps() error {
 	} else {
 		if replace { // not before: whoever stops at a question still has the plan where it was
 			old := unused(s.planFile + ".old")
+			if samePath(old, s.secretFile) { // where the secret goes next
+				old = unused(old + ".old")
+			}
 			if err := os.Rename(s.planFile, old); err != nil {
 				return err
 			}
