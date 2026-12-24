@@ -14,8 +14,10 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
@@ -65,6 +67,9 @@ type Entry struct {
 	// sensor's tap. The request itself went straight to the app: Status is
 	// 0, since what the app answered is not known here.
 	Tap bool `json:"tap,omitempty"`
+	// Deferred marks a request that serve gave back to the edge, for the app to
+	// answer: Status is 0, since what the app answered is not known here.
+	Deferred bool `json:"deferred,omitempty"`
 }
 
 type recorder struct {
@@ -78,6 +83,7 @@ type recorder struct {
 	trail    bool
 	sensor   bool
 	tap      bool
+	deferred bool
 	path     string // what the log shows for the request's path, if not the path
 }
 
@@ -178,6 +184,13 @@ var Transport = func() *http.Transport {
 type again struct{ next http.RoundTripper }
 
 func (a again) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Context().Value(markKey{}) != nil {
+		// An answer of the 100s, as 103, goes to the client by a hook of
+		// ReverseProxy's. One set after it is called before it, with the same map.
+		r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+			Got1xxResponse: func(_ int, h textproto.MIMEHeader) error { withhold(r, http.Header(h)); return nil },
+		}))
+	}
 	read := (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions) && (r.Body == nil || r.Body == http.NoBody)
 	for tries := 1; ; tries++ {
 		res, err := a.next.RoundTrip(r)
@@ -263,6 +276,9 @@ func Forward(upstream *url.URL) http.Handler {
 					}
 				}
 			}
+			if m, ok := pr.In.Context().Value(markKey{}).(mark); ok {
+				pr.Out.Header.Set(m.header, m.value)
+			}
 			pr.Out.Host = pr.In.Host // the app sees the Host a direct client would send
 		},
 		FlushInterval: -1,
@@ -272,6 +288,7 @@ func Forward(upstream *url.URL) http.Handler {
 			if rec, ok := res.Request.Context().Value(recorderKey{}).(*recorder); ok {
 				rec.status = res.StatusCode
 			}
+			withhold(res.Request, res.Header)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -379,8 +396,10 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 				Trail:   rec.trail,
 				Sensor:  rec.sensor,
 				Tap:     rec.tap,
+
+				Deferred: rec.deferred,
 			}
-			if e.Tap { // the 204 is for the edge, and no answer to the request
+			if e.Tap || e.Deferred { // the 204 is for the edge, and no answer to the request
 				e.Status, e.Bytes = 0, 0
 			}
 			// An encoder for each line: one that has met a write error gives
@@ -401,6 +420,82 @@ func Logged(h http.Handler, accessLog io.Writer, queryValues bool) http.Handler 
 // EdgeHeader is where an edge that has no address of its own, as a Worker or
 // a function on a shared platform, puts the secret it shares with serve.
 const EdgeHeader = "X-Baitwire-Edge"
+
+// DeferHeader is how an edge that is part of the app itself, as the proxy.ts of
+// a Next.js app, and serve tell each other whose a request is. The edge sends
+// it beside the secret to say that it can take a request back, and then serve
+// passes none on: what it does not answer itself it answers with this header,
+// and the app gets the client's own request, once. The word is the edge's and
+// not a flag of serve's, so that the two cannot be set up to differ. It counts
+// only with the secret; an edge that cannot take a request back drops a
+// client's, as the pieces that baitwire edge writes do.
+const DeferHeader = "X-Baitwire-Defer"
+
+type (
+	defersKey struct{}
+	askedKey  struct{}
+	markKey   struct{}
+)
+
+// Defers says whether a request under RealIP came from such an edge.
+func Defers(r *http.Request) bool { return r.Context().Value(defersKey{}) != nil }
+
+// Defer gives a request back to the edge. Its body is read first, which is
+// what has it searched, and so that the edge is not cut off while it sends.
+func Defer(w http.ResponseWriter, r *http.Request) {
+	if r.Body != nil {
+		io.Copy(io.Discard, r.Body)
+	}
+	if rec, ok := r.Context().Value(recorderKey{}).(*recorder); ok {
+		rec.deferred = true
+	}
+	w.Header().Set(DeferHeader, "1")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Ask is a request of serve's own for a path of the app's, with nothing in it
+// of any client's: a GET as from a client at the URL as, for a handler of
+// Forward's. IsAsked tells it from a client's.
+func Ask(ctx context.Context, as *url.URL, path string) (*http.Request, error) {
+	ctx = context.WithValue(context.WithValue(ctx, askedKey{}, true), viaProxyKey{}, true) // so that the scheme goes on
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+as.Host+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	r.RequestURI = path
+	r.Header.Set("User-Agent", "Go-http-client/1.1") // as serve asks at start
+	r.Header.Set("X-Forwarded-Proto", as.Scheme)
+	return r, nil
+}
+
+func IsAsked(r *http.Request) bool { return r.Context().Value(askedKey{}) != nil }
+
+type mark struct{ header, value string }
+
+// WithMark has Forward put a header on a request that no word of the client's
+// can take off again, as Connection can one that is there before. An app may
+// repeat it in a header of its answer: a value that holds it is dropped there.
+func WithMark(r *http.Request, header, value string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), markKey{}, mark{header, value}))
+}
+
+func withhold(r *http.Request, h http.Header) {
+	m, ok := r.Context().Value(markKey{}).(mark)
+	if !ok {
+		return
+	}
+	for k, vs := range h {
+		has := func(v string) bool { return strings.Contains(v, m.value) }
+		if !slices.ContainsFunc(vs, has) {
+			continue
+		}
+		if vs = slices.DeleteFunc(slices.Clone(vs), has); len(vs) > 0 {
+			h[k] = vs
+		} else {
+			delete(h, k)
+		}
+	}
+}
 
 // takeEdge takes EdgeHeader off a request, also under the name with
 // underscores that PHP, WSGI and Rack read as the same, and says whether it
@@ -541,7 +636,11 @@ func RealIP(h http.Handler, trusted []netip.Prefix, edgeSecrets ...[]byte) http.
 		edge := takeEdge(r.Header, edgeSecrets)
 		if edge {
 			r.Host = siteHost(r)
+			if r.Header.Get(DeferHeader) != "" {
+				r = r.WithContext(context.WithValue(r.Context(), defersKey{}, true))
+			}
 		}
+		r.Header.Del(DeferHeader)
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil {
 			h.ServeHTTP(w, r)

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 const edgePlan = `{"robots_disallow":["/backup/"],"decoys":[
@@ -745,6 +746,23 @@ func TestServeAsASensorRefusesAnUpstreamThatIsTheEdge(t *testing.T) {
 	}
 }
 
+// hinted is a writer that looks at the headers of a 103.
+type hinted struct {
+	*httptest.ResponseRecorder
+	early *int
+	t     *testing.T
+}
+
+func (h hinted) WriteHeader(code int) {
+	if code != http.StatusEarlyHints {
+		h.ResponseRecorder.WriteHeader(code)
+		return
+	}
+	if *h.early++; len(h.Header()) != 0 {
+		h.t.Errorf("a 103 with %v", h.Header())
+	}
+}
+
 // What serve passes on to its upstream carries the mark, and the request
 // it logs and searches does not: a client cannot see it, and one that
 // sends a mark of its own guess is a client like any other.
@@ -752,18 +770,37 @@ func TestASensorMarksOnlyWhatItPassesOn(t *testing.T) {
 	up, _ := url.Parse("http://app.internal:3000")
 	c := newCircle(up)
 	now := time.Now()
-	if other := newCircle(up); other.own(c.mark("GET", "/x", "", now), "GET", "/x", "", now) {
+	if other := newCircle(up); other.own(c.mark("GET", "/x", now), "GET", "/x", now) {
 		t.Fatal("two serves have one mark")
 	}
 	var passed string
-	next := c.out(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { passed = r.Header.Get(circleHeader) }), nil)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		passed = r.Header.Get(circleHeader)
+		w.Header().Set("Link", "</"+passed+">; rel=preload")
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Add("X-Echo", "kept")
+		w.Header().Add("X-Echo", "it was "+passed)
+		w.Header().Set(circleHeader, passed)
+	}))
+	defer app.Close()
+	at, _ := url.Parse(app.URL)
 	in := httptest.NewRequest(http.MethodGet, "/x", nil)
-	next.ServeHTTP(httptest.NewRecorder(), in)
-	if !c.own(passed, "GET", "/x", "", now) || in.Header.Get(circleHeader) != "" {
+	in.Header.Set("Connection", circleHeader) // a client's word for what is to be taken off
+	in.Header.Set(circleHeader, "the client's")
+	out := httptest.NewRecorder()
+	early := 0
+	c.out(proxy.Forward(at), nil).ServeHTTP(hinted{out, &early, t}, in)
+	if early != 1 {
+		t.Errorf("%d answers of the 100s", early)
+	}
+	if !c.own(passed, "GET", "/x", now) || in.Header.Get(circleHeader) != "the client's" {
 		t.Errorf("passed on with %q, kept %q", passed, in.Header.Get(circleHeader))
 	}
+	if out.Header().Get(circleHeader) != "" || !slices.Equal(out.Header().Values("X-Echo"), []string{"kept"}) {
+		t.Errorf("the client got the mark: %v", out.Header())
+	}
 	reached := false
-	h := c.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }), up)
+	h := c.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }), up, func(h http.Handler) http.Handler { return h })
 	guess := httptest.NewRequest(http.MethodGet, "/x", nil)
 	guess.Header.Set(circleHeader, strings.Repeat("0", 32))
 	h.ServeHTTP(httptest.NewRecorder(), guess)
@@ -786,32 +823,23 @@ func TestAMarkIsOfOneRequest(t *testing.T) {
 	up, _ := url.Parse("http://app.internal:3000/shop/")
 	now := time.Now()
 	c := newCircle(up, []byte(edgeKey), []byte(oldEdgeKey))
-	mark := c.mark("GET", "/shop/x", "", now)
-	after := now.Add(90 * time.Second)
+	mark := c.mark("GET", "/shop/x", now)
+	after := now.Add(12 * time.Second)
 	for name, ok := range map[string]bool{
-		"itself":                      c.own(mark, "GET", "/shop/x", "", now),
-		"without the upstream's path": c.own(mark, "GET", "/x", "", now),
-		"half a minute on":            c.own(mark, "GET", "/x", "", now.Add(30*time.Second)),
-		"spelled with dots":           c.own(c.mark("GET", `/shop/y/%2E./.\x`, "", now), "GET", "/shop/x", "", now),
-		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", "", now),
-		"with its query":              c.own(c.mark("GET", "/shop/x", "a&b=%7e", now), "GET", "/x", "a=&b=~", now),
-		"not another query":           !c.own(mark, "GET", "/x", "service=git-upload-pack", now),
-		"not the query in the path":   !c.own(c.mark("GET", "/shop/x", "a=b", now), "GET", "/x%3Fa=b", "", now),
-		"not another path":            !c.own(mark, "GET", "/.env", "", now),
-		"not another method":          !c.own(mark, "POST", "/x", "", now),
-		"not later":                   !c.own(mark, "GET", "/x", "", after),
-		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:75], "GET", "/x", "", after),
-		"not three":                   !c.own(mark+","+mark[:75], "GET", "/x", "", now),
-		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", "", now),
-		"not cut":                     !c.own(mark[:74], "GET", "/x", "", now),
+		"itself":                      c.own(mark, "GET", "/shop/x", now),
+		"without the upstream's path": c.own(mark, "GET", "/x", now),
+		"a few seconds on":            c.own(mark, "GET", "/x", now.Add(5*time.Second)),
+		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", now),
+		"not another path":            !c.own(mark, "GET", "/.env", now),
+		"not another method":          !c.own(mark, "POST", "/x", now),
+		"not later":                   !c.own(mark, "GET", "/x", after),
+		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:75], "GET", "/x", after),
+		"not three":                   !c.own(mark+","+mark[:75], "GET", "/x", now),
+		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", now),
+		"not cut":                     !c.own(mark[:74], "GET", "/x", now),
 	} {
 		if !ok {
 			t.Error(name)
-		}
-	}
-	for path, want := range map[string]string{"/": "/", "/a/b": "/a/b", "/a/../b": "/b", "/a/..": "/", "/a/.": "/a/", "/../../b/": "/b/", `/a\%2e%2E\b`: "/b", "/a%2Fb": "/a%2Fb", "/.env": "/.env"} {
-		if got := resolved(path); got != want {
-			t.Errorf("%s is %s, want %s", path, got, want)
 		}
 	}
 }
@@ -949,7 +977,7 @@ globalThis.fetch = async (input, init) => {
   const trap = req.url.startsWith("https://traps.shop.example");
   const body = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
   calls.push({ to: trap ? "baitwire" : "origin", method: req.method, url: req.url, redirect: init?.redirect ?? req.redirect,
-    xff: req.headers.get("x-forwarded-for"), xfh: req.headers.get("x-forwarded-host"), xfp: req.headers.get("x-forwarded-proto"), edge: req.headers.get("x-baitwire-edge"), body });
+    xff: req.headers.get("x-forwarded-for"), xfh: req.headers.get("x-forwarded-host"), xfp: req.headers.get("x-forwarded-proto"), edge: req.headers.get("x-baitwire-edge"), defer: req.headers.get("x-baitwire-defer"), body });
   if (!trap) return new Response("ORIGIN", { status: 200 });
   if (mode === "throw") throw new TypeError("connect failed");
   if (typeof mode === "number") return new Response("ITS OWN", { status: mode });
@@ -959,7 +987,7 @@ const out = {};
 async function run(name, answers, url, init = {}, env = { BAITWIRE_EDGE_SECRET: "the-secret\n" }) {
   calls.length = 0;
   mode = answers;
-  const req = new Request(url, { ...init, headers: { "CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "10.9.9.9", "X-Baitwire-Edge": "the client's" } });
+  const req = new Request(url, { ...init, headers: { "CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "10.9.9.9", "X-Baitwire-Edge": "the client's", "X-Baitwire-Defer": "1" } });
   let got;
   try {
     const res = await worker.fetch(req, env);
@@ -1016,7 +1044,7 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	type call struct{ To, Method, URL, Redirect, Xff, Xfh, Xfp, Edge, Body string }
+	type call struct{ To, Method, URL, Redirect, Xff, Xfh, Xfp, Edge, Defer, Body string }
 	var out map[string]struct {
 		Got   string
 		Calls []call
@@ -1045,13 +1073,16 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 	if trap.Got != "200 TRAP" || len(trap.Calls) != 1 {
 		t.Fatalf("a trap: %+v", trap)
 	}
-	if c := trap.Calls[0]; c != (call{"baitwire", "GET", "https://traps.shop.example/.env?a=b", "manual", "203.0.113.9", "shop.example", "https", "the-secret", ""}) {
+	if c := trap.Calls[0]; c != (call{"baitwire", "GET", "https://traps.shop.example/.env?a=b", "manual", "203.0.113.9", "shop.example", "https", "the-secret", "", ""}) {
 		t.Errorf("a trap was asked for as %+v", c)
 	}
 	// The origin is never sent the secret, and without the binding the
 	// client's own word for it is dropped.
 	for name, got := range out {
 		for _, c := range got.Calls {
+			if c.To == "baitwire" && c.Defer != "" {
+				t.Errorf("%s: a client has baitwire give requests back", name)
+			}
 			if c.To == "origin" && c.Edge == "the-secret" || name == "no binding" && c.Edge != "" {
 				t.Errorf("%s: %s was sent %q", name, c.To, c.Edge)
 			}

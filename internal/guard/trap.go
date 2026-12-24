@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/DogukanK/baitwire/internal/canary"
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 // listedFile is a dated file trap of fake secrets as a listing shows it.
@@ -145,7 +146,11 @@ func (g *Guard) beside(r *http.Request, d *Decoy) (res *buffered, whole bool) {
 		up.RequestURI += "?" + r.URL.RawQuery
 	}
 	// shortcut: the answer is read to its end; stop at its head if an app streams one without end at unknown paths.
-	res = g.asked(up)
+	if proxy.Defers(r) {
+		res = g.ask(r, made)
+	} else {
+		res = g.asked(up)
+	}
 	if d.Closed {
 		res.open()
 	}
@@ -181,6 +186,19 @@ func (g *Guard) asked(r *http.Request) (res *buffered) {
 	}()
 	g.next.ServeHTTP(res, r)
 	return res
+}
+
+// ask is asked for a question of serve's own: see proxy.Ask. It ends with the
+// client's request.
+func (g *Guard) ask(r *http.Request, path string) *buffered {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer context.AfterFunc(r.Context(), cancel)()
+	q, err := proxy.Ask(ctx, g.As, path)
+	if err != nil {
+		return &buffered{header: http.Header{}, status: http.StatusBadGateway}
+	}
+	return g.asked(q)
 }
 
 // busyProfile is pprof's answer while another CPU profile is being recorded.
@@ -269,7 +287,16 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 	} else {
 		var whole bool
 		live, whole = g.beside(r, d)
-		if par.refuses(live.status, d) { // and would a file of its own, too
+		if proxy.Defers(r) && par.refuses(live.status, d) {
+			// The question was serve's own. A limit it met is no word on this
+			// client, and a closed trap answers for itself; else the app is not
+			// well, and its own answer to the client says how.
+			if live.status != http.StatusTooManyRequests && !d.Closed {
+				g.toApp(w, r)
+				return
+			}
+			live = nil
+		} else if par.refuses(live.status, d) { // and would a file of its own, too
 			if whole {
 				g.n.app.Add(1)
 				g.n.class(live.status)
@@ -613,12 +640,21 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, par *Parity, bloc
 	for _, k := range []string{"Accept-Encoding", "Range", "If-Range", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since"} {
 		up.Header.Del(k)
 	}
-	rec := g.asked(up)
+	var rec *buffered
+	if proxy.Defers(r) {
+		rec = g.ask(r, "/robots.txt")
+	} else {
+		rec = g.asked(up)
+	}
 	if rec.overflow {
 		g.next.ServeHTTP(w, pass)
 		return
 	}
 	if par.refuses(rec.status, nil) { // a rate limit or a failure: no time for a robots.txt of our own
+		if proxy.Defers(r) {
+			g.next.ServeHTTP(w, pass)
+			return
+		}
 		rec.send(w)
 		return
 	}
@@ -759,7 +795,7 @@ func (b *buffered) sendTo(w http.ResponseWriter, r *http.Request, par *Parity) {
 
 func (b *buffered) Header() http.Header { return b.header }
 func (b *buffered) WriteHeader(code int) {
-	if b.status == 0 {
+	if b.status == 0 && code >= 200 { // one of the 100s, as 103, comes before the answer
 		b.status = code
 	}
 }

@@ -257,8 +257,8 @@ func edgeCmd(args []string, stdout io.Writer) error {
 			}
 			held := map[string]int{}
 			for _, d := range plan.Decoys {
-				if d.Status >= 502 && d.Status <= 504 {
-					return fmt.Errorf("the trap %s answers %d, which an edge takes for a server that is away: take it out of the plan for a Next.js app", d.ID, d.Status)
+				if slices.Contains(nextAway, d.Status) {
+					return fmt.Errorf("the trap %s answers %d, which proxy.ts takes for a serve that is away: take it out of the plan for a Next.js app", d.ID, d.Status)
 				}
 				if d.Seconds > nextHold {
 					return fmt.Errorf("the trap %s is held for %d seconds, and Node's fetch waits no longer than 300: have it held for %d at most", d.ID, d.Seconds, nextHold)
@@ -523,6 +523,7 @@ func nginxEdge(w io.Writer, made, to, app, tap, secret string, paths []string) {
 		fmt.Fprintln(w, "    proxy_set_header X-Forwarded-Proto $scheme;")
 		if secret != "" { // hex or base64, so a plain word: see guard.LoadEdgeSecret
 			fmt.Fprintf(w, "    proxy_set_header %s \"%s\";\n", proxy.EdgeHeader, secret)
+			fmt.Fprintf(w, "    proxy_set_header %s \"\";\n", proxy.DeferHeader) // not for a client to say
 		}
 		fmt.Fprintln(w, "    proxy_buffering off;")
 		fmt.Fprintln(w, "    proxy_cache off;") // a trap's answer is made for one client
@@ -607,7 +608,7 @@ func caddyEdge(w io.Writer, made, to, app, secret string, paths []string) {
 	fmt.Fprintln(w, "\trewrite * {http.request.orig_uri}")
 	if app == "" {
 		if secret != "" {
-			fmt.Fprintf(w, "\treverse_proxy %s {\n\t\theader_up %s \"%s\"\n\t}\n", to, proxy.EdgeHeader, secret)
+			fmt.Fprintf(w, "\treverse_proxy %s {\n\t\theader_up %s \"%s\"\n\t\theader_up -%s\n\t}\n", to, proxy.EdgeHeader, secret, proxy.DeferHeader)
 		} else {
 			fmt.Fprintf(w, "\treverse_proxy %s\n", to)
 		}
@@ -652,11 +653,10 @@ type circle struct {
 	said atomic.Int64 // when one was last logged, in seconds
 }
 
-// The mark is the time and an HMAC of the time, the method, the path and the query: an
-// app that shows a client the headers it got gives away no more than that very
-// request, for a minute. With edge secrets the HMAC is under them: an edge that
-// is part of the app itself, as a Next.js proxy.ts, can then tell serve's own
-// requests and leave them to the app.
+// The mark is the time and an HMAC of the time, the method and the path. With
+// edge secrets it is under them: an edge that is part of the app itself, as a
+// Next.js proxy.ts, can then tell serve's own questions and leave them to the
+// app. Any instance of serve with the secret knows it, and serve keeps nothing.
 func newCircle(upstream *url.URL, secrets ...[]byte) *circle {
 	edge := len(secrets) > 0
 	if !edge {
@@ -669,21 +669,21 @@ func newCircle(upstream *url.URL, secrets ...[]byte) *circle {
 
 // markLasts is how many seconds a mark counts, before and after its time: the
 // clocks of serve and of the app may differ by that much.
-const markLasts = 60
+const markLasts = 10
 
 // mark is what a request passed on at now carries: one mark for each secret,
 // since an edge may still have the old one.
-func (c *circle) mark(method, path, query string, now time.Time) string {
+func (c *circle) mark(method, path string, now time.Time) string {
 	marks := make([]string, len(c.keys))
 	for i, key := range c.keys {
-		marks[i] = markOf(key, strconv.FormatInt(now.Unix(), 10), method, path, query)
+		marks[i] = markOf(key, strconv.FormatInt(now.Unix(), 10), method, path)
 	}
 	return strings.Join(marks, ",")
 }
 
-func markOf(key []byte, at, method, path, query string) string {
+func markOf(key []byte, at, method, path string) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte(at + "|" + method + "|" + resolved(path) + "?" + plainQuery(query)))
+	m.Write([]byte(at + "|" + method + "|" + path))
 	return at + "." + hex.EncodeToString(m.Sum(nil))
 }
 
@@ -691,7 +691,7 @@ var reMarks = regexp.MustCompile(`^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f
 
 // own says whether marks are of a request like this one that serve passed on
 // lately. The edge may have taken the upstream's own path off it.
-func (c *circle) own(marks, method, path, query string, now time.Time) bool {
+func (c *circle) own(marks, method, path string, now time.Time) bool {
 	if !reMarks.MatchString(marks) {
 		return false
 	}
@@ -702,71 +702,13 @@ func (c *circle) own(marks, method, path, query string, now time.Time) bool {
 		}
 		for _, key := range c.keys {
 			for _, p := range []string{path, c.base + path} {
-				if hmac.Equal([]byte(mark), []byte(markOf(key, at, method, p, query))) {
+				if hmac.Equal([]byte(mark), []byte(markOf(key, at, method, p))) {
 					return true
 				}
 			}
 		}
 	}
 	return false
-}
-
-// resolved is a path as JavaScript's URL reads it, and so proxy.ts: with its
-// parts of dots gone, encoded or not, and a backslash a slash.
-func resolved(path string) string {
-	parts := strings.Split(strings.ReplaceAll(path, `\`, "/"), "/")
-	var out []string
-	for i, part := range parts {
-		switch strings.ReplaceAll(strings.ToLower(part), "%2e", ".") {
-		case "..":
-			if len(out) > 1 { // the first is the empty one before the slash
-				out = out[:len(out)-1]
-			}
-		case ".":
-		default:
-			out = append(out, part)
-			continue
-		}
-		if i == len(parts)-1 {
-			out = append(out, "")
-		}
-	}
-	return strings.Join(out, "/")
-}
-
-var reReplaced = regexp.MustCompile(`(?:%EF%BF%BD)+`)
-
-// plainQuery is a query as JavaScript's URLSearchParams writes it, which is
-// how Next.js passes one on: ?a as a=, and each character spelled one way.
-// Next.js takes _rsc off, its own. Bytes that are no UTF-8 become one
-// replacement character: the two count them differently.
-func plainQuery(query string) string {
-	var out []string
-	word := func(s string) string {
-		var b []byte
-		for i := 0; i < len(s); i++ {
-			if s[i] == '%' && i+2 < len(s) {
-				if v, err := hex.DecodeString(s[i+1 : i+3]); err == nil {
-					b, i = append(b, v...), i+2
-					continue
-				}
-			}
-			if s[i] == '+' {
-				b = append(b, ' ')
-				continue
-			}
-			b = append(b, s[i])
-		}
-		s = url.QueryEscape(strings.ToValidUTF8(string(b), "\uFFFD"))
-		return strings.NewReplacer("%2A", "*", "~", "%7E").Replace(s)
-	}
-	for pair := range strings.SplitSeq(query, "&") {
-		name, value, _ := strings.Cut(pair, "=")
-		if name = word(name); pair != "" && name != "_rsc" {
-			out = append(out, name+"="+word(value))
-		}
-	}
-	return reReplaced.ReplaceAllString(strings.Join(out, "&"), "%EF%BF%BD")
 }
 
 // sentPath is the path of a request as it was sent, as proxy.Forward sends it on.
@@ -777,27 +719,40 @@ func sentPath(r *http.Request) string {
 	return r.URL.EscapedPath()
 }
 
-// out marks what serve passes on to its upstream. Where the edge has a secret,
-// that is only what came through it: an app that is its own edge reads some
-// paths in ways serve does not, as /.env.rsc for /.env, and would send such a
-// request back under another client's address. Whoever comes past the edge gets
-// unknown, the app's not-found answer as serve learned it.
+// out marks what serve passes on to its upstream. A client's request from an
+// edge that takes requests back is given back in its place: that edge is the
+// app, and would send it here again, changed by rules of its own. So an app
+// behind such an edge is asked serve's own questions alone.
+//
+// Where the edge has a secret, whoever comes past it gets unknown, the app's
+// not-found answer as serve learned it: such an app reads some paths in ways
+// serve does not, as /.env.rsc for /.env, and would send that request here
+// under another client's address.
 func (c *circle) out(next, unknown http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c.edge && !proxy.FromTrusted(r) {
+		switch {
+		case proxy.IsAsked(r):
+		case proxy.Defers(r):
+			proxy.Defer(w, r)
+			return
+		case c.edge && !proxy.FromTrusted(r):
 			unknown.ServeHTTP(w, r)
 			return
 		}
-		r = r.Clone(r.Context()) // the mark is for the upstream: the request serve logs and searches has none
-		r.Header.Set(circleHeader, c.mark(r.Method, c.base+sentPath(r), r.URL.RawQuery, time.Now()))
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, proxy.WithMark(r, circleHeader, c.mark(r.Method, c.base+sentPath(r), time.Now())))
 	})
 }
 
-// wrap answers a marked request itself: it is no client's.
-func (c *circle) wrap(next http.Handler, upstream *url.URL) http.Handler {
+// wrap answers a marked request itself: it is no client's. Where the edge has a
+// secret logged puts the access log around that answer once serve has started,
+// so that nobody goes unseen by a mark an app gave away.
+func (c *circle) wrap(next http.Handler, upstream *url.URL, logged func(http.Handler) http.Handler) http.Handler {
+	loop := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "508 Loop Detected", http.StatusLoopDetected)
+	})
+	seen := logged(loop)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if marks := r.Header.Get(circleHeader); marks == "" || !c.own(marks, r.Method, sentPath(r), r.URL.RawQuery, time.Now()) {
+		if marks := r.Header.Get(circleHeader); marks == "" || !c.own(marks, r.Method, sentPath(r), time.Now()) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -805,7 +760,11 @@ func (c *circle) wrap(next http.Handler, upstream *url.URL) http.Handler {
 		if now := time.Now().Unix(); c.live.Load() && now-c.said.Swap(now) >= 60 {
 			log.Printf("a request serve passed on to its upstream %s came back (%s %s): the upstream is the edge that routes the trap paths here, or sends this path here. It was answered 508, and so is each that comes back; name the app itself with --upstream", upstream, r.Method, r.URL.Path)
 		}
-		http.Error(w, "508 Loop Detected", http.StatusLoopDetected)
+		if c.edge && c.live.Load() {
+			seen.ServeHTTP(w, r)
+			return
+		}
+		loop.ServeHTTP(w, r)
 	})
 }
 
@@ -818,7 +777,7 @@ func (c *circle) ask(cl *http.Client, upstream *url.URL, paths []string) (back b
 		if e != nil {
 			continue
 		}
-		req.Header.Set(circleHeader, c.mark(req.Method, req.URL.EscapedPath(), req.URL.RawQuery, time.Now()))
+		req.Header.Set(circleHeader, c.mark(req.Method, req.URL.EscapedPath(), time.Now()))
 		resp, e := cl.Do(req)
 		if e != nil {
 			if err == nil {
@@ -893,6 +852,7 @@ func workerEdge(w io.Writer, made, to string, paths []string) {
     trap.headers.set("X-Forwarded-Host", url.host);
     trap.headers.set("X-Forwarded-Proto", url.protocol.replace(":", ""));
     trap.headers.delete("X-Baitwire-Edge");
+    trap.headers.delete("X-Baitwire-Defer"); // for an edge that is the app itself
     if (env?.BAITWIRE_EDGE_SECRET) {
       trap.headers.set("X-Baitwire-Edge", env.BAITWIRE_EDGE_SECRET.trim());
     }
@@ -1047,13 +1007,17 @@ func nextEdge(w io.Writer, made, to, client string, held map[string]int, paths [
 		wait, query, hold = "NO_ANSWER + hold", "query", "  const { hold, query } = held(path, search);\n"
 		late = "    if (hold > 0 && late.signal.aborted) {\n      return new Response(null, { status: 504 }); // serve has it: the app's answer would show that this path is a trap\n    }\n"
 	}
-	fmt.Fprint(w, strings.NewReplacer("ROUTED", routed, "CLIENT", client, "WAIT", wait, "QUERY", query, "HOLD", hold, "LATE", late).Replace(nextBody))
+	fmt.Fprint(w, strings.NewReplacer("ROUTED", routed, "CLIENT", client, "WAIT", wait, "QUERY", query, "HOLD", hold, "LATE", late, "AWAYS", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(nextAway)), ", "), "[]")).Replace(nextBody))
 	if len(held) > 0 {
 		fmt.Fprint(w, nextHeld)
 	}
 	list := strings.ReplaceAll(js(nextMatchers(paths)), "\n", "\n  ")
 	fmt.Fprintf(w, "// Next.js reads this when it builds, so it must stay as plain text. It also\n// matches a trap's path with .json after it, which baitwire() leaves to the app.\nexport const config = {\n  matcher: %s,\n};\n", list)
 }
+
+// nextAway are the statuses that proxy.ts takes for no answer of serve's, but of
+// what is in front of it: it is not there, or it refused the request's length.
+var nextAway = []int{http.StatusRequestEntityTooLarge, http.StatusRequestHeaderFieldsTooLarge, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
 
 // nextHold is how long a trap may be held behind a proxy.ts, in seconds, so
 // that its answer comes before Node's fetch gives up, after 300.
@@ -1095,8 +1059,8 @@ const NOT_SENT = new Set([
 ]);
 // How long baitwire may take to begin its answer, in milliseconds.
 const NO_ANSWER = 10_000;
-// What fetch says where no connection was made, so that nothing was sent.
-const NOT_REACHED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+// Of what is in front of baitwire, which is away or takes no request so long.
+const AWAY = new Set([AWAYS]);
 
 export async function proxy(request: NextRequest) {
   return (await baitwire(request)) ?? NextResponse.next();
@@ -1114,7 +1078,8 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
     return null;
   }
   // The same request, to baitwire, but for who sent it: the client may have
-  // written the headers for that itself.
+  // written the headers for that itself. baitwire answers it, or gives it back:
+  // it never passes it on, so whatever goes wrong here, the app has not had it.
   const headers = new Headers(request.headers);
   for (const name of [...headers.keys()]) {
     if (NOT_SENT.has(name) || name.startsWith("x-vercel-")) {
@@ -1132,14 +1097,12 @@ async function baitwire(request: NextRequest): Promise<Response | null> {
   headers.set("x-forwarded-host", request.headers.get("host") ?? "");
   headers.set("x-forwarded-proto", request.nextUrl.protocol === "https:" ? "https" : "http");
   headers.set("x-baitwire-edge", secret);
-  // Without baitwire's answer the app gets the request, but not one it may have
-  // had already, through baitwire, unless that is a read.
-  const read = request.method === "GET" || request.method === "HEAD";
-  const away = (sent: boolean) => (read || !sent ? null : new Response(null, { status: 502 }));
+  headers.set("x-baitwire-defer", "1"); // this edge takes a request back
   const late = new AbortController();
 HOLD  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const body = read ? undefined : await request.arrayBuffer();
+    const bare = request.method === "GET" || request.method === "HEAD";
+    const body = bare ? undefined : await request.clone().arrayBuffer(); // the app may need it yet
     timer = setTimeout(() => late.abort(), WAIT);
     const answer = await fetch(BAITWIRE + path + QUERY, {
       method: request.method,
@@ -1150,10 +1113,7 @@ HOLD  let timer: ReturnType<typeof setTimeout> | undefined;
       signal: late.signal,
     });
     clearTimeout(timer); // a body may take as long as it takes
-    // baitwire's word that it did not reach the app, or that of whatever takes
-    // TLS off in front that it did not reach baitwire. It may be the app's own
-    // answer too, which it then gives to this read again.
-    if (read && answer.status >= 502 && answer.status <= 504) {
+    if (answer.headers.has("x-baitwire-defer") || AWAY.has(answer.status)) {
       await answer.body?.cancel();
       return null;
     }
@@ -1166,9 +1126,8 @@ HOLD  let timer: ReturnType<typeof setTimeout> | undefined;
       sent.set("location", new URL(to, request.url).href); // Next.js takes no other, and sends it as a path
     }
     return new Response(answer.body, { status: answer.status, headers: sent });
-  } catch (error) { // it may quote a header, so it is not logged
-LATE    const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
-    return away(!NOT_REACHED.has(String(code)));
+  } catch { // not logged: the error may quote a header
+LATE    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -1186,27 +1145,24 @@ function oneAddress(found: string | null | undefined): string | null {
   return /^[0-9A-Fa-f.:[\]]+$/.test(address) ? address : null;
 }
 
-// serve asks the app too, as for its robots.txt, and marks each request with
-// the time and an HMAC under the secret of the time, the method, the path and
-// the query. That request is the app's: sent back to serve, it would go round. During a
-// rotation there are two marks. Anything else is not looked at.
+// baitwire asks the app too, as for its robots.txt: with a GET that has no query
+// and a mark, the time and an HMAC under the secret of the time, the method and
+// the path. That is the app's to answer. During a rotation there are two marks.
+// Anything else is not looked at.
 async function asksTheApp(request: NextRequest, path: string, search: string, secret: string): Promise<boolean> {
   const marks = request.headers.get("x-loop-check") ?? "";
-  if (!/^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$/.test(marks)) {
+  if (request.method !== "GET" || search !== "" || !/^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$/.test(marks)) {
     return false;
   }
   const text = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const params = new URLSearchParams(search);
-  params.delete("_rsc");
-  const query = String(params).replace(/(?:%EF%BF%BD)+/g, "%EF%BF%BD"); // as serve writes it
   for (const mark of marks.split(",")) {
     const [at, hex] = mark.split(".");
     if (Math.abs(Date.now() / 1000 - Number(at)) > ` + strconv.Itoa(markLasts) + `) {
       continue;
     }
     const mac = Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${request.method}|${path}?${query}`" + `))) {
+    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|GET|${path}`" + `))) {
       return true;
     }
   }

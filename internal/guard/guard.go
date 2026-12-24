@@ -174,7 +174,10 @@ type Config struct {
 	// Upstream is where the app is, for Health to ask whether it takes a
 	// connection; without it Health says nothing of the app.
 	Upstream *url.URL
-	Version  string // of this build, as Health and the metrics tell it
+	// As is the URL clients reach the app at, which serve's own questions name
+	// where the edge takes requests back: see proxy.Defers.
+	As      *url.URL
+	Version string // of this build, as Health and the metrics tell it
 	// AccessLog is the access log around the guard, for Health and the
 	// metrics to tell how its writing goes; set it before the first request.
 	AccessLog *proxy.AccessLog
@@ -465,12 +468,19 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.end()
 	}
 	g.n.added.observe(time.Since(began))
+	if proxy.Defers(r) && !robots { // the app's answer is not seen: nothing to count, and nothing to learn
+		g.next.ServeHTTP(fw, r)
+		return
+	}
 	// Counted as the answer starts, before the client has any of it: its next
 	// request may confirm it, and must find this one counted.
 	count := func() { g.state.answered(client, Wrote(r.Method, fw.code)) }
 	switch {
 	case robots:
 		g.robots(fw, r, par, blocked)
+		if proxy.Defers(r) { // it may have been given back
+			return
+		}
 	case upgrading(r.Header):
 		t := &tunnel{ResponseWriter: fw, g: g, par: par, client: client, r: r}
 		// The headers are the client's word: an app that upgrades nothing
@@ -513,7 +523,9 @@ func (g *Guard) toApp(w http.ResponseWriter, r *http.Request) {
 	fw := &firstWrite{ResponseWriter: w}
 	g.n.app.Add(1)
 	g.next.ServeHTTP(fw, r)
-	g.n.answer(r, fw)
+	if !proxy.Defers(r) {
+		g.n.answer(r, fw)
+	}
 }
 
 // firstWrite notes when an answer starts, and calls started and then counted

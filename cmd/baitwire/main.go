@@ -516,7 +516,7 @@ func serve(args []string) error {
 		parity, unlearned := learn(u, as, plan)
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: parity, SearchBudget: budget,
 			Block: *policy == "block", BlockSuspects: *blockSuspects, BlockTrail: *blockFrom == "trail", SpareUnlisted: noKnownEdge, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, ObserveFile: *observeOnly, Instance: *instance, IPv6Prefix: *ipv6Prefix,
-			Upstream: u, Version: version()})
+			Upstream: u, As: as, Version: version()})
 		if unlearned != nil {
 			g.NotLearned(unlearned)
 			learnOn = func(ctx context.Context) { learnLater(ctx, g, u, as, plan) }
@@ -620,9 +620,12 @@ func serve(args []string) error {
 	if *sensor {
 		h = proxy.Sensor(h)
 	}
-	handler := proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted, edgeSecrets...)
+	logged := func(h http.Handler) http.Handler {
+		return proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted, edgeSecrets...)
+	}
+	handler := logged(h)
 	if round != nil {
-		handler = round.wrap(handler, u)
+		handler = round.wrap(handler, u, func(h http.Handler) http.Handler { return logged(proxy.Sensor(h)) })
 	}
 	handler = proxy.Paced(handler, *bodyTimeout, *sendTimeout)
 	srv := &http.Server{
@@ -728,7 +731,7 @@ func nextHint(secret bool) string {
 	if !secret {
 		return ""
 	}
-	return " If the upstream is a Next.js app with baitwire's proxy.ts, its BAITWIRE_EDGE_SECRET is not the secret of --edge-secret, or its clock is more than a minute off"
+	return " If the upstream is a Next.js app with baitwire's proxy.ts, its BAITWIRE_EDGE_SECRET is not the secret of --edge-secret, or its clock and this one are more than ten seconds apart"
 }
 
 // loadEdgeSecrets reads the secret an edge sends, and the one before it.

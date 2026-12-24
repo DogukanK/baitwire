@@ -741,7 +741,7 @@ func (r *report) request(line []byte) {
 	default:
 		i = 2
 	}
-	if i > 0 && e.Level == "" && !e.Blocked && !e.Tap && e.Path != "/robots.txt" { // blocking lets robots.txt through
+	if i > 0 && e.Level == "" && !e.Blocked && !e.Tap && !e.Deferred && e.Path != "/robots.txt" { // blocking lets robots.txt through
 		in.unmarked[i-1]++
 	}
 	p := &in.phases[i]
@@ -758,6 +758,10 @@ func (r *report) request(line []byte) {
 		} else {
 			p.keep(e, notSeen, 0)
 		}
+		return
+	}
+	if e.Deferred {
+		p.keep(e, notSeen, map[bool]int{false: 0, true: 1}[wrote(e.Method, notSeen)])
 		return
 	}
 	if e.Status >= 400 {
