@@ -10,6 +10,7 @@ import (
 	"regexp/syntax"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 var reGitDir = regexp.MustCompile(`^gitdir:\s*(\S.*?)\s*$`)
@@ -173,30 +174,35 @@ func bracket(in string) string {
 		c.WriteByte('^')
 		in = in[1:]
 	}
-	for i := 0; i < len(in); i++ {
+	next := func(i int) (char string, after int) { // the character at i as the expression has it, past a backslash
+		if in[i] == '\\' && i+1 < len(in) {
+			i++
+		}
+		r, n := utf8.DecodeRuneInString(in[i:])
+		return fmt.Sprintf(`\x{%x}`, r), i + n
+	}
+	for i := 0; i < len(in); {
 		if n := namedClass(in[i:]); n > 0 {
 			if !slices.Contains(gitClasses, in[i+2:i+n-2]) {
 				return matchesNone
 			}
 			c.WriteString(in[i : i+n])
-			i += n - 1
+			i += n
 			continue
 		}
-		if in[i] == '\\' && i+1 < len(in) { // the next one as it is
-			i++
-			if in[i] == '-' {
-				c.WriteString(`\-`)
-				continue
-			}
+		from, after := next(i)
+		c.WriteString(from)
+		if i = after; i+1 < len(in) && in[i] == '-' {
+			to, after := next(i + 1)
+			if _, err := syntax.Parse("["+from+"-"+to+"]", syntax.Perl); err == nil {
+				c.WriteString("-" + to)
+			} // of [z-a] git takes the z alone
+			i = after
 		}
-		if strings.IndexByte(`[]^\`, in[i]) >= 0 {
-			c.WriteByte('\\')
-		}
-		c.WriteByte(in[i])
 	}
 	c.WriteByte(']')
 	re, err := syntax.Parse(c.String(), syntax.Perl)
-	if err != nil { // a range the wrong way round
+	if err != nil {
 		return matchesNone
 	}
 	var ranges []rune

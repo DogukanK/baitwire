@@ -123,6 +123,25 @@ func TestInitAsksWhatToDoWithAPlanThatIsThere(t *testing.T) {
 	}
 }
 
+// The old plan does not go where the new secret is to be written.
+func TestInitKeepsTheOldPlanOffTheSecret(t *testing.T) {
+	dir := t.TempDir()
+	plan := filepath.Join(dir, "plan.json")
+	if err := run([]string{"scan", "--dir", nodeApp, "--plan-out", plan, "--secret-out", filepath.Join(dir, "secret")}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	was, _ := os.ReadFile(plan)
+	if out, err := initWith(t, nodeApp, "", plan, "replace", plan+".old", closedPort(t), "skip", "observe", ""); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := guard.LoadSecret(plan + ".old"); err != nil {
+		t.Error(err)
+	}
+	if now, err := os.ReadFile(plan + ".old.old"); err != nil || !bytes.Equal(now, was) {
+		t.Errorf("the old plan is not whole: %v", err)
+	}
+}
+
 // What init says of the backup and of the traps at a user's name is of the
 // plan taken: one made before the app had such a route has neither moved.
 func TestInitsNotesAreOfThePlanTaken(t *testing.T) {
