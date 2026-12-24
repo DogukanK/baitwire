@@ -6,24 +6,30 @@ import (
 	"strings"
 )
 
-// confLine is one line of an INI file or of a YAML one: a setting, a
-// section, or anything else, kept as it is written.
+// confLine is what one line of an INI or a YAML sample says, taken apart.
+// It keeps no copy of the line: what is served is written anew from the
+// parts, each checked by itself (see confWriter), so a line read wrongly
+// can only be left out.
 type confLine struct {
 	kind       confKind
-	raw        string // the line without its end
-	section    string // the INI section or the YAML keys above it, joined by dots
-	key, value string // of a setting; the value without its quotes
-	before     string // what stands before the value: the indent, the key and its sign
-	quote      string // the mark around the value, or ""
-	after      string // what follows it: a comment on the same line
-	off        bool   // commented out; before is as it would be were it not
-	list       bool   // YAML: it is followed by a list or a block of text, which no reader here takes apart
+	section    string   // the INI section or the YAML keys above it, joined by dots; of an INI section's own line, its name
+	key, value string   // of a setting, the value without its quotes; the key of a YAML section too
+	quoted     bool     // the value was in quotes
+	off        bool     // commented out
+	indent     int      // YAML's
+	list       bool     // YAML: a list or a block of text follows
+	items      []string // the list's; none where it holds anything but plain items
+	text       string   // of a comment
+	mark       string   // that opens the comment
+	ruler      string   // the one character a line drawn across is made of,
+	width      int      // and how many of them
+	boxed      bool     // a comment closed with a mark at the line's end too
 }
 
 type confKind int
 
 const (
-	confOther   confKind = iota // a blank line, or in YAML an item of a list
+	confNone    confKind = iota // a blank line, or one that says nothing scan reads
 	confComment                 // a comment that is no setting
 	confSection                 // [database], or db: over an indented block
 	confSetting
@@ -31,58 +37,73 @@ const (
 
 var (
 	reINISection = regexp.MustCompile(`^\s*\[([^\[\]]+)\]\s*(?:[;#].*)?$`)
-	reINISetting = regexp.MustCompile(`^(\s*[A-Za-z][\w.-]*[ \t]*=[ \t]*)(.*)$`)
+	reINISetting = regexp.MustCompile(`^\s*([A-Za-z][\w.-]*)[ \t]*=[ \t]*(.*)$`)
 	reINIOff     = regexp.MustCompile(`^\s*[;#][ \t]?([\[A-Za-z].*)$`)
 	reINITail    = regexp.MustCompile(`(?:^|\s+)[;#].*$`)
-	reYAMLLine   = regexp.MustCompile(`^( *)([A-Za-z_][\w-]*):(?:([ \t]+)(.*))?$`)
+	reYAMLLine   = regexp.MustCompile(`^( *)([A-Za-z_][\w-]*):(?:[ \t]+(.*))?$`)
 	reYAMLOff    = regexp.MustCompile(`^( *)#[ \t]?( *[A-Za-z_][\w-]*:(?:[ \t].*)?)$`)
 	reYAMLTail   = regexp.MustCompile(`(?:^|\s+)#.*$`)
+	reComment    = regexp.MustCompile(`^\s*([;#])[;#]?[ \t]*(.*?)[ \t]*$`)
+	reBoxed      = regexp.MustCompile(`[ \t]+[;#]+$`)
+	reRuler      = regexp.MustCompile(`^\s*(?:([;#])[ \t]*(-{5,}|={5,}|\*{5,})|(#{5,}|;{5,}))\s*$`)
 )
 
-// splitValue takes a value apart into its quotes, itself and the comment
-// after it.
-func splitValue(s string, tail *regexp.Regexp) (quote, value, after string) {
+// splitValue takes a value out of its quotes and off the comment after it.
+func splitValue(s string, tail *regexp.Regexp) (value string, quoted bool) {
 	if s != "" && strings.IndexByte("'\"`", s[0]) >= 0 {
 		if end := strings.IndexByte(s[1:], s[0]); end >= 0 {
-			return s[:1], s[1 : end+1], s[end+2:]
+			return s[1 : end+1], true
 		}
 	}
 	if at := tail.FindStringIndex(s); at != nil {
-		return "", s[:at[0]], s[at[0]:]
+		s = s[:at[0]]
 	}
-	return "", strings.TrimRight(s, " \t"), ""
+	return strings.TrimRight(s, " \t"), false
+}
+
+// comment reads a comment's line into l.
+func (l *confLine) comment(raw string) {
+	l.kind = confComment
+	if m := reRuler.FindStringSubmatch(raw); m != nil {
+		l.mark, l.ruler, l.width = m[1], (m[2] + m[3])[:1], len(m[2]+m[3])
+	} else if m := reComment.FindStringSubmatch(raw); m != nil {
+		l.mark, l.text = m[1], reBoxed.ReplaceAllString(m[2], "")
+		l.boxed = l.text != m[2]
+	}
 }
 
 // readINI reads an INI file, commented-out settings among it.
 func readINI(text string) []confLine {
 	var out []confLine
-	section := ""
-	setting := func(l *confLine, s string) bool {
-		m := reINISetting.FindStringSubmatch(s)
-		if m == nil {
-			return false
-		}
-		l.kind, l.before = confSetting, m[1]
-		l.key = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(m[1]), "="))
-		l.quote, l.value, l.after = splitValue(m[2], reINITail)
-		return true
-	}
+	section, off := "", "" // off is the last section commented out, which has only settings commented out
 	for raw := range strings.SplitSeq(strings.TrimRight(text, "\r\n"), "\n") {
 		raw = strings.TrimRight(raw, "\r")
-		l := confLine{raw: raw, section: section}
-		if m := reINISection.FindStringSubmatch(raw); m != nil {
-			section = strings.TrimSpace(m[1])
-			l.kind, l.section = confSection, section
-		} else if m := reINIOff.FindStringSubmatch(raw); m != nil {
-			// A section that is commented out has its settings under it.
-			if s := reINISection.FindStringSubmatch(m[1]); s != nil {
-				section = strings.TrimSpace(s[1])
-				l.section, l.off = section, true
+		l := confLine{section: section}
+		setting := func(s string) bool {
+			m := reINISetting.FindStringSubmatch(s)
+			if m != nil {
+				l.kind, l.key = confSetting, m[1]
+				l.value, l.quoted = splitValue(m[2], reINITail)
 			}
-			l.kind = confComment
-			l.off = setting(&l, m[1]) || l.off
-		} else if !setting(&l, raw) && strings.TrimSpace(raw) != "" {
-			l.kind = confComment
+			return m != nil
+		}
+		if m := reINISection.FindStringSubmatch(raw); m != nil {
+			section, off = strings.TrimSpace(m[1]), ""
+			l.kind, l.section = confSection, section
+		} else if setting(raw) {
+		} else if m := reINIOff.FindStringSubmatch(raw); m != nil && !reRuler.MatchString(raw) {
+			if s := reINISection.FindStringSubmatch(m[1]); s != nil {
+				off = strings.TrimSpace(s[1])
+				l.kind, l.section, l.off = confSection, off, true
+			} else if setting(m[1]) {
+				if l.off = true; off != "" {
+					l.section = off
+				}
+			} else {
+				l.comment(raw)
+			}
+		} else if strings.HasPrefix(strings.TrimSpace(raw), ";") || strings.HasPrefix(strings.TrimSpace(raw), "#") {
+			l.comment(raw)
 		}
 		out = append(out, l)
 	}
@@ -107,81 +128,73 @@ func readYAML(text string) (out []confLine, ok bool) {
 		}
 		return strings.Join(keys, ".")
 	}
-	block := -1 // the indent of the key whose block of text or list the lines are in
+	block, plain := -1, false // the setting whose list or text the lines are in, and whether that is a list of plain items so far
+	item := func(bare string) {
+		v, isItem := strings.CutPrefix(bare, "- ")
+		if plain = plain && isItem; !plain {
+			out[block].items = nil
+			return
+		}
+		v, _ = splitValue(strings.TrimSpace(v), reYAMLTail)
+		out[block].items = append(out[block].items, v)
+	}
 	for raw := range strings.SplitSeq(strings.TrimRight(text, "\r\n"), "\n") {
 		raw = strings.TrimRight(raw, "\r")
-		l, bare := confLine{raw: raw}, strings.TrimLeft(raw, " ")
-		indent := len(raw) - len(bare)
-		if block >= 0 && bare != "" && (indent > block || indent == block && strings.HasPrefix(bare, "- ")) {
+		bare := strings.TrimLeft(raw, " ")
+		l := confLine{indent: len(raw) - len(bare)}
+		if bare == "" || raw == "---" && len(open) == 0 {
 			out = append(out, l)
 			continue
 		}
-		off := reYAMLOff.FindStringSubmatch(raw)
-		line := raw
-		switch {
-		case bare == "" || raw == "---" && len(open) == 0:
-			out = append(out, l)
+		if block >= 0 && (l.indent > out[block].indent || l.indent == out[block].indent && strings.HasPrefix(bare, "- ")) {
+			if bare[0] != '#' || !plain { // in a block of text # is text
+				item(bare)
+			}
 			continue
-		case off != nil:
-			line, l.off = off[1]+off[2], true
-		case bare[0] == '#':
-			l.kind = confComment
+		}
+		line := raw
+		if m := reYAMLOff.FindStringSubmatch(raw); m != nil {
+			line, l.off = m[1]+m[2], true
+		} else if bare[0] == '#' {
+			l.comment(raw)
 			out = append(out, l)
 			continue
 		}
 		m := reYAMLLine.FindStringSubmatch(line)
 		if m == nil && strings.HasPrefix(bare, "- ") && len(open) > 0 { // a list under the key above, at its own indent or below
-			block = open[len(open)-1].indent
 			for i := range slices.Backward(out) {
-				if out[i].kind == confSection {
+				if out[i].kind == confSection && !out[i].off {
 					out[i].kind, out[i].list = confSetting, true
+					block, plain = i, true
 					break
 				}
 			}
-			out = append(out, l)
+			item(bare)
 			continue
 		}
 		if m == nil {
 			return nil, false
 		}
-		l.key, l.section = m[2], at(len(m[1]))
-		l.before = m[1] + m[2] + ":" + m[3]
-		l.quote, l.value, l.after = splitValue(m[4], reYAMLTail)
-		l.kind = confSetting
-		if l.off {
-			if l.value == "" && l.quote == "" { // a commented-out block, which is not taken apart
-				l.kind = confComment
-			}
-			out = append(out, l)
-			continue
-		}
-		block = -1
-		open = slices.DeleteFunc(open, func(o level) bool { return o.indent >= len(m[1]) })
-		switch {
-		case l.quote == "" && l.value == "":
+		l.kind, l.indent, l.key, l.section = confSetting, len(m[1]), m[2], at(len(m[1]))
+		l.value, l.quoted = splitValue(m[3], reYAMLTail)
+		empty := l.value == "" && !l.quoted
+		if empty {
 			l.kind = confSection
-			open = append(open, level{len(m[1]), l.key})
-		case l.quote == "" && strings.IndexByte("|>", l.value[0]) >= 0:
-			l.list, block = true, len(m[1])
-		case l.quote == "" && strings.IndexByte("&*!", l.value[0]) >= 0:
-			return nil, false
+		}
+		if !l.off {
+			block = -1
+			open = slices.DeleteFunc(open, func(o level) bool { return o.indent >= l.indent })
+			switch {
+			case empty:
+				open = append(open, level{l.indent, l.key})
+			case !l.quoted && strings.IndexByte("|>", l.value[0]) >= 0:
+				l.list, l.value = true, ""
+				block, plain = len(out), false
+			case !l.quoted && strings.IndexByte("&*!", l.value[0]) >= 0:
+				return nil, false
+			}
 		}
 		out = append(out, l)
 	}
 	return out, true
-}
-
-// set gives a setting another value, in the quotes it was written in, or in
-// single ones where YAML needs them.
-func (l *confLine) set(value string, yaml bool) {
-	quote := l.quote
-	if yaml && quote == "" && value != "" && (strings.ContainsAny(value, `:#{}[],&*!|>'"%@`+"`") || strings.TrimSpace(value) != value || whole(value) && !whole(l.value)) {
-		quote = "'"
-	}
-	if value == "" || strings.HasSuffix(l.before, "=") && !strings.HasSuffix(l.before, " =") { // KEY= stays KEY=
-	} else if !strings.HasSuffix(l.before, " ") && !strings.HasSuffix(l.before, "\t") {
-		l.before += " "
-	}
-	l.value, l.quote, l.off = value, quote, false
-	l.raw = strings.TrimRight(l.before+quote+value+quote+l.after, " ")
 }

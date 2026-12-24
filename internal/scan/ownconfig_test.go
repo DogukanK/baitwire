@@ -102,15 +102,15 @@ func TestReadINI(t *testing.T) {
 	want("database", "PASSWD", "", true)
 	want("security", "SECRET_KEY", "", false)
 	want("mirror", "TOKEN", "abc", true)
-	if got := joinLines(lines, false); got != sampleINI {
-		t.Errorf("a file read and written again is another:\n%s", got)
-	}
-	for in, out := range map[string][3]string{
-		"a ; b": {"", "a", " ; b"}, "`a;b` ;c": {"`", "a;b", " ;c"}, "": {}, "a;b": {"", "a;b", ""}, ";c": {"", "", ";c"},
-	} {
-		if q, v, after := splitValue(in, reINITail); [3]string{q, v, after} != out {
-			t.Errorf("splitValue(%q) = %q %q %q", in, q, v, after)
+	for in, out := range map[string]string{"a ; b": "a", "`a;b` ;c": "a;b", "": "", "a;b": "a;b", ";c": ""} {
+		if v, quoted := splitValue(in, reINITail); v != out || quoted != strings.HasPrefix(in, "`") {
+			t.Errorf("splitValue(%q) = %q, quoted %v", in, v, quoted)
 		}
+	}
+	// A setting after a section that is commented out is in the one before.
+	lines = readINI("[a]\n;[b]\n;x = 1\ny = 2\n")
+	if lines[2].section != "b" || lines[3].section != "a" {
+		t.Errorf("got %+v", lines)
 	}
 }
 
@@ -130,10 +130,10 @@ func TestReadYAML(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, x, v)
 		}
 	}
-	if s := joinLines(lines, true); s != sampleYAML {
-		t.Errorf("a file read and written again is another:\n%s", s)
+	if i := slices.IndexFunc(lines, func(l confLine) bool { return l.key == "languages" }); !slices.Equal(lines[i].items, []string{"en", "tr"}) {
+		t.Errorf("the list is %+v", lines[i])
 	}
-	if lines, ok := readYAML("cert: |\n  key: x\n  y\nport: 1\n"); !ok || lines[1].kind != confOther || lines[3].key != "port" {
+	if lines, ok := readYAML("cert: |\n  # x\n  key: x\n  - y\nport: 1\n"); !ok || len(lines) != 2 || lines[0].items != nil || lines[1].key != "port" {
 		t.Errorf("a block of text is not one value: %v %+v", ok, lines)
 	}
 	for _, odd := range []string{"a: &x 1\n", "just words\n", "- a\n- b\n", "a:\n\tb: 1\n"} {
@@ -194,7 +194,7 @@ func TestAnAppsOwnINIIsServed(t *testing.T) {
 			t.Errorf("%s does not hold the app's file", at)
 		}
 	}
-	for _, want := range []string{"APP_NAME = Forge\n", ";; mysql or postgres\n", "HOST = db:5432\n", "USER = forge\n", "PASSWD = {{hex FORGE__database__PASSWD}}\n",
+	for _, want := range []string{"APP_NAME = forge\n", "; mysql or postgres\n", "HOST = db:5432\n", "USER = forge\n", "PASSWD = {{hex FORGE__database__PASSWD}}\n",
 		"INSTALL_LOCK = true\n", "SECRET_KEY = {{hex FORGE__security__SECRET_KEY}}\n", "MIN_PASSWORD_LENGTH = 8\n"} {
 		if !strings.Contains(own.Body, want) {
 			t.Errorf("no %q in:\n%s", want, own.Body)
@@ -241,10 +241,7 @@ func TestALongReferenceIsCutToADeployedFile(t *testing.T) {
 	files["deploy/app.ini"] = "[database]\nPASSWD = the-real-one\n"
 	dir := tree(t, files)
 	got := body(t, dir, "/conf/app.ini")
-	want := `APP_NAME = Forge
-
-[server]
-DATA = /data/forge
+	want := `APP_NAME = forge
 
 [database]
 HOST = db:5432
@@ -276,7 +273,7 @@ func TestASampleAboveTheAppIsRead(t *testing.T) {
 	repo := tree(t, files)
 	dir := filepath.Join(repo, "backend")
 	got := body(t, dir, "/config.yml")
-	for _, want := range []string{"# Wiki - CONFIGURATION\n", "  host: db\n", "  user: wiki\n", "  pass: '{{hex DB_PASS}}'\n", "    # passphrase: xyz\n", "languages:\n  - en\n"} {
+	for _, want := range []string{"# Database\n", "  host: db\n", "  user: wiki\n", "  pass: '{{hex DB_PASS}}'\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -308,7 +305,7 @@ func TestAPrivateSampleGivesNoWords(t *testing.T) {
 		"package.json": `{"name":"wiki","dependencies":{"fastify":"5"}}`, "index.js": "load('config.yml')\n",
 		"config.example.yml": sampleYAML + "bucket: acme-invoices\nowner: ops@acme.com # call Bob\nlogLevel: info\n",
 	}), "/config.yml")
-	if want := "port: 3000\n\ndb:\n  host: db\n  port: 5432\n  user: wiki\n  pass: '{{hex DB_PASS}}'\n  db: wiki\n  tls:\n    auto: true\n\nlogLevel: info\n"; got != want {
+	if want := "port: 3000\n\ndb:\n  host: db\n  port: 5432\n  user: wiki\n  pass: '{{hex DB_PASS}}'\n  db: wiki\n  tls:\n    auto: true\n\ndataPath: ./data\nlogLevel: info\n"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
@@ -321,6 +318,177 @@ func TestALongYAMLReferenceIsCut(t *testing.T) {
 	}), "/config.yml")
 	if want := "a:\n  b:\n    c: 1\n  d: 2\ndb:\n  host: db\n  pass: '{{hex DB_PASS}}'\n"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// sampled is the fake config.yml or app.ini of an app with that sample.
+func sampled(t *testing.T, name, sample string, public bool) string {
+	t.Helper()
+	files := map[string]string{"package.json": `{"name":"wiki","dependencies":{"fastify":"5"}}`, "index.js": "load('config.yml'); load('app.ini')\n", name: sample}
+	at := "/config.yml"
+	if strings.HasSuffix(name, ".ini") {
+		at = "/app.ini"
+	}
+	if public {
+		files["LICENSE"] = mit
+	}
+	return body(t, tree(t, files), at)
+}
+
+func lacks(t *testing.T, got string, words ...string) {
+	t.Helper()
+	for _, w := range words {
+		if strings.Contains(got, w) {
+			t.Errorf("the sample's %q is served:\n%s", w, got)
+		}
+	}
+}
+
+const (
+	dbINI  = "[database]\nHOST = localhost\nPASSWD = x\n"
+	dbYAML = "db:\n  host: localhost\n  pass: x\n"
+)
+
+// Nothing of a sample is served but what has the form of a plain name, a
+// plain value or plain words. Each case hides "hunter", or a mark, in some
+// kind of line, followed by a setting that must still be there.
+func TestNothingOfASampleSlipsThrough(t *testing.T) {
+	const (
+		b64 = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+		pem = "-----BEGIN PRIVATE KEY-----\n" + b64 + "\nhunterAb==\n-----END PRIVATE KEY-----\n"
+	)
+	in := func(pad, text string) string {
+		return pad + strings.ReplaceAll(strings.TrimSuffix(text, "\n"), "\n", "\n"+pad) + "\n"
+	}
+	ini := map[string]string{
+		"section comment":        "[build] ; hunter at 10.2.3.4\nA = 1\n",
+		"private section":        "[db.hunter.internal]\nA = 1\n",
+		"drawn section":          "[" + b64 + "hunter]\nA = 1\n",
+		"private driver":         "TYPE = hunter-ledger\n",
+		"value":                  "A = hunter\nB = the hunter\nC = hunter.acme.com\nD = https://u:hunter@x/y\nE = /srv/hunter/x\n",
+		"value's comment":        "A = 1 ; hunter\n",
+		"mark in a secret":       "secret = {{hex64 hunter}}\n",
+		"marks in values":        "A = {{hex hunter}}\nB = [[.hunter]]\nC = <%= hunter %>\n",
+		"mark in a section":      "[{{hex hunter}}]\nA = hunter\n",
+		"mark in a host":         "[cache]\nHOST = {{hex hunter}}:x\nPASSWORD = y\n",
+		"marks in comments":      "; see <%= hunter %>\n; or {{uuid hunter}}\n",
+		"PEM":                    "KEY = " + pem,
+		"PEM under a plain name": "BLOB = " + pem,
+		"PEM after a mark":       "A = {{x}} -----BEGIN PRIVATE KEY-----\n" + b64 + "\nhunterAb=\n-----END PRIVATE KEY-----\n",
+		"mark in a PEM":          "BLOB = -----BEGIN PRIVATE KEY-----\n{{hunter}}\nhunterAb=\n-----END PRIVATE KEY-----\n",
+		"PEM in comments":        in("; ", pem),
+		"PEM commented setting":  ";KEY = " + strings.ReplaceAll(strings.TrimSpace(pem), "\n", "\n;") + "\n",
+		"base64":                 "BLOB = a\n" + b64 + "=\nhunterAb=\n",
+		"base64 with marks":      "BLOB = a\nMIIE+vQ/IBADA\nhunterAb=\nhunterAb==\n",
+		"wrapped base64":         "BLOB = " + b64 + "\nhunterAb=\n",
+		"hex":                    "3f9a0c77d1e24b5f8a6093bd55c1e702=\nBLOB = hunter\n",
+		"value over lines":       "NOTE = a\n  hunter\n  A hunter = b\n",
+		"commented secret":       ";PASSWORD = hunter\n;TOKENS = hunter\n;A = hunter\n",
+		"commented header":       ";[tokens]\n;ci = hunter\n; the hunter\nA = 1\n",
+		"in a secrets section":   "[api_keys]\n;deploy = hunter\n; ours is hunter\nci = hunter\nmax = 5\n; the last is hunter\n",
+		"login in a comment":     "; password is hunter\nA = 1\n",
+		"drawn in a comment":     "; it was " + b64 + " hunter\nB = 1\n",
+	}
+	yml := map[string]string{
+		"section comment":        "build: # hunter at 10.2.3.4\n  a: 1\n",
+		"drawn section":          b64 + "hunter9:\n  a: 1\n",
+		"private driver":         "database:\n  host: x\n  type: hunter-ledger\n",
+		"value":                  "a: hunter\nb: 'the hunter'\nc: hunter.acme.com\nd: https://u:hunter@x/y\ne: /srv/hunter/x\n",
+		"marks":                  "a: {{hex hunter}}\nb: '[[.hunter]]'\nc: # {{hex hunter}}\n  a: 1\n",
+		"mark in a list":         "a:\n  - 1\n  - {{hex hunter}}\n  - 2\n",
+		"mark in a block":        "a: |\n  hi\n  <%= hunter %>\n  hunter\n",
+		"list under a secret":    "api_tokens:\n  - 12\n  - hunter\n",
+		"numbers under a secret": "secrets:\n- true\n",
+		"list of words":          "peers:\n  - 1\n  - hunter\n",
+		"list of settings":       "users:\n  - name: hunter\n    password: hunter\n",
+		"list with a comment":    "a:\n  - 1 # hunter\n  # hunter\n  - 2\n",
+		"block under a secret":   "session_secret: |\n  hunter\n\n  hunter\n",
+		"PEM":                    "private_key: |\n" + in("  ", pem),
+		"PEM under a plain name": "blob: >-\n" + in("  ", pem),
+		"PEM in comments":        in("# ", pem),
+		"credentials":            "credentials: >\n  hunter\n",
+		"flow":                   "tokens: [hunter, x]\nsmtp: {user: a, password: hunter}\n",
+		"in a secrets section":   "tokens: # each hunter\n  # deploy: hunter\n  # ours is hunter\n  ci: hunter\n  deploy:\n    - hunter\n  max: 5\n  # the last is hunter\n",
+		"comment at its end":     "tokens:\n  max: 5\n    # deeper is hunter\n  # deploy: hunter\n",
+		"comment at the edge":    "tokens:\n  max: 5\n# deploy: hunter\n# ours is hunter\n",
+		"commented header":       "# tokens:\n#   ci: hunter\n#   the hunter\n",
+		"secret with no value":   "tokens:\n  # hunter\nnext: 1\n",
+		"commented secret":       "# token: hunter\n# the admin password: hunter\n",
+	}
+	long := strings.Repeat("# more\n# option: 1\n", compactFrom)
+	for _, public := range []bool{true, false} {
+		for _, more := range []string{"", long} {
+			for what, part := range ini {
+				got := sampled(t, "app.example.ini", dbINI+part+"[last]\nPORT = 80\n"+strings.ReplaceAll(more, ":", " ="), public)
+				if lacks(t, got, "hunter", "MIIE", "3f9a", "-----", "<%", "[[", "10.2"); !strings.HasSuffix(got, "\n[last]\nPORT = 80\n") || !strings.Contains(got, "PASSWD = {{hex DATABASE_PASSWD}}\n") {
+					t.Errorf("%s, public %v: a plain setting is gone:\n%s", what, public, got)
+				}
+			}
+			for what, part := range yml {
+				got := sampled(t, "config.example.yml", dbYAML+part+"port: 80\n"+more, public)
+				if lacks(t, got, "hunter", "MIIE", "-----", "<%", "[[", "10.2"); !strings.HasSuffix(got, "port: 80\n") || !strings.Contains(got, "  pass: '{{hex DB_PASS}}'\n") {
+					t.Errorf("%s, public %v: a plain setting is gone:\n%s", what, public, got)
+				}
+				if _, ok := readYAML(got); !ok {
+					t.Errorf("%s, public %v: no YAML is left:\n%s", what, public, got)
+				}
+			}
+		}
+	}
+	// A container's template takes its values from the sample.
+	files := goForge()
+	files["conf/app.example.ini"] = sampleINI + "[server]\nTITLE = {{hex hunter}}\nNOTE = hunter\n" + strings.ReplaceAll(long, ":", " =")
+	files["docker/app.ini"] = "[server]\nTITLE = $TITLE\nNOTE = $NOTE\nHOME = /srv/hunter\n[database]\nHOST = $HOST\nPASSWD = $PASSWD ; hunter\n"
+	lacks(t, body(t, tree(t, files), "/conf/app.ini"), "hunter")
+}
+
+// What does have a plain form stays, so that the file still reads as the
+// app's own.
+func TestPlainPartsOfASampleStay(t *testing.T) {
+	yml := "#######################\n# THE OPTIONS         #\n#######################\n# Do not change them.\n\n# -------\n# Database\n# -------\n# Version 17 or later\n\n" + dbYAML +
+		"  ssl: false\n\n  # Optional\n  tls:\n    auto: true\n\n# Where files go\npath: ./data\nempty: ''\nttl: 30s\nports:\n  - 80\n  - 443\nAUTH0_CLIENT_SECRET_PRODUCTION:\n"
+	want := "#######################\n# THE OPTIONS         #\n#######################\n# Do not change them.\n\n# -------\n# Database\n# -------\n\ndb:\n  host: db\n  pass: '{{hex DB_PASS}}'\n" +
+		"  ssl: false\n\n  # Optional\n  tls:\n    auto: true\n\n# Where files go\npath: ./data\nempty: ''\nttl: 30s\nports:\n  - 80\n  - 443\n"
+	if got := sampled(t, "config.example.yml", yml, true); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	got := sampled(t, "app.example.ini", dbINI+"SSL = off\n; the farm\n[build]\nDB_TYPE = pgsql\nCERT = https/cert.pem\n[auth]\nAUTH0_CLIENT_SECRET_PRODUCTION =\n", true)
+	want = "[database]\nHOST = db\nPASSWD = {{hex DATABASE_PASSWD}}\nSSL = off\n; the farm\n[build]\nDB_TYPE = pgsql\nCERT = https/cert.pem\n[auth]\nAUTH0_CLIENT_SECRET_PRODUCTION = {{hex AUTH_AUTH0_CLIENT_SECRET_PRODUCTION}}\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A path of the sample's is served where the project is public, and else only
+// one that any app may have. Under a name for secrets none is, nor a number.
+func TestASamplesPaths(t *testing.T) {
+	for path, want := range map[string]string{ // for which samples
+		"./data": "both", "./logs": "both", "./uploads": "both", "data/": "both", "log/": "both", "/data": "both", "/var/lib/wiki": "both",
+		"acme-billing/keys": "public", "https/cert.pem": "public", "./storage/files": "public",
+		"/srv/acme-billing/keys": "none", "/var/lib/acme": "none", "keys/aGhKqLmZpQ": "none", "./MIIEvQbADaNgKqh/x": "none",
+	} {
+		for _, public := range []bool{true, false} {
+			serve := want == "both" || want == "public" && public
+			if got := sampled(t, "config.example.yml", dbYAML+"dir: "+path+"\nport: 80\n", public); strings.Contains(got, "dir: "+path+"\n") != serve || strings.Contains(got, "dir:") != serve {
+				t.Errorf("%s, public %v: served %v:\n%s", path, public, !serve, got)
+			}
+			if got := sampled(t, "app.example.ini", dbINI+"DIR = "+path+"\n", public); strings.Contains(got, "DIR = "+path+"\n") != serve || strings.Contains(got, "DIR") != serve {
+				t.Errorf("%s, public %v: served %v:\n%s", path, public, !serve, got)
+			}
+			got := sampled(t, "config.example.yml", dbYAML+"tokens:\n  dir: "+path+"\n  max: 48213\n  few: 12\n  on: true\n  mode: strict\n  dirs:\n    - "+path+"\nport: 80\n", public)
+			if lacks(t, got, "dir", path, "48213", "12"); !strings.Contains(got, "tokens:\n  on: true\n  mode: strict\nport: 80\n") {
+				t.Errorf("%s, public %v: a switch or a word is gone:\n%s", path, public, got)
+			}
+		}
+	}
+}
+
+func TestServedNames(t *testing.T) {
+	for name, want := range map[string]bool{"database": true, "SSH_AUTHORIZED_KEYS_BACKUP": true, "repository.upload": true, "rejectUnauthorized": true, "AUTH0_CLIENT_SECRET_PRODUCTION": true, "hmrClientPort": true,
+		"db.acme.internal": false, "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC": false, "3abc": false, "": false, "a b": false, "a[[b": false, "x" + strings.Repeat("y", 64): false, "aGhKqLmZpQ": false} {
+		if got := servedName(name); got != want {
+			t.Errorf("servedName(%q) = %v", name, got)
+		}
 	}
 }
 
