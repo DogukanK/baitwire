@@ -269,8 +269,11 @@ func TestASummaryGoesByItselfAndIsNotLost(t *testing.T) {
 	refuse.Store("now", true)
 	w.send(event("10.0.0.102", "secret_reuse", "suspect", "confirmed"))
 	next()
-	for i := 0; w.health().Held == 0 && i < 500; i++ {
-		time.Sleep(time.Millisecond)
+	// miss holds the line before it tells the log: wait for both.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if _, told := lost.Load("why"); told && w.health().Held > 0 {
+			break
+		}
 	}
 	refuse.Delete("now")
 	if why, _ := lost.Load("why"); why != "it answered 404 Not Found; it told of 1 confirmed client of 10.0.0.0/24" {
