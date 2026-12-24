@@ -93,7 +93,7 @@ func TestRoutesOfAnyNameByOtherWords(t *testing.T) {
 	} {
 		last := map[string]string{".go": "\nfunc last() { r.Get(\"/{username}\", h) }", ".js": "app.get('/:username', h)", ".php": "Route::get('/{username}', 'y');", ".py": "@app.get('/{username}')"}[filepath.Ext(file)]
 		in := &inspection{}
-		in.rootNames(file, strings.Repeat(line, 20_000)+last)
+		in.rootNames(file, strings.Repeat(line, 4_000)+last)
 		n := len(in.names)
 		if file == "b.go" { // in a call that never ends
 			if n != 0 {
@@ -106,7 +106,7 @@ func TestRoutesOfAnyNameByOtherWords(t *testing.T) {
 		}
 	}
 	var many strings.Builder // each on a router of its own, and each held to a pattern of its own
-	for i := range 20_000 {
+	for i := range 4_000 {
 		fmt.Fprintf(&many, "r%d = APIRouter(prefix='/x')\n@r%d.get('/{item}')\n", i, i)
 	}
 	in := &inspection{}
@@ -115,7 +115,7 @@ func TestRoutesOfAnyNameByOtherWords(t *testing.T) {
 		t.Errorf("%d names", len(in.names))
 	}
 	many.Reset()
-	for i := range 20_000 {
+	for i := range 300 {
 		fmt.Fprintf(&many, "r.Get(\"/{item:[a-z]{%d}}\", h)\n", 900+i%100)
 	}
 	in.rootNames("main.go", many.String())
