@@ -470,6 +470,21 @@ func Ask(ctx context.Context, as *url.URL, path string) (*http.Request, error) {
 
 func IsAsked(r *http.Request) bool { return r.Context().Value(askedKey{}) != nil }
 
+type signKey struct{}
+
+// Signing has each question that is asked under ctx signed as serve's own, as
+// those are by which it learns the app: see Sign.
+func Signing(ctx context.Context, sign func(*http.Request)) context.Context {
+	return context.WithValue(ctx, signKey{}, sign)
+}
+
+// Sign does so for a request that is about to be sent.
+func Sign(r *http.Request) {
+	if sign, ok := r.Context().Value(signKey{}).(func(*http.Request)); ok {
+		sign(r)
+	}
+}
+
 type mark struct{ header, value string }
 
 // WithMark has Forward put a header on a request that no word of the client's

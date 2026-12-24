@@ -317,7 +317,7 @@ async function run(name, answers, path, init = {}, more = {}) {
   out[name] = { got: res === "NEXT" ? res : res.status + " " + (await res.text()) + " " + (res.headers.get("location") ?? res.headers.get("etag")), calls: [...calls] };
 }
 const { BAITWIRE_EDGE_SECRET: secret, MARKS } = process.env;
-const [mine, both, other, elsewhere, posted, old, ahead] = MARKS.split(";");
+const [mine, both, other, elsewhere, posted, old, ahead, headed] = MARKS.split(";");
 await run("trap", "ok", "/.env?a=b");
 await run("page", "ok", "/cart");
 await run("json", "ok", "/.env.json");
@@ -362,6 +362,7 @@ await run("serve asks", "ok", "/robots.txt", {}, { "X-Loop-Check": mine });
 await run("serve asks, rotated", "ok", "/robots.txt", {}, { "X-Loop-Check": both });
 await run("another serve", "ok", "/robots.txt", {}, { "X-Loop-Check": other });
 await run("its mark with a query", "ok", "/robots.txt?a", {}, { "X-Loop-Check": mine });
+await run("serve asks for a head", "ok", "/robots.txt", { method: "HEAD" }, { "X-Loop-Check": headed });
 await run("a guess", "ok", "/robots.txt", {}, { "X-Loop-Check": "zz,,0" });
 await run("its mark for another path", "ok", "/robots.txt", {}, { "X-Loop-Check": elsewhere });
 await run("its mark for another method", "ok", "/robots.txt", {}, { "X-Loop-Check": posted });
@@ -446,7 +447,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 	key := newCircle(up, []byte(edgeKey))
 	marks := []string{key.mark("GET", "/robots.txt", now), newCircle(up, []byte(oldEdgeKey), []byte(edgeKey)).mark("GET", "/robots.txt", now),
 		newCircle(up, []byte(oldEdgeKey)).mark("GET", "/robots.txt", now), key.mark("GET", "/.env", now), key.mark("POST", "/robots.txt", now),
-		key.mark("GET", "/robots.txt", now.Add(-12*time.Second)), key.mark("GET", "/robots.txt", now.Add(12*time.Second))}
+		key.mark("GET", "/robots.txt", now.Add(-12*time.Second)), key.mark("GET", "/robots.txt", now.Add(12*time.Second)), key.mark("HEAD", "/robots.txt", now)}
 	if strings.Contains(strings.Join(marks, ""), edgeKey) {
 		t.Fatal("a mark holds the secret")
 	}
@@ -483,7 +484,7 @@ func TestTheNextjsProxyRoutesAsItSays(t *testing.T) {
 		"silent": {"NEXT", 1}, "silent, a POST": {"NEXT", 1}, "short": {"10000,10000", 0},
 		"silent, other": {"NEXT", 1}, "silent, held": {"504  null", 1}, "silent, held, a POST": {"504  null", 1}, "held, away": {"NEXT", 1}, "waited": {"10000,40000,40000,40000,40000", 0},
 		"its mark for another path": {"200 TRAP W/1", 1}, "its mark for another method": {"200 TRAP W/1", 1}, "an old mark": {"200 TRAP W/1", 1}, "a mark from ahead": {"200 TRAP W/1", 1},
-		"serve asks for a trap": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0}, "its mark with a query": {"200 TRAP W/1", 1},
+		"serve asks for a trap": {"NEXT", 0}, "serve asks for a head": {"NEXT", 0}, "a long mark": {"200 TRAP W/1", 1}, "macs": {"0", 0}, "its mark with a query": {"200 TRAP W/1", 1},
 		"status 404": {"404 TRAP W/1", 1}, "status 500": {"500 TRAP W/1", 1},
 		"status 502": {"NEXT", 1}, "status 503": {"NEXT", 1}, "status 504": {"NEXT", 1}, "held, a front's 504": {"NEXT", 1},
 		"serve asks": {"NEXT", 0}, "serve asks, rotated": {"NEXT", 0}, "another serve": {"200 TRAP W/1", 1}, "a guess": {"200 TRAP W/1", 1},
@@ -860,6 +861,101 @@ func TestALimitOnServeShowsNoTrap(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A second instance learns the app while the first is behind the app's own edge:
+// what it asks is signed, so that it learns the app and not the first's traps.
+func TestASecondInstanceLearnsTheAppAndNotTheFirst(t *testing.T) {
+	plan := strings.Replace(edgePlan, `{"id":"backup",`, `{"id":"llm","path":"/svc/llm/*","closed":true,"status":401,"content_type":"application/json","body":"{}"},{"id":"backup",`, 1)
+	known := newCircle(&url.URL{}, []byte(edgeKey))
+	var first atomic.Pointer[string]
+	var toFirst atomic.Int32
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		routed := r.URL.Path == "/.env" || r.URL.Path == "/robots.txt" || strings.HasPrefix(r.URL.Path, "/svc/llm/") || r.URL.Path == "/api/internal/export" || strings.HasPrefix(r.URL.Path, "/backup")
+		signed := (r.Method == "GET" || r.Method == "HEAD") && r.URL.RawQuery == "" && known.own(r.Header.Get(circleHeader), r.Method, r.URL.EscapedPath(), time.Now())
+		if at := first.Load(); at != nil && routed && !signed { // as proxy.ts
+			toFirst.Add(1)
+			req, _ := http.NewRequest(r.Method, "http://"+*at+r.RequestURI, nil)
+			req.Header = r.Header.Clone()
+			req.Header.Set("X-Baitwire-Edge", edgeKey)
+			req.Header.Set("X-Baitwire-Defer", "1")
+			req.Header.Set("X-Forwarded-For", "192.0.2.1")
+			res, err := http.DefaultTransport.RoundTrip(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer res.Body.Close()
+			if res.Header.Get(proxy.DeferHeader) == "" {
+				for k, vs := range res.Header {
+					w.Header()[k] = vs
+				}
+				w.WriteHeader(res.StatusCode)
+				io.Copy(w, res.Body)
+				return
+			}
+		}
+		if r.URL.Path == "/robots.txt" {
+			w.Header().Set("Content-Type", "text/plain")
+			io.WriteString(w, "User-agent: *\nDisallow: /admin/\n")
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(app.Close)
+	alerts, second := filepath.Join(t.TempDir(), "alerts.jsonl"), filepath.Join(t.TempDir(), "second.jsonl")
+	args := []string{"--upstream", app.URL, "--sensor", "--plan", write(t, "plan.json", plan), "--secret-file", write(t, "secret", testSecret), "--edge-secret", write(t, "edge", edgeKey)}
+	addr, _ := serving(t, append(slices.Clone(args), "--alert-log", alerts)...)
+	first.Store(&addr)
+	opened := make(chan net.Listener, 1)
+	listen = func(network, _ string) (net.Listener, error) {
+		l, err := net.Listen(network, "127.0.0.1:0")
+		opened <- l
+		return l, err
+	}
+	t.Cleanup(func() { listen = net.Listen })
+	asked, done := make(chan struct{}), make(chan error, 1)
+	upstreamAsked = func() { close(asked) }
+	t.Cleanup(func() { upstreamAsked = func() {} })
+	go func() {
+		done <- run(append([]string{"serve", "--access-log", filepath.Join(t.TempDir(), "access.jsonl"), "--alert-log", second}, args...), io.Discard)
+	}()
+	l := <-opened
+	select {
+	case <-asked:
+	case err := <-done:
+		t.Fatalf("the second ended: %v", err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the second did not start")
+	}
+	ask := func(at, path string) string {
+		req, _ := http.NewRequest("GET", "http://"+at+path, nil)
+		req.Header.Set("X-Baitwire-Edge", edgeKey)
+		req.Header.Set("X-Baitwire-Defer", "1")
+		req.Header.Set("X-Forwarded-For", "203.0.113.24")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return fmt.Sprint(res.StatusCode, " ", string(b))
+	}
+	for _, path := range []string{"/robots.txt", "/api/internal/export", "/svc/llm/v1/models", "/backup/"} {
+		if a, b := ask(addr, path), ask(l.Addr().String(), path); a != b || path == "/robots.txt" && strings.Count(b, "/backup/") != 1 {
+			t.Errorf("%s: the first answers %q, the second %q", path, a, b)
+		}
+	}
+	if n := toFirst.Load(); n != 0 {
+		t.Errorf("%d questions of the second's went to the first", n)
+	}
+	for _, f := range []string{alerts, second} {
+		if b, _ := os.ReadFile(f); strings.Count(string(b), "\n") != strings.Count(string(b), `"client":"203.0.113.24"`) {
+			t.Errorf("one alerts on the other:\n%s", b)
+		}
+	}
+	l.Close()
+	<-done
 }
 
 func TestEdgeRefusesATrapThatNextjsCannotCarry(t *testing.T) {

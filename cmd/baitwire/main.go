@@ -222,6 +222,7 @@ func (f forwarded) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Host = f.as.Host
 	r.Header.Set("X-Forwarded-Proto", f.as.Scheme)
+	proxy.Sign(r)
 	return proxy.Transport.RoundTrip(r)
 }
 
@@ -515,13 +516,19 @@ func serve(args []string) error {
 		if *searchBudget == 100 {
 			budget = 0
 		}
-		parity, unlearned := learn(u, as, plan)
+		// Where the app may be its own edge, another instance of serve is behind
+		// it, and would answer a question that is not signed with its traps.
+		signed := func(ctx context.Context) context.Context { return ctx }
+		if len(edgeSecrets) > 0 {
+			signed = func(ctx context.Context) context.Context { return proxy.Signing(ctx, round.sign) }
+		}
+		parity, unlearned := learn(signed(context.Background()), u, as, plan)
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: parity, SearchBudget: budget,
 			Block: *policy == "block", BlockSuspects: *blockSuspects, BlockTrail: *blockFrom == "trail", SpareUnlisted: noKnownEdge, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, ObserveFile: *observeOnly, Instance: *instance, IPv6Prefix: *ipv6Prefix,
 			Upstream: u, As: as, Version: version()})
 		if unlearned != nil {
 			g.NotLearned(unlearned)
-			learnOn = func(ctx context.Context) { learnLater(ctx, g, u, as, plan) }
+			learnOn = func(ctx context.Context) { learnLater(signed(ctx), g, u, as, plan) }
 		}
 		h = g
 		serving = fmt.Sprintf("%d traps, policy %s", len(plan.Decoys), *policy)
@@ -952,8 +959,8 @@ var learnWait = 2 * time.Minute
 // learn waits for the app, as it may still be starting, and copies the
 // shape of its answers. Without it traps still work, but stand out more:
 // the error says why there is none.
-func learn(u, as *url.URL, plan *guard.Plan) (*guard.Parity, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), learnWait)
+func learn(ctx context.Context, u, as *url.URL, plan *guard.Plan) (*guard.Parity, error) {
+	ctx, cancel := context.WithTimeout(ctx, learnWait)
 	defer cancel()
 	for waited := false; ; waited = true {
 		p, err := learnOnce(ctx, u, as, plan)

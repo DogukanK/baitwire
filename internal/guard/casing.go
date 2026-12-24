@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 // Over HTTP/1.1 an app writes the names of its headers as it likes: ETag,
@@ -99,6 +101,7 @@ func headerNames(ctx context.Context, upstream, as *url.URL, at, coding string) 
 		req.Header.Set("X-Forwarded-Proto", as.Scheme)
 	}
 	req.Close = true
+	proxy.Sign(req)
 	var conn net.Conn
 	if u.Scheme == "https" {
 		conn, err = (&tls.Dialer{}).DialContext(ctx, "tcp", hostPort(upstream)) // offers HTTP/1.1 alone

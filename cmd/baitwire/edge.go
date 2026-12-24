@@ -682,6 +682,11 @@ func (c *circle) mark(method, path string, now time.Time) string {
 	return strings.Join(marks, ",")
 }
 
+// sign puts the mark on a question of serve's own that does not go through out.
+func (c *circle) sign(r *http.Request) {
+	r.Header.Set(circleHeader, c.mark(r.Method, r.URL.EscapedPath(), time.Now()))
+}
+
 func markOf(key []byte, at, method, path string) string {
 	m := hmac.New(sha256.New, key)
 	m.Write([]byte(at + "|" + method + "|" + path))
@@ -778,7 +783,7 @@ func (c *circle) ask(cl *http.Client, upstream *url.URL, paths []string) (back b
 		if e != nil {
 			continue
 		}
-		req.Header.Set(circleHeader, c.mark(req.Method, req.URL.EscapedPath(), time.Now()))
+		c.sign(req)
 		resp, e := cl.Do(req)
 		if e != nil {
 			if err == nil {
@@ -1148,13 +1153,14 @@ function oneAddress(found: string | null | undefined): string | null {
   return /^[0-9A-Fa-f.:[\]]+$/.test(address) ? address : null;
 }
 
-// baitwire asks the app too, as for its robots.txt: with a GET that has no query
-// and a mark, the time and an HMAC under the secret of the time, the method and
+// baitwire asks the app too, as for its robots.txt: with a GET or HEAD that has
+// no query and a mark, the time and an HMAC under the secret of the time, the method and
 // the path. That is the app's to answer. During a rotation there are two marks.
 // Anything else is not looked at.
 async function asksTheApp(request: NextRequest, path: string, search: string, secret: string): Promise<boolean> {
   const marks = request.headers.get("x-loop-check") ?? "";
-  if (request.method !== "GET" || search !== "" || !/^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$/.test(marks)) {
+  const method = request.method;
+  if (method !== "GET" && method !== "HEAD" || search !== "" || !/^[0-9]{10}\.[0-9a-f]{64}(?:,[0-9]{10}\.[0-9a-f]{64})?$/.test(marks)) {
     return false;
   }
   const text = new TextEncoder();
@@ -1165,7 +1171,7 @@ async function asksTheApp(request: NextRequest, path: string, search: string, se
       continue;
     }
     const mac = Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|GET|${path}`" + `))) {
+    if (await crypto.subtle.verify("HMAC", key, mac, text.encode(` + "`${at}|${method}|${path}`" + `))) {
       return true;
     }
   }

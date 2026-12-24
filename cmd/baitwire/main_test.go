@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -1012,7 +1013,7 @@ func TestLearnKeepsARedirectAsTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusFound {
+	if p, _ := learn(context.Background(), u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusFound {
 		t.Fatalf("got %+v", p)
 	}
 }
@@ -1036,7 +1037,7 @@ func TestLearnAsksAsAClientIsForwarded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := learn(u, &url.URL{Scheme: "https", Host: "shop.example"}, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
+	if p, _ := learn(context.Background(), u, &url.URL{Scheme: "https", Host: "shop.example"}, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
 		t.Fatalf("got %+v", p)
 	}
 }
@@ -1066,7 +1067,7 @@ func TestLearnAsksForThePlainAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.LastModified == "" {
+	if p, _ := learn(context.Background(), u, nil, &guard.Plan{}); p == nil || p.LastModified == "" {
 		t.Fatalf("the app's file headers were not learned: %+v", p)
 	}
 }
@@ -1090,7 +1091,7 @@ func TestLearnWaitsForAnAppThatIsStarting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := learn(u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
+	if p, _ := learn(context.Background(), u, nil, &guard.Plan{}); p == nil || p.NotFoundStatus != http.StatusNotFound {
 		t.Fatalf("got %+v", p)
 	}
 
@@ -1104,7 +1105,7 @@ func TestLearnWaitsForAnAppThatIsStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if p, _ := learn(u, nil, &guard.Plan{}); p != nil || time.Since(start) > 5*time.Second {
+	if p, _ := learn(context.Background(), u, nil, &guard.Plan{}); p != nil || time.Since(start) > 5*time.Second {
 		t.Fatalf("got %+v after %v", p, time.Since(start))
 	}
 }
