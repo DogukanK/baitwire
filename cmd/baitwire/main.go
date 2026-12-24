@@ -633,6 +633,9 @@ func serve(args []string) error {
 		return proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted, edgeSecrets...)
 	}
 	handler := logged(h)
+	if len(edgeSecrets) > 0 && len(trusted) > 0 {
+		log.Printf("--trusted-proxies %s is believed without the secret of --edge-secret: whoever can send from there, as through a tunnel or a web server on that address, names any client. Leave it out unless that edge has no secret: %s", *trustedProxies, docsPage("deploy")+"#an-edge-with-no-address-of-its-own-the-edge-secret")
+	}
 	if round != nil {
 		handler = round.wrap(handler, u, func(h http.Handler) http.Handler {
 			if *sensor {
