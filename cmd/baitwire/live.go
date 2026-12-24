@@ -922,8 +922,10 @@ func liveable(w io.Writer) bool {
 // onScreen runs l on the terminal, with its keys, and puts the terminal back
 // however it ends.
 func (l *live) onScreen(ctx context.Context, feed chan news, command string) error {
-	tty, err := openTTY()
-	if err != nil {
+	tty, err := openTTY(ctx, l.piped)
+	if ctx.Err() != nil { // told to end before it began
+		return nil
+	} else if err != nil {
 		return errors.Join(errLive(command), err)
 	}
 	l.size = tty.size

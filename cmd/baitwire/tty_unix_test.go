@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -50,11 +51,13 @@ func TestLiveOnATerminal(t *testing.T) {
 		key  string
 		sig  syscall.Signal
 		says string // after the screen is gone
+		asks bool   // what feeds the pipe asks for a password first
 	}{
 		"q":       {how: watched, key: "jq"},
 		"Ctrl-C":  {how: watched, key: "\x03"},
 		"SIGTERM": {how: watched, sig: syscall.SIGTERM},
 		"SIGHUP":  {how: watched, sig: syscall.SIGHUP},
+		"pipe":    {how: "watch\n--live\n--alert-log\n-", key: "q", asks: true},
 		"panic":   {how: "panic", says: "what reads the log fell"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -67,8 +70,17 @@ func TestLiveOnATerminal(t *testing.T) {
 			}
 			// A shell owns the terminal, as it does at a desk: on macOS it is
 			// gone with the process that owns it.
-			child := exec.Command("sh", "-c", `trap : INT TERM HUP; "$0" "$@"; echo "ended with $?"; while :; do sleep 1; done`, os.Args[0], "-test.run=^TestLiveChild$")
-			child.Env = append(os.Environ(), "BAITWIRE_LIVE_CHILD="+c.how, "TERM=xterm-256color", "CI=", "NO_COLOR=")
+			script := `trap : INT TERM HUP; "$0" "$@"; echo "ended with $?"; while :; do sleep 1; done`
+			if c.asks {
+				script = strings.Replace(script, `"$0"`, `cat "$FEED" | "$0"`, 1)
+				silent := before
+				silent.Lflag &^= syscall.ECHO
+				if err := ioctl(int(slave.Fd()), setTermios, unsafe.Pointer(&silent)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			child := exec.Command("sh", "-c", script, os.Args[0], "-test.run=^TestLiveChild$")
+			child.Env = append(os.Environ(), "BAITWIRE_LIVE_CHILD="+c.how, "FEED="+file, "TERM=xterm-256color", "CI=", "NO_COLOR=")
 			child.Stdin, child.Stdout, child.Stderr = slave, slave, slave
 			child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 			if err := child.Start(); err != nil {
@@ -79,6 +91,15 @@ func TestLiveOnATerminal(t *testing.T) {
 			defer syscall.Kill(group, syscall.SIGKILL)
 			out := &shared{}
 			go io.Copy(out, master)
+			if c.asks {
+				time.Sleep(2 * time.Second)
+				if out.String() != "" {
+					t.Errorf("it took the terminal while a password was asked for: %q", out)
+				}
+				if err := ioctl(int(slave.Fd()), setTermios, unsafe.Pointer(&before)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			until(t, out, "\x1b[?1049h")
 			if c.how == watched {
 				until(t, out, "Proof: that value was made for this client alone.")

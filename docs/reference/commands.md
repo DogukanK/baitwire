@@ -490,7 +490,7 @@ journalctl -fu baitwire -n 0 -o cat | baitwire watch --alert-log -
 
 Above them the last four traps that were read hang from a wire into the water. A client that reads one is a fish that nibbles and swims on. One that sends back a fake secret of its own is hooked, and the bell rings. The bell is for proof alone: scanners ask for `/.env` all day.
 
-- It reads the alert log and nothing else, a file or standard input, as `watch` does. So a level is the one the client's last alert led to, and the screen shows when that was: the log does not say that a level ran out, or whether the client is blocked now. [`clients`](#clients) asks `serve` that. A client that is released leaves the list.
+- It reads the alert log and nothing else, a file or standard input, as `watch` does. If what feeds the pipe asks for a password, as `sudo` does, the screen waits until that is done; a login that asks only later, as `ssh` over a slow line may, is better done before. So a level is the one the client's last alert led to, and the screen shows when that was: the log does not say that a level ran out, or whether the client is blocked now. [`clients`](#clients) asks `serve` that. A client that is released leaves the list.
 - What was in the log before moves nothing. An alert that leaves its client at `normal` is not on this screen; `watch` without `--live` shows it.
 - It holds up to 1,000 alerts and lets go of trap reads first, of proof last. `baitwire report --client` tells a story whole.
 - It needs a terminal of at least 80 columns and 24 rows, on Linux or macOS, and says so where it cannot be drawn. In a container, give it a terminal: `docker run -it`, `docker exec -it`. `NO_COLOR` turns its colours off. For a screen reader, use `watch` without `--live`.
