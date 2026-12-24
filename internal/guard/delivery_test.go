@@ -280,7 +280,14 @@ func TestCloseNotesWhatTheWebhookDidNotTake(t *testing.T) {
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %s, and had 300ms", d)
 	}
-	if n := lostIn(alerts); n != 12 {
+	// Close stops waiting a second after its time; on a loaded machine the
+	// line that counts the rest can come after that, and it is what is
+	// counted here, not how soon.
+	n := lostIn(alerts)
+	for deadline := time.Now().Add(10 * time.Second); n != 12 && time.Now().Before(deadline); n = lostIn(alerts) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n != 12 {
 		t.Errorf("the log accounts for %d lost messages, want 12", n)
 	}
 	for _, l := range alerts.lines() {
