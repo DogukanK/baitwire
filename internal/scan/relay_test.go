@@ -192,6 +192,16 @@ func TestMailSettingsAgree(t *testing.T) {
 			map[string]string{"SMTP_HOST": "relay.shop.internal", "SMTP_USER": "news@shop.example", "EMAIL_SERVER": "smtp://news%40shop.example:{{hex SMTP_PASSWORD}}@relay.shop.internal:587"}},
 		"the operator's server by IPv6": {own + "EMAIL_URL=smtp://localhost:1025\n", "", `{"env_defaults":{"MAIL_HOST":"::1"}}`,
 			map[string]string{"MAIL_HOST": "::1", "EMAIL_URL": "smtp://noreply%40shop.internal:{{hex MAIL_PASSWORD}}@[::1]:587"}},
+		"two accounts at two services": {"MAIL_HOST=smtp.sendgrid.net\nMAIL_USERNAME=\nMAIL_PASSWORD=\nBULK_SMTP_HOST=smtp.postmarkapp.com\nBULK_SMTP_PASSWORD=\n", "", "",
+			map[string]string{"MAIL_HOST": "smtp.sendgrid.net", "MAIL_USERNAME": "apikey", "MAIL_PASSWORD": "{{sendgrid MAIL_PASSWORD}}", "BULK_SMTP_HOST": "smtp.postmarkapp.com", "BULK_SMTP_PASSWORD": "{{uuid BULK_SMTP_PASSWORD}}"}},
+		"two accounts, one at SES": {"MAIL_HOST=email-smtp.eu-west-1.amazonaws.com\nMAIL_PASSWORD=\nBULK_SMTP_HOST=smtp.sendgrid.net\nBULK_SMTP_PASSWORD=\n", "", "",
+			map[string]string{"MAIL_HOST": "email-smtp.eu-west-1.amazonaws.com", "MAIL_PASSWORD": "{{ses_smtp MAIL_PASSWORD}}", "BULK_SMTP_HOST": "smtp.sendgrid.net", "BULK_SMTP_PASSWORD": "{{sendgrid BULK_SMTP_PASSWORD}}"}},
+		"a second account that names no service": {"MAIL_HOST=smtp.sendgrid.net\nMAIL_PASSWORD=\nBULK_SMTP_HOST=\nBULK_SMTP_PASSWORD=\n", "", "",
+			map[string]string{"BULK_SMTP_HOST": "smtp.sendgrid.net", "BULK_SMTP_PASSWORD": "{{sendgrid BULK_SMTP_PASSWORD}}"}},
+		"a URL and a password, and no host": {"DB_HOST=127.0.0.1\nEMAIL_URL=smtp://localhost:1025\nMAIL_USERNAME=\nMAIL_PASSWORD=\n", "", "",
+			map[string]string{"EMAIL_URL": "smtp://{{aws MAIL_PASSWORD}}:{{ses_smtp MAIL_PASSWORD}}@" + ses + ":587", "MAIL_USERNAME": "{{aws MAIL_PASSWORD}}", "MAIL_PASSWORD": "{{ses_smtp MAIL_PASSWORD}}"}},
+		"the operator's password": {"DB_HOST=127.0.0.1\nEMAIL_URL=smtp://localhost:1025\nMAIL_PASSWORD=\n", "", `{"env_defaults":{"MAIL_PASSWORD":"{{alnum24 MAIL_PASSWORD}}"}}`,
+			map[string]string{"EMAIL_URL": "smtp://noreply%40shop.internal:{{alnum24 MAIL_PASSWORD}}@smtp.shop.internal:587", "MAIL_PASSWORD": "{{alnum24 MAIL_PASSWORD}}"}},
 		"TLS, and no password": {"EMAIL_HOST=localhost\nEMAIL_USE_TLS=False\n", "", "", map[string]string{"EMAIL_USE_TLS": "False", "EMAIL_HOST": "localhost"}},
 	} {
 		p, err := Inspect(tree(t, map[string]string{"package.json": `{"name":"shop","dependencies":{"express":"5"}}`, ".env.example": c.example, "a.js": c.code}), "")
