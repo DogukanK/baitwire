@@ -504,7 +504,7 @@ func TestTheOperatorsSpringProfiles(t *testing.T) {
 		}
 	}
 	// Where the app's files name no profile, the operator's are still the ones.
-	plan := must(t, inspectDir(t, app(t, map[string]string{"pom.xml": petclinic["pom.xml"]})), []byte(`{"env_defaults":{"SPRING_PROFILES_ACTIVE":"cloud"}}`))
+	plan := must(t, inspectDir(t, app(t, map[string]string{"pom.xml": petclinic["pom.xml"]})), []byte(`{"env_defaults":{"[[ \"SPRING_PROFILES_ACTIVE\" ]]":"cloud"}}`))
 	if env := decoy(plan, "/actuator/env").Body; !strings.Contains(env, `"activeProfiles":["cloud"]`) || decoy(plan, "/backup/application-cloud.properties") == nil {
 		t.Errorf("the actuator's env:\n%s", env)
 	}

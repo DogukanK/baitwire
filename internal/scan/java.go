@@ -2,6 +2,7 @@ package scan
 
 import (
 	"cmp"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -262,7 +263,12 @@ func (w *proposal) placeProfiles() {
 	if w.p.Stack != "java-spring" {
 		return
 	}
-	active, set := w.p.activeProfiles(), w.prof.given["SPRING_PROFILES_ACTIVE"]
+	active, set := w.p.activeProfiles(), ""
+	for _, k := range slices.Sorted(maps.Keys(w.prof.given)) {
+		if name, err := w.render(k); err == nil && name == "SPRING_PROFILES_ACTIVE" {
+			set = w.prof.given[k]
+		}
+	}
 	if set, err := w.render(set); set != "" && err == nil { // the operator's
 		active = strings.FieldsFunc(set, func(r rune) bool { return r == ',' || r == ' ' })
 	}

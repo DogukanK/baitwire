@@ -90,7 +90,7 @@ func (w *proposal) mailAPI(held map[string]kind, must func(name string) bool) {
 		return
 	}
 	name := w.d.Env[at].Name
-	if w.set(at, w.examples[name]); w.d.Env[at].Value != w.examples[name] { // the code takes no such driver
+	if w.set(at, w.examples[name]); !strings.EqualFold(w.d.Env[at].Value, w.examples[name]) { // the code takes no such driver
 		return
 	}
 	w.unfilled = slices.DeleteFunc(w.unfilled, func(n string) bool { return n == name })
@@ -167,13 +167,14 @@ func (w *proposal) through(domain string) (host, user, secret, kind string) {
 			return reMailVia.MatchString(upperSnake(s.Name)) && reMailAPI.MatchString(example) && strings.Contains(host, strings.ToLower(example))
 		})
 	}
-	ses := said("email-smtp.") || slices.ContainsFunc(w.d.Env, func(s setting) bool {
+	server := said("email-smtp.")
+	ses := server || slices.ContainsFunc(w.d.Env, func(s setting) bool {
 		return reMailVia.MatchString(upperSnake(s.Name)) && reAWSBy.MatchString(w.examples[s.Name])
 	})
 	for _, by := range []string{"server", "driver", "key"} { // the surest first
 		for _, r := range relays {
 			i := slices.IndexFunc(w.d.Env, func(s setting) bool { return r.key.MatchString(upperSnake(s.Name)) && reFakeIn.MatchString(s.Value) })
-			if by == "server" && !said(r.host) || by == "driver" && !driven(r.host) || by == "key" && (i < 0 || ses) {
+			if by == "server" && !said(r.host) || by == "driver" && (server || !driven(r.host)) || by == "key" && (i < 0 || ses) {
 				continue
 			}
 			if user = r.user; strings.HasSuffix(user, ".") {

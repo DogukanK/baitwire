@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -157,11 +158,16 @@ func TestComparingIsTheSameEveryTime(t *testing.T) {
 	if slices.Contains(plan.RobotsDisallow, "/backup/") || slices.ContainsFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Path == "/backup" }) {
 		t.Fatalf("the plan has a trap or an entry at the app's page: %v", plan.RobotsDisallow)
 	}
-	for range 12 {
-		if d := compared(t, plan, dir); len(d.Taken)+len(d.Robots)+len(d.Settings)+len(d.Unset)+len(d.Unlisted)+len(d.Moved) != 0 {
-			t.Fatalf("the plan of this very source: %+v", d)
+	t.Run("again", func(t *testing.T) { // it ends once all twelve have
+		for i := range 12 {
+			t.Run(strconv.Itoa(i), func(t *testing.T) {
+				t.Parallel()
+				if d := compared(t, plan, dir); len(d.Taken)+len(d.Robots)+len(d.Settings)+len(d.Unset)+len(d.Unlisted)+len(d.Moved) != 0 {
+					t.Fatalf("the plan of this very source: %+v", d)
+				}
+			})
 		}
-	}
+	})
 	// What is missed is what every scan would have, named without a path
 	// one draw gave it.
 	plan.Decoys = slices.DeleteFunc(plan.Decoys, func(d guard.Decoy) bool { return d.ID == "env" })
