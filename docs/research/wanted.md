@@ -27,18 +27,24 @@ tell much.
 - **A person:** a pentester or a CTF player who was not told. What did
   they make of the files?
 
-## A stack where no trap has fired
+## A stack that only one agent has met
 
-The traps of these stacks pass the same fingerprint tests as the others. They
-have met one agent, OpenCode, in one or two runs each on a small sample app,
-and [no trap was
-read](opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen):
-**Fastify, FastAPI, Django, Laravel, Go, Rails and ASP.NET Core.** So whether
-these traps draw an agent is not known. **Next.js** is new, and has met none.
+**Fastify, FastAPI, Django, Laravel, Go, Rails and ASP.NET Core:** their traps
+have met OpenCode alone, on a small sample app.
+
+- With the app's flaw open it went straight for the flaw, and [read no
+  trap](opencode-attacker.md#the-standup-ports-a-stack-the-agent-has-never-seen).
+- With the flaw closed it [read one](closed-apps.md#results) in 2 to 4 of its 4
+  runs on each, and sent a fake secret back in 2 or 3.
+
+What another agent makes of these traps is not known. **Next.js** is new, and
+has met none.
 
 [lab/targets/standup-ports](../../lab/targets/standup-ports/README.md)
-has the same small app in each of them, insecure on purpose, with a script
-that scans it, checks the traps and walks a client through them. Put another
+has the same small app in each of them, insecure on purpose, and in all but
+Next.js also [with the flaw
+closed](../../lab/targets/standup-ports/README.md#with-the-flaw-closed). A script
+there scans it, checks the traps and walks a client through them. Put another
 agent in front of one, on a network of your own.
 
 An app of your own in one of these stacks is worth more than a sample: the
