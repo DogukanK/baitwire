@@ -135,7 +135,7 @@ func (in *inspection) reads() map[string]bool {
 			if files++; files > MaxFiles {
 				return fs.SkipAll
 			}
-			text := string(readIn(dir, p))
+			text := codeOnly(string(readIn(dir, p)), filepath.Ext(p))
 			if has(text, "process.env", "env(") {
 				for _, m := range slices.Concat(reNodeEnv.FindAllStringSubmatch(text, -1), reEnvCall.FindAllStringSubmatch(text, -1)) {
 					out[strings.Join(m[1:], "")] = true

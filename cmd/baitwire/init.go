@@ -345,6 +345,12 @@ func (s *setup) traps() error {
 	if err != nil {
 		return err
 	}
+	if s.p.Config != "" {
+		t.note("the app keeps its settings in %s, so the traps hold a fake one with made-up secrets, after %s.", s.p.Config, s.p.Sample)
+	}
+	if s.p.Thin != "" && s.dir != "" {
+		t.warn("%s.", thin(s.p))
+	}
 	if s.p.Clash != "" {
 		if raw, err = s.moveEndpoint(raw); err != nil {
 			return err

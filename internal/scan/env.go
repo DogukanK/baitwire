@@ -34,10 +34,10 @@ var (
 	reVersion   = regexp.MustCompile(`^v\d+$`)
 	reRoute     = regexp.MustCompile(`(?i)(^|_)(API|DOCS|REDOC|OPENAPI|SWAGGER|ROUTE|PREFIX)(_|$|V\d)`)
 	// a route that starts as routes do; any other path may be a directory
-	reRoutePath = regexp.MustCompile(`^/(api|v\d{1,3}|docs|redoc|openapi|swagger|graphql|rest|rpc)(/(?:[A-Za-z][A-Za-z_-]{0,31}|v\d{1,3})){0,2}(\.(json|ya?ml))?$`) // no digits past a version: /api/hooks/a8f3e9 holds a token; /openapi.json
-	reListen    = regexp.MustCompile(`^(?:0\.0\.0\.0|127\.0\.0\.1|localhost|\[::\])?:\d{1,5}$`)                                                                     // ADDR=:3000, a port and nothing of the host's
-	reRatio     = regexp.MustCompile(`^0\.\d{1,4}$`)                                                                                                                // a number in Python and YAML, as 0.2
-	reSpan      = regexp.MustCompile(`^\d{1,10}$`)                                                                                                                  // a size or a span in a count's name, 10485760 bytes or 1209600 seconds, names no account
+	reRoutePath = regexp.MustCompile(`^/(_?api|v\d{1,3}|docs|redoc|openapi|swagger|graphql|rest|rpc)(/(?:[A-Za-z][A-Za-z_-]{0,31}|v\d{1,3})){0,2}(\.(json|ya?ml))?$`) // no digits past a version: /api/hooks/a8f3e9 holds a token; /openapi.json; /_api, as Wiki.js has it
+	reListen    = regexp.MustCompile(`^(?:0\.0\.0\.0|127\.0\.0\.1|localhost|\[::\])?:\d{1,5}$`)                                                                       // ADDR=:3000, a port and nothing of the host's
+	reRatio     = regexp.MustCompile(`^0\.\d{1,4}$`)                                                                                                                  // a number in Python and YAML, as 0.2
+	reSpan      = regexp.MustCompile(`^\d{1,10}$`)                                                                                                                    // a size or a span in a count's name, 10485760 bytes or 1209600 seconds, names no account
 	reProduct   = regexp.MustCompile(`^\d{1,6}(?:\s*\*\s*\d{1,6}){1,3}$`)
 	// A duration, size or count, even when its name says TOKEN or COOKIE: a fake secret there would be a tell.
 	reCount = regexp.MustCompile(`(?i)_(MINUTES|SECONDS|SECS|HOURS|DAYS|MS|TTL|AGE|EXPIRY|EXPIRES|EXPIRES_IN|EXPIRE|LIFETIME|LENGTH|SIZE|COUNT|LIMIT|RETRIES|TIMEOUT)$`)
@@ -133,6 +133,9 @@ func (w *proposal) fillEnv() error {
 	if w.d.make.pinned, err = w.pinned(); err != nil {
 		return err
 	}
+	if err = w.ownConfig(); err != nil {
+		return err
+	}
 	vars, added, err := w.settings()
 	if err != nil {
 		return err
@@ -157,6 +160,7 @@ func (w *proposal) fillEnv() error {
 	}
 	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" })
 	w.trim(held, added)
+	w.p.Thin = w.thinEnv(held, added)
 	w.railsDatabase(held)
 	// The export's token and path stand together, at a place of the
 	// deployment's own: always last, they would be a signature.
@@ -199,6 +203,9 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 			conn = v.Example // a database's, not a cache's
 		}
 	}
+	if w.own != nil { // what the app's own config file says, by the names it reads from the environment
+		vars = append(vars, w.own.vars...)
+	}
 	for _, v := range w.p.Env {
 		if strings.HasPrefix(v.Name, "ConnectionStrings__") && v.Example == "" {
 			v.Example = conn
@@ -214,6 +221,9 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 				continue
 			}
 			if _, code := w.p.bare[v.Name]; code && !w.p.required[v.Name] {
+				if w.own != nil && w.own.db && service(key) == "db" { // the app's config file says where its database is
+					continue
+				}
 				if k := w.d.make.classify(v.Name, v.Example); !k.holdsSecret() && k != endpoint && !connects(v.Name) && !account[key] &&
 					!(byHost["smtp"] && reMailName.MatchString(key) && reMailSender.MatchString(key)) { // whom the mail is from: many an app sends none without it
 					continue
@@ -229,7 +239,7 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 	}
 	added = map[string]bool{}
 	ownURL := slices.ContainsFunc(w.p.Env, func(v Var) bool { return reURLName.MatchString(v.Name) && service(upperSnake(v.Name)) == "db" })
-	ownDB := slices.ContainsFunc(w.p.Env, func(v Var) bool { return reDBHost.MatchString(v.Name) })
+	ownDB := w.own != nil && w.own.db || slices.ContainsFunc(w.p.Env, func(v Var) bool { return reDBHost.MatchString(v.Name) })
 	usual := map[string]bool{}
 	for _, n := range w.prof.UsualEnv {
 		usual[n] = true

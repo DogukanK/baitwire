@@ -44,6 +44,19 @@ Notable changes, newest first. Releases follow [semantic versioning](https://sem
 
 ### scan
 
+- An app that keeps its settings in an INI or a YAML file of its own gets a fake
+  of that file, after the sample in its repository: Gitea's
+  `/custom/conf/app.ini`, Wiki.js's `/config.yml`. The backup folder has it too,
+  and the `.env` names the same secrets as the app reads them from the
+  environment, `GITEA__database__PASSWD`
+  ([how](docs/stacks.md#an-apps-own-settings-file)).
+- ASP.NET: settings named by constants are read, and carry the prefix the app
+  reads its environment under, as `JELLYFIN_`. Such an app with no
+  `appsettings.json` gets no fake one.
+- Settings and routes in commented-out code are left out.
+- An API under `/_api` is taken for the app's API, and the locked traps go there.
+- `scan` and `init` say so where the fake `.env` has next to nothing of the app's
+  own in it.
 - For a part of a repository (`--dir backend`, `--dir apps/web`), `scan` also
   reads the example env files of the folders over it, up to the repository's
   top, for the names the part's code reads. A part named for its role alone

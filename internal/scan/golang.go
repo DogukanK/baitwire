@@ -80,6 +80,11 @@ func (in *inspection) goSource(path, text string) {
 			}
 		}
 	}
+	if in.envPrefix == "" && has(text, "os.Environ()") {
+		if p := first(reGoEnvPrefix, text); p != "" {
+			in.envPrefix = p + "__"
+		}
+	}
 	for _, m := range reGoRoute.FindAllStringSubmatch(text, -1) {
 		r := normalize(m[2])
 		if len(m[2]) > 1 && strings.HasSuffix(m[2], "/") && strings.HasPrefix(m[1], "Handle") { // net/http's ServeMux serves all under a pattern that ends in a slash; gin's and chi's PUT("/x/") is /x/ alone

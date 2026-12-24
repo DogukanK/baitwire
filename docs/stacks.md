@@ -121,7 +121,15 @@ own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).
   the repository's top, are read too, for the names the part's code reads.
   For an app with no example of its own, the code of the workspace packages
   its `package.json` depends on counts as well.
+- **A settings file of the app's own format:** a sample such as
+  `app.example.ini` or `config.sample.yml`, where the source names the file
+  it is a sample of: see [below](#an-apps-own-settings-file).
 - **Routes:** from the code, per stack below, and from any OpenAPI file.
+
+Commented-out code gives no setting and no route. In Go, JavaScript,
+TypeScript, Java, Kotlin and C# a comment is found by the language's syntax;
+in Python, Ruby, PHP and JSX, where it starts its line. The
+commented-out lines of an example env file still give names.
 
 It never opens `.env` itself, nor follows a symlink in the project, so a
 file linked to one is not read either; `--dir` itself may be a link to the
@@ -137,6 +145,48 @@ a .NET `*.Tests` project, and files such as
 folder it may not open, such as a database's data owned by its container,
 is passed over and listed in what scan learned (`Project.Unread`); the
 rest is read.
+
+### An app's own settings file
+
+Some apps read an INI or a YAML file and no `.env`. For every profile but
+Laravel, Spring Boot and Rails, whose formats their profiles write, scan
+takes the sample in the repository and serves a fake of the file:
+
+- **Which sample:** `NAME.example.ini`, `NAME.ini.example` and the like, with
+  `sample`, `template` or `dist` for `example`, and `.yml` or `.yaml` for
+  `.ini`. The source must name the file (`"conf/app.ini"`), and the sample
+  must have a setting that holds a secret. With `--dir` at a folder of a git
+  repository, samples right in the folders above it are read too, up to the
+  repository's top.
+- **Where it is served:** at its own path (`/custom/conf/app.ini`), at the
+  root (`/app.ini`), as `/custom/conf/app.ini.bak`, and in the backup folder
+  in place of the stack's file.
+- **What it holds:** the sample's sections, keys and order, written anew and
+  not copied. Secrets are made up per client, services are on the hosts the
+  `.env` uses (`db`, `redis`), and the site's address comes from
+  `--public-url`.
+- **What of the sample's own is served:** a plain name of a section or a key; a
+  value that is a switch, a number, a duration, a common word, a database's
+  name; a list of such values; and where the project has an open-source
+  licence a relative path, else only one such as `./data`. In a section named
+  for secrets, a switch or a common word alone. Anything else is left out,
+  commented-out settings too.
+- **Comments** are served only where the project has an open-source licence,
+  and only those of plain words, with no digit, address or word such as
+  `password`.
+- **A long sample** (over 400 lines, or over three quarters commented out) is a
+  reference nobody deploys whole. The trap then has the settings the sample
+  sets, and those of an INI file of the same name in the tree whose values are
+  shell variables, as a container's start-up fills in (`HOST = $DB_HOST`).
+- **The `.env` beside it** has the same secrets where the app reads the
+  file's settings from the environment too, as Gitea's
+  `GITEA__database__PASSWD`, and no `DATABASE_URL` of its own.
+
+scan never reads the settings file itself, only the sample. YAML with
+anchors, tags or tabs is not read, nor is JSON or TOML.
+
+Where the fake `.env` has next to nothing of the app's own and there is no
+such file, `scan` and `init` say what they found.
 
 ## Per stack
 
@@ -258,6 +308,8 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   `default:` tag, `cmp.Or(os.Getenv("PORT"), "8080")`, or an
   `if port == "" { port = "8080" }` (`if !ok { ... }` after
   `os.LookupEnv`) after the read gives.
+  A prefix such as `"GITEA__"` in a file that reads `os.Environ()` is taken
+  for [the app's own settings file](#an-apps-own-settings-file).
   `_test.go` files are skipped, and so is any
   setting whose name starts with `TEST_`, in every stack.
 - **Routes:** `net/http` patterns (Go 1.22 method patterns included), chi,
@@ -374,6 +426,10 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   own and gives its settings. Connection strings take the form of the app's
   example:
   Npgsql's, MySQL's, a cache's host and port, or by default SQL Server's.
+  A key held in a constant is read too (`const string UrlKey =
+  "PublishedServerUrl"`, `config[UrlKey]`), with the default a dictionary
+  gives it. Where the app reads its environment under a prefix alone
+  (`AddEnvironmentVariables("JELLYFIN_")`), the names carry it.
 - **Routes:** `[Route]`, `[HttpGet]` and the other verb attributes under
   the controller's own `[Route]` or its base controller's (`[controller]`
   filled in), under the prefix a route convention puts before every
@@ -389,7 +445,9 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
   is left out of it and of the `.env`: .NET reads `""` as set, so
   `Database:Provider` empty would win over the
   `?? configuration["Conduit_DatabaseProvider"]` after it. The locked
-  endpoint answers as JwtBearer does.
+  endpoint answers as JwtBearer does. An app that reads its environment under
+  a prefix alone and has no `appsettings.json` gets none: its backup is a
+  `production.env`.
 
 ## The API document
 
