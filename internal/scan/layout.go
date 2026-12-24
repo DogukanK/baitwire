@@ -1,0 +1,300 @@
+package scan
+
+import (
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/DogukanK/baitwire/internal/guard"
+)
+
+// A person makes a .env by filling in the example, so the fake one keeps the
+// example's order, its blank lines and those of its comments that are plain
+// words. The example is read, and nothing of it is copied but such words.
+
+// place is where an example env file has a setting.
+type place struct {
+	block int  // the run of lines it is in, with no blank one between them
+	part  int  // and what of that run stands under one comment
+	first bool // it is the first there
+
+	comment []string // the comment over the part as it may be served, none where it may not
+	heading []string // and its first line alone, where that is a title
+}
+
+var (
+	reCommentLine = regexp.MustCompile(`^[ \t]*(#+)[ \t]*(.*?)[ \t]*$`)
+	reDrawnLine   = regexp.MustCompile(`^[-*#=_~]{3,}$`)      // a line drawn across
+	reTitleEnd    = regexp.MustCompile(`[ \t]*[-*#=_~]{3,}$`) // and one drawn out after a title
+	reUnfilled    = regexp.MustCompile(`(?i)\b(examples?|samples?|fake|dummy|placeholders?|templates?|test(ing|s)?|develop(ment|ers?)?|local(ly)?|copy)\b`)
+	reTitleWord   = regexp.MustCompile(`(?i)^(a|and|the|for|of|app|application|general|common|core|server|web|http|port|url|urls|environment|config|configuration|settings?|options?|optional|variables?|` +
+		`database|databases|db|sql|postgres|postgresql|mysql|mariadb|mongo|mongodb|redis|cache|caching|queues?|jobs?|workers?|sessions?|cookies?|mail|mailer|mailing|email|emails|smtp|` +
+		`auth|authentication|authorization|oauth|jwt|security|secrets?|keys?|tokens?|api|apis|logs?|logging|monitoring|metrics|tracing|errors?|search|storage|files?|uploads?|media|` +
+		`payments?|billing|notifications?|webhooks?|integrations?|services?|third|party|external|features?|flags?|limits?|rate|limiting|cors|proxy|admin|frontend|backend|client|production)$`)
+	reOpenSSL = regexp.MustCompile(`openssl rand +-(hex|base64) +(\d+)`)
+)
+
+// opensslForms are the kinds of fake secret in the form such a command
+// makes. A key of 44 characters, -base64 32, is not among them: tokens
+// signed with one are not looked for.
+var opensslForms = map[string]string{"hex 16": "hex", "hex 32": "hex64", "base64 24": "alnum32"}
+
+// layOut keeps where an example env file has each setting it is the first to
+// name, and what a comment over one says of its secret's form.
+func (in *inspection) layOut(text string) {
+	type line struct{ mark, text string }
+	var over []line // the comment above, up to the setting
+	type part struct {
+		names []string
+		over  []line
+	}
+	parts := map[int]*part{}
+	in.blocks++
+	in.parts++
+	blank := true
+	for _, l := range strings.Split(envLines(text), "\n") {
+		if strings.TrimSpace(l) == "" {
+			if !blank {
+				in.blocks++
+				in.parts++
+			}
+			blank, over = true, nil
+			continue
+		}
+		if m := reEnvLine.FindStringSubmatch(l); m != nil && (m[1] == "" || m[2] == strings.ToUpper(m[2]) && (over == nil || !strings.Contains(strings.TrimSpace(m[3]), " "))) { // FILESYSTEM_DISK=s3. Set it so: a comment goes on
+			if over != nil {
+				in.parts++
+			}
+			p := parts[in.parts]
+			if p == nil {
+				p = &part{over: over}
+				parts[in.parts] = p
+			}
+			if _, known := in.layout[m[2]]; !known {
+				in.layout[m[2]] = place{block: in.blocks, part: in.parts, first: len(p.names) == 0}
+			}
+			p.names = append(p.names, m[2])
+			blank, over = false, nil
+		} else if m := reCommentLine.FindStringSubmatch(l); m != nil {
+			over = append(over, line{m[1], m[2]})
+			blank = false
+		}
+	}
+	public := in.published()
+	for _, p := range parts {
+		var said, texts, drawn []string
+		for _, l := range p.over {
+			said = append(said, l.text)
+			t := l.text
+			if reTitleEnd.MatchString(t) {
+				t = strings.TrimLeft(reTitleEnd.ReplaceAllString(t, ""), "-*#=_~ \t")
+			}
+			switch {
+			case t != "":
+				texts, drawn = append(texts, t), append(drawn, "")
+			case reDrawnLine.MatchString(l.text) && !strings.Contains(l.text, "="): // a = is never served
+				drawn = append(drawn, l.mark+" "+l.text[:min(len(l.text), 100)])
+			}
+		}
+		form := formSaid(strings.Join(said, "\n"))
+		for _, n := range p.names {
+			at := in.layout[n]
+			if parts[at.part] != p {
+				continue
+			}
+			// Asked for each name: the title may go with it alone.
+			comment, heading := servedComment(texts, n, public)
+			lines, next := slices.Clone(drawn), 0
+			for i, d := range drawn { // with the lines drawn across around it
+				if d == "" {
+					lines[i] = p.over[0].mark + " " + texts[next]
+					next++
+				}
+			}
+			if heading {
+				lines = []string{p.over[0].mark + " " + texts[0]}
+			}
+			if comment {
+				at.comment = lines
+			}
+			if heading || comment && len(texts) == 1 {
+				at.heading = lines
+			}
+			in.layout[n] = at
+			if form != "" && in.forms[n] == "" {
+				in.forms[n] = form
+			}
+		}
+	}
+}
+
+// servedComment tells whether a comment over some settings may be served
+// whole, and if not, whether its first line may alone, as the section's
+// title. What a private project's comment says may be its own: of one, only
+// a title of common words, or of those in the name it stands over, is served.
+func servedComment(texts []string, name string, public bool) (whole, title bool) {
+	if len(texts) == 0 || slices.Contains(texts, "") || texts[0][0] >= 'a' && texts[0][0] <= 'z' { // the end of something longer
+		return false, false
+	}
+	common := func(s string) bool {
+		if len(s) > 60 || !reProse.MatchString(s) {
+			return false
+		}
+		return !slices.ContainsFunc(strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" ,.;!?'\"()-", r) }), func(w string) bool {
+			return !reTitleWord.MatchString(w) && !slices.Contains(strings.Split(upperSnake(name), "_"), strings.ToUpper(w))
+		})
+	}
+	fits := func(s string) bool {
+		return !reUnfilled.MatchString(s) && !guard.HasTell(s) && (common(s) || public && servedProse(s))
+	}
+	if !slices.ContainsFunc(texts, func(s string) bool { return !fits(s) }) && (public || len(texts) == 1) {
+		return true, false
+	}
+	// A line the next one goes on from is no title.
+	ends := len(texts) == 1 || strings.ContainsAny(texts[0][len(texts[0])-1:], ".!?") || len(texts[0]) <= 60 && !(texts[1][0] >= 'a' && texts[1][0] <= 'z') && !strings.HasSuffix(texts[0], ",")
+	return false, ends && fits(texts[0])
+}
+
+// formSaid is the kind of fake secret in the form a comment says a secret is
+// made in, or "": by an openssl command, or as a key for AES-256, which its
+// 32 characters are.
+func formSaid(comment string) string {
+	if m := reOpenSSL.FindStringSubmatch(comment); m != nil {
+		return opensslForms[m[1]+" "+m[2]]
+	}
+	if reAES256.MatchString(comment) {
+		return "alnum32"
+	}
+	return ""
+}
+
+var (
+	reAES256    = regexp.MustCompile(`(?i)\baes[-_]?256|\bA256GCM\b`)
+	reCipherKey = regexp.MustCompile(`(ENCRYPTION|ENCRYPT|CIPHER|CRYPTO|AES(_?256)?)_?KEY$`)
+	reDerived   = regexp.MustCompile(`(?i)scrypt|pbkdf2|hkdf|createHash|hashlib|sha256\.|argon2`)
+	reHexKey    = regexp.MustCompile(`(?i)key\w*(?:\(\))?!?,\s*['"]hex['"]|fromhex\(|unhexlify\(|hex2bin\(|hex\.DecodeString\(`)
+	reBase64Key = regexp.MustCompile(`(?i)key\w*(?:\(\))?!?,\s*['"]base64['"]|b64decode\(|base64_decode\(|base64\.\w+Encoding\.DecodeString\(`)
+)
+
+// ciphers notes how the code takes its key where it encrypts with AES-256: 32
+// characters as they are, 64 of hex, or 32 bytes in base64. A key it derives
+// from the setting may be any text.
+func (in *inspection) ciphers(text string) {
+	if in.cipherKey != "" || !has(text, "256") || !reAES256.MatchString(text) || reDerived.MatchString(text) {
+		return
+	}
+	switch {
+	case reHexKey.MatchString(text):
+		in.cipherKey = "hex64"
+	case reBase64Key.MatchString(text):
+		in.cipherKey = "base64"
+	default:
+		in.cipherKey = "alnum32"
+	}
+}
+
+// lay writes above each setting what the example has there: a blank line
+// where a new run starts, and the comment. A setting no example lists goes
+// with the others like it.
+func (w *proposal) lay() {
+	const others, export = -1, -2
+	// The export's token and path stand together, at a place of the
+	// deployment's own: always last, they would be a signature.
+	env, pair := w.d.Env, []setting(nil)
+	if i := slices.IndexFunc(env, func(s setting) bool { return s.Value == w.d.ExportURL }); i > 0 {
+		pair = slices.Clone(env[i-1 : i+1])
+		env = slices.Delete(env, i-1, i+1)
+	}
+	env = w.beside(env)
+	block := func(s setting) int {
+		if at, ok := w.layout[s.Name]; ok {
+			return at.block
+		}
+		return others
+	}
+	spaced := map[int]bool{}
+	for _, s := range env {
+		if b := block(s); b != others {
+			spaced[b] = true
+		}
+	}
+	pairAt := -1
+	if pair != nil { // a person puts them between two runs, not in one
+		var ends []int
+		for i := len(env); i > 0; i-- {
+			if len(spaced) < 2 || i == len(env) || block(env[i-1]) != block(env[i]) {
+				ends = append(ends, i)
+			}
+		}
+		if pairAt = 0; len(ends) > 0 {
+			pairAt = ends[w.d.Place%len(ends)]
+		}
+		env = slices.Insert(env, pairAt, pair...)
+	}
+	last, said := 0, map[int]bool{}
+	for i, s := range env {
+		b := block(s)
+		if pairAt >= 0 && (i == pairAt || i == pairAt+1) {
+			b = export
+		}
+		if i > 0 && b != last && len(spaced) > 1 {
+			env[i].Above = "\n"
+		}
+		last = b
+		if at, ok := w.layout[s.Name]; ok && b != export && !said[at.part] {
+			said[at.part] = true
+			lines := at.comment
+			if !at.first || lines == nil { // what it was over is left out
+				lines = at.heading
+			}
+			for _, l := range lines {
+				env[i].Above += l + "\n"
+			}
+		}
+	}
+	w.d.Env = env
+}
+
+// beside puts a setting no example lists after those of its group that one
+// does, and the rest of them by their groups.
+func (w *proposal) beside(env []setting) []setting {
+	names := make([]string, len(env))
+	for i, s := range env {
+		names[i] = s.Name
+	}
+	of := groupsOf(names)
+	var out []setting
+	var order []string
+	others := map[string][]setting{}
+	joined := map[string]place{}
+	last := map[string]string{} // the last setting of each group an example lists
+	for _, s := range env {
+		if _, ok := w.layout[s.Name]; ok {
+			last[of[s.Name]] = s.Name
+			continue
+		}
+		if others[of[s.Name]] == nil {
+			order = append(order, of[s.Name])
+		}
+		others[of[s.Name]] = append(others[of[s.Name]], s)
+	}
+	for _, s := range env {
+		at, ok := w.layout[s.Name]
+		if !ok {
+			continue
+		}
+		out = append(out, s)
+		if g := of[s.Name]; last[g] == s.Name {
+			for _, o := range others[g] {
+				out, joined[o.Name] = append(out, o), place{block: at.block, part: at.part}
+			}
+			others[g] = nil
+		}
+	}
+	for _, g := range order {
+		out = append(out, others[g]...)
+	}
+	maps.Copy(w.layout, joined)
+	return out
+}

@@ -65,7 +65,7 @@ func TestProposeFitsARailsProject(t *testing.T) {
 	for _, want := range []string{"RAILS_ENV=production\n", "STRIPE_SECRET_KEY=sk_live_{{alnum24 STRIPE_SECRET_KEY}}\n",
 		"SECRET_KEY_BASE={{hex SECRET_KEY_BASE}}{{hex SECRET_KEY_BASE_2}}{{hex SECRET_KEY_BASE_3}}{{hex SECRET_KEY_BASE_4}}\n",
 		"RAILS_MASTER_KEY={{hex RAILS_MASTER_KEY}}\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n",
-		"PORT=3000\n", "RAILS_MAX_THREADS=5\n", "DATABASE_HOST=db\n"} { // the profile's defaults before the app's
+		"PORT=3000\n", "RAILS_MAX_THREADS=5\n", "DATABASE_HOST=localhost\n"} { // the profile's defaults before the app's, but on the host the example's REDIS_URL has
 		if env == nil || !strings.Contains(env.Body, want) {
 			t.Fatalf("/.env lacks %q:\n%s", want, raw)
 		}

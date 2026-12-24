@@ -75,6 +75,7 @@ var dbPorts = map[string]string{"postgresql": "5432", "mysql": "3306", "sqlserve
 // a mail server a live app would use, whichever of them the app gave an
 // example of.
 func (w *proposal) agree(held map[string]kind) {
+	defer w.oneStyle()
 	w.agreeOnEngine()
 	env := w.d.Env
 	// A database host beside a made-up connection URL names the URL's host:
@@ -217,7 +218,7 @@ func (w *proposal) railsDatabase(held map[string]kind) {
 	lines := []struct {
 		key, value string
 		name       *regexp.Regexp
-	}{{"host", "db", reHostName}, {"database", snake + "_production", regexp.MustCompile(`_(NAME|DATABASE)$`)},
+	}{{"host", cmp.Or(w.loop, "db"), reHostName}, {"database", snake + "_production", regexp.MustCompile(`_(NAME|DATABASE)$`)},
 		{"username", snake, regexp.MustCompile(`_(USER|USERNAME)$`)}, {"password", pw, nil}}
 	fromEnv := func(name string) string { return `<%= ENV["` + name + `"] %>` }
 	url, has := "", false
@@ -249,5 +250,119 @@ func (w *proposal) railsDatabase(held map[string]kind) {
 	}
 	for _, l := range lines {
 		w.d.Production += "  " + l.key + ": " + l.value + "\n"
+	}
+}
+
+var (
+	reAtHost   = regexp.MustCompile(`((?://|@|Host=|Server=)(?:[^/@]*@)?)(\[::1\]|[\w.-]+)`) // the host of a URL or a connection string
+	reLoopURL  = regexp.MustCompile(`^(https?://)(?:localhost|127\.0\.0\.1)(:\d{2,5})/?$`)
+	reOneHost  = regexp.MustCompile(`^(?:[A-Za-z][\w-]*|127\.0\.0\.1)$`)
+	reIsLoop   = regexp.MustCompile(`^(?:localhost|127\.0\.0\.1|\[?::1\]?)$`)
+	reOneLabel = regexp.MustCompile(`^[A-Za-z][\w-]*$`) // a container's name: no dot, no address
+)
+
+// hostSaid is the host a setting's example names for a service, "" for none.
+func hostSaid(key, example string) string {
+	if m := reAtHost.FindStringSubmatch(example); m != nil && !OwnAddress(key) {
+		return m[2]
+	} else if m == nil && reHostName.MatchString(key) && !reListens.MatchString(key) && (reIsLoop.MatchString(example) || reOneLabel.MatchString(example)) {
+		return example
+	}
+	return ""
+}
+
+// style is how the app's example reaches its services: at the loopback
+// address it writes, or by their containers' names, "". Its database's host
+// says it, else what most of the others have. A default in the code is its
+// developer's own machine, and says nothing.
+func (w *proposal) style() string {
+	count, loop := 0, ""
+	for _, v := range w.p.Env {
+		key := upperSnake(v.Name)
+		if _, listed := w.p.layout[v.Name]; !listed || rePublicName.MatchString(key) || reNotDeployed.MatchString(key) {
+			continue
+		}
+		host := hostSaid(key, v.Example)
+		if host == "" || service(key) == "" && !strings.HasSuffix(key, "HOST") {
+			continue
+		}
+		at := reIsLoop.MatchString(host)
+		if at && loop == "" {
+			loop = host
+		}
+		if s := service(key); s == "db" || s == "mongo" {
+			if at {
+				return host
+			} else if reOneLabel.MatchString(host) {
+				return ""
+			}
+		}
+		if at {
+			count++
+		} else {
+			count--
+		}
+	}
+	if count <= 0 {
+		return ""
+	}
+	return loop
+}
+
+// oneStyle has every service reached one way: DB_HOST=127.0.0.1 beside
+// MAIL_HOST=smtp is an app both in a container and out of it.
+func (w *proposal) oneStyle() {
+	if w.own != nil { // its own config file names the same hosts
+		return
+	}
+	w.loop = w.style()
+	made := func(host string) bool { // a container's name scan gives
+		return slices.Contains([]string{"db", "mongo", "redis", "rabbitmq", "smtp", "clickhouse", "nats"}, host)
+	}
+	defer func() { // MEILISEARCH_HOST=http://127.0.0.1:7700 is a URL, whatever its name says
+		for i, s := range w.d.Env {
+			m := reLoopURL.FindStringSubmatch(w.examples[s.Name])
+			if m != nil && !OwnAddress(s.Name) && reHostName.MatchString(upperSnake(s.Name)) && reOneHost.MatchString(s.Value) {
+				w.d.Env[i].Value = m[1] + s.Value + m[2]
+			}
+		}
+	}()
+	if w.loop == "" && !slices.ContainsFunc(w.d.Env, func(s setting) bool {
+		m := reAtHost.FindStringSubmatch(s.Value)
+		return m != nil && made(m[2]) || reHostName.MatchString(upperSnake(s.Name)) && reOneLabel.MatchString(s.Value) && !reIsLoop.MatchString(s.Value)
+	}) {
+		return // none by a container's name
+	}
+	for i, s := range w.d.Env {
+		key := upperSnake(s.Name)
+		if OwnAddress(s.Name) || rePublicName.MatchString(key) || reListens.MatchString(key) || s.Value == "" {
+			continue
+		}
+		named := cmp.Or(service(key), plain(key, w.p.Repo)) // the container's name for this one
+		if !reOneLabel.MatchString(named) || !reHostName.MatchString(key) && service(key) == "" {
+			named = ""
+		}
+		if reHostName.MatchString(key) && (reIsLoop.MatchString(s.Value) || reOneLabel.MatchString(s.Value)) {
+			if at := reIsLoop.MatchString(s.Value); at && w.loop == "" && named != "" {
+				w.d.Env[i].Value = named
+			} else if !at && w.loop != "" && named != "" {
+				w.d.Env[i].Value = w.loop
+			}
+			continue
+		}
+		if host, port, ok := strings.Cut(s.Value, ":"); ok && w.loop != "" && made(host) && !strings.HasPrefix(port, "//") { // redis:6379
+			w.d.Env[i].Value = w.loop + ":" + port
+			continue
+		}
+		w.d.Env[i].Value = reAtHost.ReplaceAllStringFunc(s.Value, func(x string) string {
+			m := reAtHost.FindStringSubmatch(x)
+			switch {
+			case w.loop != "" && made(m[2]):
+				return m[1] + w.loop
+			case w.loop == "" && reIsLoop.MatchString(m[2]) && named != "":
+				return m[1] + named
+			}
+			return x
+		})
 	}
 }

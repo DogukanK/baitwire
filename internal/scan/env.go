@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -129,7 +130,8 @@ func (w *proposal) fillEnv() error {
 		}
 		return path
 	}
-	w.d.make = maker{llm: on(w.d.LLM), store: on(w.d.Store), repo: w.p.Repo, defaults: w.defaults, secret: w.d.Secret, password: w.d.Password, engine: w.engine()}
+	w.d.make = maker{llm: on(w.d.LLM), store: on(w.d.Store), repo: w.p.Repo, defaults: w.defaults, secret: w.d.Secret, password: w.d.Password, engine: w.engine(),
+		forms: w.p.forms, seed: uint64(w.d.Place)<<30 | uint64(w.d.Spot)}
 	if w.d.make.pinned, err = w.pinned(); err != nil {
 		return err
 	}
@@ -140,12 +142,23 @@ func (w *proposal) fillEnv() error {
 	if err != nil {
 		return err
 	}
+	mine := map[string]bool{}
+	for _, v := range vars {
+		mine[v.Name] = true
+	}
 	vars = w.serviceSettings(vars, added)
+	w.layout = maps.Clone(w.p.layout)
+	for i, v := range vars { // a service's address goes with the key before it
+		if at, ok := w.layout[vars[max(i-1, 0)].Name]; ok && !mine[v.Name] {
+			at.first = false
+			w.layout[v.Name] = at
+		}
+	}
 	held := map[string]kind{}
 	for _, v := range vars {
 		if held[v.Name] == unknown {
 			held[v.Name] = w.d.make.classify(v.Name, v.Example)
-			w.d.Env = append(w.d.Env, setting{v.Name, w.d.make.render(held[v.Name], v.Name, v.Example)})
+			w.d.Env = append(w.d.Env, setting{Name: v.Name, Value: w.d.make.render(held[v.Name], v.Name, v.Example)})
 		}
 		w.examples[v.Name] = cmp.Or(w.examples[v.Name], v.Example)
 	}
@@ -159,15 +172,12 @@ func (w *proposal) fillEnv() error {
 		return err
 	}
 	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" })
-	w.trim(held, added)
+	must := func(name string) bool { return added[name] || w.p.required[name] }
+	w.whole(held, must)
+	w.trim(held, must)
 	w.p.Thin = w.thinEnv(held, added)
 	w.railsDatabase(held)
-	// The export's token and path stand together, at a place of the
-	// deployment's own: always last, they would be a signature.
-	if i := slices.IndexFunc(w.d.Env, func(s setting) bool { return s.Value == w.d.ExportURL }); i > 0 {
-		pair := slices.Clone(w.d.Env[i-1 : i+1])
-		w.d.Env = slices.Insert(slices.Delete(w.d.Env, i-1, i+1), i-1-w.d.Place%i, pair...)
-	}
+	w.lay()
 	return nil
 }
 
@@ -197,6 +207,7 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 			byHost[host] = byHost[host] || reHostName.MatchString(key)
 		}
 	}
+	partners := w.partners()
 	conn := "" // one app's connection strings share the form of the one it gives an example of
 	for _, v := range w.p.Env {
 		if strings.HasPrefix(v.Name, "ConnectionStrings__") && conn == "" && strings.Contains(v.Example, "=") && !reHostPort.MatchString(v.Example) {
@@ -225,6 +236,7 @@ func (w *proposal) settings() (vars []Var, added map[string]bool, err error) {
 					continue
 				}
 				if k := w.d.make.classify(v.Name, v.Example); !k.holdsSecret() && k != endpoint && !connects(v.Name) && !account[key] &&
+					!(partners[groupOf(key)] && (reSwitchOn.MatchString(key) || w.d.make.made(v.Name, key) != "")) &&
 					!(byHost["smtp"] && reMailName.MatchString(key) && reMailSender.MatchString(key)) { // whom the mail is from: many an app sends none without it
 					continue
 				}
@@ -340,41 +352,6 @@ func (w *proposal) fillAccounts(held map[string]kind, domain string) {
 			}
 		}
 	}
-}
-
-// trim cuts the settings to what a person would deploy. What the profile adds
-// and what reaches the app's services stay. Then come the example file's: its
-// secrets first, but not so many that nothing else is set, and the rest in its
-// order. What only the code names comes last.
-func (w *proposal) trim(held map[string]kind, added map[string]bool) {
-	most := leastLines + w.d.Place%(moreLines+1)
-	keep := map[string]bool{}
-	for rank := range 5 {
-		room := most
-		if rank == 1 {
-			room = most * 3 / 4
-		}
-		for _, s := range w.d.Env {
-			_, code := w.p.bare[s.Name]
-			reaches := connects(s.Name) || held[s.Name] == password && service(upperSnake(s.Name)) != ""
-			r := 2
-			switch {
-			case added[s.Name], w.p.required[s.Name], reaches && !code:
-				r = 0
-			case held[s.Name].holdsSecret() && !code:
-				r = 1
-			case reaches:
-				r = 3
-			case code:
-				r = 4
-			}
-			// The last round of the example's takes the secrets left over too.
-			if (r == rank || r == 1 && rank == 2) && (len(keep) < room || added[s.Name]) {
-				keep[s.Name] = true
-			}
-		}
-	}
-	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return !keep[s.Name] })
 }
 
 // ownAddress puts the address clients reach the app at, where it is given,
@@ -578,6 +555,8 @@ func plain(name, repo string) string {
 		return ":8080" // the address a Go server listens on
 	case (last == "HOST" || last == "HOSTNAME") && host == "" && slices.Contains([]string{"BIND", "LISTEN", "SERVER", "HTTP"}, words[0]):
 		return "0.0.0.0" // the address the app listens on
+	case (last == "HOST" || last == "HOSTNAME") && (slices.Contains(words, "ALIAS") || slices.Contains(words, "CDN") || slices.Contains(words, "CLOUDFRONT")): // a public address of the site's files
+		return ""
 	case (last == "HOST" || last == "HOSTNAME") && host == "" && len(words) > 1: // MAILHOG_HOST: a container named for what it runs
 		return strings.ToLower(words[0])
 	case last == "HOST" || last == "HOSTNAME" || last == "SERVER" && len(words) > 1: // MAIL_SERVER, as Flask-Mail names its host

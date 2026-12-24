@@ -6,9 +6,9 @@
   "decoys": [
     {
       "id": "env", "path": "/.env", "content_type": "application/octet-stream",
-      "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[dotenv .Value]]\n[[end]]"
+      "body": "# [[.Repo]] production\n[[range .Env]][[.Above]][[.Name]]=[[dotenv .Value]]\n[[end]]"
     },
-    {"id": "env-old", "path": "[[.OldEnv]]", "headers": {"Last-Modified": "[[.Retired]]"}, "content_type": "application/octet-stream", "body": "# [[.Repo]] production\n[[range .Env]][[.Name]]=[[if eq .Name $.Token]]{{hex [[$.Token]]_OLD}}[[else]][[dotenv .Value]][[end]]\n[[end]]"},
+    {"id": "env-old", "path": "[[.OldEnv]]", "headers": {"Last-Modified": "[[.Retired]]"}, "content_type": "application/octet-stream", "body": "# [[.Repo]] production\n[[range .Env]][[.Above]][[.Name]]=[[if eq .Name $.Token]]{{hex [[$.Token]]_OLD}}[[else]][[dotenv .Value]][[end]]\n[[end]]"},
     {"id": "git-head", "path": "/.git/HEAD", "content_type": "application/octet-stream", "body": "ref: refs/heads/[[.Branch]]\n"},
     {
       "id": "git-config", "path": "/.git/config", "content_type": "application/octet-stream",

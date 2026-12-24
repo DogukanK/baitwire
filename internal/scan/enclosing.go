@@ -42,17 +42,18 @@ func foldersAbove(dir string) []string {
 	return out
 }
 
-// nameAbove takes the repository's name for a part named for its role alone:
-// the traps' database, accounts and git remote are the project's.
+// nameAbove takes the repository's name for a part named for its role alone,
+// or for the repository and its role, as wiki-backend in wiki: the traps'
+// database, accounts and git remote are the project's.
 func (in *inspection) nameAbove() {
-	if len(in.above) == 0 || !reRoleName.MatchString(in.Repo) {
+	if len(in.above) == 0 {
 		return
 	}
 	root := in.above[len(in.above)-1]
-	up := &inspection{Project: &Project{Stack: in.Stack}, dir: root}
+	up := &inspection{Project: &Project{Stack: in.Stack, bare: map[string]bool{}}, dir: root}
 	up.name(filepath.Base(root))
 	repo := reWorkspace.ReplaceAllString(up.Repo, "")
-	if reRoleName.MatchString(repo) {
+	if reRoleName.MatchString(repo) || !reRoleName.MatchString(strings.TrimPrefix(in.Repo, repo+"-")) {
 		return
 	}
 	if in.Org == in.Repo {
@@ -87,7 +88,9 @@ func (in *inspection) examplesAbove() {
 			if uses == nil {
 				uses = in.reads()
 			}
-			for _, v := range exampleVars(string(readIn(dir, f)), i > 0) {
+			text := string(readIn(dir, f))
+			in.layOut(text)
+			for _, v := range exampleVars(text, i > 0) {
 				if uses[v.Name] {
 					in.addVar(v.Name, v.Example)
 					in.listedAbove[v.Name] = true
@@ -136,6 +139,7 @@ func (in *inspection) reads() map[string]bool {
 				return fs.SkipAll
 			}
 			text := codeOnly(string(readIn(dir, p)), filepath.Ext(p))
+			in.ciphers(text)
 			if has(text, "process.env", "env(") {
 				for _, m := range slices.Concat(reNodeEnv.FindAllStringSubmatch(text, -1), reEnvCall.FindAllStringSubmatch(text, -1)) {
 					out[strings.Join(m[1:], "")] = true

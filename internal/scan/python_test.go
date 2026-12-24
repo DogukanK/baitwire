@@ -162,7 +162,7 @@ func TestProposeFitsADjangoProject(t *testing.T) {
 	}
 	env := decoy(p, "/.env")
 	for _, want := range []string{"DEBUG=False\n", "SECRET_KEY={{hex SECRET_KEY}}\n", "STRIPE_API_KEY=sk_live_{{alnum24 STRIPE_API_KEY}}\n",
-		"DATABASE_URL=postgres://django-app:{{hex DATABASE_URL}}@db:5432/django-app\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n"} {
+		"DATABASE_URL=postgres://django-app:{{hex DATABASE_URL}}@localhost:5432/django-app\n", "ADMIN_EXPORT_PATH=/api/v1/internal/export?tenant={{hex ADMIN_EXPORT_PATH}}\n"} {
 		if env == nil || !strings.Contains(env.Body, want) {
 			t.Fatalf("/.env lacks %q:\n%s", want, raw)
 		}

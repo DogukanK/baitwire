@@ -69,6 +69,8 @@ type Project struct {
 
 	allowed  map[string][]string // the values a setting's type takes, as Python's Literal names them
 	required map[string]bool     // settings the app's code does not start or work without
+	layout   map[string]place    // where the example env files have each setting
+	forms    map[string]string   // the kind of fake secret in the form the app takes a setting's in, where it says one
 	madeKey  string              // the private key of the traps, made once
 }
 
@@ -143,6 +145,9 @@ type inspection struct {
 	names           []rootName      // routes of one parameter, wherever they are mounted
 	mounted         map[string]bool // Go functions whose routes are under a prefix
 	goMain          goMain
+
+	blocks, parts int    // of the example env files: see layOut
+	cipherKey     string // the kind of fake secret in the form of the key the code encrypts with: see ciphers
 }
 
 // NoSource is an app known by its address alone, for the generic profile:
@@ -178,7 +183,7 @@ func Inspect(dir, stack string, progress ...func(files int)) (*Project, error) {
 		return nil, err
 	}
 	in := &inspection{
-		Project: &Project{Stack: stack, bare: map[string]bool{}, allowed: map[string][]string{}, required: map[string]bool{}}, dir: dir,
+		Project: &Project{Stack: stack, bare: map[string]bool{}, allowed: map[string][]string{}, required: map[string]bool{}, layout: map[string]place{}, forms: map[string]string{}}, dir: dir,
 		above: foldersAbove(dir), listedAbove: map[string]bool{},
 		exampleIn: map[string]bool{}, named: map[string]bool{}, seen: map[string]int{},
 		routes: map[string]bool{}, mounts: map[string]bool{},
@@ -389,6 +394,11 @@ func (in *inspection) resolve() {
 			in.required[n] = true
 		}
 	}
+	for _, v := range in.Env {
+		if in.cipherKey != "" && in.forms[v.Name] == "" && reCipherKey.MatchString(upperSnake(v.Name)) {
+			in.forms[v.Name] = in.cipherKey
+		}
+	}
 	for r := range in.routes {
 		in.Routes = append(in.Routes, r)
 	}
@@ -428,6 +438,7 @@ func (in *inspection) exampleEnv(path, text string) {
 	// values would mix a MongoDB URL with a Postgres host, so it gives names.
 	other := in.exampleIn[filepath.Dir(path)]
 	in.exampleIn[filepath.Dir(path)] = true
+	in.layOut(text)
 	for _, v := range exampleVars(text, other) {
 		in.addVar(v.Name, v.Example)
 	}

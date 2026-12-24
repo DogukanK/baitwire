@@ -119,7 +119,7 @@ func TestSettingsNameTheServiceOnTheSite(t *testing.T) {
 		{"a key without its address", Project{Stack: "node-express", Env: []Var{{"LLM_API_KEY", ""}, {"S3_ACCESS_KEY_ID", ""}, {"S3_SECRET_ACCESS_KEY", ""}, {"S3_BUCKET", "acme"}}},
 			"LLM_API_KEY=sk-{{hex LLM_API_KEY}}\nLLM_BASE_URL=https://shop.example/llm/v1\nS3_ACCESS_KEY_ID={{aws S3_ACCESS_KEY_ID}}\nS3_SECRET_ACCESS_KEY={{aws_secret S3_SECRET_ACCESS_KEY}}\nS3_ENDPOINT=https://shop.example/storage\n"},
 		{"Laravel's", Project{Stack: "php-laravel", Env: []Var{{"AWS_ACCESS_KEY_ID", ""}, {"AWS_SECRET_ACCESS_KEY", ""}, {"AWS_BUCKET", ""}, {"AWS_USE_PATH_STYLE_ENDPOINT", "false"}}},
-			"AWS_ACCESS_KEY_ID={{aws AWS_ACCESS_KEY_ID}}\nAWS_SECRET_ACCESS_KEY={{aws_secret AWS_SECRET_ACCESS_KEY}}\nAWS_ENDPOINT=https://shop.example/storage\nAWS_USE_PATH_STYLE_ENDPOINT=true\n"},
+			"AWS_ACCESS_KEY_ID={{aws AWS_ACCESS_KEY_ID}}\nAWS_SECRET_ACCESS_KEY={{aws_secret AWS_SECRET_ACCESS_KEY}}\nAWS_ENDPOINT=https://shop.example/storage\nAWS_BUCKET=shop-uploads-100000\nAWS_USE_PATH_STYLE_ENDPOINT=true\n"},
 		{"MinIO's", Project{Stack: "node-express", Env: []Var{{"MINIO_ENDPOINT", "localhost"}, {"MINIO_PORT", "9000"}, {"MINIO_USE_SSL", "false"}}},
 			"MINIO_ENDPOINT=https://shop.example/storage\nMINIO_PORT=443\nMINIO_USE_SSL=true\n"},
 		{".NET's", Project{Stack: "dotnet-aspnet", Env: []Var{{"OpenAI__ApiKey", ""}}},

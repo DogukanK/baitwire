@@ -95,7 +95,7 @@ func TestNoSettingGivesTheFileAway(t *testing.T) {
 			blank, logins := 0, map[string]bool{}
 			for _, l := range lines {
 				name, v, ok := strings.Cut(l, "=")
-				if !ok && strings.HasPrefix(l, "#") {
+				if !ok && (l == "" || strings.HasPrefix(l, "#")) {
 					continue
 				}
 				key := upperSnake(name)

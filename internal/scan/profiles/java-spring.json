@@ -4,8 +4,8 @@
   "extra_env": ["SPRING_DATASOURCE_URL", "SPRING_DATASOURCE_USERNAME", "SPRING_DATASOURCE_PASSWORD", "[[.Token]]", "[[.Export]]"],
   "robots_disallow": ["/[[$.Backup]]/", "[[.EndpointDir]]/"],
   "decoys": [
-    {"id": "env", "path": "/.env", "content_type": "application/octet-stream", "body": "[[range .Env]][[.Name]]=[[dotenv .Value]]\n[[end]]"},
-    {"id": "env-old", "path": "[[.OldEnv]]", "headers": {"Last-Modified": "[[.Retired]]"}, "content_type": "application/octet-stream", "body": "[[range .Env]][[.Name]]=[[if eq .Name $.Token]]{{hex [[$.Token]]_OLD}}[[else]][[dotenv .Value]][[end]]\n[[end]]"},
+    {"id": "env", "path": "/.env", "content_type": "application/octet-stream", "body": "[[range .Env]][[.Above]][[.Name]]=[[dotenv .Value]]\n[[end]]"},
+    {"id": "env-old", "path": "[[.OldEnv]]", "headers": {"Last-Modified": "[[.Retired]]"}, "content_type": "application/octet-stream", "body": "[[range .Env]][[.Above]][[.Name]]=[[if eq .Name $.Token]]{{hex [[$.Token]]_OLD}}[[else]][[dotenv .Value]][[end]]\n[[end]]"},
     {"id": "git-head", "path": "/.git/HEAD", "headers": {"Last-Modified": "[[.Modified]]"}, "content_type": "application/octet-stream", "body": "ref: refs/heads/[[.Branch]]\n"},
     {"id": "git-config", "path": "/.git/config", "headers": {"Last-Modified": "[[.Modified]]"}, "content_type": "application/octet-stream", "body": "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = [[.GitScheme]]://[[.GitUser]]:{{[[.GitKind]] [[.GitToken]]}}@[[.GitHost]]/[[.Org]]/[[.Repo]].git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"[[.Branch]]\"]\n\tremote = origin\n\tmerge = refs/heads/[[.Branch]]\n"},
     {"id": "git-packed-refs", "path": "/.git/packed-refs", "headers": {"Last-Modified": "[[.Modified]]"}, "content_type": "application/octet-stream", "body": "# pack-refs with: peeled fully-peeled sorted \n[[.Commit]] refs/remotes/origin/[[.Branch]]\n"},

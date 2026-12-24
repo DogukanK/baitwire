@@ -90,6 +90,8 @@ func TestMintShapes(t *testing.T) {
 		GoogleAPI:    `AIzaSy[\w-]{33}`,
 		GitLab:       `glpat-[\w-]{20}`,
 		Telegram:     `[1-9]\d{9}:AA[\w-]{33}`,
+		Turnstile:    `0x4AAAAAAA[\w-]{25}`,
+		AzureStorage: `[A-Za-z0-9+/]{76}\+ASt[A-Za-z0-9+/]{5}[AQgw]==`,
 		Hex64:        `[0-9a-f]{64}`,
 		Hex40:        `[0-9a-f]{40}`,
 		Alnum20:      `[A-Za-z0-9]{20}`,
@@ -227,7 +229,11 @@ func TestFindNeedsExactRuns(t *testing.T) {
 	// identifiers that merely contain the same characters cost nothing.
 	b, _ := m.Mint(Base64Key, "c", "d", "n")
 	s, _ := m.Mint(AWSSecret, "c", "d", "n")
-	for _, data := range []string{"ab" + v, v + "0", v + v + v + v + v, "X" + a, a + "Q", "x" + b, b + "=", b[:43] + "a", "x" + s, s + "a", s + "="} {
+	z, _ := m.Mint(AzureStorage, "c", "d", "n")
+	if hits := m.Find([]byte("AccountKey=" + z + ";EndpointSuffix=core.windows.net")); len(hits) != 1 || hits[0].Value != z {
+		t.Errorf("an Azure key in a connection string: %+v", hits)
+	}
+	for _, data := range []string{"x" + z, z[:87], z + "=", z[:76] + "+ASx" + z[80:], z[:40] + "/" + z[41:86], "ab" + v, v + "0", v + v + v + v + v, "X" + a, a + "Q", "x" + b, b + "=", b[:43] + "a", "x" + s, s + "a", s + "="} {
 		if hits := m.Find([]byte(data)); len(hits) != 0 {
 			t.Fatalf("Find(%q) = %+v, want nothing", data, hits)
 		}
@@ -444,7 +450,7 @@ func TestEndsNamesWhatEveryCanaryOfAKindShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range slices.Concat(Generic, []Kind{AWSKeyID, Base64Key, AWSSecret}, shapes) {
+	for _, k := range slices.Concat(Generic, []Kind{AWSKeyID, Base64Key, AWSSecret, AzureStorage}, shapes) {
 		start, end, bits := Ends(k)
 		first, last, same := map[byte]bool{}, map[byte]bool{}, true
 		var one string
