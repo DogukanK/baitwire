@@ -351,18 +351,27 @@ func (c *ownConfig) keepPublic(public bool) {
 	c.public = public
 	var out []confLine
 	pem := false
+	rest := false  // the line before was a part of a value over lines
+	secretsTo := 0 // where the section named for secrets ends
 	for i := 0; i < len(c.lines); i++ {
 		l := c.lines[i]
 		end := i + 1 // of the section or the list l opens
-		switch {
-		case l.kind == confSection || l.kind == confSetting && l.list:
+		if l.kind == confSection || l.kind == confSetting && l.list {
 			end = c.blockEnd(i)
 		}
+		if l.kind == confSection && c.manySecrets(l) {
+			secretsTo = max(secretsTo, end)
+		}
+		more := rest
+		rest = false
 		name := l.key // YAML's, or a setting's
 		if l.kind == confSection && !c.yaml {
 			name = l.section
 		}
 		switch {
+		case has(l.raw, planMarks...): // the plan's own marks would be taken for scan's
+			i = end - 1
+			continue
 		case (l.kind == confSection || l.kind == confSetting) && (rePrivate.MatchString(name) || guard.HasTell(name)):
 			i = end - 1 // with all that is in it
 			continue
@@ -371,6 +380,9 @@ func (c *ownConfig) keepPublic(public bool) {
 			continue
 		case pem || rePEM.MatchString(l.raw): // to its last line, whatever the lines read as
 			pem = !rePEMEnd.MatchString(l.raw)
+			continue
+		case l.kind == confSetting && !l.off && (drawnName(l.key) || !c.yaml && (l.value == "=" || more && l.value == "" && !strings.Contains(l.before, " "))):
+			rest = true // a line of base64 that ends in =
 			continue
 		case l.kind == confSection:
 			if !public || leaks(l.raw) {
@@ -381,9 +393,11 @@ func (c *ownConfig) keepPublic(public bool) {
 				l.after = ""
 			}
 		case strings.TrimSpace(l.raw) == "":
-		case !public || leaks(l.raw), l.off && l.value != "" && c.secret(l) && !rePlainPath.MatchString(l.value):
-			continue
 		case !c.yaml && !reINIComment.MatchString(l.raw): // the rest of a value over lines, which is not taken for the setting's
+			rest = true
+			continue
+		case !public || leaks(l.raw), i < secretsTo && l.kind == confComment,
+			l.off && l.value != "" && (c.secret(l) || c.manySecrets(l)) && !rePlainPath.MatchString(l.value) && !reSafe.MatchString(l.value):
 			continue
 		}
 		out = append(out, l)
@@ -408,6 +422,8 @@ func (c *ownConfig) blockEnd(i int) int {
 	for j := i + 1; j < len(c.lines); j++ {
 		l := c.lines[j]
 		switch {
+		case c.yaml && (l.off || l.kind == confComment): // may stand at any indent
+			continue
 		case !c.yaml:
 			if l.section != open.section {
 				return j
@@ -446,11 +462,22 @@ func (c *ownConfig) manySecrets(l confLine) bool {
 	return false
 }
 
+// planMarks are those of scan's templates and of the plan, and a sample's own.
+var planMarks = []string{"[[", "{{", "<%"}
+
+// drawnName tells a line of a key that reads as a setting's name: a name's
+// words are short, or in one case.
+func drawnName(key string) bool {
+	return slices.ContainsFunc(strings.FieldsFunc(key, func(r rune) bool { return strings.ContainsRune("_.-", r) }), func(w string) bool {
+		return len(w) >= 16 && strings.ContainsAny(w, "0123456789") || looksDrawn(w)
+	}) || rePEM.MatchString(key)
+}
+
 // leaks tells whether a text of the sample may say something of the
-// operator's own whatever its licence: a host in a private network, an
+// operator's own whatever its licence, or be taken for a mark of the plan's: a host in a private network, an
 // address, a login, a key.
 func leaks(s string) bool {
-	return rePrivate.MatchString(s) || guard.HasTell(s) || rePEM.MatchString(s) || reSaid.MatchString(s) ||
+	return has(s, planMarks...) || rePrivate.MatchString(s) || guard.HasTell(s) || rePEM.MatchString(s) || reSaid.MatchString(s) ||
 		slices.ContainsFunc(strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" \t\"'`,;=:()[]{}", r) }), looksDrawn) ||
 		slices.ContainsFunc(reLong.FindAllString(s, -1), func(x string) bool {
 			return strings.ContainsAny(x, "0123456789") && strings.ToLower(x) != x && strings.ToUpper(x) != x
@@ -581,7 +608,7 @@ func (w *proposal) ownConfig() error {
 		case to != "" && reGroupHost.MatchString(name):
 			share = true
 			host := to
-			if c.public && !reDevHost.MatchString(l.value) && !rePrivate.MatchString(l.value) && !strings.Contains(l.value, ".") {
+			if c.public && !reDevHost.MatchString(l.value) && !rePrivate.MatchString(l.value) && !strings.ContainsAny(l.value, ".[{<") {
 				host, _, _ = strings.Cut(l.value, ":") // postgres, the name of a container
 			}
 			if _, port, ok := strings.Cut(l.value, ":"); ok && whole(port) {

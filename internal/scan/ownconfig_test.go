@@ -417,6 +417,74 @@ func TestAListOfSecretsIsLeftOut(t *testing.T) {
 	lacks(t, sampled(t, "app.example.ini", "[database]\nHOST = localhost\nPASSWD = x\nBLOB = -----BEGIN PRIVATE KEY-----\nhunter+line==\n-----END PRIVATE KEY-----\nNOTE = a\n  hunter2\nPORT = 1\n", true), "hunter", "-----")
 }
 
+// A sample's text may hold marks a template or the plan would act on. None
+// is served, in any kind of line, nor filled in as the plan's own.
+func TestASamplesMarksAreNotThePlans(t *testing.T) {
+	const db = "HOST = localhost\nPASSWD = x\n"
+	long := strings.Repeat("; more\n;OPTION = 1\n", compactFrom)
+	for what, part := range map[string]string{
+		"setting": "secret = {{hex64 Xmark}}\nname = {{hex Xmark}}\n", "scan's": "name = [[.Xmark]]\n", "comment": "; see <%= Xmark %>\n; or {{uuid Xmark}}\n",
+		"after": "name = a ; {{hex Xmark}}\n", "off": ";name = {{hex Xmark}}\n", "section": "[{{hex Xmark}}]\nname = Xmark\n", "host": "[cache]\nHOST = {{hex Xmark}}:x\nPASSWORD = y\n",
+	} {
+		for _, public := range []bool{true, false} {
+			for _, more := range []string{"", long} {
+				got := sampled(t, "app.example.ini", "[database]\n"+db+part+"[build]\nPORT = 80\n"+more, public)
+				lacks(t, got, "Xmark", "<%", "[[")
+				if !strings.Contains(got, "[build]\nPORT = 80\n") {
+					t.Errorf("%s: what follows is gone:\n%s", what, got)
+				}
+			}
+		}
+	}
+	for what, part := range map[string]string{
+		"list": "langs:\n  - en\n  - {{hex Xmark}}\n  - tr\n", "block": "motd: |\n  hi\n  <%= Xmark %>\n  langs\n", "map": "langs: {{hex Xmark}}\n", "quoted": "langs: '[[.Xmark]]'\n",
+		"section": "langs: # {{hex Xmark}}\n  a: 1\n",
+	} {
+		got := sampled(t, "config.example.yml", "db:\n  host: localhost\n  pass: x\n"+part+"port: 80\n", true)
+		lacks(t, got, "Xmark", "langs", "<%")
+		if _, ok := readYAML(got); !ok || !strings.HasSuffix(got, "port: 80\n") {
+			t.Errorf("%s: the file is broken:\n%s", what, got)
+		}
+	}
+	// A container's template takes its values from the sample.
+	files := goForge()
+	files["conf/app.example.ini"] = sampleINI + "[server]\nTITLE = {{hex Xmark}}\n" + long
+	files["docker/app.ini"] = "[server]\nTITLE = $TITLE\n[database]\nHOST = $HOST\nPASSWD = $PASSWD\n"
+	lacks(t, body(t, tree(t, files), "/conf/app.ini"), "Xmark")
+}
+
+// What is commented out in a section named for secrets is left out too, but
+// for a plain path or a common word.
+func TestCommentedOutSecretsAreLeftOut(t *testing.T) {
+	yml := "db:\n  host: localhost\n  pass: x\ntokens: # each one\n  # deploy: hunter2\n# ci: 5\n  # ours is hunter3\n  max: 5\n  # path: ./tokens/ci\n  # on: true\n# the port\nport: 80\n"
+	got := sampled(t, "config.example.yml", yml, true)
+	lacks(t, got, "hunter")
+	for _, want := range []string{"  # path: ./tokens/ci\n", "  # on: true\n", "  max: 5\n", "# the port\nport: 80\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	got = sampled(t, "app.example.ini", "[database]\nHOST = localhost\nPASSWD = x\n[api_keys]\n;deploy = hunter2\n; ours is hunter3\n;path = keys/ci\nmax = 5\n[build]\n; the farm\nPORT = 80\n", true)
+	if lacks(t, got, "hunter"); !strings.Contains(got, ";path = keys/ci\n") || !strings.Contains(got, "; the farm\n") {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+// A line of base64 that ends in = reads as a setting with no value.
+func TestABase64LineIsNoSetting(t *testing.T) {
+	for what, lines := range map[string]string{
+		"padded": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC=\n", "twice": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC==\n", "hex": "3f9a0c77d1e24b5f8a6093bd55c1e702=\n",
+		"over lines": "MIIEvQIBADANBgkqhkiG9w0+BAQEFAASC\nhunterAb=\n", "in two": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC=\nhunterAb=\n", "short": "hunterAb==\n",
+	} {
+		for _, public := range []bool{true, false} {
+			got := sampled(t, "app.example.ini", "[database]\nHOST = localhost\nPASSWD = x\nBLOB = a\n"+lines+"[auth]\nAUTH0_CLIENT_SECRET_PRODUCTION =\nPORT = 80\n", public)
+			if lacks(t, got, "MIIE", "hunter", "3f9a"); !strings.Contains(got, "AUTH0_CLIENT_SECRET_PRODUCTION = {{hex ") || !strings.Contains(got, "PORT = 80\n") {
+				t.Errorf("%s, public %v: a setting of the app's is gone:\n%s", what, public, got)
+			}
+		}
+	}
+}
+
 // A sample no source file names, or with no secret in it, is no config of
 // the app's.
 func TestOtherSamplesAreLeftAlone(t *testing.T) {
