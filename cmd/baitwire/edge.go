@@ -1240,7 +1240,7 @@ function settled(search: string): string {
   const params = new URLSearchParams(search);
   params.delete("_rsc");
   for (const name of [...params.keys()]) {
-    if (/^nxt[PI]./s.test(name)) {
+    if (/^nxt[PI][\s\S]/.test(name)) {
       params.delete(name);
     }
   }
