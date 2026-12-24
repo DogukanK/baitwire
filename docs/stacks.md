@@ -687,7 +687,7 @@ secret's file and no file that nothing links to.
 
 For a part of a repository that takes the repository's name (`backend`,
 `apps/web`), it lists the whole repository's files in this way. Of an app's own
-settings file it lists the sample alone (`app.example.ini`), never the file.
+settings file it lists the sample at most (`app.example.ini`), never the file.
 
 It also leaves out what a `.gitignore` in or above the folder given to scan, or
 `.git/info/exclude`, names. Where one of them cannot be read, it lists a few
