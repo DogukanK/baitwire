@@ -119,6 +119,9 @@ func scanCmd(args []string, stdout io.Writer) error {
 	if site == "" {
 		fmt.Fprintf(stdout, "note: scan was not given the site's address, so the fake keys are of services elsewhere, where nobody here sees them tried. With --public-url the traps also name a git server on your own site and, where the app uses one, an LLM gateway, an object store and an MCP server: a fake key tried there confirms the client\n")
 	}
+	for _, s := range missing(p) {
+		fmt.Fprintf(stdout, "note: %s\n", s)
+	}
 	next := "baitwire check --plan " + *planOut + " --upstream URL"
 	if *planOut == "-" {
 		next = "baitwire check --plan FILE --upstream URL"
@@ -128,6 +131,25 @@ func scanCmd(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "next, against the running app: %s\n", next)
 	return nil
+}
+
+// missing says which settings a live app would have the fake files go
+// without: those that hold the site's address, which scan was
+// not given, and those the code requires that scan has no value for.
+func missing(p *scan.Project) (out []string) {
+	names := func(s []string) string {
+		if more := len(s) - 6; more > 0 {
+			return strings.Join(s[:6], ", ") + fmt.Sprintf(" and %d more", more)
+		}
+		return strings.Join(s, ", ")
+	}
+	if len(p.Unaddressed) > 0 {
+		out = append(out, "the fake .env leaves out "+names(p.Unaddressed)+", which would hold the site's address: localhost or a made-up domain there would show the file for a fake. Give the address with --public-url and scan writes them")
+	}
+	if len(p.Unfilled) > 0 {
+		out = append(out, "scan has no safe and believable value for "+names(p.Unfilled)+", which the app's code requires or takes only certain values for. Whoever knows the code may miss it in the fake .env: give one in a file of your own with --add, under extra_env and env_defaults")
+	}
+	return out
 }
 
 // errPartial is a source with more files than scan reads: a route it did

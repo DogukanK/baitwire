@@ -26,7 +26,8 @@ var profiles embed.FS
 // [[ ]] delimiters, so the plan's own {{hex NAME}} placeholders pass through.
 type profile struct {
 	EnvDefaults map[string]string `json:"env_defaults"` // production values that win over an example's and over a fake hex secret; templates too
-	ExtraEnv    []string          `json:"extra_env"`
+	ExtraEnv    []string          `json:"extra_env"`    // settings the traps name whatever the app reads: the locks' own, and those the framework reads by itself
+	UsualEnv    []string          `json:"usual_env"`    // settings many an app of the stack reads: named only for one whose settings scan found none of
 	Robots      []string          `json:"robots_disallow"`
 	Omit        []string          `json:"omit"` // paths the app serves where scan cannot see, as check finds them: no trap goes there
 	Decoys      []trap            `json:"decoys"`
@@ -41,22 +42,23 @@ type trap struct {
 
 // proposal is a Propose under way.
 type proposal struct {
-	p        *Project
-	prof     profile // the stack's, with the operator's own traps in it
-	d        data    // what the profile's templates are filled from
-	defaults map[string]string
-	examples map[string]string // each setting's example, "" where it has none
-	clash    string            // what of the app may answer at the locked endpoint all the same
-	prefix   string            // where the app's API is, as the locked endpoint is put under it
-	mount    string            // and as the admin routes are: /identity/api/v2 for /identity/api/v2/user/login
-	routes   []string          // the app's, also as written under each mount, and what the profile omits
-	mounts   []string          // the app's, also as written under each other mount
-	loose    map[string]bool   // those of routes and mounts that a part starting with a parameter makes: /{base}/* on its own, or under a mount
-	omitted  []string          // as routes: the path of an omit with a query, and a folder with everything in it
-	openAI   bool              // the app talks to an LLM in OpenAI's form
-	claude   bool              // and in Anthropic's
-	bodies   map[string]string // the traps' bodies after a first pass, for size
-	gone     map[string]bool   // traps left out where the app answers, and those that lead to them
+	p                     *Project
+	prof                  profile // the stack's, with the operator's own traps in it
+	d                     data    // what the profile's templates are filled from
+	defaults              map[string]string
+	examples              map[string]string // each setting's example, "" where it has none
+	clash                 string            // what of the app may answer at the locked endpoint all the same
+	prefix                string            // where the app's API is, as the locked endpoint is put under it
+	mount                 string            // and as the admin routes are: /identity/api/v2 for /identity/api/v2/user/login
+	routes                []string          // the app's, also as written under each mount, and what the profile omits
+	mounts                []string          // the app's, also as written under each other mount
+	loose                 map[string]bool   // those of routes and mounts that a part starting with a parameter makes: /{base}/* on its own, or under a mount
+	omitted               []string          // as routes: the path of an omit with a query, and a folder with everything in it
+	openAI                bool              // the app talks to an LLM in OpenAI's form
+	claude                bool              // and in Anthropic's
+	bodies                map[string]string // the traps' bodies after a first pass, for size
+	unaddressed, unfilled []string          // settings left out: the app's own address, and required ones with no value
+	gone                  map[string]bool   // traps left out where the app answers, and those that lead to them
 }
 
 // Propose writes a plan for the project, in a stable order, and checks it
@@ -70,7 +72,7 @@ func Propose(p *Project, added ...[]byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Clash = w.clash
+	p.Clash, p.Unaddressed, p.Unfilled = w.clash, w.unaddressed, w.unfilled
 	if err := w.thin(plan); err != nil {
 		return nil, err
 	}
@@ -139,6 +141,7 @@ func loadProfile(stack string, added [][]byte) (prof profile, err error) {
 			prof.Decoys = append(prof.Decoys, x)
 		}
 		prof.ExtraEnv = append(prof.ExtraEnv, own.ExtraEnv...)
+		prof.UsualEnv = append(prof.UsualEnv, own.UsualEnv...)
 		prof.Robots = append(prof.Robots, own.Robots...)
 		for _, o := range own.Omit {
 			if !strings.HasPrefix(o, "/") {

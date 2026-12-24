@@ -34,6 +34,7 @@ func (in *inspection) railsName() {
 		in.Repo = words(m[1])
 	}
 	in.MySQL = first(reMySQLGem, in.read("Gemfile"))
+	in.bare[notesRailsKey] = in.read("config/credentials.yml.enc") != "" || in.read("config/credentials/production.yml.enc") != ""
 }
 
 func (in *inspection) rubySource(path, text string) {

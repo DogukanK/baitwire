@@ -105,7 +105,9 @@ own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).
   `go.acme.io/billing` is `billing`), `settings.gradle` or `pom.xml` (the organisation
   from the group id), `config/application.rb`'s module, or the web
   project's `.csproj`. Where it names none, or only a placeholder such as
-  an Nx workspace's `@name/source`, the folder's name.
+  an Nx workspace's `@name/source`, the folder's name. A part of a
+  repository named for its role alone (`backend`, `apps/web`, `api-v2`)
+  takes the repository's name.
 - **Setting names:** from example env files (`.env.example`, `.env.sample`,
   `.env.template`, `.env.dist`, `example.env`, `env.example`, and with a
   word between or after, as `.env.local.example` or
@@ -114,7 +116,11 @@ own is a pull request: see [Adding a stack](../CONTRIBUTING.md#adding-a-stack).
   files in one folder, the first gives values and the other names only:
   they are two ways to deploy the app, and their values would mix a
   MongoDB URL with a Postgres host. The lines inside a quoted value that
-  runs over lines, as a PEM key's, are no setting names.
+  runs over lines, as a PEM key's, are no setting names. Where `--dir` is a
+  part of a git repository, the example files of the folders over it, up to
+  the repository's top, are read too, for the names the part's code reads.
+  For an app with no example of its own, the code of the workspace packages
+  its `package.json` depends on counts as well.
 - **Routes:** from the code, per stack below, and from any OpenAPI file.
 
 It never opens `.env` itself, nor follows a symlink in the project, so a
@@ -341,6 +347,7 @@ Measured against Next.js 15.5 and 16.5 under `next start`.
 - **Secrets:** `SECRET_KEY_BASE` is 128 hex characters, four fake secrets
   end to end, each recognised when it comes back. A cookie encrypted with
   the key Rails derives from it confirms the client that sends it.
+  `RAILS_MASTER_KEY` is there where `config/credentials.yml.enc` is.
 - **Traps:** `/config/database.yml` says where the production database is, with
   its password, or as `ENV["DB_PASS"]` where the app's own file reads it so, for
   PostgreSQL or, when the `Gemfile` lists `mysql2` or `trilogy`, for MySQL
@@ -450,7 +457,8 @@ The document names the locked traps and no route of the app's own.
   the app's own address settings (`APP_URL`, `NEXTAUTH_URL`,
   `*_BASE_URL`, `ALLOWED_HOSTS`, `APP_DOMAIN`, `BACKEND_DOMAIN`, Flask's
   `SERVER_NAME`) name it
-  instead, as a URL or a host name as the app's example has it.
+  instead, as a URL or a host name as the app's example has it. Without it
+  they are left out, but for `ALLOWED_HOSTS`, and `scan` names them.
 - **Quoting:** a value with a space, a quote or a `#` is quoted in an env
   file as dotenv files quote it (`APP_NAME="Acme Billing"`), so the app's
   own loader would read it whole.

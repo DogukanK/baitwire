@@ -67,6 +67,8 @@ var (
 	// A private key is a PEM block, which has no room for a fake secret that
 	// can be found again. A credentials file is named by its path.
 	reKeyFile = regexp.MustCompile(`(?i)(PRIVATE_?KEY|(^|_)(SSH|TLS|SSL|CERT|CERTIFICATE)_KEY|_PEM)(_BASE64|_B64|_PEM)?$|CREDENTIALS?(_JSON|_BASE64)?$`)
+	// What opens such a key: alone it is a tell, and so beside a key that asks for none.
+	reKeyPass = regexp.MustCompile(`(?i)PRIVATE(_?KEY)?_?(PASSWORD|PASSPHRASE|PASS|PWD)$|(SSH|TLS|SSL|CERT)_KEY_(PASSWORD|PASSPHRASE|PASS|PWD)$`)
 	// The words a secret's name ends in, and what may follow them.
 	rePasswordName = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|PASSPHRASE|PASS|PWD|_PW|(^|_)(REDIS|RABBITMQ|VALKEY)_AUTH)$`)
 	reSecretName   = regexp.MustCompile(`(?i)(SECRET|TOKEN|API_?KEY|PEPPER|KEY_BASE)$`)
@@ -102,7 +104,7 @@ func (m maker) classify(name, example string) kind {
 		return publicValue
 	case reEnvName.MatchString(key):
 		return environment
-	case strings.HasSuffix(key, "ALLOWED_HOSTS"):
+	case reAllHosts.MatchString(key):
 		return allHosts
 	case strings.HasSuffix(key, "DEBUG") && example == "1", // FLASK_DEBUG=1; not DEBUG_LEVEL
 		strings.Contains(key, "DEBUG") && reSwitch.MatchString(example):
@@ -117,7 +119,7 @@ func (m maker) classify(name, example string) kind {
 		return provider
 	case reSwitch.MatchString(example): // ENABLE_AUTH=true, or compared with 'true'
 		return boolean
-	case reKeyFile.MatchString(key):
+	case reKeyFile.MatchString(key), reKeyPass.MatchString(key):
 		return keyFile
 	case reNoSecret.MatchString(key):
 		return flagOrLabel

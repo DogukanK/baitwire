@@ -123,9 +123,11 @@ func keyIn(m map[string]any, k string) string {
 // bool, a whole number as an int, ALLOWED_HOSTS as a list, the rest quoted.
 // DEBUG = 'False' would be a tell: Django reads that string as true.
 func py(name, value string) string {
-	quote := func(s string) string { return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'" }
+	quote := func(s string) string {
+		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`).Replace(s) + "'"
+	}
 	switch {
-	case strings.HasSuffix(strings.ToUpper(name), "ALLOWED_HOSTS"):
+	case reAllHosts.MatchString(name):
 		hosts := []string{}
 		for h := range strings.SplitSeq(value, ",") {
 			if h = strings.TrimSpace(h); h != "" {

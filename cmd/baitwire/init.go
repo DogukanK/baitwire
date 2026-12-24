@@ -350,6 +350,9 @@ func (s *setup) traps() error {
 			return err
 		}
 	}
+	for _, l := range missing(s.p) {
+		t.note("%s.", l)
+	}
 	reuse := false
 	s.planFile = t.ask("Write the trap plan to", "baitwire-plan.json")
 	for !reuse {
