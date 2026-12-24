@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -1123,6 +1124,66 @@ func TestWithoutSensorServeTakesNothingFromANextEdge(t *testing.T) {
 	}
 	if n := strings.Count(said.String(), "WARNING: requests arrive from a Next.js edge"); n != 1 || !strings.Contains(said.String(), "(1 so far)") {
 		t.Errorf("%d warnings:\n%s", n, said)
+	}
+}
+
+// An edge that has the secret, takes nothing back and is named as the upstream
+// sends serve its own questions and what it passes on. Each comes back once.
+func TestWithoutSensorAnEdgeAsTheUpstreamMakesNoLoop(t *testing.T) {
+	var serve atomic.Pointer[string]
+	var passes atomic.Int32
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		at := serve.Load()
+		if at == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if passes.Add(1) > 50 {
+			w.WriteHeader(599)
+			return
+		}
+		u, _ := url.Parse("http://" + *at)
+		p := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(u)
+			pr.Out.Header.Set("X-Baitwire-Edge", edgeKey)
+			pr.Out.Header.Set("X-Forwarded-For", "192.0.2.1")
+		}}
+		p.ServeHTTP(w, r)
+	}))
+	t.Cleanup(edge.Close)
+	access := filepath.Join(t.TempDir(), "access.jsonl")
+	addr, said := serving(t, "--upstream", edge.URL, "--plan", write(t, "plan.json", edgePlan), "--secret-file", write(t, "secret", testSecret),
+		"--alert-log", filepath.Join(t.TempDir(), "alerts.jsonl"), "--access-log", access, "--edge-secret", write(t, "edge", edgeKey))
+	serve.Store(&addr)
+	n := int32(0)
+	for _, c := range [][2]string{{"GET", "/page"}, {"POST", "/.env"}, {"GET", "/robots.txt?a"}, {"GET", "/robots.txt"}} {
+		req, _ := http.NewRequest(c[0], "http://"+addr+c[1], nil)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if n++; res.StatusCode != http.StatusLoopDetected || passes.Load() != n {
+			t.Errorf("%s %s: %d after %d passes, want 508 after one", c[0], c[1], res.StatusCode, passes.Load()-n+1)
+			passes.Store(n)
+		}
+	}
+	if s := said.String(); strings.Count(s, "a request serve passed on to its upstream "+edge.URL+" came back (GET /page)") != 1 || strings.Contains(s, "Next.js") {
+		t.Errorf("the log:\n%s", s)
+	}
+	back := 0
+	for range 200 {
+		b, _ := os.ReadFile(access)
+		if back = len(regexp.MustCompile(`"client":"192\.0\.2\.1"[^\n]*"status":508`).FindAll(b, -1)); back == 4 {
+			if strings.Contains(string(b), `"sensor"`) {
+				t.Errorf("a line says that a sensor wrote it:\n%s", b)
+			}
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if back != 4 {
+		t.Errorf("%d lines for the four that came back", back)
 	}
 }
 

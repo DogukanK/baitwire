@@ -764,7 +764,11 @@ func (c *circle) wrap(next http.Handler, upstream *url.URL, logged func(http.Han
 		}
 		c.seen.Store(true)
 		if now := time.Now().Unix(); c.live.Load() && now-c.said.Swap(now) >= 60 {
-			log.Printf("a request serve passed on to its upstream %s came back (%s %s): the upstream is the edge that routes the trap paths here, or sends this path here. It was answered 508, and so is each that comes back; name the app itself with --upstream", upstream, r.Method, r.URL.Path)
+			if c.edge && !c.only && r.Header.Get(proxy.DeferHeader) != "" {
+				log.Print(needsSensor)
+			} else {
+				log.Printf("a request serve passed on to its upstream %s came back (%s %s): the upstream is the edge that routes the trap paths here, or sends this path here. It was answered 508, and so is each that comes back; name the app itself with --upstream", upstream, r.Method, r.URL.Path)
+			}
 		}
 		if c.edge && c.live.Load() {
 			seen.ServeHTTP(w, r)
@@ -778,6 +782,8 @@ func (c *circle) wrap(next http.Handler, upstream *url.URL, logged func(http.Han
 // the app itself, with a status on which proxy.ts lets the app answer. Behind
 // such an edge serve sees its own clients' requests a second time, under its own
 // address, and could take them for that client's.
+const needsSensor = "WARNING: requests arrive from a Next.js edge that takes them back, and serve runs without --sensor: they get no trap, and the app answers them. Run serve with --sensor"
+
 func refuseNext(next http.Handler) http.Handler {
 	var n, said atomic.Int64
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -787,7 +793,7 @@ func refuseNext(next http.Handler) http.Handler {
 		}
 		count := n.Add(1)
 		if now := time.Now().Unix(); now-said.Swap(now) >= 60 {
-			log.Printf("WARNING: requests arrive from a Next.js edge that takes them back (%d so far), and serve runs without --sensor: they get no trap, and the app answers them. Run serve with --sensor", count)
+			log.Printf("%s (%d so far)", needsSensor, count)
 		}
 		if r.Body != nil {
 			io.Copy(io.Discard, r.Body)

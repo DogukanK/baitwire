@@ -419,6 +419,7 @@ func serve(args []string) error {
 	if *sensor || len(edgeSecrets) > 0 { // an app that is its own edge knows serve's questions by their mark, sensor or not
 		round = newCircle(u, edgeSecrets...)
 		round.only = *sensor && len(edgeSecrets) > 0
+		round.live.Store(!*sensor) // a sensor asks its upstream first
 		h = round.out(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.NotFound(w, r) }))
 	}
 	serving := "no plan, so no traps"
@@ -637,8 +638,13 @@ func serve(args []string) error {
 	if len(edgeSecrets) > 0 && len(trusted) > 0 {
 		log.Printf("--trusted-proxies %s is believed without the secret of --edge-secret: whoever can send from there, as through a tunnel or a web server on that address, names any client. Leave it out unless that edge has no secret: %s", *trustedProxies, docsPage("deploy")+"#an-edge-with-no-address-of-its-own-the-edge-secret")
 	}
-	if *sensor {
-		handler = round.wrap(handler, u, func(h http.Handler) http.Handler { return logged(proxy.Sensor(h)) })
+	if round != nil { // also without --sensor: an edge with the secret may be the upstream by mistake
+		handler = round.wrap(handler, u, func(h http.Handler) http.Handler {
+			if *sensor {
+				h = proxy.Sensor(h)
+			}
+			return logged(h)
+		})
 	}
 	handler = proxy.Paced(handler, *bodyTimeout, *sendTimeout)
 	srv := &http.Server{
