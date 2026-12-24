@@ -19,6 +19,8 @@ var (
 	reServedSpan = regexp.MustCompile(`^\d{1,9}(?:ms|[smhdw]|[kKMGT]B?)$`)                                                            // 30s, 200M
 	reServedPath = regexp.MustCompile(`^(?:\.{1,2}/)?[A-Za-z][A-Za-z_-]{0,23}(?:/[A-Za-z][A-Za-z_-]{0,23}){0,5}/?(?:\.[a-z]{2,4})?$`) // ./data, https/cert.pem
 	reCommonPath = regexp.MustCompile(`^(?:\.?/)?(?:data|logs?|uploads)/?$`)
+	reAnyNumber  = regexp.MustCompile(`^[+-]?(\d+)(?:\.\d*)?[A-Za-z]*$`)
+	reEngineName = regexp.MustCompile(`^[A-Za-z0-9_.]{1,40}(?:\+(?:asyncpg|psycopg2?|pymysql|mysqldb|aiomysql|aiosqlite|pyodbc))?$`)
 	reProse      = regexp.MustCompile(`^[A-Za-z][A-Za-z ,.;!?'"()-]{0,118}$`)
 	reHostLike   = regexp.MustCompile(`\w\.\w`)
 	reSecretWord = regexp.MustCompile(`(?i)pass|pwd|secret|token|\bkeys?\b|credential|login|\bpin\b`)
@@ -54,13 +56,31 @@ func drawn(w string) bool {
 // as it is: a switch, a number, a span, a common word, a database's name or a
 // path. Under a name for secrets only a switch or a common word is.
 func (c *ownConfig) servedValue(l confLine, v string) bool {
-	if opens(c.name(l), v) || rePrivate.MatchString(v) || guard.HasTell(v) || has(v, planMarks...) {
+	if c.opensAs(l, v) || rePrivate.MatchString(v) || guard.HasTell(v) || has(v, planMarks...) {
 		return false
 	}
 	if c.manySecrets(l) {
 		return reSwitch.MatchString(v) || reSafe.MatchString(v) && !strings.ContainsAny(v, "0123456789")
 	}
-	return reSwitch.MatchString(v) || reServedNum.MatchString(v) || reServedSpan.MatchString(v) || reSafe.MatchString(v) || family(v) != "" || c.servedPath(v)
+	return reSwitch.MatchString(v) || reServedNum.MatchString(v) || reServedSpan.MatchString(v) || reSafe.MatchString(v) || servedEngine(v) || c.servedPath(v)
+}
+
+// opensAs tells a number that may open something or name an account, as
+// opens does, whatever sign, fraction or unit it is written with. One of more
+// than five digits is served only under a name that says it is a number.
+func (c *ownConfig) opensAs(l confLine, v string) bool {
+	m := reAnyNumber.FindStringSubmatch(v)
+	if m == nil {
+		return false
+	}
+	name := c.name(l)
+	return opens(name, m[1]) || len(m[1]) > 5 && !reNumber.MatchString(name)
+}
+
+// servedEngine tells a value that is a database's name and no more, as
+// postgresql+asyncpg: no URL that starts with one.
+func servedEngine(v string) bool {
+	return reEngineName.MatchString(v) && family(v) != ""
 }
 
 // servedPath tells whether a path may be served: one any app may have, and

@@ -483,6 +483,40 @@ func TestASamplesPaths(t *testing.T) {
 	}
 }
 
+// A database's name is served, and no URL or driver that only starts with one:
+// of a URL scan writes one of its own.
+func TestASamplesEngineIsANameAlone(t *testing.T) {
+	for v, serve := range map[string]bool{"postgresql": true, "postgresql+asyncpg": true, "mysql+pymysql": true, "django.db.backends.postgresql": true,
+		"postgresql://user:hunter@10.0.0.5/billing": false, "postgresql+asyncpg://user:hunter@db/billing": false, "postgresql+hunter": false, "mysql+hunter://db": false, "pg+x hunter": false} {
+		for _, public := range []bool{true, false} {
+			for _, what := range []string{"backend: " + v, "backend: '" + v + "'", "backends:\n  - " + v, "backends:\n  - mysql\n  - " + v} {
+				got := sampled(t, "config.example.yml", dbYAML+what+"\nport: 80\n", public)
+				if lacks(t, got, "hunter", "10.0.0.5", "billing"); strings.Contains(got, v) != serve || !serve && strings.Contains(got, "backends") || !strings.HasSuffix(got, "port: 80\n") {
+					t.Errorf("%q, public %v: served %v:\n%s", what, public, !serve, got)
+				}
+			}
+			if got := sampled(t, "app.example.ini", dbINI+"TYPE = "+v+"\nBACKEND = "+v+"\n", public); strings.Contains(got, "BACKEND = "+v+"\n") != serve || strings.Contains(got, "TYPE = "+v+"\n") != serve {
+				t.Errorf("%q, public %v: served %v:\n%s", v, public, !serve, got)
+			}
+		}
+	}
+}
+
+// A number that may be a PIN or an account's is left out, however it is written.
+func TestASamplesNumbers(t *testing.T) {
+	for line, serve := range map[string]bool{
+		"door_pin: -123456": false, "door_pin: 123456.0": false, "door_pin: 12": false, "door_pin: -12": false, "door_pin: 1234s": false, "door: -123456": false, "door: 123456.0": false,
+		"door: 48213": false, "door: 482135s": false, "door: +4821": false, "account_id: -12345678": false, "tenant: 123456789012": false,
+		"door: 12": true, "door: -1": true, "ratio: 0.25": true, "port: 8443": true, "body_limit: 5242880": true, "max_size: 536870912": true, "cache_ttl: 86400": true, "timeout: -1": true, "idle_timeout: 300000ms": true, "upload_max: 200M": true,
+	} {
+		for _, public := range []bool{true, false} {
+			if got := sampled(t, "config.example.yml", dbYAML+line+"\nlast: 1\n", public); strings.Contains(got, "\n"+line+"\n") != serve || !strings.HasSuffix(got, "last: 1\n") {
+				t.Errorf("%q, public %v: served %v:\n%s", line, public, !serve, got)
+			}
+		}
+	}
+}
+
 func TestServedNames(t *testing.T) {
 	for name, want := range map[string]bool{"database": true, "SSH_AUTHORIZED_KEYS_BACKUP": true, "repository.upload": true, "rejectUnauthorized": true, "AUTH0_CLIENT_SECRET_PRODUCTION": true, "hmrClientPort": true,
 		"db.acme.internal": false, "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC": false, "3abc": false, "": false, "a b": false, "a[[b": false, "x" + strings.Repeat("y", 64): false, "aGhKqLmZpQ": false} {
