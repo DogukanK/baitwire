@@ -38,7 +38,7 @@ var (
 
 // kinds are the fake secrets a trap's body can ask for.
 const kinds = "hex|uuid|aws_secret|aws|base64|google_secret|github|npm|slack|sendgrid|resend|openai|anthropic|" +
-	"openrouter|groq|huggingface|google_api|gitlab|telegram|turnstile|azure_storage|hex40|hex64|alnum20|alnum24|alnum32|alnum40|alnum48|urlsafe43"
+	"openrouter|groq|huggingface|google_api|gitlab|telegram|turnstile|azure_storage|ses_smtp|hex40|hex64|alnum20|alnum24|alnum32|alnum40|alnum48|urlsafe43"
 
 // Plan is the set of traps for one deployment. It is private configuration.
 type Plan struct {

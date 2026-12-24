@@ -288,14 +288,14 @@ func hostSaid(key, example string) string {
 // says it, else what most of the others have. A default in the code is its
 // developer's own machine, and says nothing.
 func (w *proposal) style() string {
-	count, loop := 0, ""
+	count, loop, accounts := 0, "", w.mailAccounts()
 	for _, v := range w.p.Env {
 		key := upperSnake(v.Name)
 		if _, listed := w.p.layout[v.Name]; !listed || rePublicName.MatchString(key) || reNotDeployed.MatchString(key) {
 			continue
 		}
 		host := hostSaid(key, v.Example)
-		if host == "" || service(key) == "" && !strings.HasSuffix(key, "HOST") {
+		if host == "" || w.relayed(setting{Name: v.Name, Value: v.Example}, accounts) || service(key) == "" && !strings.HasSuffix(key, "HOST") {
 			continue
 		}
 		at := reIsLoop.MatchString(host)
@@ -322,12 +322,18 @@ func (w *proposal) style() string {
 }
 
 // oneStyle has every service reached one way: DB_HOST=127.0.0.1 beside
-// MAIL_HOST=smtp is an app both in a container and out of it.
+// REDIS_HOST=redis is an app both in a container and out of it. A mail server
+// the app signs in to is another machine: see relay.
 func (w *proposal) oneStyle() {
 	if w.own != nil { // its own config file names the same hosts
 		return
 	}
-	w.loop = w.style()
+	accounts := w.mailAccounts()
+	w.loop = strings.Trim(w.style(), "[]")
+	loop := w.loop // as a URL has it
+	if strings.Contains(loop, ":") {
+		loop = "[" + loop + "]"
+	}
 	made := func(host string) bool { // a container's name scan gives
 		return slices.Contains([]string{"db", "mongo", "redis", "rabbitmq", "smtp", "clickhouse", "nats"}, host)
 	}
@@ -341,13 +347,13 @@ func (w *proposal) oneStyle() {
 	}()
 	if w.loop == "" && !slices.ContainsFunc(w.d.Env, func(s setting) bool {
 		m := reAtHost.FindStringSubmatch(s.Value)
-		return m != nil && made(m[2]) || reHostName.MatchString(upperSnake(s.Name)) && reOneLabel.MatchString(s.Value) && !reIsLoop.MatchString(s.Value)
+		return !w.relayed(s, accounts) && (m != nil && made(m[2]) || reHostName.MatchString(upperSnake(s.Name)) && reOneLabel.MatchString(s.Value) && !reIsLoop.MatchString(s.Value))
 	}) {
 		return // none by a container's name
 	}
 	for i, s := range w.d.Env {
 		key := upperSnake(s.Name)
-		if OwnAddress(s.Name) || rePublicName.MatchString(key) || reListens.MatchString(key) || s.Value == "" {
+		if OwnAddress(s.Name) || rePublicName.MatchString(key) || reListens.MatchString(key) || s.Value == "" || w.relayed(s, accounts) {
 			continue
 		}
 		named := cmp.Or(service(key), plain(key, w.p.Repo)) // the container's name for this one
@@ -363,14 +369,14 @@ func (w *proposal) oneStyle() {
 			continue
 		}
 		if host, port, ok := strings.Cut(s.Value, ":"); ok && w.loop != "" && made(host) && !strings.HasPrefix(port, "//") { // redis:6379
-			w.d.Env[i].Value = w.loop + ":" + port
+			w.d.Env[i].Value = loop + ":" + port
 			continue
 		}
 		w.d.Env[i].Value = reAtHost.ReplaceAllStringFunc(s.Value, func(x string) string {
 			m := reAtHost.FindStringSubmatch(x)
 			switch {
 			case w.loop != "" && made(m[2]):
-				return m[1] + w.loop
+				return m[1] + loop
 			case w.loop == "" && reIsLoop.MatchString(m[2]) && named != "":
 				return m[1] + named
 			}

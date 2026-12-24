@@ -80,7 +80,7 @@ var (
 		`(^|_)(UID|ID|NAME|FIRST_NAME|LAST_NAME|NICKNAME|EMAIL|PHONE|IMAGE|LOCATION|FIELD|ATTRIBUTE|FOREIGN|PARTITION|SORT|ROUTING|CACHE|GROUP|INDEX)_KEY$`)
 	// What no secret is: a period with its unit, a class, a dotted name.
 	rePeriod   = regexp.MustCompile(`(?i)^\d+\s*(ms|s|m|h|d|w|secs?|seconds?|mins?|minutes?|hours?|days?|weeks?|months?)$`)
-	reClassRef = regexp.MustCompile(`\\\w|::\w`)
+	reClassRef = regexp.MustCompile(`\\\w|::[A-Za-z_]`) // not ::1
 	reDotted   = regexp.MustCompile(`^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$`)
 	reOneWord  = regexp.MustCompile(`^[a-z]+([_-][a-z]+)*$`)
 	reFiller   = regexp.MustCompile(`(?i)change|secret|your|xxx|todo|replace|insert|my[_-]|example|dummy|test|default`) // changeme, your-key: a stand-in for a secret
@@ -279,6 +279,7 @@ var services = []struct {
 	{regexp.MustCompile(`(?i)TWILIO_(ACCOUNT_)?SID$`), "AC{{hex %s}}"},
 	{regexp.MustCompile(`(?i)TWILIO_API_(KEY|SID|KEY_SID)$`), "SK{{hex %s}}"},
 	{regexp.MustCompile(`(?i)TWILIO_(AUTH_)?TOKEN$`), "{{hex %s}}"},
+	{regexp.MustCompile(`(?i)POSTMARK(_SERVER)?(_API)?_(KEY|TOKEN)$`), "{{uuid %s}}"},
 	{regexp.MustCompile(`(?i)MAILGUN(_API|_PRIVATE)?_KEY$`), "key-{{hex %s}}"},
 	{regexp.MustCompile(`(?i)(^|_)VAPID_PRIVATE_KEY$`), "{{urlsafe43 %s}}"}, // 32 bytes, no PEM
 	{regexp.MustCompile(`^RAILS_MASTER_KEY$`), "{{hex %s}}"},                // 32 hex characters in every app

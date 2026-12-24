@@ -220,30 +220,33 @@ func TestTheBackupFolderIsDrawn(t *testing.T) {
 	drawNames = bothEntries
 	t.Cleanup(func() { drawNames = fixedNames })
 	for _, app := range []string{"node-app", "go-app", "django-app", "laravel-app", "spring-app", "rails-app", "dotnet-app", "fastify-app", "flask-app"} {
-		folders := map[string]bool{}
-		for range 20 {
-			plan := proposeAdded(t, app, "{}")
-			var folder string
-			for _, d := range plan.Decoys {
-				if dir, _, ok := strings.Cut(d.Path[1:], "/"); ok && d.Requires == "" && !strings.HasPrefix(dir, ".") && decoy(plan, "/"+dir+"/") != nil {
-					folder = "/" + dir // the listed folder
+		t.Run(app, func(t *testing.T) {
+			t.Parallel() // each only reads drawNames, put back once all are done
+			folders := map[string]bool{}
+			for range 20 {
+				plan := proposeAdded(t, app, "{}")
+				var folder string
+				for _, d := range plan.Decoys {
+					if dir, _, ok := strings.Cut(d.Path[1:], "/"); ok && d.Requires == "" && !strings.HasPrefix(dir, ".") && decoy(plan, "/"+dir+"/") != nil {
+						folder = "/" + dir // the listed folder
+					}
 				}
-			}
-			if folder == "" || !slices.Contains(plan.RobotsDisallow, folder+"/") {
-				t.Fatalf("%s: no backup folder, or robots.txt %v does not name %q", app, plan.RobotsDisallow, folder)
-			}
-			folders[folder] = true
-			for _, d := range plan.Decoys {
-				for _, other := range []string{"/backup/", "/backups/", "/bak/"} {
-					if other != folder+"/" && (strings.HasPrefix(d.Path, other) || strings.Contains(d.Body, other)) {
-						t.Fatalf("%s: %s names %s, but the backup is in %s", app, d.Path, other, folder)
+				if folder == "" || !slices.Contains(plan.RobotsDisallow, folder+"/") {
+					t.Fatalf("%s: no backup folder, or robots.txt %v does not name %q", app, plan.RobotsDisallow, folder)
+				}
+				folders[folder] = true
+				for _, d := range plan.Decoys {
+					for _, other := range []string{"/backup/", "/backups/", "/bak/"} {
+						if other != folder+"/" && (strings.HasPrefix(d.Path, other) || strings.Contains(d.Body, other)) {
+							t.Fatalf("%s: %s names %s, but the backup is in %s", app, d.Path, other, folder)
+						}
 					}
 				}
 			}
-		}
-		if len(folders) < 2 {
-			t.Errorf("%s: 20 scans put the backup in %v", app, slices.Collect(maps.Keys(folders)))
-		}
+			if len(folders) < 2 {
+				t.Errorf("%s: 20 scans put the backup in %v", app, slices.Collect(maps.Keys(folders)))
+			}
+		})
 	}
 }
 
@@ -254,37 +257,40 @@ func TestTheBackupFileIsDrawn(t *testing.T) {
 	t.Cleanup(func() { drawNames = fixedNames })
 	column := regexp.MustCompile(`<a href="([^"]+)">([^<]+)</a>( +)\d\d-\w{3}-\d{4} `)
 	for _, app := range []string{"node-app", "go-app", "django-app", "laravel-app", "spring-app", "rails-app", "fastify-app", "flask-app", "fastapi-app"} {
-		files := map[string]bool{}
-		for range 20 {
-			plan := proposeAdded(t, app, "{}")
-			var listing *guard.Decoy
-			for i, d := range plan.Decoys {
-				if strings.Count(d.Path, "/") == 2 && strings.HasSuffix(d.Path, "/") && !strings.HasPrefix(d.Path, "/.") && d.Requires == "" && !strings.Contains(d.Path, "pprof") {
-					listing = &plan.Decoys[i]
+		t.Run(app, func(t *testing.T) {
+			t.Parallel() // each only reads drawNames, put back once all are done
+			files := map[string]bool{}
+			for range 20 {
+				plan := proposeAdded(t, app, "{}")
+				var listing *guard.Decoy
+				for i, d := range plan.Decoys {
+					if strings.Count(d.Path, "/") == 2 && strings.HasSuffix(d.Path, "/") && !strings.HasPrefix(d.Path, "/.") && d.Requires == "" && !strings.Contains(d.Path, "pprof") {
+						listing = &plan.Decoys[i]
+					}
+				}
+				if listing == nil {
+					t.Fatalf("%s: no listing", app)
+				}
+				var file string
+				for _, d := range plan.Decoys {
+					if dir, name := path.Split(d.Path); dir == listing.Path && name != "" && name != "index.html" && d.Status == 0 {
+						file = name
+					}
+				}
+				if file == "" || !strings.Contains(listing.Body, file) {
+					t.Fatalf("%s: the listing %s does not name the file %q:\n%s", app, listing.Path, file, listing.Body)
+				}
+				files[file] = true
+				for _, m := range column.FindAllStringSubmatch(listing.Body, -1) {
+					if m[1] != file || m[2] != file || len(m[2])+len(m[3]) != 51 {
+						t.Fatalf("%s: nginx's columns are off: %q", app, m[0])
+					}
 				}
 			}
-			if listing == nil {
-				t.Fatalf("%s: no listing", app)
+			if len(files) < 2 {
+				t.Errorf("%s: 20 scans named the backup %v", app, slices.Collect(maps.Keys(files)))
 			}
-			var file string
-			for _, d := range plan.Decoys {
-				if dir, name := path.Split(d.Path); dir == listing.Path && name != "" && name != "index.html" && d.Status == 0 {
-					file = name
-				}
-			}
-			if file == "" || !strings.Contains(listing.Body, file) {
-				t.Fatalf("%s: the listing %s does not name the file %q:\n%s", app, listing.Path, file, listing.Body)
-			}
-			files[file] = true
-			for _, m := range column.FindAllStringSubmatch(listing.Body, -1) {
-				if m[1] != file || m[2] != file || len(m[2])+len(m[3]) != 51 {
-					t.Fatalf("%s: nginx's columns are off: %q", app, m[0])
-				}
-			}
-		}
-		if len(files) < 2 {
-			t.Errorf("%s: 20 scans named the backup %v", app, slices.Collect(maps.Keys(files)))
-		}
+		})
 	}
 }
 
@@ -600,67 +606,70 @@ func TestTheExportsPathHoldsTheClientsOwnValue(t *testing.T) {
 	t.Cleanup(func() { drawNames = fixedNames })
 	for _, c := range [][2]string{{"node-app", ""}, {"fastify-app", ""}, {"nest-app", ""}, {"nextjs-app", ""}, {"go-app", ""}, {"laravel-app", ""}, {"rails-app", ""},
 		{"django-app", ""}, {"fastapi-app", ""}, {"flask-app", ""}, {"spring-app", ""}, {"dotnet-app", ""}, {"node-app", "generic"}} {
-		p, err := Inspect(filepath.Join("testdata", c[0]), c[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		plan := must(t, p)
-		lock := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })]
-		before, after, ok := strings.Cut(lock.Path, "/tenants/{tenant}")
-		if !ok || after != "/export" ||
-			!slices.Contains(plan.RobotsDisallow, before+"/") && c[0] != "dotnet-app" { // that app has a page of its own in the folder
-			t.Fatalf("%s: the lock is at %s, and robots.txt has %v", c[0], lock.Path, plan.RobotsDisallow)
-		}
-		if d, err := Compare(p, plan); err != nil || len(d.Taken)+len(d.Moved)+len(d.Unlisted) > 0 {
-			t.Errorf("%s: a new plan has drifted: %+v, %v", c[0], d, err)
-		}
-		m, _ := canary.New(bytes.Repeat([]byte{7}, 32))
-		g := guard.New(http.NotFoundHandler(), guard.Config{Plan: plan, Minter: m, Alerts: io.Discard})
-		ask := func(client, url string) (int, string) {
-			r := httptest.NewRequest("GET", url, nil)
-			r.RemoteAddr = client + ":40000"
-			w := httptest.NewRecorder()
-			g.ServeHTTP(w, r)
-			return w.Code, w.Body.String()
-		}
-		at := regexp.MustCompile(regexp.QuoteMeta(before) + `/tenants/[0-9a-f-]{36}/export`)
-		address := func(client string) (found string) {
-			for _, d := range plan.Decoys {
-				if d.Requires != "" || d.Seconds > 0 { // pprof's profile takes its 30 s and names no address
-					continue
-				}
-				_, body := ask(client, d.Path)
-				if strings.Contains(body, `"openapi"`) {
-					var b bytes.Buffer
-					json.Compact(&b, []byte(body))
-					body = b.String()
-					if !strings.Contains(body, lock.Path) || !strings.Contains(body, `{"name":"tenant","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}`) {
-						t.Errorf("%s: %s does not describe %s: %s", c[0], d.Path, lock.Path, body)
+		t.Run(c[0]+c[1], func(t *testing.T) {
+			t.Parallel() // each only reads drawNames, put back once all are done
+			p, err := Inspect(filepath.Join("testdata", c[0]), c[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := must(t, p)
+			lock := plan.Decoys[slices.IndexFunc(plan.Decoys, func(d guard.Decoy) bool { return d.Requires != "" && !d.Guessed })]
+			before, after, ok := strings.Cut(lock.Path, "/tenants/{tenant}")
+			if !ok || after != "/export" ||
+				!slices.Contains(plan.RobotsDisallow, before+"/") && c[0] != "dotnet-app" { // that app has a page of its own in the folder
+				t.Fatalf("%s: the lock is at %s, and robots.txt has %v", c[0], lock.Path, plan.RobotsDisallow)
+			}
+			if d, err := Compare(p, plan); err != nil || len(d.Taken)+len(d.Moved)+len(d.Unlisted) > 0 {
+				t.Errorf("%s: a new plan has drifted: %+v, %v", c[0], d, err)
+			}
+			m, _ := canary.New(bytes.Repeat([]byte{7}, 32))
+			g := guard.New(http.NotFoundHandler(), guard.Config{Plan: plan, Minter: m, Alerts: io.Discard})
+			ask := func(client, url string) (int, string) {
+				r := httptest.NewRequest("GET", url, nil)
+				r.RemoteAddr = client + ":40000"
+				w := httptest.NewRecorder()
+				g.ServeHTTP(w, r)
+				return w.Code, w.Body.String()
+			}
+			at := regexp.MustCompile(regexp.QuoteMeta(before) + `/tenants/[0-9a-f-]{36}/export`)
+			address := func(client string) (found string) {
+				for _, d := range plan.Decoys {
+					if d.Requires != "" || d.Seconds > 0 { // pprof's profile takes its 30 s and names no address
+						continue
 					}
-				} else if a := at.FindString(body); a != "" {
-					found = a
+					_, body := ask(client, d.Path)
+					if strings.Contains(body, `"openapi"`) {
+						var b bytes.Buffer
+						json.Compact(&b, []byte(body))
+						body = b.String()
+						if !strings.Contains(body, lock.Path) || !strings.Contains(body, `{"name":"tenant","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}`) {
+							t.Errorf("%s: %s does not describe %s: %s", c[0], d.Path, lock.Path, body)
+						}
+					} else if a := at.FindString(body); a != "" {
+						found = a
+					}
 				}
+				return found
 			}
-			return found
-		}
-		mine, theirs := address("10.0.0.1"), address("10.0.0.2")
-		if mine == "" || mine == theirs {
-			t.Fatalf("%s: the address %q is no client's own", c[0], mine)
-		}
-		level := func(client string) string {
-			for _, c := range g.Clients() {
-				if c.Addr == client {
-					return c.Level
+			mine, theirs := address("10.0.0.1"), address("10.0.0.2")
+			if mine == "" || mine == theirs {
+				t.Fatalf("%s: the address %q is no client's own", c[0], mine)
+			}
+			level := func(client string) string {
+				for _, c := range g.Clients() {
+					if c.Addr == client {
+						return c.Level
+					}
 				}
+				return ""
 			}
-			return ""
-		}
-		if code, _ := ask("10.0.0.2", mine); code != 401 || level("10.0.0.2") != "suspect" {
-			t.Errorf("%s: another client's address answers %d and makes %s", c[0], code, level("10.0.0.2"))
-		}
-		if code, _ := ask("10.0.0.1", mine); code != 401 || level("10.0.0.1") != "confirmed" {
-			t.Errorf("%s: the client's own address answers %d and makes %s", c[0], code, level("10.0.0.1"))
-		}
+			if code, _ := ask("10.0.0.2", mine); code != 401 || level("10.0.0.2") != "suspect" {
+				t.Errorf("%s: another client's address answers %d and makes %s", c[0], code, level("10.0.0.2"))
+			}
+			if code, _ := ask("10.0.0.1", mine); code != 401 || level("10.0.0.1") != "confirmed" {
+				t.Errorf("%s: the client's own address answers %d and makes %s", c[0], code, level("10.0.0.1"))
+			}
+		})
 	}
 }
 

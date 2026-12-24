@@ -112,12 +112,21 @@ const leastLines, moreLines = 42, 14
 // believable is left out: a deployed file holds what someone set.
 func (w *proposal) fillEnv() error {
 	var err error
-	for k, v := range w.prof.EnvDefaults {
-		if k, err = w.render(k); err == nil {
-			w.defaults[k], err = w.render(v)
-		}
-		if err != nil {
-			return fmt.Errorf("profile %s, default %s: %w", w.p.Stack, k, err)
+	w.chosen = map[string]bool{}
+	for _, own := range []bool{false, true} { // the operator's last: a template may name what the stack's profile does
+		for _, k := range slices.Sorted(maps.Keys(w.prof.EnvDefaults)) {
+			v := w.prof.EnvDefaults[k]
+			if _, given := w.prof.given[k]; given != own {
+				continue
+			}
+			name, err := w.render(k)
+			if err == nil {
+				w.defaults[name], err = w.render(v)
+			}
+			if err != nil {
+				return fmt.Errorf("profile %s, default %s: %w", w.p.Stack, k, err)
+			}
+			w.chosen[name] = own
 		}
 	}
 	w.defaults[w.d.Export] = w.d.ExportURL
@@ -177,10 +186,14 @@ func (w *proposal) fillEnv() error {
 	if err := w.honour(held); err != nil {
 		return err
 	}
-	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" })
 	must := func(name string) bool { return added[name] || w.p.required[name] }
+	asSet := func(name string) bool { return must(name) || w.given(name) || w.d.make.pinned[name] } // pinned: a trap shows it too
+	w.mailAPI(held, asSet)
+	w.unpicked(held, asSet)
+	w.d.Env = slices.DeleteFunc(w.d.Env, func(s setting) bool { return s.Value == "" })
 	w.whole(held, must)
 	w.trim(held, must)
+	w.relay(domain)
 	w.p.Thin = w.thinEnv(held, added)
 	w.railsDatabase(held)
 	w.lay()
@@ -347,10 +360,10 @@ func (w *proposal) fillAccounts(held map[string]kind, domain string) {
 		}
 	}
 	for _, s := range w.d.Env {
-		if held[s.Name] != password || s.Value == "" {
+		key := upperSnake(s.Name)
+		if held[s.Name] != password && !(w.d.make.pinned[s.Name] && rePasswordName.MatchString(key)) || s.Value == "" {
 			continue
 		}
-		key := upperSnake(s.Name)
 		for _, user := range []string{"USER", "USERNAME", "LOGIN", "USER_NAME"} {
 			i, ok := at[rePasswordName.ReplaceAllString(key, "")+user]
 			if !ok || w.d.Env[i].Value != "" {

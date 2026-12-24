@@ -353,7 +353,7 @@ client when served:
   `{{openai NAME}}`, `{{anthropic NAME}}`, `{{openrouter NAME}}`,
   `{{groq NAME}}`, `{{huggingface NAME}}`, `{{google_api NAME}}`,
   `{{gitlab NAME}}`, `{{telegram NAME}}`, `{{turnstile NAME}}`,
-  `{{azure_storage NAME}}`: a key in the form that service
+  `{{azure_storage NAME}}`, `{{ses_smtp NAME}}`: a key in the form that service
   gives its own, such as `ghp_` and 36 characters. `scan` picks these by the
   setting's name.
 

@@ -75,12 +75,7 @@ func TestTheAdminListenerOnASocket(t *testing.T) {
 	defer syscall.Umask(old)
 	up := httptest.NewServer(http.NotFoundHandler())
 	defer up.Close()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := freeAddr(t)
 	sock := filepath.Join(socketDir(t), "admin.sock")
 	done := make(chan error, 1)
 	go func() {

@@ -33,7 +33,7 @@ type profile struct {
 	Decoys      []trap            `json:"decoys"`
 	stackRobots int               // how many of Robots, the first, are the stack's own
 	asked       map[string]bool   // names in the operator's own ExtraEnv
-	given       map[string]string // the operator's own EnvDefaults
+	given       map[string]string // the operator's own EnvDefaults: these stand as they are
 }
 
 type trap struct {
@@ -48,7 +48,9 @@ type proposal struct {
 	prof                  profile // the stack's, with the operator's own traps in it
 	d                     data    // what the profile's templates are filled from
 	defaults              map[string]string
+	chosen                map[string]bool   // the settings of defaults whose value is the operator's
 	examples              map[string]string // each setting's example, "" where it has none
+	viaAPI                bool              // the app sends mail through a provider's API, not a mail server
 	layout                map[string]place  // where the app's example env file has each setting
 	loop                  string            // the loopback address the settings reach the app's services at, "" for each by its container's name
 	clash                 string            // what of the app may answer at the locked endpoint all the same

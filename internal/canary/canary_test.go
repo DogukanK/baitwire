@@ -90,6 +90,7 @@ func TestMintShapes(t *testing.T) {
 		GoogleAPI:    `AIzaSy[\w-]{33}`,
 		GitLab:       `glpat-[\w-]{20}`,
 		Telegram:     `[1-9]\d{9}:AA[\w-]{33}`,
+		SESPassword:  `B[A-P][A-Za-z0-9]{42}`,
 		Turnstile:    `0x4AAAAAAA[\w-]{25}`,
 		AzureStorage: `[A-Za-z0-9+/]{76}\+ASt[A-Za-z0-9+/]{5}[AQgw]==`,
 		Hex64:        `[0-9a-f]{64}`,
@@ -450,7 +451,7 @@ func TestEndsNamesWhatEveryCanaryOfAKindShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range slices.Concat(Generic, []Kind{AWSKeyID, Base64Key, AWSSecret, AzureStorage}, shapes) {
+	for _, k := range slices.Concat(Generic, []Kind{AWSKeyID, Base64Key, AWSSecret, AzureStorage, SESPassword}, shapes) {
 		start, end, bits := Ends(k)
 		first, last, same := map[byte]bool{}, map[byte]bool{}, true
 		var one string

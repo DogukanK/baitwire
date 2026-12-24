@@ -104,7 +104,8 @@ func TestNoSettingGivesTheFileAway(t *testing.T) {
 				if v == "" {
 					blank++
 				}
-				if fake != "" && lintPlain.MatchString(key) && !export {
+				login := service(key) == "smtp" && reMailUser.MatchString(key) && (strings.HasPrefix(v, "{{aws ") || strings.HasPrefix(v, "{{uuid ")) // whom Amazon SES and Postmark know by a key
+				if fake != "" && lintPlain.MatchString(key) && !export && !login {
 					t.Errorf("%s: a fake secret in %s", c[0], l)
 				}
 				if lintGone.MatchString(key) && key != "VAPID_PRIVATE_KEY" {

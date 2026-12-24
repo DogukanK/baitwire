@@ -71,6 +71,10 @@ const (
 	// An Azure storage account's key: 64 bytes of standard base64, 88
 	// characters, with the mark Azure writes near its end.
 	AzureStorage Kind = "azure_storage"
+	// Amazon SES's SMTP password: 33 bytes in base64, 44 characters. The first
+	// byte is 4, so it starts with a B and a letter up to P. Of the others none
+	// is a + or a /, as in one of four of them, so it fits in a URL.
+	SESPassword Kind = "ses_smtp"
 )
 
 // Generic are the kinds an app's own secret may have, any of which it may
@@ -81,6 +85,8 @@ var Generic = []Kind{Hex, Hex64, Alnum20, Alnum24, Alnum32, Alnum40, Alnum48, UR
 var alnums = map[int]Kind{20: Alnum20, 24: Alnum24, 32: Alnum32, 40: Alnum40, 48: Alnum48}
 
 const awsPrefix = "AKIA"
+
+const sesLen = 44
 
 // An Azure storage key is the canary in 40 characters of base64, filler, and
 // this mark: Microsoft's own scanners know a key by it (microsoft/security-utilities,
@@ -184,7 +190,7 @@ func sizes(k Kind) (nonce, tag int) {
 		return 5, 5
 	case Base64Key:
 		return 6, 26
-	case AWSSecret, AzureStorage:
+	case AWSSecret, AzureStorage, SESPassword:
 		return 6, 24
 	case Hex, UUID:
 		return 6, 10
@@ -247,7 +253,7 @@ func isUUID(b []byte) bool {
 // tagPrefix is the start of every tag's MAC input for a kind, written once.
 var tagPrefix = func() map[Kind][]byte {
 	out := map[Kind][]byte{}
-	for _, k := range slices.Concat(Generic, []Kind{UUID, Hex40, AWSKeyID, Base64Key, AWSSecret, AzureStorage}, shapes) {
+	for _, k := range slices.Concat(Generic, []Kind{UUID, Hex40, AWSKeyID, Base64Key, AWSSecret, AzureStorage, SESPassword}, shapes) {
 		var b []byte
 		for _, p := range []string{"tag", string(k)} {
 			b = binary.BigEndian.AppendUint64(b, uint64(len(p)))
@@ -292,6 +298,10 @@ func (m *Minter) MintIn(period string, kind Kind, client, decoy, name string) (v
 			}
 		case Base64Key, AWSSecret:
 			return base64.StdEncoding.EncodeToString(raw), id
+		case SESPassword:
+			if v := base64.RawURLEncoding.EncodeToString(raw); !strings.ContainsAny(v, "-_") {
+				return "B" + string("ABCDEFGHIJKLMNOP"[raw[0]%16]) + m.fill("xx", nonce) + v, id
+			}
 		case AzureStorage:
 			f := m.fill(strings.Repeat("x", azureFiller+5), nonce)
 			return base64.StdEncoding.EncodeToString(raw) + f[:azureFiller] + azureMark + f[azureFiller:] + string("AQgw"[raw[0]%4]) + "==", id
@@ -330,6 +340,8 @@ func Ends(k Kind) (start, end, bits int) {
 		return 0, 2, 6 // the padding, and before it a character of four bits
 	case AWSSecret:
 		return 0, 0, 6
+	case SESPassword:
+		return 2, 0, 5
 	case AzureStorage:
 		return 0, azureLen - azureCanary - azureFiller, 5
 	}
@@ -395,6 +407,11 @@ func (s *macState) verify(k Kind, token []byte) (Hit, bool) {
 			return Hit{}, false
 		}
 		size, err = hex.Decode(s.raw[:], token)
+	case SESPassword:
+		if len(token) != sesLen || token[0] != 'B' || token[1] < 'A' || token[1] > 'P' {
+			return Hit{}, false
+		}
+		size, err = base64.RawURLEncoding.Decode(s.raw[:], token[sesLen-40:])
 	case AzureStorage:
 		if len(token) != azureLen || string(token[azureCanary+azureFiller:][:len(azureMark)]) != azureMark {
 			return Hit{}, false
@@ -532,6 +549,8 @@ func (m *Minter) Find(data []byte) []Hit {
 	runs(data, isAlnum, func(s, e int) {
 		if k, ok := alnums[e-s]; ok {
 			add(k, data[s:e])
+		} else if e-s == sesLen {
+			add(SESPassword, data[s:e])
 		}
 	})
 	runs(data, isURL64, func(s, e int) {

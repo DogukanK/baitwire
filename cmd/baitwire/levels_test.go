@@ -3,11 +3,8 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"github.com/DogukanK/baitwire/internal/canary"
-	"github.com/DogukanK/baitwire/internal/guard"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DogukanK/baitwire/internal/canary"
+	"github.com/DogukanK/baitwire/internal/guard"
 )
 
 // tailFrom finds where the lines of the wanted time begin without reading
@@ -129,12 +129,7 @@ func TestServeKeepsLevelsAcrossARestart(t *testing.T) {
 
 	serveOnce := func(extra ...string) (status int, said string) {
 		t.Helper()
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr := l.Addr().String()
-		l.Close()
+		addr := freeAddr(t)
 		out := &shared{}
 		log.SetOutput(out)
 		defer log.SetOutput(os.Stderr)

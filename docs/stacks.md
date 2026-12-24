@@ -546,10 +546,19 @@ The document names the locked traps and no route of the app's own.
   file in the app's folder is kept.
 - **One way to reach the services:** where the example file has its database
   at `localhost` or `127.0.0.1`, every service is there, also in the made-up
-  URLs. Else each is at its container's name: `db`, `redis`, `smtp`. With no
+  URLs. Else each is at its container's name: `db`, `redis`. With no
   database in it, what most of its other hosts are decides.
 - **Mail:** a mail catcher (`mailhog`, port 1025 or 2525) becomes a mail server
-  on port 587, and `MAIL_MAILER=log` says `smtp` beside a mail password.
+  on port 587, and `MAIL_MAILER=log` says `smtp` beside a mail password. Where
+  the app signs in to send, the server is that of the mail service whose key or
+  server the settings name (Postmark, Mailgun, SendGrid, Resend, Amazon SES),
+  with the user and the form of password that service has. With none of them it is
+  `smtp.` and the site's domain, or without `--public-url` Amazon SES in the
+  file's region. An example that sends through a service's own API
+  (`MAIL_MAILER=postmark`) keeps that, and its server settings stay unused.
+- **Services in use:** where a setting such as `CACHE_STORE`, `SESSION_DRIVER` or
+  `QUEUE_CONNECTION` picks the service, one that none picks gets no credentials
+  the example does not list, and `REDIS_PASSWORD=null` stays `null`.
 - **Example values:** from an example file, or the default a setting is
   read with (`env('SESSION_SECURE_COOKIE', false)`,
   `os.environ.get('X', 'y')`, `ENV.fetch("PORT") { 3000 }`, `process.env.PORT ?? 3000`,

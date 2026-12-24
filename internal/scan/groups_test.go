@@ -205,8 +205,8 @@ PORT=3000
 # Queue
 JOB_TIMEOUT=30
 
-SMTP_HOST=smtp
-SMTP_PASSWORD={{hex SMTP_PASSWORD}}
+SMTP_HOST=email-smtp.us-east-1.amazonaws.com
+SMTP_PASSWORD={{ses_smtp SMTP_PASSWORD}}
 
 STRIPE_SECRET_KEY=sk_live_{{alnum24 STRIPE_SECRET_KEY}}
 # Stripe
@@ -302,7 +302,7 @@ func TestTheExportStandsBetweenRuns(t *testing.T) {
 // Every service is reached the way the example reaches the database.
 func TestServicesAreReachedOneWay(t *testing.T) {
 	for _, c := range []struct{ example, want string }{
-		{"DB_HOST=127.0.0.1\nDB_PASSWORD=\nMAIL_HOST=mailpit\nMAIL_PASSWORD=\nREDIS_URL=redis://redis:6379\n", "DB_HOST=127.0.0.1 MAIL_HOST=127.0.0.1 REDIS_URL=redis://127.0.0.1:6379/0"},
+		{"DB_HOST=127.0.0.1\nDB_PASSWORD=\nMAIL_HOST=mailpit\nMAIL_PASSWORD=\nREDIS_URL=redis://redis:6379\n", "DB_HOST=127.0.0.1 MAIL_HOST=email-smtp.us-east-1.amazonaws.com REDIS_URL=redis://127.0.0.1:6379/0"},
 		{"DATABASE_URL=postgres://u:p@localhost:5450/x\nSMTP_HOST=\nMEMCACHED_HOST=\n", "DATABASE_URL=postgres://shop:{{hex DATABASE_URL}}@localhost:5432/shop SMTP_HOST=localhost MEMCACHED_HOST=localhost"},
 		{"DB_HOST=postgres\nDB_PASSWORD=\nREDIS_HOST=localhost\nMEMCACHED_HOST=127.0.0.1\n", "DB_HOST=postgres REDIS_HOST=redis MEMCACHED_HOST=memcached"},
 		{"DB_HOST=127.0.0.1\nDB_PASSWORD=\nMEILI_HOST=http://127.0.0.1:7700\n", "DB_HOST=127.0.0.1 MEILI_HOST=http://127.0.0.1:7700"},
