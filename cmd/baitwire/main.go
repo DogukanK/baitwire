@@ -725,7 +725,7 @@ func serve(args []string) error {
 		}()
 	}
 	if *sensor && len(edgeSecrets) > 0 {
-		go g.KeepRobots()
+		go g.KeepRobots(ctx)
 	}
 	if *tlsCert != "" {
 		err = srv.ServeTLS(l, *tlsCert, *tlsKey)

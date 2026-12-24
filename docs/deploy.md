@@ -1333,7 +1333,8 @@ sent, never the header as it came, and none where the source gives none:
 answers of `proxy.ts` without a `Content-Length` and with their header names in
 lower case over HTTP/1.1. A redirect's body is Next.js's own. A `POST` to a
 trap's path with `.rsc` after it, or with the header `rsc: 1`, gets the app's
-not-found page as HTML, where any other path gets it in the RSC format.
+not-found page as HTML, where any other path gets it in the RSC format. And
+where the app sets a cookie on every answer, a trap has none.
 
 A trap also takes longer than a path the app does not have, by the way to
 `serve` and its question to the app: on one machine 7.3 ms against 2.4 ms, and
