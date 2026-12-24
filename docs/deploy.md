@@ -1332,6 +1332,11 @@ other, since Next.js fails before `proxy.ts` runs. Refuse `TRACE` in front of
 the app. A trap with `seconds` is held for 285 seconds at most, however many a
 client asks for.
 
+A body over 10 MB sent to a trap's path reaches the app cut to its first 10 MB:
+Next.js does that wherever a `proxy.ts` runs, and `experimental.proxyClientMaxBodySize`
+in `next.config` raises it. It matters only where such a path is a route of the
+app's own for uploads.
+
 **What does not work:** an app with a `basePath`, since Next.js then runs
 `proxy.ts` below that path alone, and one exported as static files, which has
 no `proxy.ts`. With `trailingSlash: true` Next.js redirects some traps'
