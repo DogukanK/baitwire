@@ -488,11 +488,11 @@ journalctl -fu baitwire -n 0 -o cat | baitwire watch --alert-log -
                Proof: that value was made for this client alone.
 ```
 
-Above them the last four traps that were read hang from a wire into the water. A client that reads one is a fish that nibbles and swims on. One that sends a fake secret back is hooked, and the bell rings. The bell is for proof alone: scanners ask for `/.env` all day.
+Above them the last four traps that were read hang from a wire into the water. A client that reads one is a fish that nibbles and swims on. One that sends back a fake secret of its own is hooked, and the bell rings. The bell is for proof alone: scanners ask for `/.env` all day.
 
 - It reads the alert log and nothing else, a file or standard input, as `watch` does. So a level is the one the client's last alert led to, and the screen shows when that was: the log does not say that a level ran out, or whether the client is blocked now. [`clients`](#clients) asks `serve` that. A client that is released leaves the list.
 - What was in the log before moves nothing. An alert that leaves its client at `normal` is not on this screen; `watch` without `--live` shows it.
-- It holds the last 1,000 alerts, and lets go of proof last. `baitwire report --client` tells a story whole.
+- It holds up to 1,000 alerts and lets go of trap reads first, of proof last. `baitwire report --client` tells a story whole.
 - It needs a terminal of at least 80 columns and 24 rows, on Linux or macOS, and says so where it cannot be drawn. In a container, give it a terminal: `docker run -it`, `docker exec -it`. `NO_COLOR` turns its colours off. For a screen reader, use `watch` without `--live`.
 
 ## rehearse
@@ -518,10 +518,10 @@ Shows baitwire at work to someone who has only installed it. It needs no app, no
 | Flag | Default | Meaning |
 |---|---|---|
 | `--policy` | `observe` | What the client gets once it is confirmed, as for `serve`: `observe` or `block` |
-| `--live` | off | The attack on [the live screen](#the-live-screen) of `watch`, a request every two seconds. It stays until `q` |
+| `--live` | off | An attack on [the live screen](#the-live-screen) of `watch`, a request every two seconds. It stays until `q` |
 | `--still` | off | With `--live`, nothing on the screen moves |
 
-It starts a small shop that is built in, proposes a plan for it as [`scan`](#scan) does with the `generic` profile, and puts a proxy in front of it. Then it plays the attacker as [`rehearse`](#rehearse) does, and prints what [`report`](#report) makes of the alert log and the access log that proxy wrote. With `--live` the attacker reads one trap more, so that [the trail](../alerts.md#a-suspect-that-follows-the-trail) is seen too, and there is no report.
+It starts a small shop that is built in, proposes a plan for it as [`scan`](#scan) does with the `generic` profile, and puts a proxy in front of it. Then it plays the attacker as [`rehearse`](#rehearse) does, and prints what [`report`](#report) makes of the alert log and the access log that proxy wrote. With `--live` the attacker reads one trap more, so that [the trail](../alerts.md#a-suspect-that-follows-the-trail) is seen too, and there is no report. `--policy` makes no difference on that screen.
 
 Both listen on loopback ports of their own. The plan, the secret and the two logs are in a folder under the system's temporary directory, which is removed when the command ends, also when it is interrupted. Nothing in the folder it is run from is read or written.
 

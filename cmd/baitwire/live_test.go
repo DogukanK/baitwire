@@ -74,7 +74,7 @@ func TestLiveTellsARequestOnce(t *testing.T) {
 	}
 	got := words(l, 100, 31)
 	for _, want := range []string{"1 confirmed", "1 suspect", "203.0.113.24 used a fake secret at 12-13 10:00", "Proof: that value was made for this client alone.",
-		"Since its first alert the app answered 16 of its requests.", "baitwire report --client 203.0.113.24", `User-Agent "python-httpx/0.29"`, "/api/ops/export"} {
+		"From its first alert until it was confirmed, the app answered 16 of its", "baitwire report --client 203.0.113.24", `User-Agent "python-httpx/0.29"`, "/api/ops/export"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the screen does not say %q:\n%s", want, got)
 		}
@@ -168,6 +168,45 @@ func TestLiveKeepsTheProof(t *testing.T) {
 	hears(t, l, true, lines[len(lines)-1])
 	if l.catch.held != held {
 		t.Error("an alert that was held already was taken again")
+	}
+}
+
+// What the story says beside its lines is of now: whether the client is
+// spared, what its last proof is worth, and a command that finds the log.
+func TestLiveSaysWhatHolds(t *testing.T) {
+	const c = "203.0.113.24"
+	lines := visitLines()
+	lines[4] = with(lines[4], `"not_blocked":"observe_only"`)
+	l := screenOf(t, true, lines...)
+	l.source = "/var/log/my app/alerts.jsonl"
+	got := words(l, 100, 31)
+	if strings.Contains(got, "Not blocked") || !strings.HasSuffix(l.command(c), "--client "+c+" --alert-log '/var/log/my app/alerts.jsonl'") {
+		t.Errorf("an old exemption is told as if it held, or the command misses the log:\n%s", got)
+	}
+	hears(t, l, true, with(alertLine("10:05:00", c, "trap_hit", "confirmed", "confirmed", "env", "GET", "/.env"), `"not_blocked":"observe_only","evidence":"trap_read"`))
+	got = words(l, 100, 40)
+	if !strings.Contains(got, "Not blocked: --observe-only") || !strings.Contains(got, "Proof:") || strings.Contains(got, "A hint") {
+		t.Errorf("one more trap read made a hint of the proof, or hid that the client is spared:\n%s", got)
+	}
+	// However much there is to say, the command keeps its row.
+	for i := range 40 {
+		hears(t, l, true, alertLine(fmt.Sprintf("10:06:%02d", i), c, "trap_hit", "confirmed", "confirmed", "env", "GET", "/.env"))
+	}
+	l.source = "alerts.jsonl"
+	if got := words(l, 80, 24); !strings.Contains(got, "baitwire report --client "+c) || !strings.Contains(got, "earlier requests not shown") {
+		t.Errorf("the command has no row:\n%s", got)
+	}
+}
+
+// A client that was confirmed before does not take the hook from the one
+// that was confirmed last.
+func TestLiveHookStaysWithTheLast(t *testing.T) {
+	l := screenOf(t, false, visitLines()...)
+	l.strike(l.began)
+	hears(t, l, false, alertLine("10:01:00", "192.0.2.7", "secret_reuse", "confirmed", "confirmed", "env", "GET", "/", "bbbbbbbbbbbb"))
+	l.strike(l.began.Add(30 * time.Second))
+	if f := l.scene.fish; f.client != "203.0.113.24" || len(l.scene.tugs) != 2 {
+		t.Errorf("the hook went to %s", f.client)
 	}
 }
 

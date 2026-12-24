@@ -29,7 +29,7 @@ import (
 func demoCmd(args []string, stdout io.Writer) error {
 	fs := flags("demo")
 	policy := fs.String("policy", "observe", "what the client gets once it is confirmed, as serve's --policy: observe or block")
-	onScreen := fs.Bool("live", false, "the same attack on the full screen of watch --live, a request every two seconds; q ends it")
+	onScreen := fs.Bool("live", false, "an attack on the full screen of watch --live, a request every two seconds; q ends it")
 	still := fs.Bool("still", false, "with --live, nothing moves")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -167,7 +167,7 @@ func (s *setup) farewell() {
 func (s *setup) playLive(ctx context.Context, stdout io.Writer, still bool) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	l, feed := newLive(stdout, "a sample app, with baitwire as the attacker"), make(chan news)
+	l, feed := newLive(stdout, "demo: I am the attacker"), make(chan news)
 	l.demo, l.scene.still = true, still
 	tell := teller(ctx, feed)
 	g, err := s.set(fed{tell})

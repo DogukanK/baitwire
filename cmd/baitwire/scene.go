@@ -164,6 +164,7 @@ type trap struct {
 type bite struct {
 	trap, weight int
 	client       string
+	again        bool // proof of a client that was confirmed before
 }
 
 // scene is the wire, its traps, the water, the bell and the fish. Its time
@@ -240,7 +241,8 @@ func (s *scene) strike(b bite, t float64) {
 		if !s.still {
 			s.tug(b, t)
 		}
-	case s.held() && b.weight < hooked:
+	case s.held() && (b.weight < hooked || b.again): // the hook stays with whom it caught last
+		b.weight = min(b.weight, pull)
 		s.tug(b, t)
 	case b.weight < hooked && s.fish != nil && t < s.fish.at+0.6:
 		if s.next == nil || b.weight >= s.next.weight {

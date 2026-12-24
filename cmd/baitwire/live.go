@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/DogukanK/baitwire/internal/guard"
 )
@@ -368,7 +369,11 @@ func (l *live) hear(n news) {
 			continue
 		}
 		if e.Level == "confirmed" && e.From != "confirmed" {
-			l.tell(e.Client+" used a fake secret at "+clock(e.TS), e.Client, true)
+			said := e.Client + " used a fake secret at " + clock(e.TS)
+			if l.demo {
+				said = "I sent the secret back: proof, and the bell rings. That was all, q ends it."
+			}
+			l.tell(said, e.Client, true)
 		}
 		if n.old {
 			if e.Decoy != "" {
@@ -400,11 +405,9 @@ func clock(at time.Time) string {
 }
 
 func (l *live) bite(m *act, heavy int) bite {
-	b := bite{weight: heavy, client: m.client}
-	if e, ok := l.catch.lands(m); ok {
-		b.trap = l.scene.hang(e.Decoy, e.Path)
-	}
-	return b
+	e, _ := l.catch.lands(m) // where that is not known, a trap with no name
+	return bite{trap: l.scene.hang(e.Decoy, e.Path), weight: heavy, client: m.client,
+		again: !slices.ContainsFunc(m.events, func(e guard.Event) bool { return e.Level == "confirmed" && e.From != "confirmed" })}
 }
 
 // strike shows the scene the weightiest of what came since the last frame.
@@ -538,7 +541,7 @@ func (l *live) frame(w, h int, now time.Time) *frame {
 	l.scene.draw(f, 2, l.clock(now))
 
 	room := h - y - 3 // without the list's heading, the line under it and the keys
-	fit := room / 3
+	fit := min(room/3, max(2, len(list)))
 	at := l.at(list)
 	l.top = max(0, min(l.top, at, len(list)-fit), at-fit+1)
 	if len(list) == 0 {
@@ -590,7 +593,7 @@ func (l *live) header(f *frame, list []*visit, now time.Time) {
 		k, line = strong, fmt.Sprintf("A newer baitwire writes this log (v%v). Its lines are passed over: this one reads up to v%d.", l.newer, guard.AlertSchema)
 	}
 	if l.trouble != "" {
-		k, line = strong, ascii(l.trouble)
+		k, line = strong, cutMiddle(ascii(l.trouble), f.w-2) // what is wrong stands at its end
 	}
 	f.put(1, 1, k, cutEnd(line, f.w-2))
 }
@@ -631,6 +634,37 @@ func (l *live) table(f *frame, y int, some []*visit, chosen, all int) {
 	}
 }
 
+// act is the client's last one that is worth as much as its level: after a
+// proof, one more trap read does not make a hint of it.
+func (v *visit) act() *act {
+	least := nibble
+	if v.level == "confirmed" {
+		least = hooked
+	} else if v.trail {
+		least = pull
+	}
+	for _, m := range slices.Backward(v.story) {
+		if weight(m.tells()) >= least {
+			return m
+		}
+	}
+	return v.last
+}
+
+// command is what tells the whole of a client's story.
+func (l *live) command(client string) string {
+	s := "baitwire report --client " + client
+	if f := l.source; !l.piped && f != "alerts.jsonl" {
+		if strings.ContainsFunc(f, func(r rune) bool {
+			return !strings.ContainsRune("/._-+:@%,", r) && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		}) {
+			f = "'" + strings.ReplaceAll(f, "'", `'\''`) + "'"
+		}
+		s += " --alert-log " + ascii(f)
+	}
+	return s
+}
+
 // story writes a client's acts into rows y to end: those that came last,
 // what the one that raised it is worth, and where the rest can be read.
 func (l *live) story(f *frame, y, end int, v *visit) {
@@ -656,33 +690,35 @@ func (l *live) story(f *frame, y, end int, v *visit) {
 			under = append(under, tail{k, line})
 		}
 	}
-	for _, m := range slices.Backward(v.story) {
-		i := slices.IndexFunc(m.events, guard.Event.Rises)
-		if i < 0 {
-			continue
-		}
-		e := m.tells()
-		if !e.Rises() {
-			e = m.events[i]
-		}
+	proof := v.act()
+	if e := proof.tells(); guard.Why(e.Rests()) != "" {
 		say(strong, guard.Why(e.Rests()))
 		if whose := e.Whose(); whose != "" {
 			under = append(under, tail{faint, cutEnd("The value was "+whose, width)})
 		}
-		if e.NotBlocked != "" {
-			say(faint, guard.WhyNotBlocked(e.NotBlocked))
-		}
-		for _, e := range m.events {
-			if reach := e.Reach(); reach != "" && e.Served > 0 {
-				say(faint, "Since its first alert "+reach+".")
-			}
-		}
-		break
 	}
-	most := max(0, end-y-3) // an act, its request and the command always have their rows
-	under = under[:min(len(under), most)]
+	// Each alert says anew whether its client is spared: the last one holds.
+	if last := v.last.events[len(v.last.events)-1]; last.NotBlocked != "" {
+		say(faint, guard.WhyNotBlocked(last.NotBlocked))
+	}
+	for _, m := range slices.Backward(v.story) {
+		if i := slices.IndexFunc(m.events, func(e guard.Event) bool { return e.Reach() != "" && e.Served > 0 }); i >= 0 {
+			say(faint, "From its first alert until it was confirmed, "+m.events[i].Reach()+".")
+			break
+		}
+	}
+	var whole []string
 	if !l.demo { // the demo's log is gone with it
-		under = append(under, tail{faint, cutEnd("baitwire report --client "+v.client, width)})
+		whole = wrap("whole story: "+l.command(v.client), width)
+	}
+	more := 0 // the line that counts what is not shown
+	if len(v.story) > 1 || v.gap {
+		more = 1
+	}
+	most := max(0, end-y-len(whole)-more-2) // an act and its request always have their rows
+	under = under[:min(len(under), most)]
+	for _, line := range whole {
+		under = append(under, tail{faint, cutEnd(line, width)})
 	}
 
 	type row struct {
@@ -720,6 +756,9 @@ func (l *live) story(f *frame, y, end int, v *visit) {
 		s := "earlier alerts are no longer held here"
 		if left > 0 {
 			s = count(left, "earlier request") + " not shown"
+			if v.gap {
+				s = "at least " + s
+			}
 		}
 		f.put(in, y, faint, s)
 		y++

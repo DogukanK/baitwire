@@ -105,10 +105,6 @@ baitwire in front of it, and plays the attacker: an ordinary request,
      level: suspect -> confirmed
 ```
 
-`baitwire demo --live` shows the attack on a full screen instead: a fish that
-nibbles, then takes the bait, and the bell that rings. In Docker, run it with
-`-it`.
-
 Then it prints what `baitwire report` makes of the two logs the proxy wrote:
 
 ```text
@@ -124,6 +120,10 @@ Then it prints what `baitwire report` makes of the two logs the proxy wrote:
 Both listen on this machine alone and end with the command, and the folder
 their files were in is removed. To play the attacker yourself, with `curl`
 against a file server, follow [the same by hand](docs/getting-started.md#the-same-by-hand).
+
+`baitwire demo --live` shows such an attack on a full screen instead: a fish that
+nibbles, then takes the bait, and the bell that rings. In Docker, run it with
+`-it`.
 
 ## With your own app
 

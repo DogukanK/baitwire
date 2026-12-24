@@ -15,17 +15,17 @@
  › 203.0.113.24  ● confirmed     12-13 10:00  sent back a fake secret made for it alone             
    198.51.100.9  ○ suspect       12-13 10:00  read the trap /.env                                   
                                                                                                     
-                                                                                                    
-                                                                                                    
-                                                                                                    
  203.0.113.24  User-Agent "python-httpx/0.29"                                                       
+                                                                                                    
  12-13 10:00 ○ read the trap /.git/config                                                   suspect 
  12-13 10:00 ◐ went on to a second trap, /backups/production.env                       on the trail 
  12-13 10:00 ● sent back a fake secret made for it alone                                  confirmed 
                on GET /api/ops/export                                                               
                Proof: that value was made for this client alone.                                    
-               Since its first alert the app answered 16 of its requests.                           
-               baitwire report --client 203.0.113.24                                                
+               From its first alert until it was confirmed, the app answered 16 of its requests.    
+               whole story: baitwire report --client 203.0.113.24                                   
+                                                                                                    
+                                                                                                    
                                                                                                     
                                                                                                     
  ↑↓ choose   q quit                                                                                 
