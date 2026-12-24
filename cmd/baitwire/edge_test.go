@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/DogukanK/baitwire/internal/guard"
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 const edgePlan = `{"robots_disallow":["/backup/"],"decoys":[
@@ -333,8 +334,8 @@ func TestEdgeWritesTheTrapSetOfAWorker(t *testing.T) {
 		// Only what says no baitwire was reached. An answer of its own, a
 		// 404 or a 500, is the client's; so is a 504 or 524, which say it
 		// was reached and took long.
-		"const AWAY = new Set([502, 520, 521, 522, 523, 530]);",
-		"if (answer === null || AWAY.has(answer.status)) {",
+		"const NOT_REACHED = new Set([521, 522, 523, 530]);",
+		"const MAYBE = new Set([502, 520]);",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
@@ -380,7 +381,7 @@ func TestEdgeAsksForWhatItNeeds(t *testing.T) {
 		want string
 	}{
 		{nil, "--for says what routes the requests"},
-		{[]string{"--for", "apache"}, "--for is nginx, caddy, worker, ingress, httproute, helm or paths"},
+		{[]string{"--for", "apache"}, "--for is nginx, caddy, worker, nextjs, ingress, httproute, helm or paths"},
 		{[]string{"--for", "worker"}, "as https://HOST"},
 		{[]string{"--for", "worker", "--to", "http://traps.example"}, "as https://HOST"},
 		{[]string{"--for", "worker", "--to", "https://traps.example/sub"}, "as https://HOST"},
@@ -716,7 +717,7 @@ func TestServeAsASensorRefusesAnUpstreamThatIsTheEdge(t *testing.T) {
 			// Each line of its access log says that a sensor wrote it. What
 			// serve asked at start, and what came back to it, is no line of it.
 			var lines []byte
-			for i := 0; i < 200 && len(lines) == 0; i++ {
+			for i := 0; i < 200 && (len(lines) == 0 || c.forHost != "" && !strings.Contains(string(lines), "/robots.txt")); i++ { // written behind the answers
 				time.Sleep(10 * time.Millisecond)
 				lines, _ = os.ReadFile(access)
 			}
@@ -745,25 +746,61 @@ func TestServeAsASensorRefusesAnUpstreamThatIsTheEdge(t *testing.T) {
 	}
 }
 
+// hinted is a writer that looks at the headers of a 103.
+type hinted struct {
+	*httptest.ResponseRecorder
+	early *int
+	t     *testing.T
+}
+
+func (h hinted) WriteHeader(code int) {
+	if code != http.StatusEarlyHints {
+		h.ResponseRecorder.WriteHeader(code)
+		return
+	}
+	if *h.early++; len(h.Header()) != 0 {
+		h.t.Errorf("a 103 with %v", h.Header())
+	}
+}
+
 // What serve passes on to its upstream carries the mark, and the request
 // it logs and searches does not: a client cannot see it, and one that
 // sends a mark of its own guess is a client like any other.
 func TestASensorMarksOnlyWhatItPassesOn(t *testing.T) {
-	c := newCircle()
-	if other := newCircle(); other.mark == c.mark || len(c.mark) != 32 {
-		t.Fatalf("marks %q and %q", c.mark, other.mark)
-	}
-	var passed, kept string
-	next := c.out(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { passed = r.Header.Get(circleHeader) }))
-	in := httptest.NewRequest(http.MethodGet, "/x", nil)
-	next.ServeHTTP(httptest.NewRecorder(), in)
-	kept = in.Header.Get(circleHeader)
-	if passed != c.mark || kept != "" {
-		t.Errorf("passed on with %q, kept %q", passed, kept)
-	}
 	up, _ := url.Parse("http://app.internal:3000")
+	c := newCircle(up)
+	now := time.Now()
+	if other := newCircle(up); other.own(c.mark("GET", "/x", now), "GET", "/x", now) {
+		t.Fatal("two serves have one mark")
+	}
+	var passed string
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		passed = r.Header.Get(circleHeader)
+		w.Header().Set("Link", "</"+passed+">; rel=preload")
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Add("X-Echo", "kept")
+		w.Header().Add("X-Echo", "it was "+passed)
+		w.Header().Set(circleHeader, passed)
+	}))
+	defer app.Close()
+	at, _ := url.Parse(app.URL)
+	in := httptest.NewRequest(http.MethodGet, "/x", nil)
+	in.Header.Set("Connection", circleHeader) // a client's word for what is to be taken off
+	in.Header.Set(circleHeader, "the client's")
+	out := httptest.NewRecorder()
+	early := 0
+	c.out(proxy.Forward(at), nil).ServeHTTP(hinted{out, &early, t}, in)
+	if early != 1 {
+		t.Errorf("%d answers of the 100s", early)
+	}
+	if !c.own(passed, "GET", "/x", now) || in.Header.Get(circleHeader) != "the client's" {
+		t.Errorf("passed on with %q, kept %q", passed, in.Header.Get(circleHeader))
+	}
+	if out.Header().Get(circleHeader) != "" || !slices.Equal(out.Header().Values("X-Echo"), []string{"kept"}) {
+		t.Errorf("the client got the mark: %v", out.Header())
+	}
 	reached := false
-	h := c.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }), up)
+	h := c.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }), up, func(h http.Handler) http.Handler { return h })
 	guess := httptest.NewRequest(http.MethodGet, "/x", nil)
 	guess.Header.Set(circleHeader, strings.Repeat("0", 32))
 	h.ServeHTTP(httptest.NewRecorder(), guess)
@@ -772,11 +809,38 @@ func TestASensorMarksOnlyWhatItPassesOn(t *testing.T) {
 	}
 	reached = false
 	own := httptest.NewRequest(http.MethodGet, "/x", nil)
-	own.Header.Set(circleHeader, c.mark)
+	own.Header.Set(circleHeader, passed)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, own)
 	if reached || !c.seen.Load() || rec.Code != http.StatusLoopDetected {
 		t.Errorf("its own mark: reached %v, seen %v, %d", reached, c.seen.Load(), rec.Code)
+	}
+}
+
+// An app that echoes the headers it got gives the mark to a client: it counts
+// for that very request, and for a minute.
+func TestAMarkIsOfOneRequest(t *testing.T) {
+	up, _ := url.Parse("http://app.internal:3000/shop/")
+	now := time.Now()
+	c := newCircle(up, []byte(edgeKey), []byte(oldEdgeKey))
+	mark := c.mark("GET", "/shop/x", now)
+	after := now.Add(12 * time.Second)
+	for name, ok := range map[string]bool{
+		"itself":                      c.own(mark, "GET", "/shop/x", now),
+		"without the upstream's path": c.own(mark, "GET", "/x", now),
+		"a few seconds on":            c.own(mark, "GET", "/x", now.Add(5*time.Second)),
+		"with the old secret alone":   newCircle(up, []byte(oldEdgeKey)).own(mark, "GET", "/x", now),
+		"not another path":            !c.own(mark, "GET", "/.env", now),
+		"not another method":          !c.own(mark, "POST", "/x", now),
+		"not later":                   !c.own(mark, "GET", "/x", after),
+		"not with another time on it": !c.own(strconv.FormatInt(after.Unix(), 10)+mark[10:75], "GET", "/x", after),
+		"not three":                   !c.own(mark+","+mark[:75], "GET", "/x", now),
+		"not among 15,000 commas":     !c.own(strings.Repeat(",", 15000)+mark, "GET", "/x", now),
+		"not cut":                     !c.own(mark[:74], "GET", "/x", now),
+	} {
+		if !ok {
+			t.Error(name)
+		}
 	}
 }
 
@@ -913,20 +977,20 @@ globalThis.fetch = async (input, init) => {
   const trap = req.url.startsWith("https://traps.shop.example");
   const body = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
   calls.push({ to: trap ? "baitwire" : "origin", method: req.method, url: req.url, redirect: init?.redirect ?? req.redirect,
-    xff: req.headers.get("x-forwarded-for"), xfh: req.headers.get("x-forwarded-host"), xfp: req.headers.get("x-forwarded-proto"), body });
+    xff: req.headers.get("x-forwarded-for"), xfh: req.headers.get("x-forwarded-host"), xfp: req.headers.get("x-forwarded-proto"), edge: req.headers.get("x-baitwire-edge"), defer: req.headers.get("x-baitwire-defer"), body });
   if (!trap) return new Response("ORIGIN", { status: 200 });
   if (mode === "throw") throw new TypeError("connect failed");
   if (typeof mode === "number") return new Response("ITS OWN", { status: mode });
   return new Response("TRAP", { status: 200 });
 };
 const out = {};
-async function run(name, answers, url, init = {}) {
+async function run(name, answers, url, init = {}, env = { BAITWIRE_EDGE_SECRET: "the-secret\n" }) {
   calls.length = 0;
   mode = answers;
-  const req = new Request(url, { ...init, headers: { "CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "10.9.9.9" } });
+  const req = new Request(url, { ...init, headers: { "CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "10.9.9.9", "X-Baitwire-Edge": "the client's", "X-Baitwire-Defer": "1" } });
   let got;
   try {
-    const res = await worker.fetch(req);
+    const res = await worker.fetch(req, env);
     got = res.status + " " + (await res.text());
   } catch (e) {
     got = "THROWS " + e;
@@ -940,6 +1004,11 @@ await run("in a folder", "ok", "https://shop.example/svc/llm/v1/models");
 await run("beside a folder", "ok", "https://shop.example/svc/llmx");
 await run("post", "ok", "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
 await run("post, away", "throw", "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
+await run("no binding", "ok", "https://shop.example/.env", {}, {});
+for (const status of [502, 520, 521, 530]) {
+  await run("post, status " + status, status, "https://shop.example/api/internal/export", { method: "POST", body: "key=abc" });
+}
+await run("away", "throw", "https://shop.example/robots.txt");
 for (const status of [404, 500, 502, 503, 504, 520, 521, 522, 523, 524, 530]) {
   await run("status " + status, status, "https://shop.example/robots.txt");
 }
@@ -975,7 +1044,7 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	type call struct{ To, Method, URL, Redirect, Xff, Xfh, Xfp, Body string }
+	type call struct{ To, Method, URL, Redirect, Xff, Xfh, Xfp, Edge, Defer, Body string }
 	var out map[string]struct {
 		Got   string
 		Calls []call
@@ -1004,15 +1073,40 @@ func TestTheWorkerRoutesAsItSays(t *testing.T) {
 	if trap.Got != "200 TRAP" || len(trap.Calls) != 1 {
 		t.Fatalf("a trap: %+v", trap)
 	}
-	if c := trap.Calls[0]; c != (call{"baitwire", "GET", "https://traps.shop.example/.env?a=b", "manual", "203.0.113.9", "shop.example", "https", ""}) {
+	if c := trap.Calls[0]; c != (call{"baitwire", "GET", "https://traps.shop.example/.env?a=b", "manual", "203.0.113.9", "shop.example", "https", "the-secret", "", ""}) {
 		t.Errorf("a trap was asked for as %+v", c)
+	}
+	// The origin is never sent the secret, and without the binding the
+	// client's own word for it is dropped.
+	for name, got := range out {
+		for _, c := range got.Calls {
+			if c.To == "baitwire" && c.Defer != "" {
+				t.Errorf("%s: a client has baitwire give requests back", name)
+			}
+			if c.To == "origin" && c.Edge == "the-secret" || name == "no binding" && c.Edge != "" {
+				t.Errorf("%s: %s was sent %q", name, c.To, c.Edge)
+			}
+		}
+	}
+	if !strings.Contains(js, "wrangler secret put BAITWIRE_EDGE_SECRET") {
+		t.Errorf("the head does not say where the secret comes from:\n%s", js)
 	}
 	if c := out["post"].Calls; len(c) != 1 || c[0].Method != "POST" || c[0].Body != "key=abc" {
 		t.Errorf("a POST to a trap: %+v", out["post"])
 	}
-	// While baitwire cannot be reached the request goes to the origin whole, its body with it.
-	if away := out["post, away"]; away.Got != "200 ORIGIN" || !slices.Equal(to("post, away"), []string{"baitwire", "origin"}) || away.Calls[1].Body != "key=abc" || away.Calls[1].Method != "POST" {
+	// While baitwire cannot be reached the request goes to the origin whole,
+	// its body with it. One that changes something is not sent twice: where
+	// baitwire may have had it, the origin may have too.
+	if away := out["post, status 521"]; away.Got != "200 ORIGIN" || !slices.Equal(to("post, status 521"), []string{"baitwire", "origin"}) || away.Calls[1].Body != "key=abc" || away.Calls[1].Method != "POST" {
 		t.Errorf("a POST while baitwire is away: %+v", away)
+	}
+	for name, want := range map[string]string{"post, away": "502 ", "post, status 502": "502 ITS OWN", "post, status 520": "520 ITS OWN"} {
+		if got := out[name]; got.Got != want || !slices.Equal(to(name), []string{"baitwire"}) {
+			t.Errorf("%s: %+v, want %q", name, got, want)
+		}
+	}
+	if got := out["away"]; got.Got != "200 ORIGIN" {
+		t.Errorf("a read while baitwire is away: %+v", got)
 	}
 	// So does one that Cloudflare answered for a baitwire it did not
 	// reach. An answer of baitwire's own is the client's, and so is a 504

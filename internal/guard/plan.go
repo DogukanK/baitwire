@@ -341,6 +341,37 @@ func control(c rune) bool { return c < ' ' && c != '\t' || c == 0x7f }
 // owner and its group can read is refused, and so is one a person made up:
 // see weakness.
 func LoadSecret(file string) ([]byte, error) {
+	b, err := readSecret(file)
+	if err != nil {
+		return nil, err
+	}
+	if err := weakness(b); err != nil {
+		return nil, fmt.Errorf("%s could be guessed from one fake secret: %w. Move it away and run baitwire init: it keeps your plan and writes a random one", file, err)
+	}
+	return b, nil
+}
+
+// LoadEdgeSecret reads the secret an edge puts in a header of what it sends
+// serve, held to the same rules. A header takes text of one line alone, so
+// one of other bytes is refused.
+func LoadEdgeSecret(file string) ([]byte, error) {
+	b, err := readSecret(file)
+	if err != nil {
+		return nil, err
+	}
+	const remedy = "make one with: openssl rand -hex 32"
+	if err := weakness(b); err != nil {
+		return nil, fmt.Errorf("%s could be guessed: %w; %s", file, err, remedy)
+	}
+	if !all(b, func(c byte) bool { return sortOf(c) != 0 || bytes.IndexByte([]byte("+/-_="), c) >= 0 }) {
+		return nil, fmt.Errorf("%s is sent in a header, so it must be one line of hex or base64; %s", file, remedy)
+	}
+	return b, nil
+}
+
+// readSecret reads the file of a secret that its owner, and at most its
+// group, can read.
+func readSecret(file string) ([]byte, error) {
 	st, err := os.Stat(file)
 	if err != nil {
 		return nil, err
@@ -357,9 +388,6 @@ func LoadSecret(file string) ([]byte, error) {
 	}
 	if b = bytes.TrimSpace(b); len(b) < 32 {
 		return nil, fmt.Errorf("%s must hold at least 32 bytes", file)
-	}
-	if err := weakness(b); err != nil {
-		return nil, fmt.Errorf("%s could be guessed from one fake secret: %w. Move it away and run baitwire init: it keeps your plan and writes a random one", file, err)
 	}
 	return b, nil
 }

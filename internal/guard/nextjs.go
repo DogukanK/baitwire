@@ -12,9 +12,9 @@ import (
 // wore it would be the one file with an X-Powered-By. Measured against
 // Next.js 15.5 and 16.5 under next start.
 
-// nextPage tells the headers of a page Next.js rendered. An app that turns
+// NextPage tells the headers of a page Next.js rendered. An app that turns
 // X-Powered-By off, or renders each page anew, has one of the others.
-func nextPage(h http.Header) bool {
+func NextPage(h http.Header) bool {
 	if h.Get("X-Powered-By") == "Next.js" || strings.Contains(strings.ToLower(h.Get("Vary")), "next-router-state-tree") {
 		return true
 	}
@@ -29,7 +29,7 @@ func nextPage(h http.Header) bool {
 // DropPageHeaders takes from h, the headers of a page, those that Next.js
 // puts on its pages alone, and returns it. Those of any other app stay.
 func DropPageHeaders(h http.Header) http.Header {
-	if !nextPage(h) {
+	if !NextPage(h) {
 		return h
 	}
 	dropPage(h)

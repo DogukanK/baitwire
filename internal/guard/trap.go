@@ -10,17 +10,20 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DogukanK/baitwire/internal/canary"
+	"github.com/DogukanK/baitwire/internal/proxy"
 )
 
 // listedFile is a dated file trap of fake secrets as a listing shows it.
@@ -145,7 +148,11 @@ func (g *Guard) beside(r *http.Request, d *Decoy) (res *buffered, whole bool) {
 		up.RequestURI += "?" + r.URL.RawQuery
 	}
 	// shortcut: the answer is read to its end; stop at its head if an app streams one without end at unknown paths.
-	res = g.asked(up)
+	if proxy.Defers(r) {
+		res = g.ask(r.Context(), made)
+	} else {
+		res = g.asked(up)
+	}
 	if d.Closed {
 		res.open()
 	}
@@ -181,6 +188,173 @@ func (g *Guard) asked(r *http.Request) (res *buffered) {
 	}()
 	g.next.ServeHTTP(res, r)
 	return res
+}
+
+// askWait is how long the app may take over a question of serve's own, which a
+// client waits for.
+const askWait = 3 * time.Second
+
+// KeepRobots asks the app for its robots.txt until there is a copy of it, so that
+// the first client does not wait for one, nor a limit on serve's address come
+// before it: see ownRobots. The app may not be up yet.
+func (g *Guard) KeepRobots(ctx context.Context) {
+	if len(g.Plan.RobotsDisallow) == 0 {
+		return
+	}
+	for wait := keepAgain; ; wait = min(2*wait, keepMost) {
+		if g.ownRobots(g.parity.Load()); g.robotsKept.Load() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// keepAgain is how long KeepRobots waits before it asks again, each time twice
+// as long, up to keepMost; keptFor is how old the copy gets before the next
+// good answer takes its place.
+var (
+	keepAgain = 2 * time.Second
+	keepMost  = 10 * time.Minute
+	keptFor   = time.Minute
+)
+
+// kept is an answer of the app's to be given again: without the headers that
+// belong to one answer, of which varying are the names of those that serve can
+// make anew.
+type kept struct {
+	answer  *buffered
+	varying []string
+	gone    bool // the app has no such file
+	at      time.Time
+}
+
+// reOneAnswer tells a header that belongs to one answer by its name, where two
+// answers in a row did not.
+var reOneAnswer = regexp.MustCompile(`(?i)(request|correlation|trace|transaction|session)-?id$|^(traceparent|cf-ray|server-timing|x-runtime|x-timer|x-served-by|retry-after|date|age|expires)$|ratelimit|rate-limit`)
+
+// keep takes such a copy of an answer, and other is another to the same
+// question: what differs between the two is one answer's own.
+func (p *Parity) keep(b, other *buffered, gone bool) *kept {
+	k := &kept{answer: b.clone(http.Header{}), gone: gone, at: time.Now()}
+	for name, vs := range b.header {
+		if p != nil {
+			if _, varies := p.varying[name]; varies {
+				k.varying = append(k.varying, name)
+				continue
+			}
+		}
+		if !reOneAnswer.MatchString(name) && slices.Equal(vs, other.header[name]) {
+			k.answer.header[name] = slices.Clone(vs)
+		}
+	}
+	return k
+}
+
+func (b *buffered) clone(h http.Header) *buffered {
+	return &buffered{header: h, status: b.status, body: *bytes.NewBuffer(bytes.Clone(b.body.Bytes())), overflow: b.overflow}
+}
+
+// again is the copy as an answer of this moment.
+func (k *kept) again(p *Parity) *buffered {
+	b := k.answer.clone(k.answer.header.Clone())
+	for _, name := range k.varying {
+		if p != nil {
+			if sh, ok := p.varying[name]; ok {
+				b.header.Set(name, sh.value())
+			}
+		}
+	}
+	return b
+}
+
+// robotsOf tells an answer that is a robots.txt, and one that says the app has
+// none. Any other, as a login page's redirect or a challenge, is neither: it was
+// made for whoever asked.
+func (p *Parity) robotsOf(b *buffered) (file, gone bool) {
+	kind := mediaTypeOf(b.header.Get("Content-Type"))
+	return b.status == http.StatusOK && kind == "text/plain",
+		b.status == http.StatusNotFound || b.status == http.StatusGone || p != nil && b.status == p.NotFoundStatus && kind == mediaTypeOf(p.NotFoundType)
+}
+
+// ownRobots is the app's robots.txt, asked for in serve's own name. All such
+// questions come from one address, which may meet a limit or a login that no
+// client has: then the last good copy is used. Without one it is nil: serve
+// gives the request back, and says so in its log. No client's request ends the
+// question, since the copy is for all of them.
+//
+// Every answer to make a copy of is asked for twice, for keep to compare. A
+// file that seems gone keeps its copy until it has been so for keptFor.
+func (g *Guard) ownRobots(par *Parity) *buffered {
+	rec, k := g.ask(context.Background(), "/robots.txt"), g.robotsKept.Load()
+	file, gone := par.robotsOf(rec)
+	if file {
+		g.robotsGone.Store(0)
+	}
+	switch {
+	case file && k != nil && !k.gone && time.Since(k.at) < keptFor, gone && k != nil && k.gone:
+		return rec
+	case gone && k != nil && !g.goneLong(): // a limiter may answer so, for a while
+	case file || gone:
+		other := g.ask(context.Background(), "/robots.txt")
+		if f, n := par.robotsOf(other); f == file && n == gone {
+			g.robotsKept.Store(par.keep(other, rec, gone))
+			return other
+		}
+		if file {
+			return rec
+		}
+	}
+	if k != nil {
+		return k.again(par)
+	}
+	if g.robotsSaid.Due(time.Now()) {
+		log.Printf("the app answers serve's own request for robots.txt with %d %s, and there is no copy from before: clients get the app's without the plan's lines. Let serve's address past the app's limits and logins", rec.status, mediaTypeOf(rec.header.Get("Content-Type")))
+	}
+	return nil
+}
+
+// goneLong says whether the app has said for keptFor that it has no robots.txt.
+func (g *Guard) goneLong() bool {
+	now := time.Now().UnixNano()
+	return !g.robotsGone.CompareAndSwap(0, now) && now-g.robotsGone.Load() >= int64(keptFor)
+}
+
+// strange says whether the app's answer to a question of serve's own beside a
+// trap is another than it gives there: a limit for serve's address, a login or a
+// challenge, or a failure. It is no word on the client: the trap answers as
+// learned.
+func (p *Parity) strange(b *buffered, d *Decoy) bool {
+	if p == nil {
+		return b.status != http.StatusNotFound
+	}
+	kind := mediaTypeOf(b.header.Get("Content-Type"))
+	return b.status == http.StatusTooManyRequests || // which it may have met when it learned, too
+		!(b.status == p.besideStatus[d.Path] && kind == p.besideType[d.Path]) && !(b.status == p.NotFoundStatus && kind == mediaTypeOf(p.NotFoundType))
+}
+
+// ask is asked for a question of serve's own: see proxy.Ask. It ends with
+// until. An answer that did not come whole is none, and a
+// cookie in one is serve's, not a client's.
+func (g *Guard) ask(until context.Context, path string) *buffered {
+	ctx, cancel := context.WithTimeout(context.Background(), askWait)
+	defer cancel()
+	defer context.AfterFunc(until, cancel)()
+	none := &buffered{header: http.Header{}, status: http.StatusBadGateway}
+	q, err := proxy.Ask(ctx, g.As, path)
+	if err != nil {
+		return none
+	}
+	b := g.asked(q)
+	if n, err := strconv.Atoi(b.header.Get("Content-Length")); ctx.Err() != nil || err == nil && !b.overflow && n != b.body.Len() {
+		return none
+	}
+	b.header.Del("Set-Cookie")
+	b.header.Del("Set-Cookie2")
+	return b
 }
 
 // busyProfile is pprof's answer while another CPU profile is being recorded.
@@ -269,7 +443,11 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request, par *Parity, clien
 	} else {
 		var whole bool
 		live, whole = g.beside(r, d)
-		if par.refuses(live.status, d) { // and would a file of its own, too
+		if proxy.Defers(r) {
+			if par.strange(live, d) {
+				live = nil
+			}
+		} else if par.refuses(live.status, d) { // and would a file of its own, too
 			if whole {
 				g.n.app.Add(1)
 				g.n.class(live.status)
@@ -613,18 +791,26 @@ func (g *Guard) robots(w http.ResponseWriter, r *http.Request, par *Parity, bloc
 	for _, k := range []string{"Accept-Encoding", "Range", "If-Range", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since"} {
 		up.Header.Del(k)
 	}
-	rec := g.asked(up)
+	var rec *buffered
+	if proxy.Defers(r) {
+		if rec = g.ownRobots(par); rec == nil {
+			g.next.ServeHTTP(w, pass)
+			return
+		}
+	} else {
+		rec = g.asked(up)
+	}
 	if rec.overflow {
 		g.next.ServeHTTP(w, pass)
 		return
 	}
-	if par.refuses(rec.status, nil) { // a rate limit or a failure: no time for a robots.txt of our own
+	if !proxy.Defers(r) && par.refuses(rec.status, nil) { // a rate limit or a failure: no time for a robots.txt of our own
 		rec.send(w)
 		return
 	}
 	body, made := "User-agent: *\n", false
 	var etag func([]byte) string
-	if rec.status == http.StatusOK && strings.HasPrefix(rec.header.Get("Content-Type"), "text/plain") {
+	if rec.status == http.StatusOK && mediaTypeOf(rec.header.Get("Content-Type")) == "text/plain" {
 		body = strings.TrimRight(rec.body.String(), "\n") + "\n"
 		etag = etagLike(rec.header.Get("Etag"), rec.body.Len())
 		for k, v := range rec.header {
@@ -687,7 +873,7 @@ func (g *Guard) ownHeaders(w http.ResponseWriter, par *Parity, endpoint bool, bo
 	if live != nil {
 		par.refresh(w.Header(), near, live.header)
 	}
-	if par != nil && nextPage(par.rootHeader) {
+	if par != nil && NextPage(par.rootHeader) {
 		par.nextTrap(w.Header())
 	}
 	for k, v := range g.Plan.Headers {
@@ -759,7 +945,7 @@ func (b *buffered) sendTo(w http.ResponseWriter, r *http.Request, par *Parity) {
 
 func (b *buffered) Header() http.Header { return b.header }
 func (b *buffered) WriteHeader(code int) {
-	if b.status == 0 {
+	if b.status == 0 && code >= 200 { // one of the 100s, as 103, comes before the answer
 		b.status = code
 	}
 }

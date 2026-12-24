@@ -34,6 +34,7 @@ import (
 
 const usage = `usage:
   baitwire serve --upstream URL [--listen ADDR] [--access-log PATH [--log-query-values]] [--trusted-proxies CIDRS]
+                 [--edge-secret FILE [--previous-edge-secret FILE]]
                  [--tls-cert FILE --tls-key FILE]
                  [--header-timeout DURATION] [--body-timeout DURATION] [--send-timeout DURATION] [--idle-timeout DURATION]
                  [--plan FILE --secret-file FILE --alert-log PATH [--ttl DURATION] [--keep-levels]
@@ -58,7 +59,8 @@ const usage = `usage:
   baitwire webhook [--admin 127.0.0.1:PORT|unix:PATH] [--test] [--resend] [--timeout DURATION]
   baitwire allow [--add ADDRESS --note TEXT] [--file FILE] [--admin 127.0.0.1:PORT|unix:PATH]
   baitwire clients [--release CLIENT] [--all] [--admin 127.0.0.1:PORT|unix:PATH]
-  baitwire edge --for nginx|caddy|worker|paths [--plan FILE] [--to ADDRESS] [--app ADDRESS] [--tap ADDRESS]
+  baitwire edge --for nginx|caddy|worker|nextjs|paths [--plan FILE] [--to ADDRESS] [--app ADDRESS]
+                [--edge-secret FILE] [--client-ip SOURCE] [--tap ADDRESS]
                 --for ingress|httproute|helm [--plan FILE] [--to SERVICE:PORT] [--host NAME]
                 [--class NAME] [--tls SECRET] [--gateway [NAMESPACE/]NAME] [--tap SERVICE:PORT]
   baitwire version`
@@ -220,6 +222,7 @@ func (f forwarded) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Host = f.as.Host
 	r.Header.Set("X-Forwarded-Proto", f.as.Scheme)
+	proxy.Sign(r)
 	return proxy.Transport.RoundTrip(r)
 }
 
@@ -261,6 +264,8 @@ func serve(args []string) error {
 	ttl := fs.Duration("ttl", 24*time.Hour, "how long a client stays suspect or confirmed after its last signal")
 	keepLevels := fs.Bool("keep-levels", false, "at start, give each client the level the alert log says it has: without it every client is normal again after a restart, a blocked one too (with --alert-log FILE)")
 	trustedProxies := fs.String("trusted-proxies", "", "comma-separated addresses or CIDR ranges of proxies in front whose X-Forwarded-For names the client, or none for no proxy in front")
+	edgeSecret := fs.String("edge-secret", "", "a file with a secret of at least 32 random bytes, in hex or base64, mode 0600 as --secret-file: a request that has it in the header X-Baitwire-Edge comes through your edge, whatever its address, and its X-Forwarded-For names the client. For an edge with no address of its own, as a Worker or a Next.js app on Vercel; with --trusted-proxies as well, either is enough")
+	previousEdgeSecret := fs.String("previous-edge-secret", "", "the edge secret before this one, while an edge still sends it. Leave it out if that secret has leaked (with --edge-secret)")
 	tlsCert := fs.String("tls-cert", "", "certificate file, to serve HTTPS (with --tls-key)")
 	tlsKey := fs.String("tls-key", "", "private key file (with --tls-cert)")
 	headerTimeout := fs.Duration("header-timeout", 10*time.Second, "how long a client may take to send a request's headers; 0 is no limit")
@@ -309,6 +314,11 @@ func serve(args []string) error {
 			return fmt.Errorf("--trusted-proxies: %w", err)
 		}
 	}
+	edgeSecrets, err := loadEdgeSecrets(*edgeSecret, *previousEdgeSecret)
+	if err != nil {
+		return err
+	}
+	noKnownEdge := len(trusted) == 0 && len(edgeSecrets) == 0 && !noProxy
 
 	if *policy != "observe" && *policy != "block" {
 		return fmt.Errorf("--policy is observe or block, got %q", *policy)
@@ -336,8 +346,11 @@ func serve(args []string) error {
 	if *tapAddr != "" && !*sensor {
 		return errors.New("--tap takes copies of the requests that an edge sends straight to the app, and only with --sensor does it send any there: without it they all come through serve, which searches them itself. Leave --tap out, or add --sensor")
 	}
-	if *sensor && len(trusted) == 0 {
-		return errors.New("--sensor means an edge in front sends the trap paths here, so every request comes from the edge's address and all clients would be one: name that address with --trusted-proxies, 127.0.0.1 for an edge on this machine")
+	if *sensor && len(trusted) == 0 && len(edgeSecrets) == 0 {
+		return errors.New("--sensor means an edge in front sends the trap paths here, so every request comes from the edge's address and all clients would be one: name that address with --trusted-proxies, 127.0.0.1 for an edge on this machine, or give the edge a secret with --edge-secret where it has no address of its own")
+	}
+	if *tapAddr != "" && len(trusted) == 0 {
+		return errors.New("--tap takes copies from the addresses in --trusted-proxies alone, --edge-secret or not: name the edge's there")
 	}
 	allowed, err := prefixes(*allow)
 	if err != nil {
@@ -400,14 +413,16 @@ func serve(args []string) error {
 	}()
 
 	h := proxy.Forward(u)
-	var round *circle   // sensor mode: finds an upstream that is the edge itself
-	var routed []string // the paths an edge sends here: it asks the upstream for each
-	if *sensor {
-		round = newCircle()
-		h = round.out(h)
+	var g *guard.Guard
+	var round *circle                    // finds an upstream that is the edge itself
+	var routed []string                  // the paths an edge sends here: it asks the upstream for each
+	if *sensor || len(edgeSecrets) > 0 { // an app that is its own edge knows serve's questions by their mark, sensor or not
+		round = newCircle(u, edgeSecrets...)
+		round.only = *sensor && len(edgeSecrets) > 0
+		round.live.Store(!*sensor) // a sensor asks its upstream first
+		h = round.out(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.NotFound(w, r) }))
 	}
 	serving := "no plan, so no traps"
-	var g *guard.Guard
 	var learnOn func(context.Context) // where the app could not be learned yet: goes on asking it
 	var alerts io.Writer
 	if *planFile != "" {
@@ -465,6 +480,11 @@ func serve(args []string) error {
 		if err != nil {
 			return unreadable(err)
 		}
+		for _, s := range edgeSecrets { // whoever runs the edge could make any client's fake secrets
+			if string(s) == string(secret) {
+				return errors.New("--edge-secret holds the same secret as --secret-file: the edge must not have the one the fake secrets are made with. Make another: openssl rand -hex 32")
+			}
+		}
 		minter, err := canary.New(secret)
 		if err != nil {
 			return err
@@ -496,13 +516,19 @@ func serve(args []string) error {
 		if *searchBudget == 100 {
 			budget = 0
 		}
-		parity, unlearned := learn(u, as, plan)
+		// Where the app may be its own edge, another instance of serve is behind
+		// it, and would answer a question that is not signed with its traps.
+		signed := func(ctx context.Context) context.Context { return ctx }
+		if len(edgeSecrets) > 0 {
+			signed = func(ctx context.Context) context.Context { return proxy.Signing(ctx, round.sign) }
+		}
+		parity, unlearned := learn(signed(context.Background()), u, as, plan)
 		g = guard.New(h, guard.Config{Plan: plan, Minter: minter, SecretPeriod: *secretPeriod, PreviousMinter: previous, Alerts: alerts, Webhook: hook, WebhookFormat: format, WebhookLevel: least, WebhookDigest: *webhookDigest, TTL: *ttl, Parity: parity, SearchBudget: budget,
-			Block: *policy == "block", BlockSuspects: *blockSuspects, BlockTrail: *blockFrom == "trail", SpareUnlisted: len(trusted) == 0 && !noProxy, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, ObserveFile: *observeOnly, Instance: *instance, IPv6Prefix: *ipv6Prefix,
-			Upstream: u, Version: version()})
+			Block: *policy == "block", BlockSuspects: *blockSuspects, BlockTrail: *blockFrom == "trail", SpareUnlisted: noKnownEdge, DetectMasked: *detectMasked, Sensor: *sensor, Allow: allowed, AllowFile: *allowFrom, ObserveFile: *observeOnly, Instance: *instance, IPv6Prefix: *ipv6Prefix,
+			Upstream: u, As: as, Version: version()})
 		if unlearned != nil {
 			g.NotLearned(unlearned)
-			learnOn = func(ctx context.Context) { learnLater(ctx, g, u, as, plan) }
+			learnOn = func(ctx context.Context) { learnLater(signed(ctx), g, u, as, plan) }
 		}
 		h = g
 		serving = fmt.Sprintf("%d traps, policy %s", len(plan.Decoys), *policy)
@@ -602,10 +628,23 @@ func serve(args []string) error {
 	}
 	if *sensor {
 		h = proxy.Sensor(h)
+	} else {
+		h = refuseNext(h)
 	}
-	handler := proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted)
-	if round != nil {
-		handler = round.wrap(handler, u)
+	logged := func(h http.Handler) http.Handler {
+		return proxy.RealIP(proxy.Logged(h, access, *logQueryValues), trusted, edgeSecrets...)
+	}
+	handler := logged(h)
+	if len(edgeSecrets) > 0 && len(trusted) > 0 {
+		log.Printf("--trusted-proxies %s is believed without the secret of --edge-secret: whoever can send from there, as through a tunnel or a web server on that address, names any client. Leave it out unless that edge has no secret: %s", *trustedProxies, docsPage("deploy")+"#an-edge-with-no-address-of-its-own-the-edge-secret")
+	}
+	if round != nil { // also without --sensor: an edge with the secret may be the upstream by mistake
+		handler = round.wrap(handler, u, func(h http.Handler) http.Handler {
+			if *sensor {
+				h = proxy.Sensor(h)
+			}
+			return logged(h)
+		})
 	}
 	handler = proxy.Paced(handler, *bodyTimeout, *sendTimeout)
 	srv := &http.Server{
@@ -671,10 +710,10 @@ func serve(args []string) error {
 	if !given(fs, "listen") {
 		log.Print(loopbackOnly)
 	}
-	if *policy == "block" && len(trusted) == 0 && !noProxy {
+	if *policy == "block" && noKnownEdge {
 		log.Print(blockSpares)
 	}
-	if round != nil {
+	if *sensor {
 		go func() {
 			back, err := round.ask(client(as), u, routed)
 			if back {
@@ -691,6 +730,9 @@ func serve(args []string) error {
 			}
 		}()
 	}
+	if *sensor && len(edgeSecrets) > 0 {
+		go g.KeepRobots(ctx)
+	}
 	if *tlsCert != "" {
 		err = srv.ServeTLS(l, *tlsCert, *tlsKey)
 	} else {
@@ -698,11 +740,45 @@ func serve(args []string) error {
 	}
 	if errors.Is(err, http.ErrServerClosed) {
 		if round != nil && round.seen.Load() && !round.live.Load() {
-			return fmt.Errorf("the upstream %s sent a request for a trap's path back here: it is the edge that routes the trap paths, not the app. A request for robots.txt, or for a trap's path spelled another way, would go round between the two until one of them gave up. Name the app itself with --upstream, as on a port the edge does not route", u)
+			return fmt.Errorf("the upstream %s sent a request for a trap's path back here: it is the edge that routes the trap paths, not the app. A request for robots.txt, or for a trap's path spelled another way, would go round between the two until one of them gave up. Name the app itself with --upstream, as on a port the edge does not route.%s", u, nextHint(len(edgeSecrets) > 0))
 		}
 		return <-done
 	}
 	return err
+}
+
+// nextHint is what else a request that came back may mean where the edge has
+// a secret: baitwire's proxy.ts tells serve's own requests by it.
+func nextHint(secret bool) string {
+	if !secret {
+		return ""
+	}
+	return " If the upstream is a Next.js app with baitwire's proxy.ts, its BAITWIRE_EDGE_SECRET is not the secret of --edge-secret, or its clock and this one are more than ten seconds apart"
+}
+
+// loadEdgeSecrets reads the secret an edge sends, and the one before it.
+func loadEdgeSecrets(file, previous string) ([][]byte, error) {
+	if file == "" {
+		if previous != "" {
+			return nil, errors.New("--previous-edge-secret needs --edge-secret, the one that came after it")
+		}
+		return nil, nil
+	}
+	secret, err := guard.LoadEdgeSecret(file)
+	if err != nil {
+		return nil, fmt.Errorf("--edge-secret: %w", unreadable(err))
+	}
+	if previous == "" {
+		return [][]byte{secret}, nil
+	}
+	old, err := guard.LoadEdgeSecret(previous)
+	if err != nil {
+		return nil, fmt.Errorf("--previous-edge-secret: %w", unreadable(err))
+	}
+	if string(old) == string(secret) {
+		return nil, errors.New("--previous-edge-secret holds the same secret as --edge-secret: it names the one from before the rotation")
+	}
+	return [][]byte{secret, old}, nil
 }
 
 // onTerminal says whether serve's standard input is a terminal; a test says
@@ -888,8 +964,8 @@ var learnWait = 2 * time.Minute
 // learn waits for the app, as it may still be starting, and copies the
 // shape of its answers. Without it traps still work, but stand out more:
 // the error says why there is none.
-func learn(u, as *url.URL, plan *guard.Plan) (*guard.Parity, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), learnWait)
+func learn(ctx context.Context, u, as *url.URL, plan *guard.Plan) (*guard.Parity, error) {
+	ctx, cancel := context.WithTimeout(ctx, learnWait)
 	defer cancel()
 	for waited := false; ; waited = true {
 		p, err := learnOnce(ctx, u, as, plan)

@@ -344,9 +344,10 @@ func after(in *incident, logged bool) (out []string) {
 	if !logged || in.sensor || in.requests == 0 {
 		return nil
 	}
-	writes, before := 0, 0
+	writes, before, unknown := 0, 0, 0
 	for i := range in.phases {
 		writes += in.phases[i].writes
+		unknown += in.phases[i].sent + in.phases[i].backWrites
 		if i < 2 {
 			before += in.phases[i].served()
 		}
@@ -357,6 +358,8 @@ func after(in *incident, logged bool) (out []string) {
 		out = append(out, "It accepted 1 write request: read that one first.")
 	case writes > 1:
 		out = append(out, fmt.Sprintf("It accepted %d write requests: read those first.", writes))
+	case unknown > 0:
+		out = append(out, fmt.Sprintf("What it answered %s is not known: read %s first.", count(unknown, "write request"), plural(unknown, "that one", "those")))
 	default:
 		out = append(out, "It accepted no write request.")
 	}
@@ -630,7 +633,7 @@ func (m *moment) finish(day time.Time) {
 
 func shownAnswers(p *phase, day time.Time) *answersShown {
 	a := &answersShown{Requests: count(p.n, "request"), When: "at " + stamp(p.first.UTC(), day)}
-	if a.Title = "What the app answered"; p.copies > 0 {
+	if a.Title = "What the app answered"; p.copies+p.back > 0 {
 		a.Title = "What it asked of the app"
 	}
 	if p.last.Sub(p.first) >= time.Second {
@@ -660,6 +663,9 @@ func shownAnswers(p *phase, day time.Time) *answersShown {
 	}
 	if p.sent > 0 {
 		a.Sent = fmt.Sprintf("%s seen as %s. Read %s first, in the edge's log and the app's own audit log: what the app answered is not known here.", count(p.sent, "write request"), plural(p.sent, "a copy", "copies"), plural(p.sent, "it", "them"))
+	}
+	if p.backWrites > 0 {
+		a.Sent = strings.TrimSpace(a.Sent + fmt.Sprintf(" %s given back to the app, answer unknown. Read %s first, in the app's own log.", count(p.backWrites, "write request"), plural(p.backWrites, "it", "them")))
 	}
 	if n := p.other[1]; n > 0 {
 		a.MoreWrites = fmt.Sprintf("%s %s of kinds past the %d kept apart.", count(n, "more write"), plural(n, "is", "are"), maxRows)

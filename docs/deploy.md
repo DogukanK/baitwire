@@ -713,7 +713,8 @@ address instead, and every visitor is one client. Cloudflare's ranges are at
   [Trust visitor IP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/#trust-visitor-ip-headers).
 - **Never give `--trusted-proxies` the CDN's ranges.** For the same reason,
   a sender inside them can write any client's address before its own. Keep
-  nginx or Caddy between, as above.
+  nginx or Caddy between, as above, or have the edge send
+  [a secret](#an-edge-with-no-address-of-its-own-the-edge-secret).
 - **Cache:** Cloudflare caches some file types by default, `.gz`, `.zip`
   and `.js` among them, whatever the path. Add a cache rule that bypasses
   the cache for every trap path, which `jq -r '.decoys[].path' baitwire-plan.json`
@@ -730,8 +731,8 @@ already have can send baitwire the trap paths and nothing else:
 ```mermaid
 flowchart LR
     accTitle: Sensor mode
-    accDescr: A client reaches the edge, such as nginx, Caddy, a Worker or an ingress controller. The edge sends a trap path to baitwire, which passes requests on to your app, and every other request straight to your app.
-    C([client]) --> E["edge<br/><i>nginx, Caddy, a Worker,<br/>an ingress controller</i>"]
+    accDescr: A client reaches the edge, such as nginx, Caddy, a Worker, a Next.js proxy or an ingress controller. The edge sends a trap path to baitwire, which passes requests on to your app, and every other request straight to your app.
+    C([client]) --> E["edge<br/><i>nginx, Caddy, a Worker,<br/>Next.js, an ingress controller</i>"]
     E -- a trap path --> B[baitwire]
     B --> A([your app])
     E -- every other request --> A
@@ -773,7 +774,8 @@ that is read, so it needs the app itself as its `--upstream`.
 **Set it up:**
 
 1. Run `serve` with `--sensor`, the edge's address in `--trusted-proxies`,
-   and the app as `--upstream`:
+   and the app as `--upstream`. An edge on a shared platform has no address of
+   its own and [sends a secret](#an-edge-with-no-address-of-its-own-the-edge-secret):
 
    ```sh
    baitwire serve --sensor --trusted-proxies 127.0.0.1 --upstream http://127.0.0.1:3000 \
@@ -815,7 +817,8 @@ that is read, so it needs the app itself as its `--upstream`.
 4. Read a trap from outside and look at the alert. Its client must be your
    address, not the edge's.
 
-**The upstream is the app, never the edge.** `serve` asks its upstream for
+**The upstream is the app, never the edge.** (Only [a Next.js app](#a-nextjs-app-as-the-edge)
+is both, and `serve` passes no request on to it.) `serve` asks its upstream for
 `robots.txt`, and passes on a trap's path that is spelled another way. An
 edge that is named as the upstream sends both straight back, and the
 request would go round between the two until one of them is out of
@@ -882,7 +885,7 @@ edge makes no copy of.
 
 **The copies hold passwords and cookies,** and the tap takes them as plain
 HTTP: keep them on one machine or a private network. Only addresses in
-`--trusted-proxies` may send them. Any other gets a 403 and is counted in
+`--trusted-proxies` may send them, whatever `--edge-secret` says. Any other gets a 403 and is counted in
 `baitwire_tap_copies_total{result="refused"}`.
 
 **With nginx,** add `--tap` to both commands:
@@ -949,7 +952,7 @@ further request on a connection waited 1 s.
 |---|---|
 | HTTPRoute | Writes a `RequestMirror` filter in the piece's head, to add to each rule of the app's own route. The controller must support it. `--trusted-proxies` must hold the Gateway pods' own addresses: Envoy adds its own to `X-Forwarded-For` of a copy, and else passes for the client |
 | Caddy | Refused: no mirror directive without a plugin |
-| Worker, Ingress, Helm chart | Refused: not supported yet |
+| Worker, Next.js, Ingress, Helm chart | Refused: not supported yet |
 
 A mirror you set up yourself, as with ingress-nginx or Traefik, must keep
 the method, path, query, headers and body, put the client's address in
@@ -1100,47 +1103,283 @@ baitwire's Service got no connection. Not tried: another ingress
 controller, an Ingress with a certificate (`--tls`), a cloud load
 balancer.
 
+### An edge with no address of its own: the edge secret
+
+`--trusted-proxies` knows an edge by its address. A Worker and an app on
+Vercel have none of their own: the addresses they send from are shared by
+every customer. Give such an edge a secret instead:
+
+```sh
+(umask 077; openssl rand -hex 32 > baitwire-edge-secret)
+baitwire serve --sensor --edge-secret baitwire-edge-secret --upstream https://shop.example \
+  --plan baitwire-plan.json --secret-file baitwire-secret --alert-log alerts.jsonl
+```
+
+- **With the secret** in the header `X-Baitwire-Edge`, a request came through
+  your edge, whatever address it came from. Its `X-Forwarded-For` names the
+  client, and its `X-Forwarded-Host` is the `Host` the app is asked for.
+- **Without it, or with a wrong one,** a request is named by the address it
+  came from, and a made-up `X-Forwarded-For` gains nothing. It still gets the
+  trap, as any client does. With `--sensor` it gets nothing else: any other
+  path answers as the app answers one it does not have, and the app is not
+  asked. Only the edge is meant to reach `serve`, so close its port to everyone
+  else where your edge has addresses to allow.
+- **Either is enough.** With `--trusted-proxies` as well, a request from an
+  address there is believed without the secret. So where the secret has to
+  hold, leave out any address that others can send through, `127.0.0.1`
+  behind a tunnel or a web server among them.
+- **The secret goes no further than `serve`.** It takes the header off before
+  anything is searched, logged or sent to the app. It must not be the
+  deployment secret, and `serve` refuses to start if it is.
+- **An app that shows the headers it got** in a page's body shows the mark that
+  `serve` puts on what it sends the app, `X-Loop-Check`; `serve` takes it out of
+  headers. It is good for that method and path, for ten seconds. Sent to a
+  Next.js app's `/robots.txt` it gets the file without the plan's lines, and
+  who compares the two sees which paths the plan names. That needs an app that
+  writes request headers into its `robots.txt`.
+- **Send it over HTTPS only.** Whoever reads it can name any client.
+
+To rotate it, start `serve` with the new file as `--edge-secret` and the old
+one as `--previous-edge-secret`, give the edge the new one, then start `serve`
+without the old. If the old one has leaked, leave `--previous-edge-secret`
+out. `SIGHUP` does not read either again.
+
+**What takes TLS off in front of `serve`** must leave `X-Forwarded-For` and
+`X-Forwarded-Host` as the edge wrote them. `serve` does it itself with
+`--tls-cert` and `--tls-key`. nginx passes them on if you set neither. Caddy
+replaces both, so give them back:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name traps.shop.example;
+    # ssl_certificate and ssl_certificate_key, as you have them
+    # What the app takes, this must take: only the trap paths come through here.
+    client_max_body_size 0;
+    large_client_header_buffers 4 32k;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_read_timeout 300s; # as long as a trap may be held
+    }
+}
+```
+
+```caddyfile
+traps.shop.example {
+    reverse_proxy 127.0.0.1:8080 {
+        header_up X-Forwarded-For {header.X-Forwarded-For}
+        header_up X-Forwarded-Host {header.X-Forwarded-Host}
+    }
+}
+```
+
+Both were tried, with nginx 1.30 and Caddy 2.11. A CDN in front of the trap
+host adds the address that connected to it, by
+[Cloudflare's documentation](https://developers.cloudflare.com/fundamentals/reference/http-headers/),
+and the alert then names that one: point the trap host straight at the server.
+
+nginx and Caddy can send the secret too: `baitwire edge --edge-secret FILE`
+writes it into the piece, which must then be mode 0600. On one machine
+`--trusted-proxies 127.0.0.1` does the same with no secret to keep.
+
 ### A Cloudflare Worker as the edge
 
 ```sh
 baitwire edge --for worker --to https://traps.shop.example > worker.js
+wrangler secret put BAITWIRE_EDGE_SECRET < baitwire-edge-secret
 ```
 
 The Worker goes on the route `shop.example/*`. It sends a request for a
 trap path to `serve` at the address `--to` names, with the client's address
-in `X-Forwarded-For`, and every other request to your origin. When `serve`
-cannot be reached, the path goes to the origin too: when the request
-fails, or Cloudflare answers 502, 520 to 523 or 530 in its place. A Worker on that route
-runs for every request of the site, and Cloudflare counts each.
+in `X-Forwarded-For` and [the edge secret](#an-edge-with-no-address-of-its-own-the-edge-secret)
+from its binding `BAITWIRE_EDGE_SECRET`, and every other request to your
+origin. When `serve` cannot be reached, the path goes to the origin too: when
+Cloudflare answers 521 to 523 or 530 in its place, and for a `GET` or `HEAD`
+also when the request fails or the answer is 502 or 520. Those may come after
+`serve` had the request, so any other method is not sent twice.
+A Worker on that route runs for every request of the site, and Cloudflare
+counts each.
 
-**This was tried in `workerd` on one machine (wrangler 4), and not on
-Cloudflare.** There, the plan's paths reached `serve` and no other request
-did, `check --served` passed through the Worker, the locked trap confirmed
-a client, and with `serve` stopped the paths went to the origin. The
-tests run the Worker under Node as well, with a fetch that stands in for
-Cloudflare's. Three
-things only Cloudflare itself can show, so settle them before you rely on
-it:
+**Run `serve` with `--edge-secret` and without `--trusted-proxies`.** Another
+customer's Worker can ask your trap host too, with an `X-Forwarded-For` of its
+own making. Without the secret it is now named by the address it came from,
+so it cannot raise an alert on one it chooses. With `--trusted-proxies
+127.0.0.1` behind a tunnel it still could: a Worker made before this needs the
+binding, and `serve` the change of flags.
 
-- **Who can reach `serve`.** It believes whoever connects from a trusted
-  address, so it must be reached through Cloudflare alone: a
-  [Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
-  to a `serve` that listens on loopback, with `--trusted-proxies
-  127.0.0.1`. [Never the CDN's ranges](#behind-cloudflare-or-another-cdn).
+**The routing was tried in `workerd` on one machine (wrangler 4), and not on
+Cloudflare,** before the Worker sent the secret. There, the plan's paths
+reached `serve` and no other request did, `check --served` passed through the
+Worker, the locked trap confirmed a client, and with `serve` stopped the paths
+went to the origin. The secret was tried only under Node, where the tests run
+the Worker with a fetch that stands in for Cloudflare's. Two things only
+Cloudflare itself can show, so settle them before you rely on it:
+
 - **Whose address an alert names.** Cloudflare's documentation does not say
   what `X-Forwarded-For` a Worker's own request carries when it arrives.
   Read a trap from outside: the alert must name your address. If it names
-  one of Cloudflare's, put nginx or Caddy between the tunnel and `serve`,
-  reading `CF-Connecting-IP` as above. Another customer's Worker can ask
-  your trap host too, with a header of its own making; what that can gain
-  is an alert on an address of its choice, since nothing is blocked here.
-- **Which host the app is asked for.** `serve` passes on the `Host` it is
-  asked with, which is the trap host's unless the tunnel sets your site's
-  (`httpHostHeader` in its ingress rule). An app that checks the host
-  refuses the question a trap asks beside it, and `check --served
-  https://shop.example` then fails.
+  one of Cloudflare's, take Cloudflare's proxy off the trap host, so that its
+  name leads straight to your server.
+- **Which host the app is asked for.** With the secret, `serve` asks the app
+  for the site's own, from `X-Forwarded-Host`. An app that checks the host
+  refuses any other, and `check --served https://shop.example` then fails.
 
 Add the cache rule for the trap paths [as above](#behind-cloudflare-or-another-cdn).
+
+### A Next.js app as the edge
+
+For an app on Next.js 16, on Vercel or under `next start`. Next.js runs a file
+named [`proxy.ts`](https://nextjs.org/docs/app/api-reference/file-conventions/proxy)
+(`middleware.ts` before version 16) in front of the app, for the paths its
+`matcher` lists. `edge` writes one that sends the trap paths to `serve`:
+
+```sh
+baitwire edge --for nextjs --to https://traps.shop.example --client-ip vercel > proxy.ts
+```
+
+That is for an app on Vercel. [`--client-ip`](#the-clients-address) has no
+default, since `serve` believes the address it gives.
+
+1. Save it beside the folder `app` or `pages`, so in `src` where that is.
+2. Set `BAITWIRE_EDGE_SECRET` in the app's environment to
+   [the edge secret](#an-edge-with-no-address-of-its-own-the-edge-secret). On
+   Vercel: `vercel env add BAITWIRE_EDGE_SECRET production < baitwire-edge-secret`.
+   Without it every request is the app's.
+3. If the file's head says so, add its lines to `next.config`. A trap such as
+   `/.git/` ends in a slash, which Next.js takes off with a redirect before
+   `proxy.ts` runs, whatever its `matcher`. The lines keep that redirect for
+   every other path, but one with a part that begins with an encoded slash or
+   backslash, which gets the app's not-found answer.
+4. Run `serve` with `--sensor` and `--edge-secret`, on a machine of yours the
+   app can reach over HTTPS. Its `--upstream` is the app's public address.
+   Without `--sensor` the traps are off here: `serve` answers 508 to what comes
+   from this edge, the app answers the client, nobody is alerted on, and the log
+   warns once a minute.
+   `serve` passes no client's request on to it, and asks it only a few questions
+   of its own, with a mark by which `proxy.ts` leaves them to the app. The mark
+   counts for ten seconds, so the clocks of both machines must agree to that.
+   Any number of instances of `serve` may share the secret.
+5. Check it. `--upstream` must be the app without the traps, as a build of it
+   on your machine with `BAITWIRE_EDGE_SECRET` not set:
+
+   ```sh
+   baitwire check --plan baitwire-plan.json --upstream http://127.0.0.1:3000 --served https://shop.example
+   ```
+
+**The app has a `proxy.ts` or `middleware.ts` already?** Next.js takes one
+file. Copy everything but `proxy` and `config` into yours, add the trap paths
+to its `matcher` if it has one, and begin its function with:
+
+```ts
+const trap = await baitwire(request);
+if (trap) return trap;
+```
+
+**What it does:**
+
+- **A request for a trap's path** goes to `serve` with its method, headers and
+  body. `serve` answers it, with status, headers and body, or gives it back, and
+  then the app answers the client's own request, once. A `POST` or `PUT` to a
+  trap's path so is searched for fake secrets and still the app's.
+- **For `robots.txt`** `serve` asks the app for its own, with a `GET` that has
+  nothing of the client's in it, and adds the plan's lines. It asks beside a
+  trap too. All of these come from `serve`'s address: where the app or what is
+  in front limits it, `serve` uses its last copy of the file, and traps answer
+  as learned at start. Let its address past such limits all the same. A cookie
+  the app sets on these answers is `serve`'s, and no client gets it.
+- **While `serve` is away,** the path is the app's: when no connection is made,
+  when the answer has not begun after 10 seconds, or when what takes TLS off in
+  front of `serve` answers 413, 431, 502, 503 or 504 in its place, or `serve`
+  itself 508, where it runs without `--sensor`.
+- **A trap with [`seconds`](traps.md)** has that much longer to answer, and gets
+  a 504 when that is over: the app's answer would tell the trap. A web server in
+  front of `serve` must wait as long, as with nginx's `proxy_read_timeout 300s`.
+- **Left out:** `Accept-Encoding`, since `fetch` would unpack a compressed
+  answer, and Vercel's own `x-vercel-*` headers, which are for the app alone.
+  Redirects are not followed.
+- **In the logs:** a request given back has `"deferred":true` and the status 0 in
+  the [access log](reference/logs.md#access-log), since `serve` does not see the
+  app's answer.
+- **Every other path** does not run it, but for the forms Next.js adds to each
+  entry of a `matcher`: `/.env.json` is left to the app, and `/.env.rsc` and
+  `/_next/data/BUILD/.env.json` get the trap.
+
+#### The client's address
+
+The secret vouches for the address `proxy.ts` sends, so it must not be one the
+client wrote. `edge --client-ip` says where to find it. Only one address is
+sent, never the header as it came, and none where the source gives none:
+`serve` then names the app's own address.
+
+| `--client-ip` | Use it | What it sends |
+|---|---|---|
+| `vercel` | For an app deployed on Vercel, and nowhere else | `X-Forwarded-For`, and only where the environment has `VERCEL=1` and a `VERCEL_ENV` other than `development` |
+| `last-xff` | Behind a proxy of yours that adds the client to `X-Forwarded-For` or sets it | The last address in it |
+| `header:NAME` | Behind a proxy of yours that sets that header anew on every request | That header, if it is one address |
+| `none` | Where clients reach `next start` directly, and anywhere else | Nothing |
+
+- **On Vercel** a client cannot write it: by Vercel's documentation the
+  platform [overwrites `X-Forwarded-For`](https://vercel.com/docs/headers/request-headers#x-forwarded-for)
+  and does not pass on what was sent. The exception is its Trusted Proxy, an
+  Enterprise option, under which Vercel does pass on an address that came from
+  outside: use `vercel` with it only if nobody but your proxy can reach the
+  deployment. The two variables are there when the project gives access to
+  [system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables).
+- **Never `vercel` on a server of your own.** `vercel env pull` writes both
+  variables to `.env.local`, and `next start` reads that file. The check of
+  `VERCEL_ENV` catches what it writes for development, and not a file pulled
+  with `--environment=preview` or `--environment=production`.
+- **`next start` that clients reach directly cannot know the address.**
+  Next.js hands on the header as the client wrote it. Choose `none`, or put a
+  proxy in front, as [nginx above](#behind-nginx), and let clients reach the
+  app through it alone.
+- **With a second proxy in front of yours,** as a CDN, the last address is that
+  one's: have yours [find the client](#behind-cloudflare-or-another-cdn) first.
+
+**What can still tell a trap from a file of the app's:** `next start` sends the
+answers of `proxy.ts` without a `Content-Length` and with their header names in
+lower case over HTTP/1.1. A redirect's body is Next.js's own. A `POST` to a
+trap's path with `.rsc` after it, or with the header `rsc: 1`, gets the app's
+not-found page as HTML, where any other path gets it in the RSC format. And
+where the app sets a cookie on every answer, a trap has none.
+
+A trap also takes longer than a path the app does not have, by the way to
+`serve` and its question to the app: on one machine 7.3 ms against 2.4 ms, and
+with `serve` elsewhere a few round trips more. And a `GET` with `Upgrade:
+websocket` on a trap's path hangs, as on a path the app does not have, where a
+file of `public/` closes the connection at once. Refuse upgrades on the trap
+paths in front of the app.
+
+A request with the method `TRACE` gets a 500 on a trap's path and a 404 on any
+other, since Next.js fails before `proxy.ts` runs. Refuse `TRACE` in front of
+the app. A trap with `seconds` is held for 285 seconds at most, however many a
+client asks for.
+
+A body over 10 MB sent to a trap's path reaches the app cut to its first 10 MB:
+Next.js does that wherever a `proxy.ts` runs, and `experimental.proxyClientMaxBodySize`
+in `next.config` raises it. It matters only where such a path is a route of the
+app's own for uploads.
+
+**What does not work:** an app with a `basePath`, since Next.js then runs
+`proxy.ts` below that path alone, and one exported as static files, which has
+no `proxy.ts`. With `trailingSlash: true` Next.js redirects some traps'
+paths first: `check --served` names them. [A tap](#a-tap-copies-of-the-other-requests)
+is not available here.
+
+**Tried** with Next.js 16.5 under `next start` on one machine, with the app as
+`serve`'s own upstream: `check --served`; a visit that reads a trap and opens
+the lock, named by the address a proxy in front added, with a made-up one
+before it; no address sent where the app was reached directly, also with the variables
+that `vercel env pull` writes; a `serve` that takes the connection and stays
+silent; two instances of `serve` in turn; `PUT`s of 4 MB, one sent over 13
+seconds and six at once, each at the app whole and once; 6,000 requests with odd
+queries, each once at `serve` and none under its address; the redirect
+with 13 paths that name another site; requests straight to `serve` with no
+secret or a wrong one; a rotation; `serve` stopped; and a search of both logs
+for the secret. **Not tried on Vercel.** There, look at three things first: the
+alert must name your own address; `serve`'s requests must get past Deployment
+Protection and the firewall; and `check --served` must pass.
 
 ## Logs
 

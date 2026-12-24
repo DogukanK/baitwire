@@ -45,6 +45,7 @@ type Parity struct {
 	rootHeader     http.Header          // the headers of its not-found answer
 	near           map[string]*area     // traps beside which the app answers otherwise than at its root
 	besideStatus   map[string]int       // the status of the app's answer beside each trap
+	besideType     map[string]string    // and its media type
 	cookies        map[string]bool      // the cookies that every answer sets for a client without them
 	squeeze        map[string]*squeezed // how the app compresses its answers, by media type; see LearnCompression and learning
 	squeezeMu      sync.RWMutex         // for squeeze and plainTo, which the app's answers go on changing
@@ -463,9 +464,9 @@ func (p *Parity) LearnPlan(ctx context.Context, upstream *url.URL, c *http.Clien
 			asked[dir] = r
 		}
 		if p.besideStatus == nil {
-			p.besideStatus = map[string]int{}
+			p.besideStatus, p.besideType = map[string]int{}, map[string]string{}
 		}
-		p.besideStatus[d.Path] = r.StatusCode
+		p.besideStatus[d.Path], p.besideType[d.Path] = r.StatusCode, mediaTypeOf(r.Header.Get("Content-Type"))
 		if r.StatusCode >= 500 || r.StatusCode == http.StatusTooManyRequests {
 			continue // a failing or busy app says nothing of how it answers there
 		}

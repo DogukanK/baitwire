@@ -174,7 +174,10 @@ type Config struct {
 	// Upstream is where the app is, for Health to ask whether it takes a
 	// connection; without it Health says nothing of the app.
 	Upstream *url.URL
-	Version  string // of this build, as Health and the metrics tell it
+	// As is the URL clients reach the app at, which serve's own questions name
+	// where the edge takes requests back: see proxy.Defers.
+	As      *url.URL
+	Version string // of this build, as Health and the metrics tell it
 	// AccessLog is the access log around the guard, for Health and the
 	// metrics to tell how its writing goes; set it before the first request.
 	AccessLog *proxy.AccessLog
@@ -254,8 +257,11 @@ type Guard struct {
 	lat   [256]time.Duration // the app's recent answer times
 	latN  int
 
-	tunnelMu sync.Mutex
-	tunnels  map[string]map[*heldConn]bool // each client's open WebSockets, which its block ends
+	tunnelMu   sync.Mutex
+	tunnels    map[string]map[*heldConn]bool // each client's open WebSockets, which its block ends
+	robotsKept atomic.Pointer[kept]          // the app's last good robots.txt: see ownRobots
+	robotsGone atomic.Int64                  // when it was first said to be gone, in nanoseconds, or 0
+	robotsSaid proxy.Minutely                // of the lack of one
 }
 
 // New wraps next, which serves everything that is not a trap.
@@ -465,12 +471,19 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.end()
 	}
 	g.n.added.observe(time.Since(began))
+	if proxy.Defers(r) && !robots { // the app's answer is not seen: nothing to count, and nothing to learn
+		g.next.ServeHTTP(fw, r)
+		return
+	}
 	// Counted as the answer starts, before the client has any of it: its next
 	// request may confirm it, and must find this one counted.
 	count := func() { g.state.answered(client, Wrote(r.Method, fw.code)) }
 	switch {
 	case robots:
 		g.robots(fw, r, par, blocked)
+		if proxy.Defers(r) { // it may have been given back
+			return
+		}
 	case upgrading(r.Header):
 		t := &tunnel{ResponseWriter: fw, g: g, par: par, client: client, r: r}
 		// The headers are the client's word: an app that upgrades nothing
@@ -513,7 +526,9 @@ func (g *Guard) toApp(w http.ResponseWriter, r *http.Request) {
 	fw := &firstWrite{ResponseWriter: w}
 	g.n.app.Add(1)
 	g.next.ServeHTTP(fw, r)
-	g.n.answer(r, fw)
+	if !proxy.Defers(r) {
+		g.n.answer(r, fw)
+	}
 }
 
 // firstWrite notes when an answer starts, and calls started and then counted
@@ -956,6 +971,20 @@ func (g *Guard) block(w http.ResponseWriter, r *http.Request, par *Parity, clien
 		io.Copy(io.Discard, r.Body)
 		s.end()
 	}
+	g.unknown(w, r, par)
+}
+
+// NotFound gives the same answer in the app's place, to a request that the
+// guard passed on and that must not reach the app.
+func (g *Guard) NotFound(w http.ResponseWriter, r *http.Request) {
+	if r.Body != nil && !strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
+		io.Copy(io.Discard, r.Body) // searched as it is read
+	}
+	g.unknown(w, r, g.parity.Load())
+}
+
+// unknown writes the app's not-found answer, as serve learned it.
+func (g *Guard) unknown(w http.ResponseWriter, r *http.Request, par *Parity) {
 	status, body, ctype := http.StatusNotFound, []byte("404 page not found\n"), "text/plain; charset=utf-8"
 	if par != nil {
 		status, body, ctype = par.NotFoundStatus, par.notFound(r.Method, par.echoBase+r.URL.EscapedPath(), r.URL.RawQuery), par.NotFoundType

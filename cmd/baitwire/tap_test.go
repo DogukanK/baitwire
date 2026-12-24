@@ -196,7 +196,7 @@ func TestReportTellsCopiesApartFromAnswers(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(js), &x) != nil || len(x.Requests.Stretches) != 3 {
 		t.Fatalf("the export: %v\n%s", err, js)
 	}
-	if s := x.Requests.Stretches[1]; s.Copies != 2 || s.Writes != 0 || len(s.Answered) != 1 || s.Answered[0] != (exportedRow{"GET", "/cart", 0, 2, true}) {
+	if s := x.Requests.Stretches[1]; s.Copies != 2 || s.Writes != 0 || len(s.Answered) != 1 || s.Answered[0] != (exportedRow{"GET", "/cart", 0, 2, true, false}) {
 		t.Errorf("as a suspect: %+v", s)
 	}
 	// On a schedule: a client that sent a write is not one that only looks,
@@ -317,5 +317,46 @@ func TestEdgeWritesTheFilterForTheAppsRoute(t *testing.T) {
 		if out, err := edge(t, edgePlan, append(args, "--tap", tap)...); err == nil || !strings.Contains(err.Error(), "--tap") || out != "" {
 			t.Errorf("--tap %s: %v", tap, err)
 		}
+	}
+}
+
+// A request that serve gave back to the app is the app's, though its path is a
+// trap's, and its answer is not known: a write among them is no "no write".
+func TestReportTellsWhatWasGivenBack(t *testing.T) {
+	const client = "203.0.113.7"
+	line := func(method, path string) string {
+		l := accessLine("00:00:30", client, method, path, 0)
+		return l[:len(l)-1] + `,"sensor":true,"deferred":true}`
+	}
+	steady := reads(client, "env", "/.env", 5*time.Minute, 30)
+	out, err := reportOn(t, steady, []string{line("GET", "/.env")})
+	if err != nil || !strings.Contains(out, "sent 1 other request, no write among those given back to the app, answer unknown") || strings.Contains(out, "the app took") {
+		t.Errorf("a read given back: %v\n%s", err, out)
+	}
+	post := []string{line("POST", "/.env"), line("GET", "/.env")}
+	out, err = reportOn(t, steady, post)
+	if err != nil || strings.Contains(out, "On a schedule") || strings.Contains(out, "no write") {
+		t.Errorf("a write given back: %v\n%s", err, out)
+	}
+	out, err = reportOn(t, steady, post, "--client", client)
+	for _, want := range []string{"What it asked of the app, traps left out (2 requests in all, 0 of them for traps", "1  POST   /.env  given back to the app, answer unknown", "1 of these was a write request given back to the app, answer unknown: a POST"} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("%v: no %q in\n%s", err, want, out)
+		}
+	}
+	for _, not := range []string{"copy", "copies", "accepted", "-2"} {
+		if strings.Contains(out, not) {
+			t.Errorf("%q in\n%s", not, out)
+		}
+	}
+	if page, err := reportOn(t, steady, post, "--html", "-"); err != nil || !strings.Contains(page, "1 write request given back to the app, answer unknown.") || strings.Contains(page, "It accepted no write request") {
+		t.Errorf("the page: %v\n%s", err, page)
+	}
+	if md, err := reportOn(t, steady, post, "--client", client, "--export", "md"); err != nil || !strings.Contains(md, "and what it answered 2 requests given back to it is not known") {
+		t.Errorf("the export: %v\n%s", err, md)
+	}
+	js, err := reportOn(t, steady, post, "--client", client, "--export", "json")
+	if err != nil || !strings.Contains(js, `"writes_given_back": 1`) || !strings.Contains(js, `"given_back": 2`) {
+		t.Errorf("the export: %v\n%s", err, js)
 	}
 }

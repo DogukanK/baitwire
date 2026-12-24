@@ -73,6 +73,8 @@ type exportedStretch struct {
 	Redirected int            `json:"writes_redirected"`
 	Copies     int            `json:"copies,omitempty"` // requests seen as copies alone, by a sensor's tap
 	Sent       int            `json:"writes_seen_as_copies,omitempty"`
+	Back       int            `json:"given_back,omitempty"` // requests serve gave back to the app: their answers are not known
+	BackWrites int            `json:"writes_given_back,omitempty"`
 	Uncounted  int            `json:"answered_not_listed,omitempty"` // of kinds past those kept apart
 }
 
@@ -81,7 +83,8 @@ type exportedRow struct {
 	Path   string `json:"path"`
 	Status int    `json:"status"`
 	Count  int    `json:"count"`
-	Copy   bool   `json:"copy,omitempty"` // seen as a copy: the status is 0, not known
+	Copy   bool   `json:"copy,omitempty"`       // seen as a copy: the status is 0, not known
+	Back   bool   `json:"given_back,omitempty"` // given back to the app: the same
 }
 
 // maxExported is how many alerts an export lists.
@@ -319,9 +322,9 @@ func (r *report) exported(in *incident, show, logged bool, now time.Time) export
 		if p.n == 0 {
 			continue
 		}
-		s := exportedStretch{Name: name, Requests: p.n, First: p.first, Last: p.last, Answered: []exportedRow{}, Writes: p.writes, Redirected: p.redirected, Copies: p.copies, Sent: p.sent, Uncounted: p.other[0] + p.other[1]}
+		s := exportedStretch{Name: name, Requests: p.n, First: p.first, Last: p.last, Answered: []exportedRow{}, Writes: p.writes, Redirected: p.redirected, Copies: p.copies, Sent: p.sent, Back: p.back, BackWrites: p.backWrites, Uncounted: p.other[0] + p.other[1]}
 		for _, k := range merged(p.rows) {
-			s.Answered = append(s.Answered, exportedRow{k.method, k.path, max(k.status, 0), k.n, k.status == notSeen})
+			s.Answered = append(s.Answered, exportedRow{k.method, k.path, max(k.status, 0), k.n, k.status == notSeen, k.status == givenBack})
 		}
 		for status, n := range p.refused {
 			if s.Refused == nil {
@@ -378,6 +381,9 @@ func (r *report) markdown(w io.Writer, in *incident, show, logged bool, now time
 		fmt.Fprintf(&b, "- **Requests:** %d, %d of them for traps; the app accepted %s", x.Requests.Total, x.Requests.ForTraps, count(writes, "write request"))
 		if in.copies > 0 {
 			fmt.Fprintf(&b, ", and what it answered %s seen as %s is not known", count(in.copies, "request"), plural(in.copies, "a copy", "copies"))
+		}
+		if in.back > 0 {
+			fmt.Fprintf(&b, ", and what it answered %s given back to it is not known", count(in.back, "request"))
 		}
 		b.WriteString("\n")
 	}

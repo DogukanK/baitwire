@@ -34,7 +34,7 @@ var commands = []struct {
 		"baitwire allow --add 203.0.113.7 --note \"the uptime check\""},
 	{"clients", "Run", "list the clients above normal, why each is, and release one",
 		"baitwire clients --release 203.0.113.24"},
-	{"edge", "Run", "write the piece of nginx, Caddy or a Cloudflare Worker that sends only the trap paths to serve",
+	{"edge", "Run", "write the piece of nginx, Caddy, a Cloudflare Worker or a Next.js app that sends only the trap paths to serve",
 		"baitwire edge --for nginx"},
 	{"watch", "When an alert comes", "show alerts as they come",
 		"baitwire watch --alert-log alerts.jsonl"},
