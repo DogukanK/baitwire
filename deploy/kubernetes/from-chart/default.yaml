@@ -9,9 +9,9 @@ metadata:
   labels:
     app.kubernetes.io/name: baitwire
     app.kubernetes.io/instance: "baitwire"
-    app.kubernetes.io/version: "0.3.0"
+    app.kubernetes.io/version: "0.4.0"
     app.kubernetes.io/managed-by: "Helm"
-    helm.sh/chart: "baitwire-0.3.0"
+    helm.sh/chart: "baitwire-0.4.0"
 spec:
   podSelector:
     matchLabels:
@@ -34,9 +34,9 @@ metadata:
   labels:
     app.kubernetes.io/name: baitwire
     app.kubernetes.io/instance: "baitwire"
-    app.kubernetes.io/version: "0.3.0"
+    app.kubernetes.io/version: "0.4.0"
     app.kubernetes.io/managed-by: "Helm"
-    helm.sh/chart: "baitwire-0.3.0"
+    helm.sh/chart: "baitwire-0.4.0"
 spec:
   type: ClusterIP
   selector:
@@ -55,9 +55,9 @@ metadata:
   labels:
     app.kubernetes.io/name: baitwire
     app.kubernetes.io/instance: "baitwire"
-    app.kubernetes.io/version: "0.3.0"
+    app.kubernetes.io/version: "0.4.0"
     app.kubernetes.io/managed-by: "Helm"
-    helm.sh/chart: "baitwire-0.3.0"
+    helm.sh/chart: "baitwire-0.4.0"
 spec:
   replicas: 1
   selector:
@@ -83,7 +83,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: baitwire
-          image: "ghcr.io/dogukank/baitwire:v0.3.0"
+          image: "ghcr.io/dogukank/baitwire:v0.4.0"
           imagePullPolicy: "IfNotPresent"
           args:
             - serve
@@ -168,9 +168,9 @@ metadata:
   labels:
     app.kubernetes.io/name: baitwire
     app.kubernetes.io/instance: "baitwire"
-    app.kubernetes.io/version: "0.3.0"
+    app.kubernetes.io/version: "0.4.0"
     app.kubernetes.io/managed-by: "Helm"
-    helm.sh/chart: "baitwire-0.3.0"
+    helm.sh/chart: "baitwire-0.4.0"
 spec:
   ingressClassName: "traefik"
   rules:

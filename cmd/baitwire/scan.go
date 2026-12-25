@@ -93,7 +93,7 @@ func scanCmd(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprint(stdout, read(p))
 	if kept {
-		fmt.Fprintf(stdout, "\nwrote %s and kept the secret in %s, so fake secrets already handed out are still recognised\n", written, *secretOut)
+		fmt.Fprintf(stdout, "\nwrote %s and kept the secret in %s, so fake secrets already handed out still raise an alert\n", written, *secretOut)
 	} else {
 		fmt.Fprintf(stdout, "\nwrote %s and %s (keep the secret out of version control and across deploys)\n", written, *secretOut)
 	}

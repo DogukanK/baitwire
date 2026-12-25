@@ -43,7 +43,7 @@ Replayed on recorded runs, blocking at the first trap read stopped the same agen
 - [Getting started](https://baitwire.kurnaz.dev/docs/getting-started/): from your app's source to a proxy in front of it
 - [Reference](https://baitwire.kurnaz.dev/docs/reference/): every command, flag and log line
 - [Traps](https://baitwire.kurnaz.dev/docs/traps/): the catalog, and writing your own
-- [Deploy](https://baitwire.kurnaz.dev/docs/deploy/): systemd, Docker Compose, Kubernetes, behind nginx or Caddy
+- [Deploy](https://baitwire.kurnaz.dev/docs/deploy/): systemd, Docker Compose, Kubernetes, behind nginx or Caddy, or with a Cloudflare Worker or a Next.js app sending it the trap paths
 - [Alerts](https://baitwire.kurnaz.dev/docs/alerts/): Slack, Discord, Telegram, push, mail and what each message says
 - [Stacks](https://baitwire.kurnaz.dev/docs/stacks/): the frameworks scan fits traps to
 - [Limits](https://baitwire.kurnaz.dev/docs/limits/): what it does not catch, and what can give a trap away

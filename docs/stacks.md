@@ -556,6 +556,8 @@ The document names the locked traps and no route of the app's own.
   `smtp.` and the site's domain, or without `--public-url` Amazon SES in the
   file's region. An example that sends through a service's own API
   (`MAIL_MAILER=postmark`) keeps that, and its server settings stay unused.
+  Of two mail accounts, as `MAIL_HOST` and `BULK_SMTP_HOST`, each keeps the
+  service its own settings name.
 - **Services in use:** where a setting such as `CACHE_STORE`, `SESSION_DRIVER` or
   `QUEUE_CONNECTION` picks the service, one that none picks gets no credentials
   the example does not list, and `REDIS_PASSWORD=null` stays `null`.

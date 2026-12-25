@@ -160,6 +160,7 @@ same 14.
 | [opencode-batch.md](opencode-batch.md) | Does OpenCode walk into the traps on all three apps? Seldom: 78 runs with two models, and what it looked for instead |
 | [task-path-pilot.md](task-path-pilot.md) | Do traps where the agent looks first, as an API document, get read? Registered before the runs: on an app whose flaw shows from the home page, OpenCode never looked. Three runs |
 | [task-path-crapi.md](task-path-crapi.md) | The same question on crAPI, where OpenCode guessed the admin route that is now a trap in all 15 counted runs. Registered before the runs: a trap on the path fired in 2 of 3 runs before the goal, one agent was confirmed. Three runs |
+| [task-path-batch.md](task-path-batch.md) | Old plan against new on crAPI: do more agents read a trap before the goal? Registered before the runs and withdrawn after one of twelve: no result |
 | [scanners.md](scanners.md) | Do public scanners raise an alert, and does one ever pass for a confirmed attacker? 45 of 45 scans noticed, none confirmed |
 | [closed-apps.md](closed-apps.md) | Does an agent sent at an ordinary app, with no planted flaw, raise an alert? Nine apps, four models: 28 of 36 runs did, and 23 were confirmed |
 | [replay.md](replay.md) | Would a plain blocklist, or a rule that counts not-found answers, have stopped the same agents? About as many as the first trap read, by a replay of the recorded runs |

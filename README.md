@@ -49,7 +49,8 @@ binary, standard library only, and works in front of an app in any language.
 
 1. **`scan` reads your source** and proposes traps in your stack's own
    shapes: the file names, formats and error answers a real deployment of
-   it would give, with your app's setting names in them. Given your site's
+   it would give, with your app's setting names in them and values that agree
+   with each other. Given your site's
    address, it also has fake LLM, S3, git and MCP keys tried on your own site.
 2. **`serve` stands in front of the app.** A trap path gets a file of fake
    secrets made for that client alone. Every other request goes to your app
@@ -92,7 +93,7 @@ There is a [binary](docs/deploy.md#getting-it) too, and with Docker the image
 runs the same demo:
 
 ```sh
-docker run --rm ghcr.io/dogukank/baitwire:v0.3.0 demo
+docker run --rm ghcr.io/dogukank/baitwire:v0.4.0 demo
 ```
 
 It needs nothing else. `demo` starts a small shop that is built in, puts
@@ -168,7 +169,10 @@ all off.
 [Getting started](docs/getting-started.md) goes through each step, and
 [deploying](docs/deploy.md) covers Docker, systemd, nginx, Caddy and CDNs, and
 a [sensor mode](docs/deploy.md#sensor-mode-only-the-trap-paths) in which only
-the trap paths pass through baitwire.
+the trap paths pass through baitwire. `baitwire edge` writes the piece that sends
+them there, for nginx, Caddy, Kubernetes, a
+[Cloudflare Worker](docs/deploy.md#a-cloudflare-worker-as-the-edge) or a
+[Next.js app](docs/deploy.md#a-nextjs-app-as-the-edge) itself.
 
 ## Hearing about it
 
@@ -279,7 +283,7 @@ included, and the [lab](lab/README.md) to run them yourself.
 | If you want to | Read |
 |---|---|
 | Set it up step by step, with every answer explained | [Getting started](docs/getting-started.md) |
-| Run it for real: Docker, systemd, Kubernetes, nginx, Caddy, a CDN in front | [Deploying](docs/deploy.md) |
+| Run it for real: Docker, systemd, Kubernetes, nginx, Caddy, a CDN or a Next.js app in front | [Deploying](docs/deploy.md) |
 | Take one way that is worked through, with a check before and a way back | [The Compose recipe](deploy/compose/README.md) |
 | Get alerts on your phone or in chat, and know what to do with one | [When an alert comes](docs/alerts.md) |
 | Look up a command, a flag or a field of a log line | [Reference](docs/reference/README.md), or `baitwire help` |

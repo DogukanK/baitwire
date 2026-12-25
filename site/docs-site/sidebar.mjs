@@ -42,6 +42,7 @@ export default [
 			{ slug: 'docs/research/real-traffic', label: 'Real traffic' },
 			{ slug: 'docs/research/task-path-pilot', label: 'Traps on the path: Standup' },
 			{ slug: 'docs/research/task-path-crapi', label: 'Traps on the path: crAPI' },
+			{ slug: 'docs/research/task-path-batch', label: 'Traps on the path: withdrawn' },
 			{ slug: 'docs/research/wanted', label: 'Runs we want' },
 			{ slug: 'docs/research/field-reports', label: 'Field reports' },
 			{ slug: 'docs/research/background', label: 'Background' },
