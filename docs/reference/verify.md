@@ -11,13 +11,13 @@ were built by it, from this tag. With the [GitHub CLI](https://cli.github.com/),
 for a binary:
 
 ```sh
-gh attestation verify baitwire_v0.3.0_linux_amd64 --repo DogukanK/baitwire
+gh attestation verify baitwire_v0.4.0_linux_amd64 --repo DogukanK/baitwire
 ```
 
 And for the image:
 
 ```sh
-gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.3.0 --repo DogukanK/baitwire
+gh attestation verify oci://ghcr.io/dogukank/baitwire:v0.4.0 --repo DogukanK/baitwire
 ```
 
 It ends with status 0 when the record is there and fits, and says what is
@@ -50,7 +50,7 @@ GitHub nor us for it.
 1. See which Go built the release. Any binary of it says so:
 
    ```sh
-   go version baitwire_v0.3.0_linux_amd64   # go1.27.5
+   go version baitwire_v0.4.0_linux_amd64   # go1.27.5
    ```
 
 2. Clone the tag. It must be a clone, with nothing changed in it: Go writes
@@ -58,7 +58,7 @@ GitHub nor us for it.
    neither.
 
    ```sh
-   git clone --depth 1 --branch v0.3.0 https://github.com/DogukanK/baitwire
+   git clone --depth 1 --branch v0.4.0 https://github.com/DogukanK/baitwire
    cd baitwire
    ```
 
@@ -76,8 +76,8 @@ GitHub nor us for it.
    sha256sum ../baitwire-rebuilt   # on macOS: shasum -a 256
    ```
 
-   For v0.3.0 on linux/amd64 it is
-   `295348c33a54f8384478e38eeb20adbdcccf2c2dff7624613ad45edf42191171`, the
+   For v0.4.0 on linux/amd64 it is
+   `6702afa5c6627c2ce7bb0d33ad25fd7563d4b629d57edc191db47203d70b7eb3`, the
    line in that release's `SHA256SUMS`.
 
 `-trimpath` keeps your folder names out of the binary, `CGO_ENABLED=0`
