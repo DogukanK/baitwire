@@ -15,7 +15,7 @@ the edge, with a secret of its own, and fakes of an app's own settings file.
   new file. 0.3.0 refuses a plan with one of the new placeholders, so update
   `serve` before you use it.
 - With a new plan, a fake secret handed out under the old one may come back as
-  `foreign_secret`, which makes a suspect and confirms nobody. That was so before;
+  `foreign_secret`, a hint that confirms nobody. That was so before;
   the docs and `scan` now say it
   ([more](docs/deploy.md#restarts-and-several-instances)).
 - If a Cloudflare Worker is your edge, make it again and give it the edge secret:

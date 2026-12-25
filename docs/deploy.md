@@ -1489,7 +1489,7 @@ once, and `--resend` the alerts it missed
 - **A new plan confirms fewer of the old values.** Each scan draws the forms of
   its fake secrets anew. With the same secret, one from the old plan that the new
   one does not make in that name and form is `foreign_secret`: it raises an alert
-  and makes a suspect, and confirms nobody.
+  and mostly makes a [suspect](reference/signals.md), and confirms nobody.
 - **Several instances** behind one balancer share the plan, the secret and `--secret-period`,
   and each keeps its own levels. A client confirmed on one is normal on
   another until it reads a trap or sends a fake secret there. Keep a client
