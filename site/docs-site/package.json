@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "astro-mermaid": "^2.2.2",
-    "mermaid": "^12.4.1"
+    "mermaid": "^13.0.0"
   },
   "overrides": {
     "svgo": {
